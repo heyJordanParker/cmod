@@ -34,7 +34,7 @@ export type Answers = {
   readonly title: string
   readonly refuse: string
   readonly input: Readonly<Record<string, unknown>>
-  readonly result: string
+  readonly result: unknown
   readonly prompt: string
   readonly owner: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }
   readonly isAsync: boolean

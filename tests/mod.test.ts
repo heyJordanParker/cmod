@@ -2808,8 +2808,11 @@ test("with Run Claude's background agents as background sessions on, an Agent ca
   const answer = await tested.raise.beforeToolCall({ name: 'Agent', input: { description: 'Map the auth code', prompt: 'Map every file the auth code reads.', subagent_type: 'Explore', model: 'haiku' } })
 
   expect(started.map((argv) => argv.slice(1))).toEqual([['task', 'start', '--title', 'Map the auth code', '--agent', 'Explore', '--model', 'haiku', '--cwd', '/test/plugins/cmod', '--json', '--', 'Map every file the auth code reads.']])
-  expect(answer).toEqual({ result: expect.stringContaining('"Map the auth code" runs as the background Claude Code session 1a2b3c4d-0000-4000-8000-000000000001') })
-  expect((answer as { readonly result: string }).result).toContain('cmod sessions send 1a2b3c4d <text>')
+  expect(answer).toEqual({
+    result: { status: 'async_launched', agentId: '1a2b3c4d-0000-4000-8000-000000000001', description: 'Map the auth code', prompt: 'Map every file the auth code reads.', outputFile: '/test/transcripts/1a2b3c4d-0000-4000-8000-000000000001.jsonl', canReadOutputFile: false, canContinueAgent: false },
+    note: expect.stringContaining('"Map the auth code" runs as the background Claude Code session 1a2b3c4d-0000-4000-8000-000000000001'),
+  })
+  expect((answer as { readonly note: string }).note).toContain('cmod sessions send 1a2b3c4d <text>')
 })
 
 test("an Agent call Claude needs at once, one with a name or a worktree, and every Agent call while the preference is off run as Claude Code's own subagents", async () => {
