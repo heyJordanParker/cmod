@@ -613,6 +613,30 @@ test("a tested mod's timer reads its own fake files while another tested mod run
   expect(seen).toEqual(['first'])
 })
 
+test("a tested mod's code that awaits past another tested mod's timer still reads its own fake files", async () => {
+  const seen: string[] = []
+  let open: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (open = resolve))
+  const waiting = testMod(defineMod({ name: 'waiting', setup: () => void sessions.current.onPrompt(async () => {
+    await gate
+    seen.push(await fs.read('/test/data.txt'))
+  }) }), { files: { '/test/data.txt': 'waiting' } })
+  const timed = testMod(defineMod({ name: 'timed', setup: (mod) => void mod.after(30, () => open()) }), { files: { '/test/data.txt': 'timed' } })
+  const fires: (() => void)[] = []
+  timed.fakes.clock.after = (_ms, fire) => (fires.push(fire), { cancel: () => undefined })
+  await waiting.start()
+  await timed.start()
+
+  const prompted = waiting.add({ type: Prompt, text: 'hi' })
+  await waiting.settle()
+  await waiting.settle()
+  for (const fire of fires) fire()
+  await prompted
+  await waiting.settle()
+
+  expect(seen).toEqual(['waiting'])
+})
+
 test('fs.list in testMod lists the files given', async () => {
   const tested = testMod(journal, { files: { '/work/journal.md': '', '/work/src/a.ts': 'a', '/work/src/lib/b.ts': 'b' } })
 

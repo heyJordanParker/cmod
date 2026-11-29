@@ -60,6 +60,16 @@ import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
 import { createProviders, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
 import { inheriting, openLink, partMethods, type DrawnPart, type PartPress, type PartRequest, type PartsUpdate } from './runtime/ui.js'
+import { bindPerChain } from './runtime/bound.js'
+import type { Imports } from './mod.js'
+
+type ChainStorage = { getStore(): Imports | undefined; enterWith(imports: Imports): void }
+
+declare const process: { getBuiltinModule(name: 'node:async_hooks'): { readonly AsyncLocalStorage: new () => ChainStorage } }
+
+const chains = new (process.getBuiltinModule('node:async_hooks').AsyncLocalStorage)()
+
+bindPerChain({ get: () => chains.getStore(), enter: (imports) => chains.enterWith(imports) })
 
 export type { Fakes, TestCall } from './testing/fake-claude.js'
 export type { FakeSession, MessageDraft, StartedTask } from './testing/fake-sessions.js'
