@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.12.2] - 2026-11-29
+
+### Fixed
+- A mod's tests no longer fail now and then on a busy computer. A real timer one test left running fired during a later test, and from then on that later test's mod read and wrote the earlier test's fake files, fetches, and state, so a different few tests failed each run and each passed alone. Each tested mod's code now reaches only its own fakes, whatever another tested mod runs meanwhile.
+
 ## [8.12.1] - 2026-11-29
 
 ### Fixed

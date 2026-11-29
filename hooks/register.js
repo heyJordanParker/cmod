@@ -435,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.12.1";
+var coreVersion = "8.12.2";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -617,13 +617,16 @@ function fitsOption(declared, value) {
 
 // node_modules/@cmodjs/core/runtime/bound.js
 var current;
+var chains;
 function bind(imports) {
   current = imports;
+  chains?.enter(imports);
 }
 function bound() {
-  if (current === undefined)
+  const imports = chains?.get() ?? current;
+  if (imports === undefined)
     throw new Error("A mod's imports work once its setup runs. Call them from setup or from a hook, never at the top of a module.");
-  return current;
+  return imports;
 }
 
 // node_modules/@cmodjs/core/session/goal/task.js
@@ -12215,7 +12218,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12647,7 +12650,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12676,7 +12679,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -12866,7 +12869,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13152,7 +13155,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13182,7 +13185,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -13690,7 +13693,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-bc7l6Y/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
