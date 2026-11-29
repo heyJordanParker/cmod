@@ -435,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.12.0";
+var coreVersion = "8.12.1";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2748,7 +2748,46 @@ function Ee(e = "") {
     return e;
   return e.replace(/\\/g, "/").replace(Ar, (r) => r.toUpperCase());
 }
+var Rr = /^[/\\]{2}/;
 var Er = /^[/\\](?![/\\])|^[/\\]{2}(?!\.)|^[A-Za-z]:[/\\]/;
+var st = /^[A-Za-z]:$/;
+var De = function(e) {
+  if (e.length === 0)
+    return ".";
+  e = Ee(e);
+  let r = e.match(Rr), t = ye(e), n = e[e.length - 1] === "/";
+  if (e = ze(e, !t), e.length === 0) {
+    if (t)
+      return "/";
+    return n ? "./" : ".";
+  }
+  if (n)
+    e += "/";
+  if (st.test(e))
+    e += "/";
+  if (r) {
+    if (!t)
+      return `//./${e}`;
+    return `//${e}`;
+  }
+  return t && !ye(e) ? `/${e}` : e;
+};
+var ot = function(...e) {
+  let r = "";
+  for (let t of e) {
+    if (!t)
+      continue;
+    if (r.length > 0) {
+      let n = r[r.length - 1] === "/", o = t[0] === "/";
+      if (n && o)
+        r += t.slice(1);
+      else
+        r += n || o ? t : `/${t}`;
+    } else
+      r += t;
+  }
+  return De(r);
+};
 function br() {
   return "/";
 }
@@ -2811,6 +2850,12 @@ function ze(e, r) {
 }
 var ye = function(e) {
   return Er.test(e);
+};
+var at = function(e) {
+  let r = Ee(e).replace(/\/$/, "").split("/").slice(0, -1);
+  if (r.length === 1 && st.test(r[0]))
+    r[0] += "/";
+  return r.join("/") || (ye(e) ? "/" : ".");
 };
 var ft = function(e, r) {
   let t = Ee(e).split("/"), n = "";
@@ -12170,7 +12215,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12602,14 +12647,14 @@ function settings2(mod) {
     };
   };
 }
-
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
   sessions.current.beforeToolCall({ name: "Agent" }, async (call) => {
     const { input } = call;
-    if (input["run_in_background"] === false || input["name"] !== undefined || input["isolation"] !== undefined)
+    const { transcriptPath } = sessions.current;
+    if (input["run_in_background"] === false || input["name"] !== undefined || input["isolation"] !== undefined || transcriptPath === undefined)
       return;
     if (!(await readPreferences(mod)).runsAgentsAsSessions)
       return;
@@ -12620,7 +12665,8 @@ function routeAgents(mod) {
     const task = type === forkType ? await sessions.current.fork({ title, prompt, isBackground: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
     const short = task.id.slice(0, 8);
     return {
-      result: [
+      result: { status: "async_launched", agentId: task.id, description: title, prompt, outputFile: ot(at(transcriptPath), `${task.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
+      note: [
         `"${title}" runs as the background Claude Code session ${task.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
         `Message it with \`cmod sessions send ${short} <text>\`, read it with \`cmod sessions read messages ${short}\`, and stop it with \`cmod sessions end ${short}\`.`
       ].join(`
@@ -12630,7 +12676,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -12820,7 +12866,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13106,7 +13152,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13136,7 +13182,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -13644,7 +13690,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-e6ElzL/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-Qq9opF/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

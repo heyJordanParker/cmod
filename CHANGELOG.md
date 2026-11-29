@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.12.1] - 2026-11-29
+
+### Fixed
+- With "Run Claude's background agents as background sessions" on, a background Agent call no longer fails with `tool.call step resolved Agent with a result that does not match its output shape`. It still started the session, so Claude, reading a failure, called Agent again and started a second one. Claude now reads the launch as Claude Code's own background agent launch, and how to message, read, and end the session as a note beside it.
+- A `beforeToolCall` `result` takes the tool's own result shape, as `beforeToolResult`'s `output` does, so a mod answers a tool with an output schema, such as Agent. It took only text, which Claude Code refuses for such a tool.
+
 ## [8.12.0] - 2026-11-28
 
 ### Added
