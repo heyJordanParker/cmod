@@ -172,7 +172,7 @@ export function registerMod<State extends object, Declared extends Options>(addH
 
 export function registerCmodPlugin<State extends object, Declared extends Options>(addHook: AddHook, definition: ModDefinition<State, string, Declared>, options: PluginOptions): void {
   registerHooks(addHook, definition, options, serveCmodPlugin)
-  addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane'] }, routeToMod).catch(routeFailure)
+  addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane', 'UserMessage', 'AssistantMessage'] }, routeToMod).catch(routeFailure)
   addHook('session.append', routeToMod).catch(routeFailure)
   addHook('session.receive', routeToMod).catch(routeFailure)
   addHook('agent.spawn', routeToMod).catch(routeFailure)

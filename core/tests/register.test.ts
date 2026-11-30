@@ -218,7 +218,7 @@ test("the cmod plugin's ui.render matches only the components it draws, so its r
 
   const drawing = (registrations: readonly Registration[]) => registrations.find((registration) => registration.pattern === 'ui.render')
   expect(drawing(mod.registrations)?.matcher).toEqual({ component: ['AbovePrompt', 'Pane', 'UserMessage', 'AssistantMessage', 'ToolUse', 'ToolResult', 'InfoNotice', 'ToolGroup', 'ToolProgress', 'CommandOutput', 'AskUserQuestion', 'Spinner', 'TurnDuration'] })
-  expect(drawing(cmod.registrations)?.matcher).toEqual({ component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane'] })
+  expect(drawing(cmod.registrations)?.matcher).toEqual({ component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane', 'UserMessage', 'AssistantMessage'] })
 })
 
 test("a redraw of the prompt hint, the session mode, or the status line reaches only the cmod plugin's worker, and a toast's band every mod's", () => {

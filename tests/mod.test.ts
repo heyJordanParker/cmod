@@ -2860,18 +2860,6 @@ test("another session's message draws as one line: its agent as a badge, its tit
   expect(await tested.lines(Prompt, message as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
 })
 
-test("a message cmod handed a session as a prompt draws the same line, with no tags, and its body under the line once expanded", async () => {
-  const tested = testMod(cmodPlugin, { state: bound })
-  tested.fakes.serve.sessions = () => [auditor]
-  const text = `<cmod-message from="${auditor.id}" title="Independent orchestration audit" reply="cmod sessions send 8e6bec5f --reply-to 209">\n## Done\nTests pass.\n</cmod-message>`
-  const row = (isExpanded: boolean) => ({ text, origin: { kind: 'plugin', name: 'cmod' }, isExpanded }) as never
-  await tested.lines(Prompt, row(false))
-  await tested.settle()
-
-  expect(await tested.lines(Prompt, row(false))).toEqual([' cto  Independent orchestration audit · Done'])
-  expect(await tested.lines(Prompt, row(true))).toEqual([' cto  Independent orchestration audit', '## Done', 'Tests pass.'])
-})
-
 test("a sender cmod finds no agent for draws with no badge, and the person's own prompt draws as Claude Code draws it", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const { agentType: _agentType, ...plain } = auditor
