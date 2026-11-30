@@ -130,7 +130,9 @@ function boxRows({ props, children = [] }: Drawn, width: number): string[] {
   const ordered = direction.endsWith('-reverse') ? [...flowing].reverse() : flowing
   const outer = Math.min(width, size('width') ?? width)
   const inner = outer - left - right - border * 2
-  const rows = direction.startsWith('column') ? stacked(ordered, inner, size('rowGap') ?? size('gap') ?? 0) : sideBySide(ordered, inner, size('columnGap') ?? size('gap') ?? 0, props['justifyContent'] === 'space-between', props['alignItems'])
+  const laidOut = direction.startsWith('column') ? stacked(ordered, inner, size('rowGap') ?? size('gap') ?? 0) : sideBySide(ordered, inner, size('columnGap') ?? size('gap') ?? 0, props['justifyContent'] === 'space-between', props['alignItems'])
+  const height = size('height')
+  const rows = height === undefined ? laidOut : laidOut.slice(0, height)
   const content = border === 1 && Number.isFinite(inner) ? inner : right === 0 && border === 0 ? 0 : Math.max(widthOf(rows), (size('minWidth') ?? 0) - left - right - border * 2)
   const padded = [...blankRows(space('Top', 'Y')), ...rows.map((row) => `${' '.repeat(left)}${paddedTo(row, content)}${' '.repeat(right)}`), ...blankRows(space('Bottom', 'Y'))]
   const framed = border === 0 ? padded : framedRows(padded, left + content + right, props['borderStyle'])
@@ -176,12 +178,16 @@ function stacked(children: readonly RenderNode[], width: number, gap: number): s
 
 function sideBySide(children: readonly RenderNode[], width: number, gap: number, isSpread: boolean, alignItems: unknown): string[] {
   const laid = children
-    .map((child) => ({ child, natural: rowsOf(child, Number.POSITIVE_INFINITY) }))
-    .filter(({ natural }) => natural.length > 0)
-    .map(({ child, natural }) => ({ child, natural, canShrink: widthOf(natural) > minWidthOf(child) }))
+    .map((child) => ({ child, natural: rowsOf(child, Number.POSITIVE_INFINITY), grow: growOf(child) }))
+    .filter(({ natural, grow }) => natural.length > 0 || grow > 0)
+    .map(({ child, natural, grow }) => ({ child, natural: natural.length > 0 ? natural : [''], grow, canShrink: widthOf(natural) > minWidthOf(child) }))
   const overflow = laid.reduce((sum, { natural }) => sum + widthOf(natural), 0) + gap * Math.max(laid.length - 1, 0) - width
   const total = laid.reduce((sum, { natural, canShrink }) => (canShrink ? sum + widthOf(natural) : sum), 0)
-  const blocks = laid.map(({ child, natural, canShrink }) => (overflow <= 0 || !canShrink || total === 0 ? natural : rowsOf(child, widthOf(natural) - Math.ceil((overflow * widthOf(natural)) / total))))
+  const shrunk = laid.map(({ child, natural, canShrink }) => (overflow <= 0 || !canShrink || total === 0 ? natural : rowsOf(child, widthOf(natural) - Math.ceil((overflow * widthOf(natural)) / total))))
+  const growth = laid.reduce((sum, { grow }) => sum + grow, 0)
+  const spare = Number.isFinite(width) ? width - shrunk.reduce((sum, block) => sum + widthOf(block), 0) - gap * Math.max(laid.length - 1, 0) : 0
+  const grownTo = laid.map(({ grow }, index) => widthOf(shrunk[index] ?? []) + (spare > 0 && growth > 0 ? Math.floor((spare * grow) / growth) : 0))
+  const blocks = laid.map(({ child, grow }, index) => (spare > 0 && grow > 0 ? grownRows(child, grownTo[index] ?? 0) : (shrunk[index] ?? [])))
   const height = Math.max(0, ...blocks.map((block) => block.length))
   const columns = blocks.map(widthOf)
   const spaces = blocks.length - 1
@@ -200,6 +206,17 @@ function topOf(align: unknown, spare: number): number {
   if (align === 'flex-end') return spare
   if (align === 'center') return Math.floor(spare / 2)
   return 0
+}
+
+function grownRows(node: RenderNode, columns: number): string[] {
+  const rows = rowsOf(node, columns)
+  return (rows.length > 0 ? rows : ['']).map((row) => paddedTo(row, columns))
+}
+
+function growOf(node: RenderNode): number {
+  if (typeof node === 'string') return 0
+  const grow = insideOf(node).props['flexGrow']
+  return typeof grow === 'number' ? grow : 0
 }
 
 function minWidthOf(node: RenderNode): number {

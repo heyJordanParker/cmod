@@ -391,14 +391,52 @@ export function devicePath(store: string): string {
   return `${store}/device.json`
 }
 
-export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesWebUi: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean }
+export const bannerColors = { saddlebrown: '#8b4513', maroon: '#800000', darkolivegreen: '#556b2f', darkslategray: '#2f4f4f', midnightblue: '#191970', indigo: '#4b0082', dimgray: '#696969' } as const
 
-const preferenceKeys = ['showsInstalledModErrors', 'servesWebUi', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
+export type BannerColor = keyof typeof bannerColors
+
+export const calloutColors = { blue: 'suggestion', green: 'success', purple: 'merged', yellow: 'warning', red: 'error', orange: 'claude', gray: 'inactive' } as const
+
+export type CalloutColor = keyof typeof calloutColors
+
+export type CalloutType = { readonly icon: string; readonly color: CalloutColor; readonly title: string }
+
+export const builtInCallouts: Readonly<Record<string, CalloutType>> = {
+  note: { icon: 'ℹ', color: 'blue', title: 'Note' },
+  tip: { icon: '✓', color: 'green', title: 'Tip' },
+  important: { icon: '◆', color: 'purple', title: 'Important' },
+  warning: { icon: '⚠', color: 'yellow', title: 'Warning' },
+  caution: { icon: '✕', color: 'red', title: 'Caution' },
+}
+
+export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesWebUi: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean; readonly bannerColor: BannerColor; readonly callouts: Readonly<Record<string, CalloutType>> }
+
+export type Preference = Exclude<keyof Preferences, 'bannerColor' | 'callouts'>
+
+export function isCalloutType(value: unknown): value is CalloutType {
+  return isObject(value) && typeof value['icon'] === 'string' && [...value['icon']].length >= 1 && [...value['icon']].length <= 2 && typeof value['color'] === 'string' && Object.hasOwn(calloutColors, value['color']) && typeof value['title'] === 'string'
+}
+
+const preferenceKeys = ['showsInstalledModErrors', 'servesWebUi', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly Preference[]
+
+const isBannerColor = (value: unknown): value is BannerColor => typeof value === 'string' && Object.hasOwn(bannerColors, value)
 
 export function parsePreferences(value: unknown, path: string): Preferences {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== 'boolean'))) throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`)
   const saved = isObject(value) ? value : {}
-  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesWebUi: saved['servesWebUi'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true }
+  if (saved['bannerColor'] !== undefined && !isBannerColor(saved['bannerColor'])) throw new Error(`${path} names the banner color ${JSON.stringify(saved['bannerColor'])}, which is none of ${Object.keys(bannerColors).join(', ')}. Pick one in Settings.`)
+  const callouts = saved['callouts']
+  if (callouts !== undefined && (!isObject(callouts) || !Object.values(callouts).every(isCalloutType))) throw new Error(`${path} holds a callout type that is not an icon of one or two characters, a color of ${Object.keys(calloutColors).join(', ')}, and a title. Fix it in Settings.`)
+  return {
+    showsInstalledModErrors: saved['showsInstalledModErrors'] === true,
+    servesWebUi: saved['servesWebUi'] === true,
+    servesTailnet: saved['servesTailnet'] !== false,
+    servesApi: saved['servesApi'] === true,
+    runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true,
+    roundsBarEnds: saved['roundsBarEnds'] === true,
+    bannerColor: isBannerColor(saved['bannerColor']) ? saved['bannerColor'] : 'saddlebrown',
+    callouts: { ...builtInCallouts, ...(isObject(callouts) ? (callouts as Record<string, CalloutType>) : {}) },
+  }
 }
 
 export function tailnetFolder(store: string, mod: string): string {
@@ -517,7 +555,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.13.3'
+export const coreVersion = '8.14.0'
 
 export const oldestCmodVersion = '8.0.0'
 

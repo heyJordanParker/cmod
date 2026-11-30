@@ -185,7 +185,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
 
 const settled = () => Bun.sleep(0)
 
-const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of List, the style of Heading, the style of Table, the style of BlockQuote, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
+const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
 
 const uninstalled = { type: 'success', message: 'four-step is uninstalled' } as const
 
@@ -2920,13 +2920,123 @@ test('a list draws each item with its tags, and a tag inside a code span stays a
 
   expect(await tested.lines(Reply, { text: '- Parser <mark>Fixed</mark>\n- Docs <mark>Stale</mark>\n  - Write `<mark>Done</mark>` for a pill' } as never)).toEqual([
     '',
-    `• Parser ${nbsp}Fixed`,
-    `• Docs ${nbsp}Stale`,
-    '  • Write <mark>Done</mark> for a pill',
+    `– Parser ${nbsp}Fixed`,
+    `– Docs ${nbsp}Stale`,
+    `  – Write ${nbsp}<mark>Done</mark>${nbsp} for a pill`,
   ])
 })
 
-test('a table, a heading, or a quote with a tag draws through Claude Code with the tag turned into markdown, so no tag shows raw', async () => {
+test('a task list draws a box for each item, checked when done, and a bullet as a dash', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '- [x] Badge color\n- [ ] Callouts\n- Headings' } as never)).toEqual(['', '☑ Badge color', '☐ Callouts', '– Headings'])
+})
+
+test('each heading level draws apart: H1 between two rules, H2 over one, H3 with a rule after it, and H4 on its own', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const rule = (character: string) => character.repeat(80)
+
+  expect(await tested.lines(Reply, { text: '# Release 8.14.0' } as never)).toEqual(['', rule('━'), 'Release 8.14.0', rule('━')])
+  expect(await tested.lines(Reply, { text: '## What changed' } as never)).toEqual(['', 'What changed', rule('━')])
+  expect(await tested.lines(Reply, { text: '### Where the color comes from' } as never)).toEqual(['', `Where the color comes from ${'─'.repeat(53)}`])
+  expect(await tested.lines(Reply, { text: '#### Plugin agents' } as never)).toEqual(['', 'Plugin agents'])
+})
+
+test('a <header> draws as a banner with room around its text, and --- as a rule across the reply', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '<header>Release **8.14.0**</header>' } as never)).toEqual(['', '', '  Release 8.14.0', ''])
+  expect(await tested.lines(Reply, { text: '---' } as never)).toEqual(['', '─'.repeat(80)])
+})
+
+test('the banner color is one of a few dim HTML colors, saddlebrown until Settings picks another', async () => {
+  const { parsePreferences } = await import('../node_modules/@cmodjs/core/records.js')
+
+  expect([parsePreferences(undefined, 'preferences.json').bannerColor, parsePreferences({ bannerColor: 'midnightblue' }, 'preferences.json').bannerColor]).toEqual(['saddlebrown', 'midnightblue'])
+  expect(() => parsePreferences({ bannerColor: 'hotpink' }, 'preferences.json')).toThrow('preferences.json names the banner color "hotpink", which is none of saddlebrown, maroon, darkolivegreen, darkslategray, midnightblue, indigo, dimgray. Pick one in Settings.')
+})
+
+test('a quote draws behind a bar in italics, and a closing <cite> names who said it under the quote', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: "> waits should be until the current tool call ends, not 'turn'\n> <cite>you, 11-29</cite>" } as never)).toEqual(['', "▌ waits should be until the current tool call ends, not 'turn'", '▌ you, 11-29'])
+  expect(await tested.lines(Reply, { text: '> one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen' } as never, )).toEqual([
+    '',
+    '▌ one two three four five six seven eight nine ten eleven twelve thirteen',
+    '▌ fourteen fifteen',
+  ])
+})
+
+test('a diff fence drawn as a tree marks each row by what it means, and lines up every note in one column', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const tree = [
+    '```diff',
+    '  src/',
+    '  ├── messages.ts',
+    '- │   ├── badgeColor(agent): ThemeKey',
+    "+ │   ├── senderColor(configRoot, session)  <- the agent's own color",
+    '  │   └── messageRows(mod)',
+    '+ └── callouts.ts  <- draws > [!NOTE] blocks',
+    '```',
+  ].join('\n')
+
+  expect(await tested.lines(Reply, { text: tree } as never)).toEqual([
+    '',
+    '  src/',
+    '  ├── messages.ts',
+    '- │   ├── badgeColor(agent): ThemeKey',
+    "+ │   ├── senderColor(configRoot, session)  <- the agent's own color",
+    '  │   └── messageRows(mod)',
+    `+ └── callouts.ts${' '.repeat(27)}<- draws > [!NOTE] blocks`,
+  ])
+})
+
+test('a code block draws its title and language over its code, and a diff fence with a lang marks each changed line and its note', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const diff = ['```diff lang="ts" title="src/messages.ts"', '- const color = badgeColors[hashOf(agent) % 8]', '+ const color = session.color ?? definedColor(folders, name)  <- own color', '  return `${color}_FOR_SUBAGENTS_ONLY`', '```'].join('\n')
+
+  expect(await tested.lines(Reply, { text: diff } as never)).toEqual([
+    '',
+    ` src/messages.ts${' '.repeat(61)}ts`,
+    '',
+    ' - const color = badgeColors[hashOf(agent) % 8]',
+    ' + const color = session.color ?? definedColor(folders, name)  <- own color',
+    '   return `${color}_FOR_SUBAGENTS_ONLY`',
+    '',
+  ])
+  expect(await tested.lines(Reply, { text: '```ts\nconst a = 1\n```' } as never)).toEqual(['', `${' '.repeat(77)}ts`, '', ' const a = 1', ''])
+})
+
+test("a callout draws its type's icon and title in a box of its color, and a type cmod does not know draws as a note with its own name", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '> [!WARNING]\n> The release deletes the index.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ⚠ Warning                                                                    │', '│ The release deletes the index.                                               │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
+  expect(await tested.lines(Reply, { text: '> [!tip] Faster reviews\n> Open it with ctrl+o.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ✓ Faster reviews                                                             │', '│ Open it with ctrl+o.                                                         │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
+  expect(await tested.lines(Reply, { text: '> [!plan]\n> Ship it.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ℹ Plan                                                                       │', '│ Ship it.                                                                     │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
+})
+
+test('Settings adds a callout type and picks the banner color, and a reply draws the new callout with its icon and title', async () => {
+  const { tested } = testSettings()
+  await tested.start()
+  await tested.type('/mods cmod')
+  await tested.settle()
+  await tested.shown.pane.input('callout:new', 'decision ◆ purple Needs you')
+  await tested.settle()
+  await tested.shown.pane.select('preference:bannerColor', 'midnightblue')
+  await tested.settle()
+
+  expect(JSON.parse((await tested.fakes.fs.read?.(`${store}/preferences.json`)) ?? '')).toEqual({ callouts: { decision: { icon: '◆', color: 'purple', title: 'Needs you' } }, bannerColor: 'midnightblue' })
+  expect(await tested.lines(Reply, { text: '> [!decision]\n> Ship it?' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ◆ Needs you                                                                  │', '│ Ship it?                                                                     │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
+})
+
+test('a <progress> draws as a bar filled to its value, in the color its class names', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: 'Tests <progress value="164" max="164" class="success"></progress> 164/164' } as never)).toEqual(['', `Tests ${'█'.repeat(24)} 164/164`])
+  expect(await tested.lines(Reply, { text: 'Plan <progress value="3" max="5"></progress> 3 of 5' } as never)).toEqual(['', `Plan ${'█'.repeat(14)}▍${'█'.repeat(9)} 3 of 5`])
+})
+
+test('a table with a tag draws through Claude Code with the tag turned into markdown, so no tag shows raw', async () => {
   const { asMarkdown } = await import('../src/emphasis.js')
 
   expect(asMarkdown('| Step | State |\n| --- | --- |\n| Deploy | <mark>Done</mark> |')).toBe('| Step | State |\n| --- | --- |\n| Deploy | **Done** |')

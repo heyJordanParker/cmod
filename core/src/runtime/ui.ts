@@ -171,11 +171,11 @@ async function drawComponent<Given extends object>(
 }
 
 function drawPieces(pieces: readonly DrawnPiece[], place: 'pane' | 'opensReply' | 'inReply'): RenderElement {
-  const spaced = pieces.map(({ drawing, isClaudesRow }, index) => ((index > 0 || place === 'inReply') && !isClaudesRow ? Box({ marginTop: 1, children: drawing }) : drawing))
+  const spaced = pieces.map(({ drawing, isClaudesRow }, index) => ((index > 0 || place === 'inReply') && !isClaudesRow ? Box({ marginTop: 1, flexDirection: 'column', children: drawing }) : drawing))
   const column = (drawings: readonly RenderElement[]) => Box({ flexDirection: 'column', children: drawings })
   const [opening, ...rest] = spaced
   if (place !== 'opensReply' || opening === undefined) return column(spaced)
-  if (pieces[0]?.isClaudesRow !== true) return Box({ children: [Box({ minWidth: 2, children: Text({ color: 'text', children: bullet }) }), column(spaced)] })
+  if (pieces[0]?.isClaudesRow !== true) return Box({ children: [Box({ minWidth: 2, children: Text({ color: 'text', children: bullet }) }), Box({ flexDirection: 'column', flexGrow: 1, children: spaced })] })
   return column([opening, Box({ paddingLeft: 2, children: column(rest) })])
 }
 
