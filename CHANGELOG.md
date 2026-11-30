@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.13.3] - 2026-11-30
+
+### Fixed
+- A message's badge draws in the color Claude Code gives the sender's agent: the session's `/color`, else the `color` its agent definition names, from the project's agents, your own, or a plugin's, else gray for an agent with no color, `general-purpose` included. It drew a color picked from the agent's name, so a `cto` agent whose definition says orange drew green.
+
 ## [8.13.2] - 2026-11-30
 
 ### Fixed

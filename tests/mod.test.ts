@@ -2874,6 +2874,32 @@ test("a sender cmod finds no agent for draws with no badge, and the person's own
 
 const nbsp = ' '
 
+test("a message's badge takes the color Claude Code draws its agent in: the session's /color, else its definition's color, else none", async () => {
+  const { senderColor } = await import('../src/messages.js')
+  const tested = testMod(cmodPlugin, {
+    state: bound,
+    files: {
+      '/test/home/.claude/agents/team/lead.md': '---\nname: cto\ndescription: Leads.\ncolor: orange\n---\nYou lead.',
+      '/work/app/.claude/agents/builder.md': '---\nname: php-builder\ncolor: "cyan" # the lane color\n---\nYou build.',
+      '/test/home/.claude/agents/plain.md': '---\nname: plain\n---\nNo color.',
+      '/test/home/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'pstack@pstack-claude': [{ installPath: '/cache/pstack/1.0.0' }] } }),
+      '/cache/pstack/1.0.0/agents/poteto-agent.md': '---\nname: poteto-agent\ncolor: purple\n---\nYou work.',
+    },
+  })
+  await tested.start()
+  const colorOf = (session: { readonly agentType?: string; readonly color?: string }) => senderColor('/test/home/.claude', { project: '/work/app', ...session })
+
+  expect(await Promise.all([colorOf({ agentType: 'cto' }), colorOf({ agentType: 'cto', color: 'green' }), colorOf({ agentType: 'php-builder' }), colorOf({ agentType: 'pstack:poteto-agent' }), colorOf({ agentType: 'plain' }), colorOf({ agentType: 'general-purpose' }), colorOf({})])).toEqual([
+    'orange_FOR_SUBAGENTS_ONLY',
+    'green_FOR_SUBAGENTS_ONLY',
+    'cyan_FOR_SUBAGENTS_ONLY',
+    'purple_FOR_SUBAGENTS_ONLY',
+    'inactive',
+    'inactive',
+    'inactive',
+  ])
+})
+
 test('a reply paragraph draws <mark> as a pill, <kbd> as a key, and <ins>, <del>, and <small> as their text, with the markdown around them kept', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
