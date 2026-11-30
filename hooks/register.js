@@ -360,39 +360,12 @@ function preferencesPath(store) {
 function devicePath(store) {
   return `${store}/device.json`;
 }
-var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
-var calloutColors = { blue: "suggestion", green: "success", purple: "merged", yellow: "warning", red: "error", orange: "claude", gray: "inactive" };
-var builtInCallouts = {
-  note: { icon: "ℹ", color: "blue", title: "Note" },
-  tip: { icon: "✓", color: "green", title: "Tip" },
-  important: { icon: "◆", color: "purple", title: "Important" },
-  warning: { icon: "⚠", color: "yellow", title: "Warning" },
-  caution: { icon: "✕", color: "red", title: "Caution" }
-};
-function isCalloutType(value) {
-  return isObject(value) && typeof value["icon"] === "string" && [...value["icon"]].length >= 1 && [...value["icon"]].length <= 2 && typeof value["color"] === "string" && Object.hasOwn(calloutColors, value["color"]) && typeof value["title"] === "string";
-}
 var preferenceKeys = ["showsInstalledModErrors", "servesWebUi", "servesTailnet", "servesApi", "runsAgentsAsSessions", "roundsBarEnds"];
-var isBannerColor = (value) => typeof value === "string" && Object.hasOwn(bannerColors, value);
 function parsePreferences(value, path) {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== "boolean")))
     throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`);
   const saved = isObject(value) ? value : {};
-  if (saved["bannerColor"] !== undefined && !isBannerColor(saved["bannerColor"]))
-    throw new Error(`${path} names the banner color ${JSON.stringify(saved["bannerColor"])}, which is none of ${Object.keys(bannerColors).join(", ")}. Pick one in Settings.`);
-  const callouts = saved["callouts"];
-  if (callouts !== undefined && (!isObject(callouts) || !Object.values(callouts).every(isCalloutType)))
-    throw new Error(`${path} holds a callout type that is not an icon of one or two characters, a color of ${Object.keys(calloutColors).join(", ")}, and a title. Fix it in Settings.`);
-  return {
-    showsInstalledModErrors: saved["showsInstalledModErrors"] === true,
-    servesWebUi: saved["servesWebUi"] === true,
-    servesTailnet: saved["servesTailnet"] !== false,
-    servesApi: saved["servesApi"] === true,
-    runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true,
-    roundsBarEnds: saved["roundsBarEnds"] === true,
-    bannerColor: isBannerColor(saved["bannerColor"]) ? saved["bannerColor"] : "saddlebrown",
-    callouts: { ...builtInCallouts, ...isObject(callouts) ? callouts : {} }
-  };
+  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesWebUi: saved["servesWebUi"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true };
 }
 function tailnetFolder(store, mod) {
   return `${store}/tailnet/${checkedName(mod)}`;
@@ -462,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.14.0";
+var coreVersion = "8.14.1";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -7817,8 +7790,9 @@ function createModFiles({ name, claude, places, report }) {
 // node_modules/@cmodjs/core/ui/elements.js
 var tableFacts = new WeakMap;
 var plainTerminal = { hasNerdFont: false, theme: "dark" };
+var keyedDrawnIn;
 function drawnIn() {
-  return drawing?.drawnIn ?? plainTerminal;
+  return drawing?.drawnIn ?? keyedDrawnIn ?? plainTerminal;
 }
 var unbuilt = Symbol("an element built outside a render");
 var drawing;
@@ -7862,11 +7836,14 @@ function built(current, value) {
 }
 function drawKeyed(keyPrefix, draw) {
   const outer = drawing;
+  const outerDrawnIn = keyedDrawnIn;
+  keyedDrawnIn = outer?.drawnIn ?? keyedDrawnIn;
   drawing = undefined;
   try {
     return keyed(draw(), keyPrefix);
   } finally {
     drawing = outer;
+    keyedDrawnIn = outerDrawnIn;
   }
 }
 function keyed(value, keyPrefix) {
@@ -12255,7 +12232,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12372,12 +12349,12 @@ async function isInside(mod, folder) {
   const real = async (path) => (await claude.fs.stat(path, { resolve: true }).catch(ifMissing(undefined)))?.realPath ?? path;
   return relativePath(await real(folder), await real(await claude.session.root())) !== undefined;
 }
-async function writePreference(mod, key, value) {
+async function writePreference(mod, key, isOn) {
   const store = await storeOf(mod);
   const path = preferencesPath(store);
   const saved = await readJson2(path);
   parsePreferences(saved, path);
-  await fs.write(path, `${JSON.stringify({ ...isObject(saved) ? saved : {}, [key]: value }, null, 2)}
+  await fs.write(path, `${JSON.stringify({ ...isObject(saved) ? saved : {}, [key]: isOn }, null, 2)}
 `);
   await fs.write(storeChangedPath(store), "");
   engineOf(mod).storeChanged("preferences");
@@ -12577,55 +12554,14 @@ function settings2(mod) {
       });
     };
     const section = (key, title, children) => Box({ key: `section:${key}`, flexDirection: "column", children: Panel({ title, children }) });
-    const preferences = () => [
-      ...Object.entries(preferenceTitles).map(([key, title]) => {
-        const isOn = mod.state.memory.preferences[key];
-        const turn = async () => {
-          await writePreference(mod, key, !isOn);
-          return;
-        };
-        return Toggle({ label: title, checked: isOn, onChange: () => act(turn) });
-      }),
-      Select({
-        key: "preference:bannerColor",
-        label: "Banner color, for a <header> in a reply",
-        options: Object.keys(bannerColors).map((value) => ({ value })),
-        value: mod.state.memory.preferences.bannerColor,
-        onSelect: (value) => act(async () => {
-          await writePreference(mod, "bannerColor", value);
-          return;
-        })
-      })
-    ];
-    const saveCallouts = (types, done) => act(async () => {
-      const changed = Object.fromEntries(Object.entries(types).filter(([name, type]) => JSON.stringify(type) !== JSON.stringify(builtInCallouts[name])));
-      await writePreference(mod, "callouts", changed);
-      return done;
+    const preferences = () => Object.entries(preferenceTitles).map(([key, title]) => {
+      const isOn = mod.state.memory.preferences[key];
+      const turn = async () => {
+        await writePreference(mod, key, !isOn);
+        return;
+      };
+      return Toggle({ label: title, checked: isOn, onChange: () => act(turn) });
     });
-    const setCallout = (name, text) => {
-      const kept = Object.fromEntries(Object.entries(mod.state.memory.preferences.callouts).filter(([each]) => each !== name));
-      if (text.trim() === "")
-        return saveCallouts(kept, Object.hasOwn(builtInCallouts, name) ? `Set ${name} back to its default.` : `Removed the ${name} callout.`);
-      const [icon = "", color = "", ...title] = text.trim().split(/\s+/);
-      const type = { icon, color, title: title.join(" ") };
-      if (!isCalloutType(type)) {
-        mod.state.session.notice = `Write a callout as its icon, then a color of ${Object.keys(calloutColors).join(", ")}, then its title, as "⚠ yellow Warning".`;
-        return Promise.resolve();
-      }
-      return saveCallouts({ ...kept, [name]: type }, `Saved the ${name} callout.`);
-    };
-    const addCallout = (text) => {
-      const [name = "", ...type] = text.trim().split(/\s+/);
-      if (!/^[a-z][\w-]*$/i.test(name)) {
-        mod.state.session.notice = 'Write a new callout as its name, its icon, a color, and its title, as "decision ◆ purple Needs you".';
-        return Promise.resolve();
-      }
-      return setCallout(name.toLowerCase(), type.join(" "));
-    };
-    const calloutRows = () => [
-      ...Object.entries(mod.state.memory.preferences.callouts).map(([name, type]) => Input({ key: `callout:${name}`, label: `[!${name}]`, value: `${type.icon} ${type.color} ${type.title}`, submitLabel: "save", onSubmit: (text) => setCallout(name, text) })),
-      Input({ key: "callout:new", label: "Add a callout", value: "", placeholder: "decision ◆ purple Needs you", submitLabel: "add", onSubmit: addCallout })
-    ];
     const optionRows = (view) => view.options.map((row) => row.isLocked ? ListItem({ key: `option:${row.key}`, label: row.label, description: `${String(row.value)} · set by your organization` }) : Input({ key: `option:${row.key}`, label: row.label, value: Array.isArray(row.value) ? row.value.join(", ") : String(row.value), submitLabel: "save", onSubmit: (text) => setOption(view.name, row, text) }));
     const hotkeyRows = (view) => view.hotkeys.map((hotkey) => Input({ key: `hotkey:${hotkey.name}`, label: hotkey.title, value: hotkey.combo ?? "", placeholder: "Unbound", submitLabel: "bind", onSubmit: (combo) => bind(view.name, hotkey, combo) }));
     const changes = (view) => {
@@ -12660,7 +12596,7 @@ function settings2(mod) {
         ...settingsViewsOf(view).map((each) => section(`${viewSection}${each.id}`, each.title, parts.element(view.name, each.id, viewParams, inner, isFocused, surface) ?? Text({ dimColor: true, children: "Drawing…" }))),
         ...isCmod || view.options.length === 0 ? [] : [section("options", "Options", Box({ flexDirection: "column", gap: 1, children: optionRows(view) }))],
         ...view.hotkeys.length === 0 ? [] : [section("hotkeys", "Hotkeys", Box({ flexDirection: "column", gap: 1, children: hotkeyRows(view) }))],
-        ...isCmod ? [section("widgets", "Widgets", widgetsLayout(mod, widgets)), section("log", "Log", failuresLog()), section("preferences", "Preferences", Box({ flexDirection: "column", gap: 1, children: preferences() })), section("callouts", "Callouts", Box({ flexDirection: "column", children: calloutRows() }))] : [],
+        ...isCmod ? [section("widgets", "Widgets", widgetsLayout(mod, widgets)), section("log", "Log", failuresLog()), section("preferences", "Preferences", Box({ flexDirection: "column", gap: 1, children: preferences() }))] : [],
         ...view.changelog.length === 0 ? [] : [section("changelog", "Changelog", Box({ flexDirection: "column", gap: 1, children: changes(view) }))]
       ];
       return Box({
@@ -12728,7 +12664,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16686,7 +16622,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -16749,7 +16685,7 @@ function segmentsOf(nodes, look = {}) {
     const node = nodes[at];
     const progress = node.type === "html" ? progressTag.exec(node.value ?? "") : null;
     if (progress !== null) {
-      segments.push({ text: "", look, element: progressOf2(progress[1] ?? "") });
+      segments.push({ text: " ".repeat(progressCells), look, element: progressOf2(progress[1] ?? "") });
       const close = nodes.findIndex((each, index) => index > at && each.type === "html" && progressClose.test(each.value ?? ""));
       if (close !== -1 && nodes.slice(at + 1, close).every((each) => plainOf(each).trim() === ""))
         at = close;
@@ -16784,7 +16720,7 @@ function segmentsOf(nodes, look = {}) {
     else if (node.type === "delete")
       segments.push(...segmentsOf(node.children ?? [], { ...look, strikethrough: true }));
     else if (node.type === "link")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, underline: true, color: "suggestion" }));
+      segments.push({ text: (node.children ?? []).map(plainOf).join(""), look, element: Link({ href: node.url ?? "", children: runsOf2(segmentsOf(node.children ?? [], { ...look, color: "suggestion" })) }) });
     else
       segments.push(...segmentsOf(node.children ?? [], look));
   }
@@ -16813,16 +16749,23 @@ function emphasis(mod) {
       const [paragraph] = parsed2(source);
       if (paragraph === undefined)
         return Default({});
-      if (holds2(paragraph, "link"))
-        return Default(hasTag(source) ? { source: asMarkdown(source) } : {});
       return hasTag(source) || holds2(paragraph, "inlineCode") ? paragraphOf(paragraph) : Default({});
     }
   });
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/blocks.ts
-var header = /^\s*<header\b[^>]*>([\s\S]*?)<\/header\s*>\s*$/i;
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/blocks.ts
+var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
+var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
+var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
+var calloutTypes = {
+  note: { icon: "ℹ", color: "suggestion", title: "Note" },
+  tip: { icon: "✓", color: "success", title: "Tip" },
+  important: { icon: "◆", color: "merged", title: "Important" },
+  warning: { icon: "⚠", color: "warning", title: "Warning" },
+  caution: { icon: "✕", color: "error", title: "Caution" }
+};
 var citeOpen = /^<cite\b[^>]*>$/i;
 var citeClose = /^<\/cite\s*>$/i;
 var quoteBar = { text: "▌ ", look: { color: "claude" } };
@@ -16855,10 +16798,10 @@ function wrapSegments(segments, columns) {
   };
   for (const { text, look, element } of segments) {
     if (element !== undefined) {
-      if (used > 0 && used + progressCells > columns)
+      if (used > 0 && used + cellsOf(text) > columns)
         breakLine();
       lines[lines.length - 1].push({ text, look, element });
-      used += progressCells;
+      used += cellsOf(text);
       continue;
     }
     for (const part of text.replace(/\s*\n\s*/g, " ").split(/( +)/)) {
@@ -16908,15 +16851,15 @@ function itemsOf(list, depth) {
     return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(child, depth + 1) : [Box({ paddingLeft: indent, children: paragraphOf(child, look) })])];
   });
 }
-function calloutOf(source, types) {
+function calloutOf(source) {
   const [first = "", ...rest] = source.split(`
 `).map((line) => line.replace(/^ {0,3}> ?/, ""));
   const head = calloutHead.exec(first.trim());
   if (head === null)
     return;
   const name = (head[1] ?? "").toLowerCase();
-  const type = types[name] ?? { ...types["note"], title: `${name.charAt(0).toUpperCase()}${name.slice(1)}` };
-  const color = calloutColors[type.color];
+  const type = calloutTypes[name] ?? { ...calloutTypes["note"], title: `${name.charAt(0).toUpperCase()}${name.slice(1)}` };
+  const { color } = type;
   const body = rest.join(`
 `).trim();
   const title = head[2]?.trim() ?? "";
@@ -16954,12 +16897,13 @@ function blocks(mod) {
   mod.styles.add({ kind: ThematicBreak, render: (_current, { columns }) => rule("─", columns, "inactive") });
   mod.styles.add({
     kind: HtmlBlock,
-    render: (current, { value, Default }) => {
+    render: (_current, { value, Default }) => {
       const banner = header.exec(value);
       if (banner === null)
         return Default({});
-      const [line] = parsed2(banner[1] ?? "");
-      return Box({ backgroundColor: bannerColors[current.state.memory.preferences.bannerColor], paddingX: 2, paddingY: 1, children: Text({ wrap: "wrap", children: runsOf2(segmentsOf(line?.children ?? [], { bold: true })) }) });
+      const [line] = parsed2(banner[2] ?? "");
+      const named = bannerBackground.exec(banner[1] ?? "")?.[1]?.toLowerCase() ?? "";
+      return Box({ backgroundColor: bannerColors[named] ?? bannerColors["saddlebrown"], paddingX: 2, paddingY: 1, children: Text({ wrap: "wrap", children: runsOf2(segmentsOf(line?.children ?? [], { bold: true })) }) });
     }
   });
   mod.styles.add({
@@ -16971,8 +16915,8 @@ function blocks(mod) {
   });
   mod.styles.add({
     kind: BlockQuote,
-    render: (current, { source, columns, Default }) => {
-      const callout = calloutOf(source, current.state.memory.preferences.callouts);
+    render: (_current, { source, columns, Default }) => {
+      const callout = calloutOf(source);
       if (callout !== undefined)
         return callout;
       const children = parsed2(source)[0]?.children ?? [];
@@ -16983,12 +16927,10 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
-var signColors = { "+": "success", "-": "error" };
-var rowColors = { "+": "diffAddedDimmed", "-": "diffRemovedDimmed" };
-var signLook = (sign) => sign === " " ? {} : { color: signColors[sign] };
+var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
 var rowLook = (sign, otherwise) => sign === " " ? otherwise === undefined ? {} : { backgroundColor: otherwise } : { backgroundColor: rowColors[sign] };
 var treeGlyph = /[├└]──/;
 var noted2 = /^(.*?\S)\s{2,}<-\s+(.*)$/;
@@ -17041,7 +16983,7 @@ function treeOf(rows) {
   return Box({
     flexDirection: "column",
     children: rows.map((row, index) => {
-      const color = row.sign === " " ? row.holdsChange ? "text" : "inactive" : signColors[row.sign];
+      const color = row.sign === " " && !row.holdsChange ? "inactive" : "text";
       const name = Text({ color, children: row.name });
       return Box({
         ...rowLook(row.sign),
@@ -17075,7 +17017,7 @@ function linesOf(lines, language) {
     const code = line.note === undefined ? highlighted : Box({ width: cellsOf(line.text), flexShrink: 1, children: highlighted });
     return Box({
       ...rowLook(line.sign, body),
-      children: [Box({ flexShrink: 0, children: Text({ ...signLook(line.sign), bold: true, children: ` ${line.sign} ` }) }), code, ...noteOf(line.note, 3 + cellsOf(line.text), column)]
+      children: [Box({ flexShrink: 0, children: Text({ bold: true, children: ` ${line.sign} ` }) }), code, ...noteOf(line.note, 3 + cellsOf(line.text), column)]
     });
   });
 }
@@ -17101,7 +17043,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17178,7 +17120,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17368,7 +17310,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17654,7 +17596,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17684,7 +17626,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18205,7 +18147,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-6sN796/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-GxfBbu/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
