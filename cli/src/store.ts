@@ -229,7 +229,7 @@ const safeStorage = 'cmod Safe Storage'
 
 const safeStorageAccount = 'cmod'
 
-const security = '/usr/bin/security'
+const security = 'security'
 
 const itemNotFound = 44
 

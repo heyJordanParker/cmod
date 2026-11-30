@@ -216,11 +216,19 @@ read -r line
 echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}'
 `
 
+const keychain = `#!/bin/sh
+  [ "$1" = find-generic-password ] || exit 2
+  for last; do :; done
+  key="$(dirname "$last")/safe-storage-key"
+  [ -e "$key" ] || { echo "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." >&2; exit 44; }
+  cat "$key"
+  `
+
 export async function temporaryHome(): Promise<string> {
   const home = await mkdtemp(join(temporaryRoot, 'cmod-test-'))
   homes.push(home)
   await mkdir(join(home, 'tmp'))
-  await writeFiles(home, { 'bin/claude': claudeAnswering(cmodPluginListed), 'bin/launchctl': serviceManager, 'bin/systemctl': serviceManager, 'bin/tailscale': tailscale, 'bin/hc': herdrCore })
+  await writeFiles(home, { 'bin/claude': claudeAnswering(cmodPluginListed), 'bin/launchctl': serviceManager, 'bin/systemctl': serviceManager, 'bin/tailscale': tailscale, 'bin/hc': herdrCore, 'bin/security': keychain })
   return home
 }
 

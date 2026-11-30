@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.13.2] - 2026-11-30
+
+### Fixed
+- cmod's own test suite no longer makes macOS ask for your password. Its secrets tests created real keychains, which macOS adds to your keychain search list, and a run that ended early left them there, so every app's keychain lookup met a locked or missing keychain and asked. The tests now answer from a fake `security` in each test home, as they already fake `launchctl` and `tailscale`, and cmod runs the `security` on its PATH.
+
 ## [8.13.1] - 2026-11-30
 
 ### Fixed

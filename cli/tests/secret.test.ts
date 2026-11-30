@@ -1,38 +1,28 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { run } from '../src/process.js'
 import { cmodBinary } from './cmod-binary.js'
 import { captured, cmod, deleteTemporaryHomes, environment, spawningTestLimitMs, temporaryHome } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
-const keychainHomes: string[] = []
 
-afterAll(async () => {
-  for (const home of keychainHomes.splice(0)) {
-    if (existsSync(keychainOf(home))) await run(['/usr/bin/security', 'delete-keychain', keychainOf(home)])
-    await rm(home, { recursive: true, force: true })
-  }
-  await deleteTemporaryHomes()
-})
+afterAll(deleteTemporaryHomes)
 
 
 const token = 'ghp_s3cret "quoted" é\nsecond line'
 
-const keychainOf = (home: string) => join(home, 'Library/Keychains/login.keychain-db')
+const keychainsOf = (home: string) => join(home, 'Library/Keychains')
 
 const secretsPathOf = (home: string) => join(home, '.local/share/cmod/secrets.json')
 
 const secretsOf = async (home: string) => JSON.parse(await readFile(secretsPathOf(home), 'utf8')) as Record<string, Record<string, string>>
 
 async function keychainHome(): Promise<string> {
-  const home = await realpath(await mkdtemp('/private/tmp/cmod-secret-test-'))
-  keychainHomes.push(home)
-  await mkdir(join(home, 'Library/Keychains'), { recursive: true })
-  await run(['/usr/bin/security', 'create-keychain', '-p', 'cmod-test', keychainOf(home)])
-  await run(['/usr/bin/security', 'set-keychain-settings', keychainOf(home)])
+  const home = await temporaryHome()
+  await mkdir(keychainsOf(home), { recursive: true })
+  await writeFile(join(keychainsOf(home), 'login.keychain-db'), '')
   return home
 }
 
@@ -53,11 +43,9 @@ async function writeSecretsFile(home: string, all: Record<string, Record<string,
 
 async function sealingKeyIn(home: string): Promise<Buffer> {
   const key = randomBytes(32)
-  await run(['/usr/bin/security', 'add-generic-password', '-s', 'cmod Safe Storage', '-a', 'cmod', '-w', key.toString('base64'), keychainOf(home)])
+  await writeFile(join(keychainsOf(home), 'safe-storage-key'), `${key.toString('base64')}\n`)
   return key
 }
-
-const onMac = test.skipIf(process.platform !== 'darwin')
 
 test('cmod secrets store, which mod.secrets.store runs, keeps the value plain in secrets.json, mode 600, in a home with no keychain, and get prints it back', async () => {
   const home = await temporaryHome()
@@ -133,14 +121,14 @@ test('cmod secret store, get, and delete, which released cores run, still keep, 
   expect((await secrets(home, ['get', 'demo', 'token'])).stdout).toBe('')
 })
 
-onMac('get opens a value an older cmod sealed once, writes every sealed value back plain, and reads the keychain no more', async () => {
+test('get opens a value an older cmod sealed once, writes every sealed value back plain, and reads the keychain no more', async () => {
   const home = await keychainHome()
   const key = await sealingKeyIn(home)
   await writeSecretsFile(home, { demo: { token: sealedByOlderCmod(token, key) }, other: { token: sealedByOlderCmod('other-token', key) } })
 
   const got = await secrets(home, ['get', 'demo', 'token'])
   const rewritten = await secretsOf(home)
-  await run(['/usr/bin/security', 'delete-keychain', keychainOf(home)])
+  await rm(join(keychainsOf(home), 'safe-storage-key'))
 
   expect(got).toEqual({ exitCode: 0, stdout: token, stderr: '' })
   expect(rewritten).toEqual({ demo: { token }, other: { token: 'other-token' } })
@@ -148,7 +136,7 @@ onMac('get opens a value an older cmod sealed once, writes every sealed value ba
   expect((await secrets(home, ['get', 'other', 'token'])).stdout).toBe('other-token')
 })
 
-onMac('storing a secret writes every value an older cmod sealed back plain', async () => {
+test('storing a secret writes every value an older cmod sealed back plain', async () => {
   const home = await keychainHome()
   const key = await sealingKeyIn(home)
   await writeSecretsFile(home, { demo: { token: sealedByOlderCmod(token, key) } })
