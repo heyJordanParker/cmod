@@ -185,7 +185,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
 
 const settled = () => Bun.sleep(0)
 
-const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
+const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of List, the style of Heading, the style of Table, the style of BlockQuote, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
 
 const uninstalled = { type: 'success', message: 'four-step is uninstalled' } as const
 
@@ -2249,6 +2249,22 @@ test('Reload pressed while Claude works says the session reloads when the turn e
   expect(offerOf(tested)).toBeUndefined()
 })
 
+test("Reload pressed in a session whose cmod plugin started during the running turn, so it heard no turn start, waits for the turn's end, because Claude Code's own record says the session is busy", async () => {
+  const { tested, reloads, tick } = await idleSession()
+  tested.fakes.serve.sessions = () => [{ id: 'test-session', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+
+  await pressInBand(tested, 'Reload')
+  await tick()
+  expect(reloads).toEqual([])
+  expect(offerOf(tested)).toEqual(offering('Reloads when this turn ends.'))
+
+  await claudeCodeOf(tested).fire('turn.complete', { answer: 'Done.', durationMs: 900, isAborted: false, reason: 'answered', turnId: 'turn-before-the-start' } as never)
+  await tick()
+  expect(reloads).toEqual(['reload-plugins'])
+})
+
 test('a linked checkout that builds offers Reload in the session working inside it too, and reloads no session by itself, even for the mark an older cmod watch writes with the checkout', async () => {
   const { tested, reloads, tick } = await idleSession()
 
@@ -2830,4 +2846,75 @@ test("an Agent call Claude needs at once, one with a name or a worktree, and eve
   expect(answers).toEqual([undefined, undefined, undefined, undefined])
   const taskStarts = (tested: ReturnType<typeof testMod>) => tested.calls.filter(({ call, args }) => call === 'process.spawn' && (args[0] as { readonly argv: readonly string[] }).argv[1] === 'task')
   expect([taskStarts(on), taskStarts(off)]).toEqual([[], []])
+})
+
+const auditor = { id: '8e6bec5f-5eb4-4398-a2f7-f0c19ab73f82', title: 'Independent orchestration audit', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true, agentType: 'cto' }
+
+test("another session's message draws as one line: its agent as a badge, its title, and the start of what it says", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.serve.sessions = () => [auditor]
+  const message = { text: 'The audit is written to **2026-11-29T2250Z.md**.\n\n# Top findings', origin: { kind: 'peer' }, from: { name: auditor.title }, isExpanded: false } as const
+  await tested.lines(Prompt, message as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, message as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
+})
+
+test("a message cmod handed a session as a prompt draws the same line, with no tags, and its body under the line once expanded", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.serve.sessions = () => [auditor]
+  const text = `<cmod-message from="${auditor.id}" title="Independent orchestration audit" reply="cmod sessions send 8e6bec5f --reply-to 209">\n## Done\nTests pass.\n</cmod-message>`
+  const row = (isExpanded: boolean) => ({ text, origin: { kind: 'plugin', name: 'cmod' }, isExpanded }) as never
+  await tested.lines(Prompt, row(false))
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, row(false))).toEqual([' cto  Independent orchestration audit · Done'])
+  expect(await tested.lines(Prompt, row(true))).toEqual([' cto  Independent orchestration audit', '## Done', 'Tests pass.'])
+})
+
+test("a sender cmod finds no agent for draws with no badge, and the person's own prompt draws as Claude Code draws it", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const { agentType: _agentType, ...plain } = auditor
+  tested.fakes.serve.sessions = () => [plain]
+  const message = { text: 'Ready.', origin: { kind: 'peer' }, from: { name: auditor.title }, isExpanded: false } as const
+  await tested.lines(Prompt, message as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, message as never)).toEqual(['Independent orchestration audit · Ready.'])
+  expect((await tested.lines(Prompt, { text: 'Ship it', origin: { kind: 'composer' }, isExpanded: false } as never))[0]).toBe('UserMessage')
+})
+
+const nbsp = ' '
+
+test('a reply paragraph draws <mark> as a pill, <kbd> as a key, and <ins>, <del>, and <small> as their text, with the markdown around them kept', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: 'The deploy is <mark>Done</mark>. Press <kbd>ctrl o</kbd> for **all** of it: <ins>new</ins>, <del>old</del>, <small>an aside</small>.' } as never)).toEqual([
+    '',
+    `The deploy is ${nbsp}Done${nbsp}. Press ${nbsp}ctrl${nbsp}o${nbsp} for all of it: new, old, an aside.`,
+  ])
+})
+
+test("a <mark>'s word picks its color, as pi-emphasis's pill words do, and its class names one outright", async () => {
+  const { toneOf } = await import('../src/emphasis.js')
+
+  expect([toneOf('Passed 12/12'), toneOf('Failed: 3 tests'), toneOf('  needs   YOU '), toneOf('Costs money'), toneOf('Donezo'), toneOf('Ready', 'class="danger"')]).toEqual(['success', 'danger', 'warning', 'danger', 'info', 'danger'])
+})
+
+test('a list draws each item with its tags, and a tag inside a code span stays as typed', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '- Parser <mark>Fixed</mark>\n- Docs <mark>Stale</mark>\n  - Write `<mark>Done</mark>` for a pill' } as never)).toEqual([
+    '',
+    `• Parser ${nbsp}Fixed`,
+    `• Docs ${nbsp}Stale`,
+    '  • Write <mark>Done</mark> for a pill',
+  ])
+})
+
+test('a table, a heading, or a quote with a tag draws through Claude Code with the tag turned into markdown, so no tag shows raw', async () => {
+  const { asMarkdown } = await import('../src/emphasis.js')
+
+  expect(asMarkdown('| Step | State |\n| --- | --- |\n| Deploy | <mark>Done</mark> |')).toBe('| Step | State |\n| --- | --- |\n| Deploy | **Done** |')
+  expect(asMarkdown('Press <kbd>ctrl+o</kbd>, <del>not</del> <ins>this</ins> `<mark>kept</mark>` <small>aside</small>')).toBe('Press `ctrl+o`, ~~not~~ this `<mark>kept</mark>` aside')
 })

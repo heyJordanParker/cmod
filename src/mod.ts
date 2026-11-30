@@ -13,8 +13,11 @@ import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionKeyOf, sessionsWith } from '../node_modules/@cmodjs/core/runtime/state.js'
+import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { routeAgents } from './agents.js'
+import { emphasis } from './emphasis.js'
+import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 import { webUi } from './web.js'
@@ -22,7 +25,7 @@ import { webUi } from './web.js'
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[]; pluginsCheckedAt: readonly [number | null, number | null] | null }
   readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
-  readonly memory: SettingsState['memory'] & HistoryState['memory']
+  readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null }
@@ -95,7 +98,7 @@ async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
 
 export const cmodPlugin = defineMod({
   name: 'cmod',
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory } },
   hotkeys: {
     sidebar: { title: 'Show or hide the Sidebar', default: 'meta+0' },
     settings: { title: 'Show or hide Settings', default: 'meta+m' },
@@ -120,6 +123,8 @@ export const cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())
     routeAgents(mod)
+    messageRows(mod)
+    emphasis(mod)
 
     mod.use(
       slashCommand({
@@ -199,17 +204,26 @@ export const cmodPlugin = defineMod({
     let linkedWait: Timer | undefined
     let isReloadDue = false
     let reloadWait: Timer | undefined
-    const reloadAfter = (ms: number) => {
+    const reloadAfter = (ms: number, readsRecord = false) => {
       reloadWait?.stop()
-      reloadWait = mod.after(ms, reloadWhenIdle)
+      reloadWait = mod.after(ms, () => reloadWhenIdle(readsRecord))
     }
     let reloading = Promise.resolve()
     let isWorking = false
     let isBuildCheckDue = false
-    const reloadWhenIdle = () => {
+    const isBusyByRecord = async () => {
+      const { status } = (await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })) as { readonly status?: string }
+      return status === 'busy' || status === 'waiting'
+    }
+    const reloadWhenIdle = (readsRecord: boolean) => {
       reloading = reloading
         .then(async () => {
           if (!isReloadDue || isWorking) return
+          if (readsRecord && (await isBusyByRecord().catch((error: unknown) => (claude.ui.warn('reload:status', `cmod: read no status of this session, so Reload runs now: ${messageOf(error)}`), false)))) {
+            isWorking = true
+            offer('Reloads when this turn ends.', false)
+            return
+          }
           isReloadDue = false
           await reload()
         })
@@ -243,7 +257,7 @@ export const cmodPlugin = defineMod({
     const pressReload = () => {
       isReloadDue = true
       if (isWorking) offer('Reloads when this turn ends.', false)
-      reloadAfter(1)
+      reloadAfter(1, true)
     }
     const checkChanges = async () => {
       const state = await pluginsState()

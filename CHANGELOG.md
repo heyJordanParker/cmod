@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.13.0] - 2026-11-30
+
+### Added
+- A message from another session draws as one line in the chat: the sender's agent as a colored badge, the session's title, and the first line of what it says, dimmed. It drew as a whole prompt of yours, tags and all. ctrl+o shows all of it.
+- Claude's replies draw five HTML tags: `<mark>` as a pill colored by its word, green for Done or Passed, yellow for Needs you or Unverified, red for Failed or Blocked, `<kbd>` as a key, `<ins>` and `<del>` as added and removed text, and `<small>` as an aside. A rule the cmod plugin brings teaches Claude the tags. A table, a heading, or a quote with a tag draws the tag as plain markdown.
+
+### Changed
+- A message from a running session to another running session on the same computer, a background task's answer to its starter included, goes as Claude Code's own message between sessions, which the receiver takes at its next tool call, or starts a turn on when idle. It waited for the receiver's turn to end, and a session that works for hours held every message sent to it for hours. Claude answers it with SendMessage. A message from a shell, a note, and one to an ended session or another device go as before.
+
+### Fixed
+- Reload no longer queues `/reload-plugins` behind a running turn as a prompt that waits for the session to be idle. A cmod plugin that started during a turn, as after a hooks worker restart, heard no start of that turn and read the session as idle. Reload now reads Claude Code's own record of the session and waits for the turn's end.
+
 ## [8.12.2] - 2026-11-29
 
 ### Fixed

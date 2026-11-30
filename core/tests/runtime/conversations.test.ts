@@ -1100,7 +1100,7 @@ test('a lookup of one session asks cmod serve for that id and lists no session, 
   expect(lists).toBe(0)
 })
 
-test("a background session's cmod plugin records its task's answer at the session's first stop, the session that started it closes the task, and reads the answer once, as mail from the task, as Claude Code tells a parent its background agent finished", async () => {
+test("a background session's cmod plugin records its task's answer at the session's first stop, the session that started it closes the task, and gets the answer once, as Claude Code's own message from the task, as Claude Code tells a parent its background agent finished", async () => {
   const disk = fakeFiles({})
   const saved = async (session: string) => Promise.all((await disk.list(`/store/data/cmod/tasks/${session}`).catch(ifMissing([]))).map(async (file) => JSON.parse(await disk.read(`/store/data/cmod/tasks/${session}/${file.name}`)) as unknown))
   const serve = fakeServe(() => ({ read: async (session, part) => (part === 'tasks' ? saved(session) : part === 'state' ? null : []) }), { device: async () => testDevice })
@@ -1134,8 +1134,8 @@ test("a background session's cmod plugin records its task's answer at the sessio
   expect(await saved('starter')).toEqual([ended])
   expect(background.fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toHaveLength(1)
   expect((await starter.served.answer({ to: 'cmod', method: conversationMethods.tasks, input: { session: 'starter' }, caller: 'demo' }))?.value).toEqual([ended])
-  const prompts = starter.fake.calls.filter((each) => each.call === 'prompt.submit').map((each) => (each.args[0] as { readonly text: string }).text)
-  expect(prompts).toEqual([expect.stringMatching(/^<cmod-message from="test-session" title="Upgrade the dependencies" reply="cmod sessions send test-ses --reply-to \d+">\nUpgraded\.\n<\/cmod-message>$/)])
+  expect(background.fake.calls.filter((each) => each.call === 'session.send').map((each) => each.args[0])).toEqual([{ to: { sessionId: 'starter' }, text: 'Upgraded.' }])
+  expect(starter.fake.calls.filter((each) => each.call === 'prompt.submit')).toEqual([])
 })
 
 test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this cmod knows, so it is never refused as unknown', async () => {
@@ -1309,6 +1309,20 @@ test("a mod's action on another running session reaches that session through cmo
   await connected(serve, 'other', { configure: (fake) => void (fake.fakes.session.surfaces = async () => ['mobile']) })
 
   expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'surfaces', input: null }, caller: 'demo' })).toEqual({ value: ['mobile'] })
+})
+
+test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {
+  const running = (id: string) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true })
+  const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
+  const sent: unknown[] = []
+  const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
+  const other = await connected(serve, 'other')
+
+  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued' } })
+  await settled(here, other)
+
+  expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])
+  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
 test("a mod hears only the session it runs in: its listener on another session hears nothing, and a released mod's listener on every session hears its own", async () => {

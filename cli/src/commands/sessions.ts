@@ -96,14 +96,15 @@ so cmod's own index of this computer's conversations never lists it.
 send sends the session a prompt, which it answers as its next turn, or with
 --note a note it reads with its next prompt, and prints the message's id and the
 start of the id and the title of the session it reached once cmod serve stored
-the message, without waiting on the session. The session takes it as soon as no
-turn runs, and read mail shows when it did. A session whose cmod plugin does
-not reach cmod serve, as when Claude Code turns
-its mods off after its hooks worker crashes, gets it once the session is
-resumed, even after a restart. Inside Claude Code the mail
-goes from this session, and arrives labelled with this session's id and title
-and the command that answers it, which --reply-to <mail> sends. A session that
-ended resumes on the prompt.
+the message, without waiting on the session. Inside Claude Code the mail goes
+from this session, and a running session on this computer takes it at its next
+tool call, as Claude Code's own message between sessions, which it answers with
+SendMessage. Any other session takes it as soon as no turn runs, labelled with
+the sender's id and title and the command that answers it, which --reply-to
+<mail> sends. read mail shows when a session took it. A session whose cmod
+plugin does not reach cmod serve, as when Claude Code turns its mods off after
+its hooks worker crashes, gets it once the session is resumed, even after a
+restart. A session that ended resumes on the prompt.
 
 start starts a background session on a task, and fork starts one on a copy of
 a conversation, this session's or --session's, whole or through the message

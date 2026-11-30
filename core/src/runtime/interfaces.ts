@@ -47,6 +47,7 @@ export const sessionActs = {
   ui: '$/ui',
   uiEvent: '$/uiEvent',
   tasks: '$/tasks',
+  message: '$/message',
 } as const
 
 export const terminalInterface = 'cmod/Terminal'
@@ -519,6 +520,18 @@ export function routeSessions({
     return run
   }
 
+  const messagedBySender = async (mail: Mail): Promise<boolean> => {
+    const sender = mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : holderOf(mail.from)
+    if (sender === undefined) return false
+    try {
+      await sender.connection.request(sessionActs.message, { to: mail.session, text: mail.text })
+      return true
+    } catch (error) {
+      if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
+      return false
+    }
+  }
+
   const deliver = (session: string, resumes: boolean) =>
     inOrder(session, async () => {
       const done: number[] = []
@@ -528,7 +541,7 @@ export function routeSessions({
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         try {
-          await (holder === undefined ? computer.unheld(session, 'send', sent, context, holding) : holder.connection.request(sessionActs.act, { action: 'send', input: sent, ...context }))
+          if (holder === undefined || !(await messagedBySender(mail))) await (holder === undefined ? computer.unheld(session, 'send', sent, context, holding) : holder.connection.request(sessionActs.act, { action: 'send', input: sent, ...context }))
         } catch (error) {
           if (!refused.has(mail.id)) report(error)
           refused.add(mail.id)

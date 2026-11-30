@@ -255,6 +255,13 @@ export function serveConversations({
       const { saved, options } = (isObject(params) ? params : {}) as { readonly saved?: unknown; readonly options?: unknown }
       return liveTasksOver(Array.isArray(saved) ? (saved as TaskData[]) : [], isObject(options) ? options : {})
     }
+    if (method === sessionActs.message) {
+      const { to, text } = (isObject(params) ? params : {}) as { readonly to?: unknown; readonly text?: unknown }
+      if (typeof to !== 'string' || typeof text !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.message} takes the session to message and the text.`)
+      const sent = await claude.session.send({ to: { sessionId: to }, text })
+      if (sent.isDelivered !== true) throw ended(to)
+      return null
+    }
     if (method === sessionActs.act) {
       const { action, input, caller, task } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string }
       if (!isAct(action)) throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message)

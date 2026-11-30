@@ -1086,25 +1086,30 @@ function sessionNamed(id: string, isRunning: boolean) {
   return { id, title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning }
 }
 
-function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unknown = () => null) {
+function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unknown = () => null, message: (input: unknown) => unknown = () => null) {
   const acted: unknown[] = []
+  const messaged: unknown[] = []
   const callers: unknown[] = []
   let heard: { readonly count: number; readonly resolve: () => void } | undefined
   const plugin = connectRpc({
     call: addressCall(fetch, 'unix:/store/serve.sock'),
     handle: async (method, params) => {
+      if (method === '$/message') {
+        messaged.push(params)
+        return message(params)
+      }
       if (method !== '$/act') return null
       const { action, input, caller } = params as { readonly action: string; readonly input: unknown; readonly caller?: unknown }
       acted.push([action, input])
       callers.push(caller)
-      const answer = act(input)
       if (heard !== undefined && acted.length >= heard.count) heard.resolve()
-      return answer
+      return act(input)
     },
     clock: retriesAtOnce,
   })
   return {
     acted,
+    messaged,
     callers,
     plugin,
     hold: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
@@ -1162,6 +1167,56 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   expect(reported).toEqual([])
   await app.close()
   await worker.plugin.close()
+  serve.close()
+})
+
+test("a prompt from a session a cmod plugin holds to another held session goes through the sender's cmod plugin as Claude Code's own message, unlabelled, and turns delivered", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session)
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  const sent = await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  const noted = await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(2)
+
+  expect([sent, noted]).toEqual([
+    { id: 1, state: 'queued' },
+    { id: 2, state: 'queued' },
+  ])
+  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
+  expect((await computer.mail('worker', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false, false])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a prompt from a held session whose cmod plugin answers no $/message, as one before 8.13.0, reaches the receiver's act labelled with its sender", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => {
+    throw new RpcError(rpcCodes.methodNotFound, 'The cmod plugin of session 4b1e9c2a answers no $/message.')
+  })
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }]])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
   serve.close()
 })
 
