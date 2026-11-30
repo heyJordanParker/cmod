@@ -442,7 +442,7 @@ export function isNerdFontTerminal({ program, ...set }: TerminalVariables): bool
 
 export function browserCommand(env: BrowserEnv, href: string): readonly string[] | undefined {
   if (env.browser === 'true') return undefined
-  if (env.browser) return [env.browser, href]
+  if (env.browser) return ['sh', '-c', '"$0" "$1" >/dev/null 2>&1 &', env.browser, href]
   if (env.sshConnection) return undefined
   if (env.os === 'darwin') return ['open', href]
   return env.display || env.waylandDisplay ? ['xdg-open', href] : undefined
@@ -517,7 +517,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.14.1'
+export const coreVersion = '8.14.2'
 
 export const oldestCmodVersion = '8.0.0'
 

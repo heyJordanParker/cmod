@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { parsePreferences, parseWebUi } from '../../src/records.js'
+import { browserCommand, parsePreferences, parseWebUi } from '../../src/records.js'
 import { htmlOf } from '../../src/runtime/web.js'
 import { Badge, Banner, Dialog, Help, List, ListItem, Pagination, Panel, Progress, Split, Tabs, Toggle, Tooltip } from '../../src/ui/components.js'
 import { Box, Button, Code, elementData, Image, Input, Markdown, Raster, Select, Svg, Text, type Handler } from '../../src/ui/elements.js'
@@ -213,4 +213,10 @@ test('web apps are on the tailnet unless the person turned servesTailnet off', (
   expect(parsePreferences(undefined, 'preferences.json').servesTailnet).toBe(true)
   expect(parsePreferences({ servesTailnet: false }, 'preferences.json').servesTailnet).toBe(false)
   expect(() => parsePreferences({ servesTailnet: 'no' }, 'preferences.json')).toThrow("preferences.json is not a map of cmod's preferences to true or false.")
+})
+
+test("a link opens in the person's BROWSER without waiting for it to close, as a desktop browser stays open", () => {
+  expect(browserCommand({ os: 'darwin', browser: '/Applications/Helium.app/Contents/MacOS/Helium' }, 'https://claudemodmanager.com')).toEqual(['sh', '-c', '"$0" "$1" >/dev/null 2>&1 &', '/Applications/Helium.app/Contents/MacOS/Helium', 'https://claudemodmanager.com'])
+  expect(browserCommand({ os: 'darwin' }, 'https://claudemodmanager.com')).toEqual(['open', 'https://claudemodmanager.com'])
+  expect(browserCommand({ os: 'darwin', browser: 'true' }, 'https://claudemodmanager.com')).toBeUndefined()
 })

@@ -1,7 +1,7 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { CodeBlock } from '../node_modules/@cmodjs/core/ui/markdown.js'
-import { Box, Button, Code, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { Box, Code, Link, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { cellsOf } from './blocks.js'
 
 type Sign = '+' | '-' | ' '
@@ -73,7 +73,7 @@ function treeOf(rows: readonly TreeRow[]): JSX.Element {
   const column = noteColumnOf(rows.filter((row) => row.note !== undefined).map((row) => 2 + cellsOf(row.glyphs) + cellsOf(row.name)))
   return Box({
     flexDirection: 'column',
-    children: rows.map((row, index) => {
+    children: rows.map((row) => {
       const color = row.sign === ' ' && !row.holdsChange ? 'inactive' : 'text'
       const name = Text({ color, children: row.name })
       return Box({
@@ -81,7 +81,7 @@ function treeOf(rows: readonly TreeRow[]): JSX.Element {
         children: [
           Text({ color, bold: true, children: `${row.sign === ' ' ? ' ' : row.sign} ` }),
           Text({ color: 'inactive', children: row.glyphs }),
-          row.path === undefined ? name : Button({ key: `tree:${index}:${row.path}`, plain: true, href: `file://${row.path}`, children: name }),
+          row.path === undefined ? name : Text({ children: Link({ href: `file://${row.path}`, children: name }) }),
           ...noteOf(row.note, 2 + cellsOf(row.glyphs) + cellsOf(row.name), column),
         ],
       })
@@ -97,7 +97,7 @@ function headerOf(title: string | undefined, language: string | undefined, root:
     Box({
       backgroundColor: header,
       paddingX: 1,
-      children: [path === undefined ? named : Button({ key: `code:${path}`, plain: true, href: `file://${path}`, children: named }), Box({ flexGrow: 1, minWidth: 1 }), Text({ color: 'inactive', children: language ?? '' })],
+      children: [path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }), Box({ flexGrow: 1, minWidth: 1 }), Text({ color: 'inactive', children: language ?? '' })],
     }),
   ]
 }
