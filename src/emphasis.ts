@@ -1,7 +1,7 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { Paragraph, Table } from '../node_modules/@cmodjs/core/ui/markdown.js'
 import { Progress } from '../node_modules/@cmodjs/core/ui/components.js'
-import { Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { Link, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { fromMarkdown, gfm, gfmFromMarkdown } from '../node_modules/@cmodjs/core/vendor-markdown.js'
 
 export type Node = { readonly type: string; readonly value?: string; readonly url?: string; readonly ordered?: boolean | null; readonly start?: number | null; readonly checked?: boolean | null; readonly children?: readonly Node[] }
@@ -84,7 +84,7 @@ export function segmentsOf(nodes: readonly Node[], look: Look = {}): Segment[] {
     const node = nodes[at] as Node
     const progress = node.type === 'html' ? progressTag.exec(node.value ?? '') : null
     if (progress !== null) {
-      segments.push({ text: '', look, element: progressOf(progress[1] ?? '') })
+      segments.push({ text: ' '.repeat(progressCells), look, element: progressOf(progress[1] ?? '') })
       const close = nodes.findIndex((each, index) => index > at && each.type === 'html' && progressClose.test(each.value ?? ''))
       if (close !== -1 && nodes.slice(at + 1, close).every((each) => plainOf(each).trim() === '')) at = close
       continue
@@ -108,7 +108,7 @@ export function segmentsOf(nodes: readonly Node[], look: Look = {}): Segment[] {
     else if (node.type === 'strong') segments.push(...segmentsOf(node.children ?? [], { ...look, bold: true }))
     else if (node.type === 'emphasis') segments.push(...segmentsOf(node.children ?? [], { ...look, italic: true }))
     else if (node.type === 'delete') segments.push(...segmentsOf(node.children ?? [], { ...look, strikethrough: true }))
-    else if (node.type === 'link') segments.push(...segmentsOf(node.children ?? [], { ...look, underline: true, color: 'suggestion' }))
+    else if (node.type === 'link') segments.push({ text: (node.children ?? []).map(plainOf).join(''), look, element: Link({ href: node.url ?? '', children: runsOf(segmentsOf(node.children ?? [], { ...look, color: 'suggestion' })) }) })
     else segments.push(...segmentsOf(node.children ?? [], look))
   }
   return segments
@@ -154,7 +154,6 @@ export function emphasis<State extends object>(mod: Mod<State>): void {
     render: (_current, { source, Default }) => {
       const [paragraph] = parsed(source)
       if (paragraph === undefined) return Default({})
-      if (holds(paragraph, 'link')) return Default(hasTag(source) ? { source: asMarkdown(source) } : {})
       return hasTag(source) || holds(paragraph, 'inlineCode') ? paragraphOf(paragraph) : Default({})
     },
   })

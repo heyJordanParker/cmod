@@ -2932,6 +2932,26 @@ test('a task list draws a box for each item, checked when done, and a bullet as 
   expect(await tested.lines(Reply, { text: '- [x] Badge color\n- [ ] Callouts\n- Headings' } as never)).toEqual(['', '☑ Badge color', '☐ Callouts', '– Headings'])
 })
 
+test("a task list draws Nerd Font circles and a bullet the same set's dash, in a terminal with Nerd Font symbols", async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/preferences.json`]: '{ "roundsBarEnds": true }' } })
+  await tested.start()
+  await tested.settle()
+
+  expect(await tested.lines(Reply, { text: '- [x] Badge color\n- [ ] Callouts\n- Headings' } as never)).toEqual(['', '\u{F0133}  Badge color', '\u{F0130}  Callouts', '\u{F0374}  Headings'])
+})
+
+test('a paragraph with a link and inline code draws the link as a link and the code as a chip', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: 'Run `cmod sessions list` from [the docs](https://claudemodmanager.com).' } as never)).toEqual(['', `Run ${nbsp}cmod${nbsp}sessions${nbsp}list${nbsp} from the docs.`])
+})
+
+test('a <header> takes its banner color from its style, one of a few dim HTML colors', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '<header style="background: midnightblue">Release 8.14.1</header>' } as never)).toEqual(['', '', '  Release 8.14.1', ''])
+})
+
 test('each heading level draws apart: H1 between two rules, H2 over one, H3 with a rule after it, and H4 on its own', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const rule = (character: string) => character.repeat(80)
@@ -2947,13 +2967,6 @@ test('a <header> draws as a banner with room around its text, and --- as a rule 
 
   expect(await tested.lines(Reply, { text: '<header>Release **8.14.0**</header>' } as never)).toEqual(['', '', '  Release 8.14.0', ''])
   expect(await tested.lines(Reply, { text: '---' } as never)).toEqual(['', '─'.repeat(80)])
-})
-
-test('the banner color is one of a few dim HTML colors, saddlebrown until Settings picks another', async () => {
-  const { parsePreferences } = await import('../node_modules/@cmodjs/core/records.js')
-
-  expect([parsePreferences(undefined, 'preferences.json').bannerColor, parsePreferences({ bannerColor: 'midnightblue' }, 'preferences.json').bannerColor]).toEqual(['saddlebrown', 'midnightblue'])
-  expect(() => parsePreferences({ bannerColor: 'hotpink' }, 'preferences.json')).toThrow('preferences.json names the banner color "hotpink", which is none of saddlebrown, maroon, darkolivegreen, darkslategray, midnightblue, indigo, dimgray. Pick one in Settings.')
 })
 
 test('a quote draws behind a bar in italics, and a closing <cite> names who said it under the quote', async () => {
@@ -3013,20 +3026,6 @@ test("a callout draws its type's icon and title in a box of its color, and a typ
   expect(await tested.lines(Reply, { text: '> [!WARNING]\n> The release deletes the index.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ⚠ Warning                                                                    │', '│ The release deletes the index.                                               │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
   expect(await tested.lines(Reply, { text: '> [!tip] Faster reviews\n> Open it with ctrl+o.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ✓ Faster reviews                                                             │', '│ Open it with ctrl+o.                                                         │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
   expect(await tested.lines(Reply, { text: '> [!plan]\n> Ship it.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ℹ Plan                                                                       │', '│ Ship it.                                                                     │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
-})
-
-test('Settings adds a callout type and picks the banner color, and a reply draws the new callout with its icon and title', async () => {
-  const { tested } = testSettings()
-  await tested.start()
-  await tested.type('/mods cmod')
-  await tested.settle()
-  await tested.shown.pane.input('callout:new', 'decision ◆ purple Needs you')
-  await tested.settle()
-  await tested.shown.pane.select('preference:bannerColor', 'midnightblue')
-  await tested.settle()
-
-  expect(JSON.parse((await tested.fakes.fs.read?.(`${store}/preferences.json`)) ?? '')).toEqual({ callouts: { decision: { icon: '◆', color: 'purple', title: 'Needs you' } }, bannerColor: 'midnightblue' })
-  expect(await tested.lines(Reply, { text: '> [!decision]\n> Ship it?' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ◆ Needs you                                                                  │', '│ Ship it?                                                                     │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
 })
 
 test('a <progress> draws as a bar filled to its value, in the color its class names', async () => {

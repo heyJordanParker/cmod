@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.14.1] - 2026-11-30
+
+### Added
+- `Link` in `ui/elements.js` draws a link inside the `Text` of a style that draws its own prose, which a terminal opens on its own link click.
+
+### Changed
+- A `<header>` banner takes its color from its own `style="background: midnightblue"`, one of saddlebrown, maroon, darkolivegreen, darkslategray, midnightblue, indigo, and dimgray, instead of a Settings preference.
+- Changed and added rows of a code diff or a tree draw on Claude Code's own diff colors with the text in the theme's color, as an Edit draws them. They drew on the dimmed diff colors in green and red text.
+- A paragraph with a link draws its inline code as a chip and its link as a terminal link.
+
+### Removed
+- The banner color picker and the Callouts table in Settings. Callouts follow the theme's colors, and a type cmod does not know draws as a note titled with its name.
+
+### Fixed
+- Task lists and bullets draw Nerd Font icons in a terminal with Nerd Font symbols. A markdown style read every terminal as one without them.
 ## [8.14.0] - 2026-11-30
 
 ### Added

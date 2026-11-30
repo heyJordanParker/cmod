@@ -14,11 +14,7 @@ const header = 'subtle'
 
 const body = 'userMessageBackground'
 
-const signColors = { '+': 'success', '-': 'error' } as const
-
-const rowColors = { '+': 'diffAddedDimmed', '-': 'diffRemovedDimmed' } as const
-
-const signLook = (sign: Sign) => (sign === ' ' ? {} : { color: signColors[sign] })
+const rowColors = { '+': 'diffAdded', '-': 'diffRemoved' } as const
 
 const rowLook = (sign: Sign, otherwise?: string) => (sign === ' ' ? (otherwise === undefined ? {} : { backgroundColor: otherwise }) : { backgroundColor: rowColors[sign] })
 
@@ -78,7 +74,7 @@ function treeOf(rows: readonly TreeRow[]): JSX.Element {
   return Box({
     flexDirection: 'column',
     children: rows.map((row, index) => {
-      const color = row.sign === ' ' ? (row.holdsChange ? 'text' : 'inactive') : signColors[row.sign]
+      const color = row.sign === ' ' && !row.holdsChange ? 'inactive' : 'text'
       const name = Text({ color, children: row.name })
       return Box({
         ...rowLook(row.sign),
@@ -113,7 +109,7 @@ function linesOf(lines: readonly CodeLine[], language: string | undefined): JSX.
     const code = line.note === undefined ? highlighted : Box({ width: cellsOf(line.text), flexShrink: 1, children: highlighted })
     return Box({
       ...rowLook(line.sign, body),
-      children: [Box({ flexShrink: 0, children: Text({ ...signLook(line.sign), bold: true, children: ` ${line.sign} ` }) }), code, ...noteOf(line.note, 3 + cellsOf(line.text), column)],
+      children: [Box({ flexShrink: 0, children: Text({ bold: true, children: ` ${line.sign} ` }) }), code, ...noteOf(line.note, 3 + cellsOf(line.text), column)],
     })
   })
 }

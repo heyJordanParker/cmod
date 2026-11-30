@@ -1,5 +1,5 @@
 import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
-import { finishStepsMethod, hotkeyCommand, isLogEntry, isObject, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, bannerColors, builtInCallouts, calloutColors, isCalloutType, type CalloutType, type LogEntry, type LogLevel, type LogVersions, type Preference, type Preferences } from '../node_modules/@cmodjs/core/records.js'
+import { finishStepsMethod, hotkeyCommand, isLogEntry, isObject, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
@@ -9,7 +9,7 @@ import { failedMethod, reportLink, reportPrompt, type LoggedFailure } from '../n
 import { builtInWidgets, moved, placedIn, toggled, type Move, type PlacedWidget, type Widgets } from '../node_modules/@cmodjs/core/runtime/widgets.js'
 import { areas } from '../node_modules/@cmodjs/core/ui/areas.js'
 import { Badge, Banner, List, ListItem, Pagination, Panel, Toggle } from '../node_modules/@cmodjs/core/ui/components.js'
-import { Box, Button, Input, Markdown, Select, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { Box, Button, Input, Markdown, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { changelogSections, unreleased, type ChangelogSection } from '../node_modules/@cmodjs/core/utils/changelog.js'
 import { ifMissing, relativePath } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
@@ -65,7 +65,7 @@ const preferenceTitles = {
   servesApi: 'Let agents on your tailnet reach your sessions, with the token cmod serve status prints',
   runsAgentsAsSessions: "Run Claude's background agents as background sessions, which any session or device can message",
   roundsBarEnds: 'Round the ends of bars in every terminal, for a font with Nerd Font symbols.',
-} satisfies Partial<Record<Preference, string>>
+} satisfies Partial<Record<keyof Preferences, string>>
 
 const viewSection = 'view:'
 
@@ -171,12 +171,12 @@ export async function isInside(mod: object, folder: string): Promise<boolean> {
   return relativePath(await real(folder), await real(await claude.session.root())) !== undefined
 }
 
-export async function writePreference<Key extends keyof Preferences>(mod: Mod<object>, key: Key, value: Preferences[Key]): Promise<void> {
+export async function writePreference(mod: Mod<object>, key: keyof Preferences, isOn: boolean): Promise<void> {
   const store = await storeOf(mod)
   const path = preferencesPath(store)
   const saved = await readJson(path)
   parsePreferences(saved, path)
-  await fs.write(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), [key]: value }, null, 2)}\n`)
+  await fs.write(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), [key]: isOn }, null, 2)}\n`)
   await fs.write(storeChangedPath(store), '')
   engineOf(mod).storeChanged('preferences')
 }
@@ -407,62 +407,15 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const section = (key: string, title: string, children: JSX.Children) => Box({ key: `section:${key}`, flexDirection: 'column', children: Panel({ title, children }) })
 
-    const preferences = () => [
-      ...Object.entries(preferenceTitles).map(([key, title]) => {
-        const isOn = mod.state.memory.preferences[key as Preference]
+    const preferences = () =>
+      Object.entries(preferenceTitles).map(([key, title]) => {
+        const isOn = mod.state.memory.preferences[key as keyof Preferences]
         const turn = async () => {
-          await writePreference(mod, key as Preference, !isOn)
+          await writePreference(mod, key as keyof Preferences, !isOn)
           return undefined
         }
         return Toggle({ label: title, checked: isOn, onChange: () => act(turn) })
-      }),
-      Select({
-        key: 'preference:bannerColor',
-        label: 'Banner color, for a <header> in a reply',
-        options: Object.keys(bannerColors).map((value) => ({ value })),
-        value: mod.state.memory.preferences.bannerColor,
-        onSelect: (value: string) =>
-          act(async () => {
-            await writePreference(mod, 'bannerColor', value as keyof typeof bannerColors)
-            return undefined
-          }),
-      }),
-    ]
-
-    const saveCallouts = (types: Readonly<Record<string, CalloutType>>, done: string) =>
-      act(async () => {
-        const changed = Object.fromEntries(Object.entries(types).filter(([name, type]) => JSON.stringify(type) !== JSON.stringify(builtInCallouts[name])))
-        await writePreference(mod, 'callouts', changed)
-        return done
       })
-
-    const setCallout = (name: string, text: string) => {
-      const kept = Object.fromEntries(Object.entries(mod.state.memory.preferences.callouts).filter(([each]) => each !== name))
-      if (text.trim() === '') return saveCallouts(kept, Object.hasOwn(builtInCallouts, name) ? `Set ${name} back to its default.` : `Removed the ${name} callout.`)
-      const [icon = '', color = '', ...title] = text.trim().split(/\s+/)
-      const type = { icon, color, title: title.join(' ') }
-      if (!isCalloutType(type)) {
-        mod.state.session.notice = `Write a callout as its icon, then a color of ${Object.keys(calloutColors).join(', ')}, then its title, as "⚠ yellow Warning".`
-        return Promise.resolve()
-      }
-      return saveCallouts({ ...kept, [name]: type }, `Saved the ${name} callout.`)
-    }
-
-    const addCallout = (text: string) => {
-      const [name = '', ...type] = text.trim().split(/\s+/)
-      if (!/^[a-z][\w-]*$/i.test(name)) {
-        mod.state.session.notice = 'Write a new callout as its name, its icon, a color, and its title, as "decision ◆ purple Needs you".'
-        return Promise.resolve()
-      }
-      return setCallout(name.toLowerCase(), type.join(' '))
-    }
-
-    const calloutRows = () => [
-      ...Object.entries(mod.state.memory.preferences.callouts).map(([name, type]) =>
-        Input({ key: `callout:${name}`, label: `[!${name}]`, value: `${type.icon} ${type.color} ${type.title}`, submitLabel: 'save', onSubmit: (text: string) => setCallout(name, text) }),
-      ),
-      Input({ key: 'callout:new', label: 'Add a callout', value: '', placeholder: 'decision ◆ purple Needs you', submitLabel: 'add', onSubmit: addCallout }),
-    ]
 
     const optionRows = (view: ModView) =>
       view.options.map((row) =>
@@ -509,7 +462,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
         ...settingsViewsOf(view).map((each) => section(`${viewSection}${each.id}`, each.title, parts.element(view.name, each.id, viewParams, inner, isFocused, surface) ?? Text({ dimColor: true, children: 'Drawing…' }))),
         ...(isCmod || view.options.length === 0 ? [] : [section('options', 'Options', Box({ flexDirection: 'column', gap: 1, children: optionRows(view) }))]),
         ...(view.hotkeys.length === 0 ? [] : [section('hotkeys', 'Hotkeys', Box({ flexDirection: 'column', gap: 1, children: hotkeyRows(view) }))]),
-        ...(isCmod ? [section('widgets', 'Widgets', widgetsLayout(mod, widgets)), section('log', 'Log', failuresLog()), section('preferences', 'Preferences', Box({ flexDirection: 'column', gap: 1, children: preferences() })), section('callouts', 'Callouts', Box({ flexDirection: 'column', children: calloutRows() }))] : []),
+        ...(isCmod ? [section('widgets', 'Widgets', widgetsLayout(mod, widgets)), section('log', 'Log', failuresLog()), section('preferences', 'Preferences', Box({ flexDirection: 'column', gap: 1, children: preferences() }))] : []),
         ...(view.changelog.length === 0 ? [] : [section('changelog', 'Changelog', Box({ flexDirection: 'column', gap: 1, children: changes(view) }))]),
       ]
       return Box({

@@ -46,7 +46,7 @@ Claude Code refuses a whole drawing that holds an element its app does not draw,
 
 ### A Button opens a web page with href
 
-A `Button` with `href` in place of `onPress` opens that page on the person's own device, so every control a mod draws is a `Button`, and works the same in every terminal. A link inside prose is a `Markdown` link.
+A `Button` with `href` in place of `onPress` opens that page on the person's own device, so every control a mod draws is a `Button`, and works the same in every terminal. A link inside prose is a `Markdown` link, or a `Link` inside the `Text` of a style that draws its own prose, which a terminal opens on its own link click.
 
 ```tsx
 <Button key="sign-in" href={signInUrl} label="Sign in" />

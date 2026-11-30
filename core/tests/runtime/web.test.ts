@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { builtInCallouts, parsePreferences, parseWebUi } from '../../src/records.js'
+import { parsePreferences, parseWebUi } from '../../src/records.js'
 import { htmlOf } from '../../src/runtime/web.js'
 import { Badge, Banner, Dialog, Help, List, ListItem, Pagination, Panel, Progress, Split, Tabs, Toggle, Tooltip } from '../../src/ui/components.js'
 import { Box, Button, Code, elementData, Image, Input, Markdown, Raster, Select, Svg, Text, type Handler } from '../../src/ui/elements.js'
@@ -205,7 +205,7 @@ test("web.json holds the web UI's port, and preferences.json says whether the pe
   expect(parseWebUi({ port: 4567 }, 'web.json')).toEqual({ port: 4567 })
   expect(parseWebUi(undefined, 'web.json')).toBeUndefined()
   expect(() => parseWebUi({ port: '4567' }, 'web.json')).toThrow("web.json is not the web UI's port. Delete it, and cmod web serve writes it again.")
-  expect(parsePreferences({ servesWebUi: true }, 'preferences.json')).toEqual({ showsInstalledModErrors: false, servesWebUi: true, servesTailnet: true, servesApi: false, runsAgentsAsSessions: false, roundsBarEnds: false, bannerColor: 'saddlebrown', callouts: builtInCallouts })
+  expect(parsePreferences({ servesWebUi: true }, 'preferences.json')).toEqual({ showsInstalledModErrors: false, servesWebUi: true, servesTailnet: true, servesApi: false, runsAgentsAsSessions: false, roundsBarEnds: false })
   expect(() => parsePreferences({ servesWebUi: 'yes' }, 'preferences.json')).toThrow("preferences.json is not a map of cmod's preferences to true or false.")
 })
 

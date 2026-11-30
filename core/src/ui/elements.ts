@@ -48,8 +48,10 @@ const tableFacts = new WeakMap<ElementTable, DrawnIn>()
 
 const plainTerminal: DrawnIn = { hasNerdFont: false, theme: 'dark' }
 
+let keyedDrawnIn: DrawnIn | undefined
+
 export function drawnIn(): DrawnIn {
-  return drawing?.drawnIn ?? plainTerminal
+  return drawing?.drawnIn ?? keyedDrawnIn ?? plainTerminal
 }
 
 const unbuilt = Symbol('an element built outside a render')
@@ -101,11 +103,14 @@ function built(current: Drawing, value: unknown): unknown {
 
 export function drawKeyed<Drawn>(keyPrefix: string, draw: () => Drawn): Drawn {
   const outer = drawing
+  const outerDrawnIn = keyedDrawnIn
+  keyedDrawnIn = outer?.drawnIn ?? keyedDrawnIn
   drawing = undefined
   try {
     return keyed(draw(), keyPrefix) as Drawn
   } finally {
     drawing = outer
+    keyedDrawnIn = outerDrawnIn
   }
 }
 
@@ -185,7 +190,7 @@ export function forClaudeCode(table: ElementTable, surface: RenderSurface, open:
 export const Box = element('Box')
 export const Text = element('Text')
 export const Button = element('Button') as unknown as ElementConstructor<ButtonProps>
-const Link = element('Link')
+export const Link = element('Link')
 export const Code = element('Code')
 export const Markdown = element('Markdown')
 export const Input = element('Input')

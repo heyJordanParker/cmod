@@ -1,11 +1,23 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
-import { bannerColors, calloutColors, type CalloutType } from '../node_modules/@cmodjs/core/records.js'
 import { BlockQuote, Heading, HtmlBlock, List, ThematicBreak } from '../node_modules/@cmodjs/core/ui/markdown.js'
 import { Box, drawnIn, Markdown, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
-import { asMarkdown, hasTag, paragraphOf, parsed, plainOf, progressCells, runsOf, segmentsOf, type Look, type Node, type Segment } from './emphasis.js'
-import type { SettingsState } from './settings.js'
+import { asMarkdown, hasTag, paragraphOf, parsed, plainOf, runsOf, segmentsOf, type Look, type Node, type Segment } from './emphasis.js'
 
-const header = /^\s*<header\b[^>]*>([\s\S]*?)<\/header\s*>\s*$/i
+const header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i
+
+const bannerColors: Readonly<Record<string, string>> = { saddlebrown: '#8b4513', maroon: '#800000', darkolivegreen: '#556b2f', darkslategray: '#2f4f4f', midnightblue: '#191970', indigo: '#4b0082', dimgray: '#696969' }
+
+const bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i
+
+type CalloutType = { readonly icon: string; readonly color: string; readonly title: string }
+
+const calloutTypes: Readonly<Record<string, CalloutType>> = {
+  note: { icon: 'ℹ', color: 'suggestion', title: 'Note' },
+  tip: { icon: '✓', color: 'success', title: 'Tip' },
+  important: { icon: '◆', color: 'merged', title: 'Important' },
+  warning: { icon: '⚠', color: 'warning', title: 'Warning' },
+  caution: { icon: '✕', color: 'error', title: 'Caution' },
+}
 
 const citeOpen = /^<cite\b[^>]*>$/i
 
@@ -42,9 +54,9 @@ export function wrapSegments(segments: readonly Segment[], columns: number): Seg
   }
   for (const { text, look, element } of segments) {
     if (element !== undefined) {
-      if (used > 0 && used + progressCells > columns) breakLine()
+      if (used > 0 && used + cellsOf(text) > columns) breakLine()
       ;(lines[lines.length - 1] as Segment[]).push({ text, look, element })
-      used += progressCells
+      used += cellsOf(text)
       continue
     }
     for (const part of text.replace(/\s*\n\s*/g, ' ').split(/( +)/)) {
@@ -89,13 +101,13 @@ function itemsOf(list: Node, depth: number): JSX.Element[] {
   })
 }
 
-function calloutOf(source: string, types: Readonly<Record<string, CalloutType>>): JSX.Element | undefined {
+function calloutOf(source: string): JSX.Element | undefined {
   const [first = '', ...rest] = source.split('\n').map((line) => line.replace(/^ {0,3}> ?/, ''))
   const head = calloutHead.exec(first.trim())
   if (head === null) return undefined
   const name = (head[1] ?? '').toLowerCase()
-  const type = types[name] ?? { ...(types['note'] as CalloutType), title: `${name.charAt(0).toUpperCase()}${name.slice(1)}` }
-  const color = calloutColors[type.color]
+  const type = calloutTypes[name] ?? { ...(calloutTypes['note'] as CalloutType), title: `${name.charAt(0).toUpperCase()}${name.slice(1)}` }
+  const { color } = type
   const body = rest.join('\n').trim()
   const title = head[2]?.trim() ?? ''
   return Box({
@@ -131,16 +143,17 @@ function quoteRows({ paragraphs, cite }: Quote, columns: number): JSX.Element[] 
   return [...rows, ...citeLines].map((line) => Text({ children: runsOf([quoteBar, ...line]) }))
 }
 
-export function blocks<State extends SettingsState>(mod: Mod<State>): void {
+export function blocks<State extends object>(mod: Mod<State>): void {
   mod.styles.add({ kind: Heading, render: (_current, { source, depth, columns }) => headingOf(source, depth, columns) })
   mod.styles.add({ kind: ThematicBreak, render: (_current, { columns }) => rule('─', columns, 'inactive') })
   mod.styles.add({
     kind: HtmlBlock,
-    render: (current, { value, Default }) => {
+    render: (_current, { value, Default }) => {
       const banner = header.exec(value)
       if (banner === null) return Default({})
-      const [line] = parsed(banner[1] ?? '')
-      return Box({ backgroundColor: bannerColors[current.state.memory.preferences.bannerColor], paddingX: 2, paddingY: 1, children: Text({ wrap: 'wrap', children: runsOf(segmentsOf(line?.children ?? [], { bold: true })) }) })
+      const [line] = parsed(banner[2] ?? '')
+      const named = bannerBackground.exec(banner[1] ?? '')?.[1]?.toLowerCase() ?? ''
+      return Box({ backgroundColor: bannerColors[named] ?? (bannerColors['saddlebrown'] as string), paddingX: 2, paddingY: 1, children: Text({ wrap: 'wrap', children: runsOf(segmentsOf(line?.children ?? [], { bold: true })) }) })
     },
   })
   mod.styles.add({
@@ -152,8 +165,8 @@ export function blocks<State extends SettingsState>(mod: Mod<State>): void {
   })
   mod.styles.add({
     kind: BlockQuote,
-    render: (current, { source, columns, Default }) => {
-      const callout = calloutOf(source, current.state.memory.preferences.callouts)
+    render: (_current, { source, columns, Default }) => {
+      const callout = calloutOf(source)
       if (callout !== undefined) return callout
       const children = parsed(source)[0]?.children ?? []
       if (children.length === 0 || children.some((child) => child.type !== 'paragraph')) return Default(hasTag(source) ? { source: asMarkdown(source) } : {})
