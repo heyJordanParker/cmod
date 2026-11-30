@@ -435,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.13.2";
+var coreVersion = "8.13.3";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -12228,7 +12228,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12660,7 +12660,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16618,7 +16618,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small)\b[^>]*>/i;
 var openTag = /^<(mark|kbd|ins|del|small)\b([^>]*)>$/i;
 var closeTag = /^<\/(mark|kbd|ins|del|small)\s*>$/i;
@@ -16738,34 +16738,69 @@ function emphasis(mod) {
   mod.styles.add({ kind: BlockQuote, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/messages.ts
 var messagesMemory = { senders: {} };
-var badgeColors = ["claude", "suggestion", "success", "warning", "merged", "permission", "planMode", "autoAccept", "ide"];
+var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
+var uncolored = "inactive";
+var builtInAgent = "general-purpose";
 var peerKinds = new Set(["peer", "peer-send-message"]);
+var frontmatter2 = /^---\r?\n([\s\S]*?)\r?\n---/;
+function scalarOf(head, key) {
+  return new RegExp(`^${key}:[ \\t]*["']?([^"'\\r\\n#]*?)["']?[ \\t]*(?:#.*)?$`, "m").exec(head)?.[1];
+}
+async function markdownFiles(folder) {
+  const entries = await fs.list(folder).catch(ifMissing([]));
+  const nested = await Promise.all(entries.map((entry) => entry.isFolder ? markdownFiles(`${folder}/${entry.name}`) : Promise.resolve(entry.name.endsWith(".md") ? [`${folder}/${entry.name}`] : [])));
+  return nested.flat();
+}
+async function definedColor(folders, name) {
+  for (const folder of folders) {
+    for (const path of await markdownFiles(folder)) {
+      const head = frontmatter2.exec(await fs.read(path))?.[1] ?? "";
+      if ((scalarOf(head, "name") ?? path.slice(path.lastIndexOf("/") + 1, -".md".length)) === name)
+        return scalarOf(head, "color");
+    }
+  }
+  return;
+}
+async function agentFolders(configRoot, agent, project) {
+  const colon = agent.indexOf(":");
+  if (colon === -1)
+    return { folders: [`${project}/.claude/agents`, ...configRoot === undefined ? [] : [`${configRoot}/agents`]], name: agent };
+  const plugin = agent.slice(0, colon);
+  const installed = configRoot === undefined ? undefined : await readJson2(`${configRoot}/plugins/installed_plugins.json`);
+  const copy = Object.entries(installed?.plugins ?? {}).find(([id]) => id.replace(/@[^@]*$/, "") === plugin)?.[1][0];
+  return { folders: copy === undefined ? [] : [`${copy.installPath}/agents`], name: agent.slice(colon + 1) };
+}
+async function senderColor(configRoot, session) {
+  const { agentType } = session;
+  if (agentType === undefined || agentType === builtInAgent)
+    return uncolored;
+  const { folders, name } = await agentFolders(configRoot, agentType, session.project);
+  const color = session.color ?? await definedColor(folders, name);
+  return color !== undefined && agentColors.has(color) ? `${color}_FOR_SUBAGENTS_ONLY` : uncolored;
+}
 function snippetOf(body) {
   const line = body.split(`
 `).find((each) => each.trim() !== "") ?? "";
   return line.replace(/^\s*(#+|[-*+]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
 }
-function badgeColor(agent) {
-  const sum = [...agent].reduce((total, character) => total + (character.codePointAt(0) ?? 0), 0);
-  return badgeColors[sum % badgeColors.length] ?? "claude";
-}
 function messageRows(mod) {
   let reading;
   const readSenders = (missing) => {
-    reading ??= sessions.list({ running: true, everyProject: true }).then((listed) => {
+    reading ??= sessions.list({ running: true, everyProject: true }).then(async (listed) => {
+      const configRoot = await configRootOf(mod);
       const senders = { ...mod.state.memory.senders, [missing]: null };
       for (const session of listed)
         if (session.title !== "")
-          senders[session.title] = session.agentType ?? null;
+          senders[session.title] = session.agentType === undefined ? null : { agent: session.agentType, color: await senderColor(configRoot, session) };
       mod.state.memory.senders = senders;
     }).catch((error) => mod.log(`cmod read no sender of a message, so its row has no badge: ${String(error)}`)).finally(() => reading = undefined);
   };
-  const agentOf = (sender) => {
-    const known = mod.state.memory.senders[sender];
+  const senderOf = (title) => {
+    const known = mod.state.memory.senders[title];
     if (known === undefined)
-      readSenders(sender);
+      readSenders(title);
     return known ?? null;
   };
   mod.styles.add({
@@ -16773,14 +16808,14 @@ function messageRows(mod) {
     render: (_current, { text, origin, from, isExpanded, Default }) => {
       if (from === undefined || !peerKinds.has(origin.kind) || isExpanded)
         return Default({});
-      const agent = agentOf(from.name);
-      const badge = agent === null ? [] : [Text({ backgroundColor: badgeColor(agent), color: "inverseText", bold: true, children: ` ${agent} ` }), Text({ children: " " })];
+      const sender = senderOf(from.name);
+      const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: "inverseText", bold: true, children: ` ${sender.agent} ` }), Text({ children: " " })];
       return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: from.name }), Text({ dimColor: true, children: ` · ${snippetOf(text)}` })] });
     }
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -16970,7 +17005,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17256,7 +17291,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17286,7 +17321,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -17805,7 +17840,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-mV2VgJ/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-06UKql/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
