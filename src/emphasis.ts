@@ -1,4 +1,4 @@
-import type { Mod, StyleProps } from '../node_modules/@cmodjs/core/mod.js'
+import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { BlockQuote, Heading, List, Paragraph, Table } from '../node_modules/@cmodjs/core/ui/markdown.js'
 import { Box, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { fromMarkdown, gfm, gfmFromMarkdown } from '../node_modules/@cmodjs/core/vendor-markdown.js'
@@ -114,9 +114,23 @@ function itemsOf(list: Node, depth: number): JSX.Element[] {
 }
 
 export function emphasis<State extends object>(mod: Mod<State>): void {
-  const drawn = (draw: (nodes: readonly Node[]) => JSX.Element) => (_current: Mod<State>, { source, Default }: StyleProps<typeof Paragraph>) => (hasTag(source) ? draw(parsed(source)) : Default({}))
-  const converted = (_current: Mod<State>, { source, Default }: StyleProps<typeof Heading>) => (hasTag(source) ? Default({ source: asMarkdown(source) }) : Default({}))
-  mod.styles.add({ kind: Paragraph, render: drawn(([paragraph]) => (paragraph === undefined ? Text({ children: '' }) : paragraphOf(paragraph))) })
-  mod.styles.add({ kind: List, render: drawn(([list]) => Box({ flexDirection: 'column', children: list === undefined ? [] : itemsOf(list, 0) })) })
-  for (const kind of [Heading, Table, BlockQuote]) mod.styles.add({ kind, render: converted })
+  mod.styles.add({
+    kind: Paragraph,
+    render: (_current, { source, Default }) => {
+      if (!hasTag(source)) return Default({})
+      const [paragraph] = parsed(source)
+      return paragraph === undefined ? Text({ children: '' }) : paragraphOf(paragraph)
+    },
+  })
+  mod.styles.add({
+    kind: List,
+    render: (_current, { source, Default }) => {
+      if (!hasTag(source)) return Default({})
+      const [list] = parsed(source)
+      return Box({ flexDirection: 'column', children: list === undefined ? [] : itemsOf(list, 0) })
+    },
+  })
+  mod.styles.add({ kind: Heading, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) })
+  mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) })
+  mod.styles.add({ kind: BlockQuote, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) })
 }
