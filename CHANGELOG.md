@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.14.2] - 2026-11-30
+
+### Fixed
+- A file or folder in a reply's tree, and a code block's title, is a terminal file link, which your terminal opens as it opens any file link. It opened in the browser `BROWSER` names.
+- A link a control opens in the browser `BROWSER` names no longer fails with `still running after 30000ms`. cmod waited for the browser to close, and a desktop browser stays open, so cmod now starts it in the background, as Python's `webbrowser` does.
 ## [8.14.1] - 2026-11-30
 
 ### Added
