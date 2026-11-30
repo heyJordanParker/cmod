@@ -16,6 +16,8 @@ import { sessionKeyOf, sessionsWith } from '../node_modules/@cmodjs/core/runtime
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { routeAgents } from './agents.js'
+import { blocks } from './blocks.js'
+import { code } from './code.js'
 import { emphasis } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
@@ -125,6 +127,8 @@ export const cmodPlugin = defineMod({
     routeAgents(mod)
     messageRows(mod)
     emphasis(mod)
+    blocks(mod)
+    code(mod)
 
     mod.use(
       slashCommand({

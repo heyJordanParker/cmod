@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.14.0] - 2026-11-30
+
+### Added
+- Headings draw apart in Claude's replies: `#` between two rules in the claude color, `##` over one, `###` with a thin rule after it, and `####` bold, italic, and underlined.
+- `<header>Release 8.14.0</header>` in a reply draws a banner. Settings picks its color from a few dim HTML colors.
+- A code block draws a header with its `title` and language over a shaded body. Its title opens the file. A ```` ```diff lang="ts" ```` block draws each `+` and `-` line on Claude Code's diff colors, highlighted as its language.
+- A `diff` block drawn as a file tree, as /show-me writes, colors each row by what it means: added rows green, removed rows red, a row holding a change in the text color, and every other row gray. Each file and folder opens when pressed.
+- A `<-` note after a line of code or a tree row lines up with the others in one italic column.
+- Callouts: GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, and `[!CAUTION]` draw as boxes in their color with an icon and a title, and a title after the type replaces its own. Settings adds your own types, each with an icon, a color, and a title.
+- `<progress value="3" max="5">` in a reply draws the bar the status line uses, colored by its `class` as `<mark>` is.
+- A quote draws behind a bar in italics, and a `<cite>` on its last line names its source.
+- Task lists draw a check circle for a done item and an open circle for the rest, and a bullet draws as a dash. `---` draws a rule across the reply. Inline code draws as a shaded chip.
+
+### Changed
+- A markdown style's drawing fills the reply's width, as Claude Code's own blocks do. It drew only as wide as its content when it opened a reply.
+- The test kit lays out `flexGrow` and a Box's `height` as Claude Code does, so a test of a drawing that grows or clips reads what the person sees.
 ## [8.13.3] - 2026-11-30
 
 ### Fixed
