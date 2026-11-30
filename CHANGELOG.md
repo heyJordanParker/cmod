@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.13.1] - 2026-11-30
+
+### Fixed
+- A message from another session and the HTML tags in Claude's replies now draw in the chat. 8.13.0 drew them only in tests, because Claude Code asked the cmod plugin to draw only the rows of its own widgets, the Sidebar, and its bands. A message that waited for the session to be idle, such as one from a shell, still draws under "Prompt from the cmod plugin", because Claude Code asks no plugin to draw a prompt it submitted.
+
 ## [8.13.0] - 2026-11-30
 
 ### Added

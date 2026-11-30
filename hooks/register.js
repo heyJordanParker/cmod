@@ -435,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.13.0";
+var coreVersion = "8.13.1";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -11853,7 +11853,7 @@ var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefu
 };
 function registerCmodPlugin(addHook, definition, options) {
   registerHooks(addHook, definition, options, serveCmodPlugin);
-  addHook("ui.render", { component: ["AbovePrompt", "PromptHint", "SessionMode", "Spinner", "TurnDuration", "Pane"] }, routeToMod).catch(routeFailure);
+  addHook("ui.render", { component: ["AbovePrompt", "PromptHint", "SessionMode", "Spinner", "TurnDuration", "Pane", "UserMessage", "AssistantMessage"] }, routeToMod).catch(routeFailure);
   addHook("session.append", routeToMod).catch(routeFailure);
   addHook("session.receive", routeToMod).catch(routeFailure);
   addHook("agent.spawn", routeToMod).catch(routeFailure);
@@ -12228,7 +12228,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12660,7 +12660,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16618,7 +16618,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small)\b[^>]*>/i;
 var openTag = /^<(mark|kbd|ins|del|small)\b([^>]*)>$/i;
 var closeTag = /^<\/(mark|kbd|ins|del|small)\s*>$/i;
@@ -16738,24 +16738,10 @@ function emphasis(mod) {
   mod.styles.add({ kind: BlockQuote, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var badgeColors = ["claude", "suggestion", "success", "warning", "merged", "permission", "planMode", "autoAccept", "ide"];
-var envelope = /^<cmod-message from="([^"]*)"(?: title="([^"]*)")?[^>]*>\n([\s\S]*)\n<\/cmod-message>$/;
 var peerKinds = new Set(["peer", "peer-send-message"]);
-function unescaped(value) {
-  return value.replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
-}
-function sentOf({ text, origin, from }) {
-  if (from !== undefined && peerKinds.has(origin.kind))
-    return { sender: from.name, title: from.name, body: text, isPeer: true };
-  if (origin.kind !== "plugin" || origin.name !== "cmod")
-    return;
-  const [, id, title, body] = envelope.exec(text) ?? [];
-  if (id === undefined || body === undefined)
-    return;
-  return { sender: unescaped(id), title: title === undefined ? unescaped(id).slice(0, 8) : unescaped(title), body, isPeer: false };
-}
 function snippetOf(body) {
   const line = body.split(`
 `).find((each) => each.trim() !== "") ?? "";
@@ -16771,9 +16757,8 @@ function messageRows(mod) {
     reading ??= sessions.list({ running: true, everyProject: true }).then((listed) => {
       const senders = { ...mod.state.memory.senders, [missing]: null };
       for (const session of listed)
-        for (const key of [session.id, session.title])
-          if (key !== "")
-            senders[key] = session.agentType ?? null;
+        if (session.title !== "")
+          senders[session.title] = session.agentType ?? null;
       mod.state.memory.senders = senders;
     }).catch((error) => mod.log(`cmod read no sender of a message, so its row has no badge: ${String(error)}`)).finally(() => reading = undefined);
   };
@@ -16785,21 +16770,17 @@ function messageRows(mod) {
   };
   mod.styles.add({
     kind: Prompt,
-    render: (_current, props) => {
-      const sent = sentOf(props);
-      if (sent === undefined || props.isExpanded && sent.isPeer)
-        return props.Default({});
-      const agent = agentOf(sent.sender);
+    render: (_current, { text, origin, from, isExpanded, Default }) => {
+      if (from === undefined || !peerKinds.has(origin.kind) || isExpanded)
+        return Default({});
+      const agent = agentOf(from.name);
       const badge = agent === null ? [] : [Text({ backgroundColor: badgeColor(agent), color: "inverseText", bold: true, children: ` ${agent} ` }), Text({ children: " " })];
-      const head = Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: sent.title }), ...props.isExpanded ? [] : [Text({ dimColor: true, children: ` · ${snippetOf(sent.body)}` })]] });
-      if (!props.isExpanded)
-        return head;
-      return Box({ flexDirection: "column", children: [head, Markdown({ text: sent.body })] });
+      return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: from.name }), Text({ dimColor: true, children: ` · ${snippetOf(text)}` })] });
     }
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -16989,7 +16970,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17275,7 +17256,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17305,7 +17286,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -17824,7 +17805,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-e0oxVz/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-YXVHtu/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
