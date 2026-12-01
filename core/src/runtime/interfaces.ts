@@ -532,16 +532,32 @@ export function routeSessions({
     }
   }
 
+  const ownerHere = async (session: string): Promise<ProviderIdentity | undefined> => {
+    const here = await device()
+    for (const other of await providers.list(sessionsInterface)) {
+      if (other.mod === cmodPluginName || (other.device !== undefined && other.device.id !== here.id)) continue
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
+      const found = await findSession(ask, session).catch((error: unknown) => {
+        report(new Error(`cmod could not ask ${other.mod} whether it owns session ${session}, so it does not hand that session's mail there: ${messageOf(error)}`))
+        return undefined
+      })
+      if (found !== undefined) return other
+    }
+    return undefined
+  }
+
   const deliver = (session: string, resumes: boolean) =>
     inOrder(session, async () => {
       const done: number[] = []
+      const owner = resumes && holderOf(session) === undefined ? await ownerHere(session) : undefined
       for (const mail of await computer.queued(session)) {
         const holder = holderOf(session)
-        if (holder === undefined && (!resumes || done.length > 0)) break
+        if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
+        const wake = () => (owner === undefined ? computer.unheld(session, 'send', sent, context, holding) : providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...owner }))
         try {
-          if (holder === undefined || !(await messagedBySender(mail))) await (holder === undefined ? computer.unheld(session, 'send', sent, context, holding) : holder.connection.request(sessionActs.act, { action: 'send', input: sent, ...context }))
+          if (holder === undefined || !(await messagedBySender(mail))) await (holder === undefined ? wake() : holder.connection.request(sessionActs.act, { action: 'send', input: sent, ...context }))
         } catch (error) {
           if (!refused.has(mail.id)) report(error)
           refused.add(mail.id)

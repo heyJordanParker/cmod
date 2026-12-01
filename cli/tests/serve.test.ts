@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, servedChanges, serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, servedChanges, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -29,26 +29,37 @@ const transcript = (session: string, folder: string) =>
 const backgroundClaude = `#!/bin/sh
 case "$1" in
   --bg) printf '%s\\n' "$@" >> "$HOME/bg-args"; echo 'backgrounded · ended00' ;;
-  agents) if [ "$3" = "--all" ]; then echo '[{"pid":4242,"id":"ended00","cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running","state":"working"}]'; elif [ -f "$HOME/bg-args" ]; then echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"},{"pid":4242,"cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running"}]'; else echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"}]'; fi ;;
+  agents) if [ "$3" = "--all" ]; then echo '[{"pid":4242,"id":"ended00","cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running","state":"working"}]'; elif [ -f "$HOME/hc-args" ]; then echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"},{"pid":4242,"cwd":"/work","kind":"background","sessionId":"ended","name":"Fix","status":"running"}]'; else echo '[{"pid":4243,"cwd":"/work","kind":"interactive","sessionId":"alive","name":"Alive","status":"idle"}]'; fi ;;
   *) exit 1 ;;
 esac
 `
 
 const olderRecord = (home: string, status: object = {}) => JSON.stringify({ pid: process.pid, sessionId: 'older', cwd: project(home), kind: 'interactive', entrypoint: 'cli', ...status })
 
+const woken = (home: string) => {
+  const args = readFileSync(join(home, 'hc-args'), 'utf8').trimEnd().split('\n')
+  const claudeAt = args.indexOf('--') + 1
+  return { placed: args.slice(0, claudeAt), claude: args.slice(claudeAt + 1) }
+}
+
+const projectFolder = (home: string) => `.claude/projects/${project(home).replace(/[^A-Za-z0-9]/g, '-')}`
+
+async function servedFiles(home: string, status: object = {}): Promise<string> {
+  const folder = projectFolder(home)
+  await writeFiles(home, {
+    'bin/claude': backgroundClaude,
+    'work/app/.keep': '',
+    [`${folder}/ended.jsonl`]: transcript('ended', project(home)),
+    [`${folder}/older.jsonl`]: transcript('older', project(home)),
+    '.claude/sessions/1.json': olderRecord(home, status),
+    '.local/share/cmod/data/cmod/goals/ended.txt': 'Fix the login test',
+  })
+  return home
+}
+
 async function servedHome(status: object = {}, served?: string) {
-  const home = served ?? (await temporaryHome())
-  const folder = `.claude/projects/${project(home).replace(/[^A-Za-z0-9]/g, '-')}`
-  if (served === undefined) {
-    await writeFiles(home, {
-      'bin/claude': backgroundClaude,
-      'work/app/.keep': '',
-      [`${folder}/ended.jsonl`]: transcript('ended', project(home)),
-      [`${folder}/older.jsonl`]: transcript('older', project(home)),
-      '.claude/sessions/1.json': olderRecord(home, status),
-      '.local/share/cmod/data/cmod/goals/ended.txt': 'Fix the login test',
-    })
-  }
+  const home = served ?? (await servedFiles(await temporaryHome(), status))
+  const folder = projectFolder(home)
   const heardAll: unknown[] = []
   let hear: (heard: unknown) => void = () => undefined
   const serving = startCmod(home, 'serve')
@@ -193,7 +204,7 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
-test.concurrent('cmod serve resumes an ended session in the background on a message, keeps a visit in visited.json, and deletes an ended session whole', async () => {
+test.concurrent('cmod serve wakes an ended session on a message in a herdr-core terminal under its own session id, keeps a visit in visited.json, and deletes an ended session whole', async () => {
   const { home, folder, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
 
@@ -206,10 +217,35 @@ test.concurrent('cmod serve resumes an ended session in the background on a mess
   stop()
 
   expect(resumed).toEqual({ id: 1, state: 'queued' })
-  expect(readFileSync(join(home, 'bg-args'), 'utf8').trimEnd().split('\n')).toEqual(['--bg', '--resume', 'ended', '--', 'Run it again'])
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', 'Run it again'] })
+  expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
   expect([existsSync(join(home, folder, 'ended.jsonl')), existsSync(join(home, '.local/share/cmod/data/cmod/goals/ended.txt'))]).toEqual([false, false])
   expect(JSON.parse(readFileSync(join(home, '.local/share/cmod/visited.json'), 'utf8'))).toEqual({})
+})
+
+test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'owner', cwd: project(home), procStart: await startOf(process.pid), kind: 'interactive' }),
+    '.local/share/cmod/data/cmod/tasks/owner/ended.json': JSON.stringify({ id: 'ended', title: 'Fix', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true }),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t7","pid":${process.pid}}]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, mailChanges, stop } = await servedHome({}, await servedFiles(home))
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', 'Run it again'] })
 })
 
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
@@ -225,7 +261,7 @@ test.concurrent('cmod serve starts no copy of a session Claude Code still runs, 
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
-test.concurrent('two messages that reach an ended session at once resume it once, and the later one stays queued for the resumed copy', async () => {
+test.concurrent('two messages that reach an ended session at once wake it once, and the later one stays queued for the woken session', async () => {
   const { home, client, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
 
@@ -242,7 +278,7 @@ test.concurrent('two messages that reach an ended session at once resume it once
     [1, 'string'],
     [2, 'undefined'],
   ])
-  expect(readFileSync(join(home, 'bg-args'), 'utf8').trimEnd().split('\n')).toEqual(['--bg', '--resume', 'ended', '--', 'Run it again'])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', 'Run it again'])
 })
 
 test.concurrent("a message to a running session no cmod plugin holds survives a cmod serve restart in mail.sqlite, and its cmod plugin's $/hold after the restart delivers it once", async () => {

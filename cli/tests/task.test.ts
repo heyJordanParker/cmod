@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -25,15 +25,18 @@ esac
 async function backgroundHome(): Promise<string> {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
   return home
 }
 
+const withoutHerdrCore = (home: string) => ({ CLAUDE_CODE_SESSION_ID: 'starter', PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` })
+
 const lines = async (home: string, file: string) => (await readFile(join(home, file), 'utf8')).trimEnd().split('\n')
 
-test('cmod task start runs claude --bg named with the task title and with the starting session in --settings env, resolves the short id through claude agents, and prints the task', async () => {
+test('cmod task start on a computer without herdr-core runs claude --bg named with the task title and with the starting session in --settings env, resolves the short id through claude agents, and prints the task', async () => {
   const home = await backgroundHome()
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--agent', 'Explore', '--model', 'haiku', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--agent', 'Explore', '--model', 'haiku', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
   const args = await lines(home, 'bg-args')
   const settings = args[8] ?? ''
   const task = { title: 'Upgrade', agentType: 'Explore', model: 'haiku', openedBy: '', openedAt: expect.any(String), isBackground: true }
@@ -71,6 +74,27 @@ esac
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
+test('cmod task start runs the task in a herdr-core terminal of its own when the starting session runs in none, and never in the daemon of claude --bg', async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, { 'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" > "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+` })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const task = JSON.parse(started.stdout) as { readonly id: string }
+  const args = await lines(home, 'hc-args')
+  const claudeAt = args.indexOf('--') + 1
+
+  expect(started.stderr).toBe('')
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(claudeAt + 1, claudeAt + 5)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
+  expect(existsSync(join(home, 'bg-args'))).toBe(false)
+})
+
 const row = (uuid: string, parentUuid: string | null, type: string, text: string) => ({ uuid, parentUuid, type, sessionId: 'starter', isSidechain: false, timestamp: '2026-11-19T10:00:00.000Z', message: { role: type, content: text } })
 
 const starterTranscript = [
@@ -91,7 +115,7 @@ async function forkedHome(): Promise<string> {
 }
 
 async function forkOf(home: string, args: readonly string[]) {
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Try SQL', '--clone', ...args, '--json', 'Rebuild this on SQL.')
+  const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Try SQL', '--clone', ...args, '--json', 'Rebuild this on SQL.')
   const ran = (await lines(home, 'bg-args')).filter((arg) => !arg.startsWith('{'))
   const fork = ran[2] ?? ''
   const transcript = (await readFile(join(home, '.claude/projects/-work', `${fork}.jsonl`), 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -127,7 +151,7 @@ test("the starting session's tasks list a background task, with the status claud
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home }) })
   const serving = startCmod(home, 'serve')
   await serving.firstLine()
-  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--json', 'Upgrade every dependency.')
+  await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--json', 'Upgrade every dependency.')
 
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'sessions', 'read', 'tasks', '--json')
 

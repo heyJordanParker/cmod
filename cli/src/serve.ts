@@ -10,12 +10,12 @@ import { routeSessions, sessionsInterface, storeInterface, wantsMessages, type H
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
-import { activeSessions, startBackground, startTask, stopBackground, withBackgroundStatus } from './claude.js'
+import { activeSessions, claudeCode, startTask, stopBackground, withBackgroundStatus } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
-import { herdrTerminals } from './herdr.js'
+import { herdrTerminals, runInTerminal, terminalRunning } from './herdr.js'
 import { capture } from './process.js'
 import { hasExited } from './program.js'
-import { backgroundTasks, foldersIn, hasTranscript, readUsage, runningEntries, runningFolder, transcriptPaths, type HistoryIndex, type RunningEntry } from './history.js'
+import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, runningFolder, transcriptPaths, type HistoryIndex, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
@@ -72,7 +72,9 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     if (text.trim() === '') throw new Error('send needs text.')
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
     const cwd = (await index.getSession({ session, project, held: [] }))?.cwd ?? project
-    return { session: await startBackground(['--resume', session, '--', text], cwd || process.cwd()) }
+    const owner = ownerOfTask(session)
+    await runInTerminal([claudeCode(), '--resume', session, '--', text], cwd || process.cwd(), owner === undefined ? undefined : await terminalRunning(owner))
+    return { session }
   }
 
   const statusOf = (entry: RunningEntry | undefined, told: ToldAt, session: string) => {

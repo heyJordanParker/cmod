@@ -96,6 +96,10 @@ async function herdrCore<Result>(method: string, params: Readonly<Record<string,
   }
 }
 
+export function hasHerdrCore(): boolean {
+  return installed('hc') !== undefined
+}
+
 export async function terminalRunning(session: string): Promise<string | undefined> {
   const pid = runningEntries().find((entry) => entry.session === session)?.pid
   const listed = pid === undefined || installed('hc') === undefined ? [] : (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals
@@ -108,10 +112,11 @@ async function terminalOf(session: string): Promise<string> {
   return found
 }
 
-export async function runAsSubagent(parent: string, argv: readonly string[], cwd: string): Promise<string> {
+export async function runInTerminal(argv: readonly string[], cwd: string, parent: string | undefined): Promise<string> {
   const hc = installed('hc')
-  if (hc === undefined) throw new Error('herdr-core is not installed on this computer.')
-  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', '--parent', parent, '--no-notify', '--outlive-parent', '--cwd', cwd, '--', ...argv])
+  if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
+  const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
+  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', ...placed, '--cwd', cwd, '--', ...argv])
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']

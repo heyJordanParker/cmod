@@ -838,6 +838,12 @@ export function readTasks(db: Database, request: { readonly session: string; rea
   return [...indexed, ...background].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt))
 }
 
+export function ownerOfTask(task: string): string | undefined {
+  const folder = join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks')
+  if (!existsSync(folder)) return undefined
+  return readdirSync(folder).find((owner) => existsSync(join(folder, owner, `${task}.json`)))
+}
+
 export function backgroundTasks(session: string): TaskData[] {
   const folder = join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session)
   if (!existsSync(folder)) return []

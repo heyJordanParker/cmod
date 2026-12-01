@@ -211,9 +211,11 @@ esac
 `
 
 const herdrCore = `#!/bin/sh
-[ "$1" = connect ] || exit 2
-read -r line
-echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}'
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
 `
 
 const keychain = `#!/bin/sh

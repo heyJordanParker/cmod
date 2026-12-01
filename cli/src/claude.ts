@@ -10,7 +10,7 @@ import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
-import { runAsSubagent, terminalRunning } from './herdr.js'
+import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
 import { runningEntries } from './history.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
@@ -31,7 +31,7 @@ const claudeApiMs = 60_000
 
 let startedBy: string | undefined
 
-const claudeCode = (): string => (startedBy ??= present(process.env['CLAUDE_CODE_EXECPATH']) ?? parentClaudeCode() ?? 'claude')
+export const claudeCode = (): string => (startedBy ??= present(process.env['CLAUDE_CODE_EXECPATH']) ?? parentClaudeCode() ?? 'claude')
 
 const present = (path: string | undefined) => (path !== undefined && path !== '' && existsSync(path) ? path : undefined)
 
@@ -248,9 +248,9 @@ export async function startTask(session: string, { title, prompt, cwd, agentType
   const settings = JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session, ...task }) } })
   const owned = [...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), '--name', title, '--settings', settings, '--', prompt]
   const parent = await terminalRunning(session)
-  if (parent !== undefined) {
+  if (parent !== undefined || hasHerdrCore()) {
     const id = fork ?? randomUUID()
-    await runAsSubagent(parent, [claudeCode(), ...(fork === undefined ? ['--session-id', id] : ['--resume', fork]), ...owned], cwd)
+    await runInTerminal([claudeCode(), ...(fork === undefined ? ['--session-id', id] : ['--resume', fork]), ...owned], cwd, parent)
     return { id, ...task }
   }
   const id = await startBackground([...(fork === undefined ? [] : ['--resume', fork]), ...owned], cwd)

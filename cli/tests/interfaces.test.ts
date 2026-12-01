@@ -605,10 +605,39 @@ test("a session lists another device's sessions with that device, and a message 
 
   expect(listed.map((each) => [each.id, each.device])).toEqual([['devbox-1', devbox.device]])
   expect(sent).toEqual({ id: 1, state: 'queued' })
-  expect(readFileSync(join(devbox.home, 'bg-args'), 'utf8').trimEnd().split('\n')).toEqual(['--bg', '--resume', 'devbox-1', '--', 'Run it again'])
+  expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-4)).toEqual(['--resume', 'devbox-1', '--', 'Run it again'])
 })
 
-test("a background task that names another device starts there, from that device's cmod serve", async () => {
+const ownerProgram = `import { appendFileSync } from 'node:fs'
+  import { connect, NotHeld } from '${coreSource}/rpc.ts'
+  import { provide } from '${coreSource}/mod.ts'
+  await connect()
+  provide('cmod/Sessions', {
+    sessions: () => [],
+    session: (session) => {
+      if (session !== 'devbox-1') throw new NotHeld(session)
+      return { id: session, title: session, project: '/work/app', model: '', cwd: '/work/app', isRunning: false, startedAt: '', lastAt: '' }
+    },
+    send: (session, message) => void appendFileSync(\`\${process.env.HOME}/owner-sent\`, \`\${JSON.stringify([session, message.text])}\\n\`),
+  })
+  `
+
+test('a message to an ended session that a program on this computer owns goes to that program, and cmod wakes nothing itself', async () => {
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({ ...endedOn(home), 'owner.ts': ownerProgram, 'bin/owner-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/owner.ts"\n` }))
+  expect(await startCmod(mac.home, 'program', 'owner', '--no-wait', '--', 'owner-provider').firstLine()).toBe('provided')
+  await sessionOn(mac.home).start()
+  const nextMailChange = await serveChanges(mac.home).listen('cmod/Sessions', { session: 'devbox-1', part: 'mail' })
+
+  const sent = await (await sessions.get('devbox-1')).send({ type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+
+  expect(sent).toEqual({ id: 1, state: 'queued' })
+  expect(readFileSync(join(mac.home, 'owner-sent'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['devbox-1', 'Run it again']])
+  expect(existsSync(join(mac.home, 'hc-args'))).toBe(false)
+})
+
+test("a background task that names another device starts there, from that device's cmod serve, in a herdr-core terminal of its own", async () => {
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', endedOn)
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
   await listsDevices(mac, devbox)
@@ -618,11 +647,13 @@ test("a background task that names another device starts there, from that device
   await session.settle()
 
   const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), isBackground: true, device: 'devbox' })
-  const args = readFileSync(join(devbox.home, 'bg-args'), 'utf8').trimEnd().split('\n')
+  const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
-  expect(task.id).toBe('task-on-devbox')
+  expect(args.slice(0, 4)).toEqual(['run', '--bg', '--json', '--no-parent'])
+  expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)
   expect(args.at(-1)).toBe('Upgrade every dependency.')
+  expect(existsSync(join(devbox.home, 'bg-args'))).toBe(false)
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: 'test-session', title: 'Upgrade the dependencies', isBackground: true })
 })
 
