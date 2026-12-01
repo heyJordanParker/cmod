@@ -323,6 +323,10 @@ export function environment(home: string): Record<string, string | undefined> {
     CLAUDE_CODE_EXECPATH: '',
     BROWSER: '',
     SSH_CONNECTION: '',
+    CMOD_DATA: undefined,
+    CMOD_CACHE: undefined,
+    CMOD_MOD: undefined,
+    CMOD_PROGRAM: undefined,
     PATH: `${join(home, 'bin')}:${process.env['PATH']}`,
     CMOD_CORE: `file:${join(import.meta.dir, '..', '..', 'core')}`,
   }

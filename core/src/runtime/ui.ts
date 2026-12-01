@@ -142,16 +142,20 @@ async function drawComponent<Given extends object>(
   table: ElementTable,
   draw: (Default: (props: Given & { readonly children?: unknown }) => RenderElement) => RenderElement,
   drawDefault: (given: Given, isClaudesRow: boolean) => Promise<RenderElement>,
+  markdown: ((props: MarkdownProps) => RenderElement) | undefined,
 ): Promise<DrawnPiece | { readonly failure: string }> {
   const calls: { readonly given: Given; readonly drawing: RenderElement }[] = []
   let first: RenderElement
   try {
-    first = drawWith(table, () =>
-      draw(({ children, ...props }) => {
-        const drawing = table.Box({})
-        calls.push({ given: props as Given, drawing })
-        return drawing
-      }),
+    first = drawWith(
+      table,
+      () =>
+        draw(({ children, ...props }) => {
+          const drawing = table.Box({})
+          calls.push({ given: props as Given, drawing })
+          return drawing
+        }),
+      markdown,
     )
   } catch (error) {
     return { failure: threw(error) }
@@ -162,7 +166,7 @@ async function drawComponent<Given extends object>(
   let used = 0
   let second: RenderElement
   try {
-    second = drawWith(table, () => draw(() => pieces[used++] ?? Box({})))
+    second = drawWith(table, () => draw(() => pieces[used++] ?? Box({})), markdown)
   } catch (error) {
     return { failure: threw(error) }
   }
@@ -395,12 +399,12 @@ export function createUi<State extends object>({ name, claude, router, report, a
 
   const renderOf = (type: string) => markdownRenders.get(type)
 
-  const drawnBlock = (piece: MarkdownPiece<MarkdownRender>, at: StyledAt, drawClaudes: (part: MarkdownProps) => RenderElement, keyPrefix: string, table?: ElementTable): RenderElement => {
+  const drawnBlock = (piece: MarkdownPiece<MarkdownRender>, at: StyledAt, drawClaudes: (part: MarkdownProps) => RenderElement, keyPrefix: string, nestedIn?: { readonly table: ElementTable; readonly markdown: (props: MarkdownProps) => RenderElement }): RenderElement => {
     if ('text' in piece) return drawClaudes({ text: piece.text })
     const { render, props: block } = piece
     const draw = () => drawKeyed(keyPrefix, () => render.Component({ ...block, ...at, Default: ({ source = block.source }: { readonly source?: string }) => drawClaudes({ text: source }) }))
     try {
-      return table === undefined ? draw() : drawWith(table, draw, drawClaudes)
+      return nestedIn === undefined ? draw() : drawWith(nestedIn.table, draw, nestedIn.markdown)
     } catch (error) {
       render.log(threw(error))
       return drawClaudes({ text: block.source })
@@ -428,15 +432,16 @@ export function createUi<State extends object>({ name, claude, router, report, a
     const unkeyedScope = () => String(unkeyed++)
     const others = othersFrom(table, at, 0, unkeyedScope)
     if (reader === undefined) return stylers.length === 0 ? undefined : others
-    return (props: MarkdownProps) => {
+    const styled = (props: MarkdownProps): RenderElement => {
       const pieces = reader(props.text, renderOf)
       if (pieces.every((piece) => 'text' in piece)) return others(props)
       const scope = props.key ?? unkeyedScope()
       const laterKey = laterKeys(props.key)
       const drawClaudes = inheriting(props, (part) => others(part, laterKey), laterKey)
-      const drawings = pieces.map((piece, index) => drawnBlock(piece, at, drawClaudes, `${scope}:${index}:`, table))
+      const drawings = pieces.map((piece, index) => drawnBlock(piece, at, drawClaudes, `${scope}:${index}:`, { table, markdown: inheriting(props, styled, laterKey) }))
       return drawPieces(drawings.map((drawing) => ({ drawing, isClaudesRow: false })), 'pane')
     }
+    return styled
   }
 
   const markdownDrawing = (text: string, at: StyledAt): RenderElement => {
@@ -454,6 +459,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
       const pieces = reader(e.props.text, renderOf, e.requestId)
       if (pieces.every((piece) => 'text' in piece)) return next(e)
       const table = claude.ui.resolve(e)
+      const nested = markdownIn(table, styledAt(e))
       const drawClaudes = (text: string, isFirst: boolean) => next({ ...e, props: pieceProps(e.props, { text }, isFirst) } as typeof e)
       const drawn = await Promise.all(
         pieces.map(async (piece, index): Promise<DrawnPiece> => {
@@ -463,6 +469,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
             table,
             (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })),
             ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow),
+            nested,
           )
           if (!('failure' in component)) return component
           render.log(component.failure)
@@ -696,6 +703,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
         table,
         (Default) => Component({ ...e.props, ...styledAt(e), id: e.requestId, Default }),
         (given, isClaudesRow) => next({ ...e, props: pieceProps(e.props, given, isClaudesRow) } as typeof e),
+        markdownIn(table, styledAt(e)),
       )
       if ('failure' in drawn) {
         log(drawn.failure)

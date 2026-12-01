@@ -3028,6 +3028,39 @@ test("a callout draws its type's icon and title in a box of its color, and a typ
   expect(await tested.lines(Reply, { text: '> [!plan]\n> Ship it.' } as never)).toEqual(['', '╭──────────────────────────────────────────────────────────────────────────────╮', '│ ℹ Plan                                                                       │', '│ Ship it.                                                                     │', '╰──────────────────────────────────────────────────────────────────────────────╯'])
 })
 
+test('a callout, a quote, and a list item draw the blocks inside them with every style, so they nest', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '> [!NOTE] Deploy\n> The old site keeps serving. <mark>Verified</mark>\n>\n> - [x] settings load\n> - [ ] switch' } as never)).toEqual([
+    '',
+    '╭──────────────────────────────────────────────────────────────────────────────╮',
+    '│ ℹ Deploy                                                                     │',
+    '│ The old site keeps serving. \u00a0Verified\u00a0                                       │',
+    '│                                                                              │',
+    '│ ☑ settings load                                                              │',
+    '│ ☐ switch                                                                     │',
+    '╰──────────────────────────────────────────────────────────────────────────────╯',
+  ])
+  expect(await tested.lines(Reply, { text: '> Ship it.\n>\n> > [!WARNING]\n> > Deletes the index.\n>\n> <cite>you</cite>' } as never)).toEqual([
+    '',
+    '▌ Ship it.',
+    '▌',
+    '▌ ╭────────────────────────────────────────────────────────────────────────────╮',
+    '▌ │ ⚠ Warning                                                                  │',
+    '▌ │ Deletes the index.                                                         │',
+    '▌ ╰────────────────────────────────────────────────────────────────────────────╯',
+    '▌ you',
+  ])
+  expect(await tested.lines(Reply, { text: '- Run it:\n\n  > [!TIP]\n  > Faster.' } as never)).toEqual([
+    '',
+    '– Run it:',
+    '  ╭────────────────────────────────────────────────────────────────────────────╮',
+    '  │ ✓ Tip                                                                      │',
+    '  │ Faster.                                                                    │',
+    '  ╰────────────────────────────────────────────────────────────────────────────╯',
+  ])
+})
+
 test('a <progress> draws as a bar filled to its value, in the color its class names', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 

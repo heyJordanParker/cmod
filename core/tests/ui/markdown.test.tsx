@@ -323,6 +323,23 @@ test("Markdown in a pane applies the mod's block styles", async () => {
   expect(await tested.shown.pane.lines()).toEqual(['NOTES', '', '## Shopping', '', 'Buy milk.', '', 'diagram: graph TD'])
 })
 
+const framesQuotes = defineMod({
+  name: 'demo',
+  setup(mod) {
+    mod.styles.add({ kind: Heading, render: (_mod, { text }) => <Text bold>{text.toUpperCase()}</Text> })
+    mod.styles.add({ kind: BlockQuote, render: (_mod, { source }) => <Box borderStyle="round">{Markdown({ text: source.replace(/^> ?/gm, '') })}</Box> })
+    void mod.panes.add({ id: 'demo', title: 'Notes', render: () => <Markdown text={'> # Plan\n>\n> Buy milk.'} /> }).open()
+  },
+})
+
+test("a style's own Markdown draws its blocks with every style, in a reply and in a pane", async () => {
+  const tested = testMod(framesQuotes)
+
+  await tested.start()
+  expect(await tested.lines(Reply, { text: '> # Plan\n>\n> Buy milk.', isFirstOfReply: true })).toEqual([`⏺ ╭${'─'.repeat(76)}╮`, `  │PLAN${' '.repeat(72)}│`, `  │${' '.repeat(76)}│`, `  │Buy milk.${' '.repeat(67)}│`, `  ╰${'─'.repeat(76)}╯`])
+  expect(await tested.shown.pane.lines()).toEqual([`╭${'─'.repeat(78)}╮`, `│PLAN${' '.repeat(74)}│`, `│${' '.repeat(78)}│`, `│Buy milk.${' '.repeat(69)}│`, `╰${'─'.repeat(78)}╯`])
+})
+
 test("a pane's Markdown puts a blank line above a mod's block, as a reply does", async () => {
   const tested = testMod(
     defineMod({

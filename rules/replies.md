@@ -9,7 +9,7 @@ Never: a tag in a heading, a code span, a path, a command, or text the person co
 Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-project</ins>. <small>Older builds still read both.</small> Tests <progress value="12" max="40" class="warning"></progress> 12/40`
 
 ### Call out what the person must not miss with a callout
-GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, and `[!CAUTION]` draw as boxes in their color, and a title after the type replaces its own, as `> [!warning] Deletes the index`. Any other type, such as `[!decision]`, draws as a note titled with its name.
+GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, and `[!CAUTION]` draw as boxes in their color, and a title after the type replaces its own, as `> [!warning] Deletes the index`. Any other type, such as `[!decision]`, draws as a note titled with its name. A callout, a quote, and a list item draw every block inside them, so a callout can hold a task list, a diff, or another callout.
 
 ### Title a code block with its file, and mark its changes as a diff
 Example: a fence opened with ```` ```diff lang="ts" title="src/messages.ts" ````, each line starting with `+`, `-`, or a space, and `  <- why` after a line to note it.

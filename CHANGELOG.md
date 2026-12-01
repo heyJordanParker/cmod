@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.14.3] - 2026-12-01
+
+### Changed
+- A `Markdown` element a style draws inside its block draws through every markdown style, its own mod's first, as a `Markdown` element in a pane does. A quote or callout style that draws its body as `Markdown` now nests every other block. It drew through Claude Code's markdown alone.
+
+### Fixed
+- A callout, a quote, and a list item in a reply draw every block inside them with cmod's styles, so a callout holds a task list, a `<mark>`, a diff, or another callout. A `<mark>` in a callout showed as raw text, and a quote holding anything but paragraphs drew as Claude Code's plain quote.
+
 ## [8.14.2] - 2026-11-30
 
 ### Fixed

@@ -4,7 +4,7 @@ import { Progress } from '../node_modules/@cmodjs/core/ui/components.js'
 import { Link, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { fromMarkdown, gfm, gfmFromMarkdown } from '../node_modules/@cmodjs/core/vendor-markdown.js'
 
-export type Node = { readonly type: string; readonly value?: string; readonly url?: string; readonly ordered?: boolean | null; readonly start?: number | null; readonly checked?: boolean | null; readonly children?: readonly Node[] }
+export type Node = { readonly type: string; readonly value?: string; readonly url?: string; readonly ordered?: boolean | null; readonly start?: number | null; readonly checked?: boolean | null; readonly children?: readonly Node[]; readonly position?: { readonly start: { readonly offset?: number; readonly column: number }; readonly end: { readonly offset?: number } } }
 
 export type Look = { readonly bold?: true; readonly italic?: true; readonly underline?: true; readonly strikethrough?: true; readonly dimColor?: true; readonly color?: string; readonly backgroundColor?: string }
 
