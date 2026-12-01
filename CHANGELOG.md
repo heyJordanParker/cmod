@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.14.4] - 2026-12-01
+
+### Fixed
+- A message to a session that ended wakes that same session, under its own id, with `claude --resume` in a herdr-core terminal, under its owner's terminal when it is a task. It woke a new session holding a copy of the conversation, because Claude Code 2.1.333 runs `claude --bg --resume` under a new id, so a subagent came back as a second agent with no parent. A computer without herdr-core keeps the message queued.
+- A background task runs in a herdr-core terminal of its own whenever herdr-core is installed, with no parent terminal when the starting session runs in none, so Herdr lists it and no task runs in Claude Code's daemon. It ran with `claude --bg` whenever the starting session ran outside a herdr-core terminal. A computer without herdr-core still starts it with `claude --bg`.
+- A message to a session that ended and that a program on this computer owns, such as anyhost, goes to that program's `cmod/Sessions` `send`, which wakes the session where it keeps it. cmod woke its own copy.
+
 ## [8.14.3] - 2026-12-01
 
 ### Changed
