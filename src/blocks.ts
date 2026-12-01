@@ -1,7 +1,7 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { BlockQuote, Heading, HtmlBlock, List, ThematicBreak } from '../node_modules/@cmodjs/core/ui/markdown.js'
 import { Box, drawnIn, Markdown, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
-import { asMarkdown, hasTag, paragraphOf, parsed, plainOf, runsOf, segmentsOf, type Look, type Node, type Segment } from './emphasis.js'
+import { paragraphOf, parsed, plainOf, runsOf, segmentsOf, type Look, type Node, type Segment } from './emphasis.js'
 
 const header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i
 
@@ -23,7 +23,7 @@ const citeOpen = /^<cite\b[^>]*>$/i
 
 const citeClose = /^<\/cite\s*>$/i
 
-const quoteBar: Segment = { text: '▌ ', look: { color: 'claude' } }
+const barRows = 999
 
 const calloutHead = /^\[!([A-Za-z][\w-]*)\][+-]?(?:[ \t]+(.*))?$/
 
@@ -33,43 +33,6 @@ export function cellsOf(text: string): number {
 
 function rule(character: string, columns: number, color: string): JSX.Element {
   return Box({ flexGrow: 1, height: 1, overflow: 'hidden', children: Text({ color, children: character.repeat(Math.max(columns, 1)) }) })
-}
-
-export function wrapSegments(segments: readonly Segment[], columns: number): Segment[][] {
-  const lines: Segment[][] = [[]]
-  let used = 0
-  const append = (text: string, look: Look) => {
-    const line = lines[lines.length - 1] as Segment[]
-    const last = line.at(-1)
-    if (last?.look === look) line[line.length - 1] = { text: last.text + text, look }
-    else line.push({ text, look })
-    used += cellsOf(text)
-  }
-  const breakLine = () => {
-    const line = lines[lines.length - 1] as Segment[]
-    const last = line.at(-1)
-    if (last !== undefined) line[line.length - 1] = { ...last, text: last.text.trimEnd() }
-    lines.push([])
-    used = 0
-  }
-  for (const { text, look, element } of segments) {
-    if (element !== undefined) {
-      if (used > 0 && used + cellsOf(text) > columns) breakLine()
-      ;(lines[lines.length - 1] as Segment[]).push({ text, look, element })
-      used += cellsOf(text)
-      continue
-    }
-    for (const part of text.replace(/\s*\n\s*/g, ' ').split(/( +)/)) {
-      if (part === '') continue
-      if (part.trim() === '') {
-        if (used > 0) append(part, look)
-        continue
-      }
-      if (used > 0 && used + cellsOf(part) > columns) breakLine()
-      append(part, look)
-    }
-  }
-  return lines.filter((line, index) => line.length > 0 || index === 0)
 }
 
 function headingOf(source: string, depth: number, columns: number): JSX.Element {
@@ -90,14 +53,25 @@ function markerOf(list: Node, item: Node, index: number): Segment {
   return { text: hasNerdFont ? '\u{F0374}  ' : '– ', look: {} }
 }
 
-function itemsOf(list: Node, depth: number): JSX.Element[] {
+function sourceOf(text: string, node: Node): string {
+  const { start, end } = node.position ?? { start: { column: 1 }, end: {} }
+  const [first = '', ...rest] = text.slice(start.offset, end.offset).split('\n')
+  const indent = new RegExp(`^ {0,${start.column - 1}}`)
+  return [first, ...rest.map((line) => line.replace(indent, ''))].join('\n')
+}
+
+function blockOf(text: string, node: Node, look: Look): JSX.Element {
+  return node.type === 'paragraph' ? paragraphOf(node, look) : Markdown({ text: sourceOf(text, node) })
+}
+
+function itemsOf(text: string, list: Node, depth: number): JSX.Element[] {
   return (list.children ?? []).flatMap((item, index) => {
     const marker = markerOf(list, item, index)
     const look: Look = item.checked === true ? { color: 'inactive', strikethrough: true } : {}
     const indent = depth * 2 + cellsOf(marker.text)
     const [first, ...rest] = item.children ?? []
-    const head = Box({ paddingLeft: depth * 2, children: [Text({ ...marker.look, children: marker.text }), first === undefined ? Text({ children: '' }) : paragraphOf(first, look)] })
-    return [head, ...rest.flatMap((child) => (child.type === 'list' ? itemsOf(child, depth + 1) : [Box({ paddingLeft: indent, children: paragraphOf(child, look) })]))]
+    const head = Box({ paddingLeft: depth * 2, children: [Box({ flexShrink: 0, children: Text({ ...marker.look, children: marker.text }) }), first === undefined ? Text({ children: '' }) : Box({ flexGrow: 1, flexDirection: 'column', children: blockOf(text, first, look) })] })
+    return [head, ...rest.flatMap((child) => (child.type === 'list' ? itemsOf(text, child, depth + 1) : [Box({ paddingLeft: indent, flexDirection: 'column', children: blockOf(text, child, look) })]))]
   })
 }
 
@@ -119,28 +93,26 @@ function calloutOf(source: string): JSX.Element | undefined {
   })
 }
 
-type Quote = { readonly paragraphs: readonly (readonly Node[])[]; readonly cite: string | undefined }
-
-function quoteOf(paragraphs: readonly Node[]): Quote {
-  const nodes = paragraphs.map((paragraph) => paragraph.children ?? [])
-  const last = nodes.at(-1) ?? []
-  const open = last.findLastIndex((node) => node.type === 'html' && citeOpen.test(node.value ?? ''))
-  const close = last.findIndex((node, index) => index > open && node.type === 'html' && citeClose.test(node.value ?? ''))
-  if (open === -1 || close === -1 || last.slice(close + 1).some((node) => plainOf(node).trim() !== '')) return { paragraphs: nodes, cite: undefined }
-  const cite = last.slice(open + 1, close).map(plainOf).join('').trim()
-  const said = last.slice(0, open)
-  const kept = said.some((node) => plainOf(node).trim() !== '') ? [...nodes.slice(0, -1), said] : nodes.slice(0, -1)
-  return { paragraphs: kept, cite }
+function citeOf(node: Node | undefined): { readonly said: Node | undefined; readonly cite: string } | undefined {
+  const nodes = node?.type === 'paragraph' ? (node.children ?? []) : []
+  const open = nodes.findLastIndex((each) => each.type === 'html' && citeOpen.test(each.value ?? ''))
+  const close = nodes.findIndex((each, index) => index > open && each.type === 'html' && citeClose.test(each.value ?? ''))
+  if (open === -1 || close === -1 || nodes.slice(close + 1).some((each) => plainOf(each).trim() !== '')) return undefined
+  const said = nodes.slice(0, open).map((each, index) => (index === open - 1 && each.value !== undefined ? { ...each, value: each.value.trimEnd() } : each))
+  return { said: said.some((each) => plainOf(each).trim() !== '') ? { type: 'paragraph', children: said } : undefined, cite: nodes.slice(open + 1, close).map(plainOf).join('').trim() }
 }
 
-function quoteRows({ paragraphs, cite }: Quote, columns: number): JSX.Element[] {
-  const room = columns - cellsOf(quoteBar.text)
-  const rows = paragraphs.flatMap((nodes, index) => {
-    const lines = wrapSegments(segmentsOf(nodes, { italic: true }), room)
-    return [...(index === 0 ? [] : [[]]), ...lines]
-  })
-  const citeLines = cite === undefined ? [] : wrapSegments([{ text: cite, look: { color: 'inactive' } }], room)
-  return [...rows, ...citeLines].map((line) => Text({ children: runsOf([quoteBar, ...line]) }))
+function quoteOf(source: string): JSX.Element {
+  const inner = source
+    .split('\n')
+    .map((line) => line.replace(/^ {0,3}> ?/, ''))
+    .join('\n')
+  const nodes = parsed(inner)
+  const cited = citeOf(nodes.at(-1))
+  const said = cited === undefined ? nodes : [...nodes.slice(0, -1), ...(cited.said === undefined ? [] : [cited.said])]
+  const drawn = said.map((node, index) => Box({ flexDirection: 'column', ...(index === 0 ? {} : { marginTop: 1 }), children: blockOf(inner, node, { italic: true }) }))
+  const bar = Box({ position: 'absolute', top: 0, bottom: 0, left: 0, width: 1, overflow: 'hidden', children: Text({ color: 'claude', children: Array.from({ length: barRows }, () => '▌').join('\n') }) })
+  return Box({ paddingLeft: 2, flexDirection: 'column', children: [bar, ...drawn, ...(cited === undefined ? [] : [Text({ color: 'inactive', wrap: 'wrap', children: cited.cite })])] })
 }
 
 export function blocks<State extends object>(mod: Mod<State>): void {
@@ -160,17 +132,11 @@ export function blocks<State extends object>(mod: Mod<State>): void {
     kind: List,
     render: (_current, { source }) => {
       const [list] = parsed(source)
-      return Box({ flexDirection: 'column', children: list === undefined ? [] : itemsOf(list, 0) })
+      return Box({ flexDirection: 'column', children: list === undefined ? [] : itemsOf(source, list, 0) })
     },
   })
   mod.styles.add({
     kind: BlockQuote,
-    render: (_current, { source, columns, Default }) => {
-      const callout = calloutOf(source)
-      if (callout !== undefined) return callout
-      const children = parsed(source)[0]?.children ?? []
-      if (children.length === 0 || children.some((child) => child.type !== 'paragraph')) return Default(hasTag(source) ? { source: asMarkdown(source) } : {})
-      return Box({ flexDirection: 'column', children: quoteRows(quoteOf(children), columns) })
-    },
+    render: (_current, { source }) => calloutOf(source) ?? quoteOf(source),
   })
 }

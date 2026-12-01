@@ -435,7 +435,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.14.2";
+var coreVersion = "8.14.3";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -8045,7 +8045,7 @@ function inheriting(props, draw, laterKey = laterKeys(props.key)) {
 function threw(error) {
   return `threw, so Claude Code draws its own: ${messageOf(error)}`;
 }
-async function drawComponent(table, draw, drawDefault) {
+async function drawComponent(table, draw, drawDefault, markdown) {
   const calls = [];
   let first;
   try {
@@ -8053,7 +8053,7 @@ async function drawComponent(table, draw, drawDefault) {
       const drawing = table.Box({});
       calls.push({ given: props, drawing });
       return drawing;
-    }));
+    }), markdown);
   } catch (error) {
     return { failure: threw(error) };
   }
@@ -8064,7 +8064,7 @@ async function drawComponent(table, draw, drawDefault) {
   let used = 0;
   let second;
   try {
-    second = drawWith(table, () => draw(() => pieces[used++] ?? Box({})));
+    second = drawWith(table, () => draw(() => pieces[used++] ?? Box({})), markdown);
   } catch (error) {
     return { failure: threw(error) };
   }
@@ -8258,13 +8258,13 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     };
   };
   const renderOf = (type) => markdownRenders.get(type);
-  const drawnBlock = (piece, at, drawClaudes, keyPrefix, table) => {
+  const drawnBlock = (piece, at, drawClaudes, keyPrefix, nestedIn) => {
     if ("text" in piece)
       return drawClaudes({ text: piece.text });
     const { render, props: block } = piece;
     const draw = () => drawKeyed(keyPrefix, () => render.Component({ ...block, ...at, Default: ({ source = block.source }) => drawClaudes({ text: source }) }));
     try {
-      return table === undefined ? draw() : drawWith(table, draw, drawClaudes);
+      return nestedIn === undefined ? draw() : drawWith(nestedIn.table, draw, nestedIn.markdown);
     } catch (error) {
       render.log(threw(error));
       return drawClaudes({ text: block.source });
@@ -8292,16 +8292,17 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     const others = othersFrom(table, at, 0, unkeyedScope);
     if (reader === undefined)
       return stylers.length === 0 ? undefined : others;
-    return (props) => {
+    const styled = (props) => {
       const pieces = reader(props.text, renderOf);
       if (pieces.every((piece) => ("text" in piece)))
         return others(props);
       const scope = props.key ?? unkeyedScope();
       const laterKey = laterKeys(props.key);
       const drawClaudes = inheriting(props, (part) => others(part, laterKey), laterKey);
-      const drawings = pieces.map((piece, index) => drawnBlock(piece, at, drawClaudes, `${scope}:${index}:`, table));
+      const drawings = pieces.map((piece, index) => drawnBlock(piece, at, drawClaudes, `${scope}:${index}:`, { table, markdown: inheriting(props, styled, laterKey) }));
       return drawPieces(drawings.map((drawing) => ({ drawing, isClaudesRow: false })), "pane");
     };
+    return styled;
   };
   const markdownDrawing = (text, at) => {
     const pieces = read === undefined ? [] : read(text, renderOf);
@@ -8321,12 +8322,13 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       if (pieces.every((piece) => ("text" in piece)))
         return next(e);
       const table = claude.ui.resolve(e);
+      const nested = markdownIn(table, styledAt(e));
       const drawClaudes = (text, isFirst) => next({ ...e, props: pieceProps(e.props, { text }, isFirst) });
       const drawn = await Promise.all(pieces.map(async (piece, index) => {
         if ("text" in piece)
           return { drawing: await drawClaudes(piece.text, index === 0), isClaudesRow: true };
         const { render, props: block } = piece;
-        const component = await drawComponent(table, (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })), ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow));
+        const component = await drawComponent(table, (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })), ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow), nested);
         if (!("failure" in component))
           return component;
         render.log(component.failure);
@@ -8563,7 +8565,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       if (e.component !== component)
         return next(e);
       const table = claude.ui.resolve(e);
-      const drawn = await drawComponent(table, (Default) => Component({ ...e.props, ...styledAt(e), id: e.requestId, Default }), (given, isClaudesRow) => next({ ...e, props: pieceProps(e.props, given, isClaudesRow) }));
+      const drawn = await drawComponent(table, (Default) => Component({ ...e.props, ...styledAt(e), id: e.requestId, Default }), (given, isClaudesRow) => next({ ...e, props: pieceProps(e.props, given, isClaudesRow) }), markdownIn(table, styledAt(e)));
       if ("failure" in drawn) {
         log(drawn.failure);
         return next(e);
@@ -12232,7 +12234,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12664,7 +12666,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16622,7 +16624,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -16755,7 +16757,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -16768,56 +16770,13 @@ var calloutTypes = {
 };
 var citeOpen = /^<cite\b[^>]*>$/i;
 var citeClose = /^<\/cite\s*>$/i;
-var quoteBar = { text: "▌ ", look: { color: "claude" } };
+var barRows = 999;
 var calloutHead = /^\[!([A-Za-z][\w-]*)\][+-]?(?:[ \t]+(.*))?$/;
 function cellsOf(text) {
   return [...text].length;
 }
 function rule(character, columns, color) {
   return Box({ flexGrow: 1, height: 1, overflow: "hidden", children: Text({ color, children: character.repeat(Math.max(columns, 1)) }) });
-}
-function wrapSegments(segments, columns) {
-  const lines = [[]];
-  let used = 0;
-  const append = (text, look) => {
-    const line = lines[lines.length - 1];
-    const last = line.at(-1);
-    if (last?.look === look)
-      line[line.length - 1] = { text: last.text + text, look };
-    else
-      line.push({ text, look });
-    used += cellsOf(text);
-  };
-  const breakLine = () => {
-    const line = lines[lines.length - 1];
-    const last = line.at(-1);
-    if (last !== undefined)
-      line[line.length - 1] = { ...last, text: last.text.trimEnd() };
-    lines.push([]);
-    used = 0;
-  };
-  for (const { text, look, element } of segments) {
-    if (element !== undefined) {
-      if (used > 0 && used + cellsOf(text) > columns)
-        breakLine();
-      lines[lines.length - 1].push({ text, look, element });
-      used += cellsOf(text);
-      continue;
-    }
-    for (const part of text.replace(/\s*\n\s*/g, " ").split(/( +)/)) {
-      if (part === "")
-        continue;
-      if (part.trim() === "") {
-        if (used > 0)
-          append(part, look);
-        continue;
-      }
-      if (used > 0 && used + cellsOf(part) > columns)
-        breakLine();
-      append(part, look);
-    }
-  }
-  return lines.filter((line, index) => line.length > 0 || index === 0);
 }
 function headingOf(source, depth, columns) {
   const [node] = parsed2(source);
@@ -16841,14 +16800,25 @@ function markerOf(list, item, index) {
     return { text: hasNerdFont ? "\uDB80\uDD30  " : "☐ ", look: {} };
   return { text: hasNerdFont ? "\uDB80\uDF74  " : "– ", look: {} };
 }
-function itemsOf(list, depth) {
+function sourceOf(text, node) {
+  const { start, end } = node.position ?? { start: { column: 1 }, end: {} };
+  const [first = "", ...rest] = text.slice(start.offset, end.offset).split(`
+`);
+  const indent = new RegExp(`^ {0,${start.column - 1}}`);
+  return [first, ...rest.map((line) => line.replace(indent, ""))].join(`
+`);
+}
+function blockOf(text, node, look) {
+  return node.type === "paragraph" ? paragraphOf(node, look) : Markdown({ text: sourceOf(text, node) });
+}
+function itemsOf(text, list, depth) {
   return (list.children ?? []).flatMap((item, index) => {
     const marker = markerOf(list, item, index);
     const look = item.checked === true ? { color: "inactive", strikethrough: true } : {};
     const indent = depth * 2 + cellsOf(marker.text);
     const [first, ...rest] = item.children ?? [];
-    const head = Box({ paddingLeft: depth * 2, children: [Text({ ...marker.look, children: marker.text }), first === undefined ? Text({ children: "" }) : paragraphOf(first, look)] });
-    return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(child, depth + 1) : [Box({ paddingLeft: indent, children: paragraphOf(child, look) })])];
+    const head = Box({ paddingLeft: depth * 2, children: [Box({ flexShrink: 0, children: Text({ ...marker.look, children: marker.text }) }), first === undefined ? Text({ children: "" }) : Box({ flexGrow: 1, flexDirection: "column", children: blockOf(text, first, look) })] });
+    return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(text, child, depth + 1) : [Box({ paddingLeft: indent, flexDirection: "column", children: blockOf(text, child, look) })])];
   });
 }
 function calloutOf(source) {
@@ -16871,26 +16841,26 @@ function calloutOf(source) {
     children: [Text({ color, bold: true, children: `${type.icon} ${title === "" ? type.title : title}` }), ...body === "" ? [] : [Markdown({ text: body })]]
   });
 }
-function quoteOf(paragraphs) {
-  const nodes = paragraphs.map((paragraph) => paragraph.children ?? []);
-  const last = nodes.at(-1) ?? [];
-  const open = last.findLastIndex((node) => node.type === "html" && citeOpen.test(node.value ?? ""));
-  const close = last.findIndex((node, index) => index > open && node.type === "html" && citeClose.test(node.value ?? ""));
-  if (open === -1 || close === -1 || last.slice(close + 1).some((node) => plainOf(node).trim() !== ""))
-    return { paragraphs: nodes, cite: undefined };
-  const cite = last.slice(open + 1, close).map(plainOf).join("").trim();
-  const said = last.slice(0, open);
-  const kept = said.some((node) => plainOf(node).trim() !== "") ? [...nodes.slice(0, -1), said] : nodes.slice(0, -1);
-  return { paragraphs: kept, cite };
+function citeOf(node) {
+  const nodes = node?.type === "paragraph" ? node.children ?? [] : [];
+  const open = nodes.findLastIndex((each) => each.type === "html" && citeOpen.test(each.value ?? ""));
+  const close = nodes.findIndex((each, index) => index > open && each.type === "html" && citeClose.test(each.value ?? ""));
+  if (open === -1 || close === -1 || nodes.slice(close + 1).some((each) => plainOf(each).trim() !== ""))
+    return;
+  const said = nodes.slice(0, open).map((each, index) => index === open - 1 && each.value !== undefined ? { ...each, value: each.value.trimEnd() } : each);
+  return { said: said.some((each) => plainOf(each).trim() !== "") ? { type: "paragraph", children: said } : undefined, cite: nodes.slice(open + 1, close).map(plainOf).join("").trim() };
 }
-function quoteRows({ paragraphs, cite }, columns) {
-  const room = columns - cellsOf(quoteBar.text);
-  const rows = paragraphs.flatMap((nodes, index) => {
-    const lines = wrapSegments(segmentsOf(nodes, { italic: true }), room);
-    return [...index === 0 ? [] : [[]], ...lines];
-  });
-  const citeLines = cite === undefined ? [] : wrapSegments([{ text: cite, look: { color: "inactive" } }], room);
-  return [...rows, ...citeLines].map((line) => Text({ children: runsOf2([quoteBar, ...line]) }));
+function quoteOf(source) {
+  const inner = source.split(`
+`).map((line) => line.replace(/^ {0,3}> ?/, "")).join(`
+`);
+  const nodes = parsed2(inner);
+  const cited = citeOf(nodes.at(-1));
+  const said = cited === undefined ? nodes : [...nodes.slice(0, -1), ...cited.said === undefined ? [] : [cited.said]];
+  const drawn = said.map((node, index) => Box({ flexDirection: "column", ...index === 0 ? {} : { marginTop: 1 }, children: blockOf(inner, node, { italic: true }) }));
+  const bar = Box({ position: "absolute", top: 0, bottom: 0, left: 0, width: 1, overflow: "hidden", children: Text({ color: "claude", children: Array.from({ length: barRows }, () => "▌").join(`
+`) }) });
+  return Box({ paddingLeft: 2, flexDirection: "column", children: [bar, ...drawn, ...cited === undefined ? [] : [Text({ color: "inactive", wrap: "wrap", children: cited.cite })]] });
 }
 function blocks(mod) {
   mod.styles.add({ kind: Heading, render: (_current, { source, depth, columns }) => headingOf(source, depth, columns) });
@@ -16910,24 +16880,16 @@ function blocks(mod) {
     kind: List2,
     render: (_current, { source }) => {
       const [list] = parsed2(source);
-      return Box({ flexDirection: "column", children: list === undefined ? [] : itemsOf(list, 0) });
+      return Box({ flexDirection: "column", children: list === undefined ? [] : itemsOf(source, list, 0) });
     }
   });
   mod.styles.add({
     kind: BlockQuote,
-    render: (_current, { source, columns, Default }) => {
-      const callout = calloutOf(source);
-      if (callout !== undefined)
-        return callout;
-      const children = parsed2(source)[0]?.children ?? [];
-      if (children.length === 0 || children.some((child) => child.type !== "paragraph"))
-        return Default(hasTag(source) ? { source: asMarkdown(source) } : {});
-      return Box({ flexDirection: "column", children: quoteRows(quoteOf(children), columns) });
-    }
+    render: (_current, { source }) => calloutOf(source) ?? quoteOf(source)
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17043,7 +17005,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17120,7 +17082,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17310,7 +17272,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17596,7 +17558,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17626,7 +17588,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18147,7 +18109,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-eKSJAE/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-TJnsdX/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
