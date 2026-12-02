@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.0] - 2026-12-02
+
+### Added
+- `cmod sessions send` names the project and device of the session it reached beside its title, and says whether the message starts a turn now, reaches the session at its next tool call or once its turn ends, or waits in its mail until the person answers a dialog. `--json` prints the mail's id, the session's title, project, device, and status, and `startsTurn`. An agent that sends a message can tell whom it reached and when the message lands. It printed only the mail id and the title.
+
 ## [8.14.4] - 2026-12-01
 
 ### Fixed
