@@ -66,6 +66,7 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   })
   await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/old.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: 'old', timestamp: '2026-11-20T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } })}\n` })
   const nextMailChange = await serveChanges(home).listen('cmod/Sessions', { session: 'worker', part: 'mail' })
+  const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const fromOutside = await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Rerun the deploy')
   const fromPlanner = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'send', 'worker', 'Tests pass.', '--note')
@@ -84,10 +85,10 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   stop()
 
   expect([fromOutside, fromPlanner, answered, queued, stopped, ended, endedNow, compacted, compactedHere, running, deleted]).toEqual([
-    { exitCode: 0, stdout: 'Sent message 1 to session worker. It arrives as soon as the session can take it, and cmod sessions read mail worker shows when.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Sent message 2 to session worker. It arrives as soon as the session can take it, and cmod sessions read mail worker shows when.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Sent message 3 to session worker. It arrives as soon as the session can take it, and cmod sessions read mail worker shows when.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Sent message 4 to session stalled. It arrives as soon as the session can take it, and cmod sessions read mail stalled shows when.\n', stderr: '' },
+    { exitCode: 0, stdout: `Sent message 1 to session worker in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail worker shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 2 to session worker in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail worker shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 3 to session worker in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail worker shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 4 to session stalled in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail stalled shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: 'Stopped the turn of session worker.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session worker ends once its turn ends.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session stalled ends now.\n', stderr: '' },
@@ -181,7 +182,7 @@ test.concurrent('cmod sessions takes any unique start of a session id, refuses a
   await actedTimes(maintainer, 1)
   stop()
 
-  expect(sent).toEqual({ exitCode: 0, stdout: 'Sent message 1 to session 345d8519 (php#). It arrives as soon as the session can take it, and cmod sessions read mail 345d8519 shows when.\n', stderr: '' })
+  expect(sent).toEqual({ exitCode: 0, stdout: `Sent message 1 to session 345d8519 (php#) in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail 345d8519 shows when it arrives.\n`, stderr: '' })
   expect(ambiguous).toEqual({ exitCode: 1, stdout: '', stderr: `cmod sessions: 2 sessions start with 345d. Give more of the id:\n2026-11-25 11:00  ${fork}  php# fork  running  on ${device.name}\n2026-11-25 10:00  ${maintainer}  php#  running  on ${device.name}\n` })
   expect(missing).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: no session id starts with abcdef12. cmod sessions list --every-project lists the sessions.\n' })
   expect(acted).toEqual([[maintainer, 'send', { type: 'prompt', text: 'Rerun the deploy' }]])
@@ -191,6 +192,7 @@ test.concurrent('a session Claude Code records as running before cmod indexed an
   const started = 'b2349836-f62a-4c0c-9168-42dfcd23b400'
   const { home, acted, actedTimes, stop } = await servedSessions({ [started]: {} })
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: started, cwd: home, procStart: await startOf(process.pid), name: 'Upgrade', status: 'busy', startedAt: Date.parse('2026-11-25T10:00:00.000Z') }) })
+  const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')
   const sent = await cmodWith(home, outside, 'sessions', 'send', 'b2349836', 'Rerun the deploy')
@@ -198,8 +200,39 @@ test.concurrent('a session Claude Code records as running before cmod indexed an
   stop()
 
   expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as readonly { readonly id: string; readonly title: string; readonly cwd: string; readonly startedAt: string; readonly isRunning: boolean; readonly status?: string }[]).map(({ id, title, cwd, startedAt, isRunning, status }) => ({ id, title, cwd, startedAt, isRunning, status }))]).toEqual([0, '', [{ id: started, title: 'Upgrade', cwd: home, startedAt: '2026-11-25T10:00:00.000Z', isRunning: true, status: 'busy' }]])
-  expect(sent).toEqual({ exitCode: 0, stdout: 'Sent message 1 to session b2349836 (Upgrade). It arrives as soon as the session can take it, and cmod sessions read mail b2349836 shows when.\n', stderr: '' })
+  expect(sent).toEqual({ exitCode: 0, stdout: `Sent message 1 to session b2349836 (Upgrade) in ${home} on ${device.name}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail b2349836 shows when it arrives.\n`, stderr: '' })
   expect(acted).toEqual([[started, 'send', { type: 'prompt', text: 'Rerun the deploy' }]])
+})
+
+test.concurrent('a send names the title, project, and device of the session it reached, and whether the message starts a turn now or waits in its mail', async () => {
+  const { home, actedTimes, stop } = await servedSessions({ idle: {}, working: {}, asking: {} })
+  const procStart = await startOf(process.pid)
+  const record = (session: string, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, name: `The ${session} one`, status, startedAt: Date.parse('2026-11-25T10:00:00.000Z'), ...extra })
+  await writeFiles(home, {
+    '.claude/sessions/1.json': record('idle', 'idle'),
+    '.claude/sessions/2.json': record('working', 'busy'),
+    '.claude/sessions/3.json': record('asking', 'waiting', { waitingFor: 'permission prompt' }),
+  })
+  const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly id: string; readonly name: string }
+
+  const sent = [
+    await cmodWith(home, outside, 'sessions', 'send', 'idle', 'Rerun the deploy'),
+    await cmodWith(home, outside, 'sessions', 'send', 'idle', 'The deploy is green.', '--note'),
+    await cmodWith(home, outside, 'sessions', 'send', 'working', 'Rerun the deploy'),
+    await cmodWith(home, outside, 'sessions', 'send', 'asking', 'Rerun the deploy'),
+  ]
+  const json = await cmodWith(home, outside, 'sessions', 'send', 'idle', 'Rerun the deploy', '--json')
+  await actedTimes('idle', 3)
+  stop()
+
+  const reached = (session: string) => `session ${session} (The ${session} one) in ${home} on ${device.name}`
+  expect(sent).toEqual([
+    { exitCode: 0, stdout: `Sent message 1 to ${reached('idle')}. It is idle, so the message starts a turn now. cmod sessions read mail idle shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 2 to ${reached('idle')}. It is idle, so it reads the note with its next prompt. cmod sessions read mail idle shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 3 to ${reached('working')}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail working shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 4 to ${reached('asking')}. It waits for the person to answer permission prompt, so the message waits in its mail until then. cmod sessions read mail asking shows when it arrives.\n`, stderr: '' },
+  ])
+  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 5, state: 'queued', session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
 })
 
 test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, from its own process and outside the session's, and stops no other", async () => {

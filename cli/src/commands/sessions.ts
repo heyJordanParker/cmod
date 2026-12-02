@@ -271,10 +271,13 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const session = await resolved(given)
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
     const from = own === undefined ? {} : { from: { session: own, title: (await ask<SessionData>(conversationMethods.session, { session: own })).title } }
-    const receipt = (await act(session, 'send', { type: values['note'] === true ? Note : Prompt, text, ...from, ...replyTo })) as SendReceipt | null
-    const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}`
+    const type = values['note'] === true ? Note : Prompt
+    const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo })) as SendReceipt | null
+    const arrival = reached === undefined ? undefined : arrivalOf(reached, type)
+    const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}${reached === undefined ? '' : ` in ${reached.project}`}${reached?.device === undefined ? '' : ` on ${reached.device.name}`}`
     const message = receipt?.id === undefined ? 'the message' : `message ${receipt.id}`
-    process.stdout.write(`Sent ${message} to ${named}. It arrives as soon as the session can take it, and cmod sessions read mail ${session.slice(0, 8)} shows when.\n`)
+    const receiver = reached === undefined ? {} : { session: { id: reached.id, title: reached.title, project: reached.project, isRunning: reached.isRunning, ...(reached.device === undefined ? {} : { device: reached.device }), ...(reached.status === undefined ? {} : { status: reached.status }), ...(reached.waitingFor === undefined ? {} : { waitingFor: reached.waitingFor }) } }
+    print({ ...receipt, ...receiver, ...(arrival?.startsTurn === undefined ? {} : { startsTurn: arrival.startsTurn }) }, () => `Sent ${message} to ${named}. ${arrival?.words ?? 'It arrives as soon as the session can take it.'} cmod sessions read mail ${session.slice(0, 8)} shows when it arrives.\n`)
     return 0
   }
   if (command === 'start' && rest.length === 1) {
@@ -420,6 +423,14 @@ function sessionLine(session: SessionData): string {
   const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${session.status === 'busy' ? 'working' : 'running'}`
   const device = session.device === undefined ? '' : `  on ${session.device.name}`
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
+}
+
+function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note): { readonly startsTurn?: boolean; readonly words: string } {
+  if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
+  if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
+  if (session.status === 'busy' || session.status === 'shell') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
+  if (session.status === 'idle') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }
+  return { words: 'It arrives as soon as the session can take it.' }
 }
 
 function taskLine(task: TaskData): string {
