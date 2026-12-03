@@ -9,7 +9,7 @@ import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../util
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
-import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf } from './deadline.js'
+import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcMessage, type RpcRoutes } from './rpc.js'
@@ -70,7 +70,7 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type HeldSession = { readonly session: string; readonly project: string; readonly cwd: string }
+export type HeldSession = { readonly session: string; readonly project: string; readonly cwd: string; readonly acceptsMail?: true }
 
 export type HeldStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
 
@@ -382,7 +382,14 @@ export type Mail = {
   readonly asUser: boolean
   readonly sentAt: string
   readonly deliveredAt?: string
+  readonly failure?: string
 }
+
+class Undelivered extends Error {}
+
+export const acceptMs = callDeadline.ms
+
+export const mailTtlMs = longestMs
 
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, holding: HoldingOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
@@ -394,9 +401,10 @@ export type SessionComputer = {
   remove(session: string, context: SessionContext, holding: HoldingOf): Promise<void>
   stop(session: string): Promise<boolean>
   ended(session: string, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
-  queue(mail: Omit<Mail, 'id' | 'deliveredAt'>): Promise<number>
+  queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<number>
   queued(session: string): Promise<readonly Mail[]>
   delivered(id: number, at: string): Promise<void>
+  failed(id: number, failure: string): Promise<void>
   mail(session: string, options: { readonly last?: number }): Promise<readonly Mail[]>
 }
 
@@ -449,6 +457,16 @@ export function routeSessions({
 }): SessionRouting {
   type Holder = HeldSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: HeldStatus; readonly toldAt: number }
   const holders = new Map<Pick<Peer, 'request' | 'notify'>, Holder>()
+  const connectionNumbers = new WeakMap<object, number>()
+  let connectionsSeen = 0
+  const connectionNumber = (connection: object) => {
+    const known = connectionNumbers.get(connection)
+    if (known !== undefined) return known
+    connectionsSeen += 1
+    connectionNumbers.set(connection, connectionsSeen)
+    return connectionsSeen
+  }
+  const warnedPairs = new Set<string>()
   const holderOf = (session: string) => [...holders.values()].find((holder) => holder.session === session)
   const toldAt = (): ToldAt => new Map([...holders.values()].map((holder) => [holder.session, holder.toldAt]))
   const holding: HoldingOf = (session) => {
@@ -539,13 +557,34 @@ export function routeSessions({
     return run
   }
 
-  const messagedBySender = async (mail: Mail): Promise<boolean> => {
-    const sender = mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : holderOf(mail.from)
-    if (sender === undefined) return false
+  const senderOf = (mail: Mail) => (mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : holderOf(mail.from))
+
+  const accepted = async (by: Holder, method: string, params: object): Promise<unknown> => {
+    const passed = new AbortController()
+    if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new Undelivered(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s, so cmod stopped delivering it. Send it again.`)))
     try {
-      await sender.connection.request(sessionActs.message, { to: mail.session, text: mail.text })
+      return await by.connection.request(method, params, passed.signal)
+    } catch (error) {
+      if (passed.signal.aborted) throw passed.signal.reason
+      if (error instanceof RpcError && error.code === rpcCodes.closed) throw new Undelivered(`Session ${by.session}'s connection closed before it answered ${method}, so cmod stopped delivering it. It may have arrived, so check before you send it again.`)
+      throw error
+    } finally {
+      passed.abort()
+    }
+  }
+
+  const bounce = async (mail: Mail, failure: string) => {
+    await computer.failed(mail.id, failure)
+    report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
+    changed({ session: mail.session, part: 'mail' })
+  }
+
+  const messagedBySender = async (sender: Holder, mail: Mail): Promise<boolean> => {
+    try {
+      await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
       return true
     } catch (error) {
+      if (error instanceof Undelivered) throw error
       if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
       return false
     }
@@ -572,12 +611,21 @@ export function routeSessions({
       for (const mail of await computer.queued(session)) {
         const holder = holderOf(session)
         if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
+        if (now() - Date.parse(mail.sentAt) > mailTtlMs) {
+          await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
+          continue
+        }
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
-        const wake = () => (owner === undefined ? computer.unheld(session, 'send', sent, context, holding) : providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...owner }))
+        const sender = holder === undefined ? undefined : senderOf(mail)
         try {
-          if (holder === undefined || !(await messagedBySender(mail))) await (holder === undefined ? wake() : holder.connection.request(sessionActs.act, { action: 'send', input: sent, ...context }))
+          if (holder === undefined) await (owner === undefined ? computer.unheld(session, 'send', sent, context, holding) : providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...owner }))
+          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(holder, sessionActs.act, { action: 'send', input: sent, ...context })
         } catch (error) {
+          if (error instanceof Undelivered) {
+            await bounce(mail, error.message)
+            continue
+          }
           if (!refused.has(mail.id)) report(error)
           refused.add(mail.id)
           break
@@ -741,10 +789,17 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.hold) {
-        const { session, project, cwd } = params as HeldSession
+        const { session, project, cwd, acceptsMail } = params as HeldSession
         const known = holders.get(connection)
-        for (const [each, holder] of holders) if (holder.session === session && each !== connection) holders.delete(each)
-        holders.set(connection, { session, project, cwd, connection, ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        for (const [each, holder] of holders) {
+          if (holder.session !== session || each === connection) continue
+          holders.delete(each)
+          const pair = `${session} ${[connectionNumber(each), connectionNumber(connection)].sort((a, b) => a - b).join(' ')}`
+          if (warnedPairs.has(pair)) continue
+          warnedPairs.add(pair)
+          report(new Error(`Session ${session} is held by two live cmod plugins at once, so its mail now goes to the one that held it last. Claude Code may run this session in two processes: end the one you do not use.`))
+        }
+        holders.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         changed({ session, part: 'running' })
         relisted(session)
         toldShown.delete(session)

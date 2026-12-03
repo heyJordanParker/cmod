@@ -54,17 +54,19 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'mail'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'failed' | 'mail'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
+  const change = (id: number, fields: Partial<Mail>) => {
+    const mail = kept[id - 1]
+    if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
+  }
   return {
     queue: async (mail) => kept.push({ ...mail, id: kept.length + 1 }),
-    queued: async (session) => kept.filter((mail) => mail.session === session && mail.deliveredAt === undefined),
-    delivered: async (id, at) => {
-      const mail = kept[id - 1]
-      if (mail !== undefined) kept[id - 1] = { ...mail, deliveredAt: at }
-    },
+    queued: async (session) => kept.filter((mail) => mail.session === session && mail.deliveredAt === undefined && mail.failure === undefined),
+    delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
+    failed: async (id, failure) => change(id, { failure }),
     mail: async (session, { last }) => {
       const rows = kept.filter((mail) => mail.session === session || mail.from === session)
       return last === undefined ? rows : rows.slice(-last)
@@ -129,6 +131,7 @@ export function fakeServe(
       queue: (...args) => answer('queue')(...args),
       queued: (...args) => answer('queued')(...args),
       delivered: (...args) => answer('delivered')(...args),
+      failed: (...args) => answer('failed')(...args),
       mail: (...args) => answer('mail')(...args),
     },
   })

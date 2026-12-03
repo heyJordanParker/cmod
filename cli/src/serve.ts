@@ -308,7 +308,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null }
 
 const mailSchema = `create table mail (
   id integer primary key autoincrement,
@@ -326,10 +326,15 @@ const mailSchema = `create table mail (
 create index mail_by_session on mail (session, deliveredAt, id);
 pragma user_version = 1;`
 
-function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'mail'>; close(): void } {
+const mailFailures = `alter table mail add column failure text;
+pragma user_version = 2;`
+
+function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'failed' | 'mail'>; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
-  if (db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version === 0) db.transaction(() => db.exec(mailSchema))()
+  const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
+  if (version() === 0) db.transaction(() => db.exec(mailSchema))()
+  if (version() === 1) db.transaction(() => db.exec(mailFailures))()
   const mailOf = (row: MailRow): Mail => ({
     id: row.id,
     session: row.session,
@@ -342,6 +347,7 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
     asUser: row.asUser === 1,
     sentAt: row.sentAt,
     ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
+    ...(row.failure === null ? {} : { failure: row.failure }),
   })
   return {
     computer: {
@@ -351,8 +357,9 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
             .query('insert into mail (session, "from", fromTitle, caller, type, text, replyTo, asUser, sentAt) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt).lastInsertRowid,
         ),
-      queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null order by id').all(session).map(mailOf),
+      queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       delivered: async (id, at) => void db.query('update mail set deliveredAt = ? where id = ?').run(at, id),
+      failed: async (id, failure) => void db.query('update mail set failure = ? where id = ?').run(failure, id),
       mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from mail where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),
     },
     close: () => db.close(),

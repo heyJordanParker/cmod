@@ -452,7 +452,9 @@ function senderWords(from: Sender): string {
 }
 
 function mailLine(mail: Mail): string {
-  return `${localTime(mail.sentAt, true)}  ${mail.id}  ${mail.deliveredAt === undefined ? 'queued' : 'delivered'}  from ${mail.from ?? 'outside a session'} to ${mail.session}  ${mail.type}  ${firstLine(mail.text)}\n`
+  const state = mail.deliveredAt !== undefined ? 'delivered' : mail.failure !== undefined ? 'failed' : 'queued'
+  const failure = mail.failure === undefined ? '' : `\n  ${mail.failure}`
+  return `${localTime(mail.sentAt, true)}  ${mail.id}  ${state}  from ${mail.from ?? 'outside a session'} to ${mail.session}  ${mail.type}  ${firstLine(mail.text)}${failure}\n`
 }
 
 function messageLine(message: SessionMessage, withSession: boolean): string {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { createProviders, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type HoldingOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type HoldingOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { testMod } from '../../src/testing.js'
@@ -1113,7 +1113,7 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unkn
     messaged,
     callers,
     plugin,
-    hold: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
+    hold: (acceptsMail = false) => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}) }),
     actedTimes: (count: number) => new Promise<void>((resolve) => (acted.length >= count ? resolve() : (heard = { count, resolve }))),
   }
 }
@@ -1195,6 +1195,129 @@ test("a prompt from a session a cmod plugin holds to another held session goes t
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
+  serve.close()
+})
+
+test("a delivery a cmod plugin that accepts mail does not take within acceptMs bounces as failed, read mail shows why, and the session's later mail still goes out", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  let messaging = () => undefined as void
+  const inFlight = new Promise<void>((resolve) => (messaging = resolve))
+  const sender = heldBy(fetch, planner.session, undefined, () => {
+    messaging()
+    return new Promise(() => undefined)
+  })
+  await worker.hold(true)
+  await sender.hold(true)
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'note', text: 'The deploy key rotated.' })
+  await inFlight
+  clock.pass(acceptMs)
+  await watched.deliveredTimes(1)
+
+  const failure = `Session ${planner.session} did not take $/message within 30 s, so cmod stopped delivering it. Send it again.`
+  expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
+    [1, true, failure],
+    [2, false, undefined],
+  ])
+  expect(worker.acted).toEqual([['send', { type: 'note', text: 'The deploy key rotated.' }]])
+  expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a delivery whose holder's connection closes before it answers bounces as failed with a Log line, is never resent, and the next holder gets only the mail after it", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const gone = heldBy(fetch, 'worker', () => new Promise(() => undefined))
+  await gone.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  await gone.actedTimes(1)
+  await gone.plugin.close()
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
+
+  const failure = "Session worker's connection closed before it answered $/act, so cmod stopped delivering it. It may have arrived, so check before you send it again."
+  expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
+    [1, true, failure],
+    [2, false, undefined],
+  ])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: 'Ship it.' }]])
+  expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a $/hold of a session another live cmod plugin holds takes the session and warns once per pair of connections, however often the two take turns', async () => {
+  const { serve, fetch, reported } = servedComputer()
+  const first = heldBy(fetch, 'worker')
+  const second = heldBy(fetch, 'worker')
+
+  await first.hold()
+  await first.hold()
+  await second.hold()
+  await first.hold()
+  await second.hold()
+
+  expect(reported).toEqual(['Error: Session worker is held by two live cmod plugins at once, so its mail now goes to the one that held it last. Claude Code may run this session in two processes: end the one you do not use.'])
+  await first.plugin.close()
+  await second.plugin.close()
+  serve.close()
+})
+
+test('a mail no session took within mailTtlMs of its send bounces at the next delivery instead of landing late, and the mail sent after it still goes out', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  clock.pass(mailTtlMs + 1)
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await watched.deliveredTimes(1)
+
+  const failure = 'No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.'
+  expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
+    [1, true, failure],
+    [2, false, undefined],
+  ])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: 'Ship it.' }]])
+  expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('an ended session a send resumes gets only the fresh mail, and the mail that waited past mailTtlMs bounces instead of riding on the resume', async () => {
+  const watched = watchedMail()
+  const resumed: unknown[] = []
+  let isRunning = true
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', isRunning) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  clock.pass(mailTtlMs + 1)
+  isRunning = false
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
+
+  expect(resumed).toEqual([['worker', 'send', { type: 'prompt', text: 'Ship it.' }]])
+  expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure === undefined])).toEqual([
+    [1, true, false],
+    [2, false, true],
+  ])
+  await app.close()
   serve.close()
 })
 

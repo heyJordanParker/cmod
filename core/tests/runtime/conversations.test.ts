@@ -214,6 +214,23 @@ test('a message between sessions that reaches a session in a turn with no tool c
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
+test("a message between sessions that reaches a session mid-turn is accepted at once, so cmod serve never waits on the turn, and enters once when the turn ends", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Run the 20-minute suite', turnId: 'turn-1' } as never)
+
+  const accepted = await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
+  const beforeTurnEnd = tested.calls.filter((call) => call.call === 'prompt.submit')
+  await code.fire('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never)
+  await code.fire('turn.start', { text: 'Rerun the deploy', turnId: 'turn-2' } as never)
+  await code.fire('turn.complete', { turnId: 'turn-2', reason: 'answer', isAborted: false } as never)
+
+  expect(accepted).toEqual({ value: null })
+  expect(beforeTurnEnd).toEqual([])
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
+})
+
 test('a row the test appends with no stored row given is kept as it arrived, as Claude Code keeps it', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

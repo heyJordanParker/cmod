@@ -288,7 +288,7 @@ export function serveConversations({
 
   const holdHere = async (client: RpcClient) => {
     if (session === '') return
-    await client.request(sessionActs.hold, { session, project: project(), cwd: await claude.session.cwd() } satisfies HeldSession)
+    await client.request(sessionActs.hold, { session, project: project(), cwd: await claude.session.cwd(), acceptsMail: true } satisfies HeldSession)
   }
 
   let serveChanges: Registered | undefined
@@ -803,9 +803,19 @@ export function serveConversations({
     if (action === 'send') {
       const { type, text, as } = input as SessionSend
       if (as === Session) throw new Error(`session ${session} cannot send as itself to itself.`)
-      const delivered = type === Note ? await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text: modNote(caller, text) }] } }) : as !== Person && engineTurns.has('') ? await new Promise<Entered>((enter) => intoTurn.push({ text, enter })) : await claude.prompt.submit({ text, ...(as === Person ? { asUser: true } : {}) })
-      if ('deny' in delivered && typeof delivered.deny === 'string') throw new Error(`Claude Code refused the note: ${delivered.deny}`)
-      if ('drop' in delivered && typeof delivered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${delivered.drop}`)
+      if (type === Note) {
+        const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text: modNote(caller, text) }] } })
+        if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the note: ${appended.deny}`)
+        return null
+      }
+      const landed = (entered: Entered | Promise<Entered>) =>
+        void Promise.resolve(entered)
+          .then((delivered) => {
+            if ('drop' in delivered && typeof delivered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${delivered.drop}`)
+          })
+          .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
+      if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
+      else landed(claude.prompt.submit({ text, ...(as === Person ? { asUser: true } : {}) }))
       return null
     }
     if (action === 'startTask') return spawnTask(claude, input as TaskStartArgs)

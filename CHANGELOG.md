@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.5] - 2026-12-03
+
+### Fixed
+- A message between sessions no longer stays `queued` for good. A delivery call that never answered held every later message to the same session. A session now takes a message within 30 seconds, and one it does not take shows as `failed` in `cmod sessions read mail` and in the Log, with the reason and what to do.
+- A message that no session took within 10 minutes of its send fails instead of arriving hours late, so a session never acts on a stale order.
+- A session that two Claude Code processes hold at once now says so in the Log, once, naming the session.
+
 ## [8.15.4] - 2026-12-03
 
 ### Fixed
