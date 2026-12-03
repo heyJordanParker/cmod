@@ -1221,6 +1221,29 @@ test("a prompt from a held session whose cmod plugin answers no $/message, as on
   serve.close()
 })
 
+test('a session resumed after it took its mail gets none of that mail again at its new hold', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const before = heldBy(fetch, 'worker')
+  await before.hold()
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+  await before.plugin.close()
+
+  const resumed = heldBy(fetch, 'worker')
+  await resumed.hold()
+  await send('worker', { type: 'prompt', text: 'Tag it', from: planner })
+  await watched.deliveredTimes(2)
+
+  expect(before.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }]])
+  expect(resumed.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(2, 'Tag it') }]])
+  expect(reported).toEqual([])
+  await app.close()
+  await resumed.plugin.close()
+  serve.close()
+})
+
 test('a send from a session with no title labels the mail without a title attribute', async () => {
   const watched = watchedMail()
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

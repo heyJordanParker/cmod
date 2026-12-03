@@ -128,6 +128,8 @@ export function serveConversations({
   let failedWith: string | undefined
   let repliedWith: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
+  type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
+  const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
   const tellStatus = () => {
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
@@ -167,6 +169,7 @@ export function serveConversations({
     const failure = e.reason === 'refusal' ? (e.refusal.explanation ?? e.refusal.category ?? 'Claude refused to answer.') : failedWith
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
+    for (const { text, enter } of intoTurn.splice(0)) enter(claude.prompt.submit({ text }))
     return completed
   })
   router.add('tool.call', async (e, next) => {
@@ -175,7 +178,11 @@ export function serveConversations({
     if (e.tool === questionTool) waitFor(e.tool_use_id)
     else tellStatus()
     try {
-      return await next(e)
+      const result = await next(e)
+      if (result.deny !== undefined || intoTurn.length === 0) return result
+      const taken = intoTurn.splice(0)
+      for (const { text, enter } of taken) enter({ text })
+      return { ...result, context: [...(result.context ?? []), ...taken.map(({ text }) => text)] }
     } finally {
       openCalls.delete(e.tool_use_id)
       if (waitingOn === e.tool_use_id) {
@@ -796,7 +803,7 @@ export function serveConversations({
     if (action === 'send') {
       const { type, text, as } = input as SessionSend
       if (as === Session) throw new Error(`session ${session} cannot send as itself to itself.`)
-      const delivered = type === Note ? await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text: modNote(caller, text) }] } }) : await claude.prompt.submit({ text, ...(as === Person ? { asUser: true } : {}) })
+      const delivered = type === Note ? await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text: modNote(caller, text) }] } }) : as !== Person && engineTurns.has('') ? await new Promise<Entered>((enter) => intoTurn.push({ text, enter })) : await claude.prompt.submit({ text, ...(as === Person ? { asUser: true } : {}) })
       if ('deny' in delivered && typeof delivered.deny === 'string') throw new Error(`Claude Code refused the note: ${delivered.deny}`)
       if ('drop' in delivered && typeof delivered.drop === 'string') throw new Error(`Claude Code dropped the prompt: ${delivered.drop}`)
       return null

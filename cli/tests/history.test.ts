@@ -1,9 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { appendFileSync, existsSync, readdirSync } from 'node:fs'
+import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { folderOf, followSessions, openHistory, readSession, runningEntries, searchQuery } from '../src/history.js'
+import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries, searchQuery } from '../src/history.js'
 import { cmodWith as cmodWithHere, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -794,4 +794,40 @@ test("each save's two questions about a session's order seek one index entry, so
 
   expect(plan('select exists (select 1 from messages where session = ? and seq is null) as found')).toContain('messages_by_seq (session=? AND seq=?)')
   expect(plan('select coalesce(max(seq), 0) from messages where session = ?')).toContain('messages_by_seq')
+})
+
+test("the index's write-ahead log stays bounded while a session keeps adding messages and two other threads keep reading the index", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  const store = join(home, 'data')
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: '', 'reader.ts': `import { Database } from 'bun:sqlite'\nconst db = new Database(${JSON.stringify(join(store, 'cmod/history-14.sqlite'))})\ndb.exec('pragma busy_timeout = 120000')\npostMessage('reading')\nfor (;;) db.query('select count(*), sum(length(id)) from messages').get()\n` })
+  const before = process.env['XDG_DATA_HOME']
+  process.env['XDG_DATA_HOME'] = store
+  const db = openHistory()
+  const readers = [new Worker(join(home, 'reader.ts')), new Worker(join(home, 'reader.ts'))]
+  try {
+    await Promise.all(readers.map((reader) => new Promise((resolve) => (reader.onmessage = resolve))))
+    const transcript = [{ path, folder: dirname(path), session: 's1', task: undefined }]
+    let largest = 0
+    for (let round = 0; round < 600; round += 1) {
+      appendFileSync(path, lines(Array.from({ length: 10 }, (_, index) => ({ type: 'user', uuid: `u${round}-${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Prompt ${round} ${index} ${crypto.randomUUID().repeat(60)}` } }))))
+      readSession(db, transcript)
+      largest = Math.max(largest, statSync(join(store, 'cmod/history-14.sqlite-wal')).size)
+    }
+
+    expect(largest).toBeLessThan(20_971_520)
+  } finally {
+    for (const reader of readers) reader.terminate()
+    db.close()
+    process.env['XDG_DATA_HOME'] = before
+  }
+})
+
+test("the newest turn of each running session the list names is found in one pass over the session's turns, so a session with thousands of turns costs a list no turn-by-turn search", () => {
+  const db = openHistory({ isInMemory: true })
+  const plan = db.query<{ id: number; parent: number; detail: string }, string[]>(`explain query plan ${lastTurnsQuery(2)}`).all('reply', 's1', 's2')
+  const perRow = plan.filter((step) => step.detail.startsWith('CORRELATED SCALAR SUBQUERY')).map((subquery) => plan.filter((step) => step.parent === subquery.id).map((step) => step.detail))
+
+  expect(perRow).toEqual([[expect.stringContaining('SEARCH messages')]])
 })

@@ -186,6 +186,34 @@ test("a mod's as: Session send to another session goes through cmod serve, which
   expect(tested.calls.filter((call) => call.call === 'session.send' || call.call === 'prompt.submit')).toEqual([])
 })
 
+test("a long message between sessions that reaches a session while it runs a tool rides on that tool's result, read only by Claude, and never waits on screen as a queued prompt", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Write the task file', turnId: 'turn-1' } as never)
+  const text = `<cmod-message from="562b099b" title="Image role taxonomy precedent" reply="cmod sessions send 562b099b --reply-to 3757">\n${Array.from({ length: 50 }, (_, line) => `Finding ${line + 1}.`).join('\n')}\n</cmod-message>`
+  const delivered = code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text } }, caller: 'demo' } as never)
+
+  const written = await code.fire('tool.call', { tool: 'Write', tool_use_id: 'toolu_1', file_path: '/work/task.md', content: 'x' } as never, { result: 'written' } as never)
+
+  expect(written).toEqual({ result: 'written', context: [text] } as never)
+  expect(await delivered).toEqual({ value: null })
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+})
+
+test('a message between sessions that reaches a session in a turn with no tool call left enters as its own prompt once the turn ends', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Sum it up', turnId: 'turn-1' } as never)
+  const delivered = code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
+
+  await code.fire('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never)
+
+  expect(await delivered).toEqual({ value: null })
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
+})
+
 test('a row the test appends with no stored row given is kept as it arrived, as Claude Code keeps it', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

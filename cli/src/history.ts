@@ -69,6 +69,10 @@ const sortedMatches = 20_000
 
 const busyTimeoutMs = 120_000
 
+const walLimitFrames = 4_096
+
+const walLimitBytes = 16_777_216
+
 const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"forkedFrom"']
 
 export function openHistory({ isInMemory = false }: { readonly isInMemory?: boolean } = {}): Database {
@@ -84,6 +88,7 @@ export function openHistory({ isInMemory = false }: { readonly isInMemory?: bool
     if (!isAtLeast(version, '3.43.0')) throw new Error(`cmod sessions needs SQLite 3.43 or later, and this system has ${version}.`)
     switchToWal(db)
     db.exec('pragma synchronous = normal')
+    db.exec(`pragma journal_size_limit = ${walLimitBytes}`)
     const isBuilt = () => db.query<{ isBuilt: number }, []>('select exists (select 1 from sqlite_schema) as isBuilt').get()?.isBuilt === 1
     if (!isBuilt())
       db.transaction(() => {
@@ -95,6 +100,11 @@ export function openHistory({ isInMemory = false }: { readonly isInMemory?: bool
     db.close()
     throw error
   }
+}
+
+function boundWal(db: Database): void {
+  const { log } = db.query<{ log: number }, []>('pragma wal_checkpoint(passive)').get() ?? { log: 0 }
+  if (log > walLimitFrames) db.exec('pragma wal_checkpoint(truncate)')
 }
 
 function switchToWal(db: Database): void {
@@ -379,6 +389,7 @@ export function readSession(db: Database, transcripts: readonly Transcript[], kn
       pending = 0
       save()
       db.exec('commit')
+      boundWal(db)
       db.exec('begin immediate')
       const now = offsetsOf(db)
       return [...reached].every(([path, offset]) => now.get(path) === offset)
@@ -391,6 +402,7 @@ export function readSession(db: Database, transcripts: readonly Transcript[], kn
     for (const [path, offset] of ended) reached.set(path, offset)
     save()
     db.exec('commit')
+    boundWal(db)
   } catch (error) {
     if (db.inTransaction) db.exec('rollback')
     throw error
@@ -711,17 +723,16 @@ export function getSession(db: Database, request: { readonly session: string; re
   return row === null ? undefined : sessionDataOf(db, row, running, answeredTurnsOf(db, unheld.has(row.id) ? [row.id] : []).get(row.id))
 }
 
+export function lastTurnsQuery(count: number): string {
+  return `select session, closed_at, (select row from messages where messages.session = turns.session and messages.task = '' and messages.turn = turns.prompt and messages.type = ? order by seq desc limit 1) as reply
+    from (select session, prompt, closed_at, row_number() over (partition by session order by opened_at desc) as newest from turns where task = '' and session in (${foldersMarks(count)})) as turns
+    where newest = 1 and closed_at is not null`
+}
+
 function answeredTurnsOf(db: Database, sessions: readonly string[]): ReadonlyMap<string, NonNullable<SessionData['lastTurn']>> {
   if (sessions.length === 0) return new Map()
   return readTwice('The transcripts changed while cmod read their last turns. Run the command again.', () => {
-    const turns = db
-      .query<{ session: string; closed_at: string; reply: number | null }, string[]>(
-        `select session, closed_at, (select row from messages where messages.session = turns.session and messages.task = '' and messages.turn = turns.prompt and messages.type = ? order by seq desc limit 1) as reply
-         from turns
-         where task = '' and closed_at is not null and session in (${foldersMarks(sessions.length)})
-           and opened_at = (select max(opened_at) from turns newest where newest.session = turns.session and newest.task = '')`,
-      )
-      .all(Reply, ...sessions)
+    const turns = db.query<{ session: string; closed_at: string; reply: number | null }, string[]>(lastTurnsQuery(sessions.length)).all(Reply, ...sessions)
     const replyRows = turns.flatMap((turn) => (turn.reply === null ? [] : [turn.reply]))
     const places = replyRows.length === 0 ? [] : db.query<Place, number[]>(`select ${placeColumns} from messages where row in (${foldersMarks(replyRows.length)})`).all(...replyRows)
     const replies = messagesAt(db, places)
