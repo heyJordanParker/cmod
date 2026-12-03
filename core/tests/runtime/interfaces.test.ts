@@ -30,6 +30,7 @@ const noSessions: Computer = {
   visit: async () => undefined,
   remove: async () => undefined,
   stop: async () => false,
+  ended: async () => ({ isRunning: false }),
 }
 
 function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undefined): HttpFetch {

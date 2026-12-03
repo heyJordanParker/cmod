@@ -393,6 +393,7 @@ export type SessionComputer = {
   visit(session: string, at: string, holding: HoldingOf): Promise<void>
   remove(session: string, context: SessionContext, holding: HoldingOf): Promise<void>
   stop(session: string): Promise<boolean>
+  ended(session: string, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt'>): Promise<number>
   queued(session: string): Promise<readonly Mail[]>
   delivered(id: number, at: string): Promise<void>
@@ -493,6 +494,12 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
+    const askedAt = now()
+    const answer = await acted(session, action, input, context)
+    return action === 'end' && isObject(answer) && answer['ends'] === 'now' ? { ...answer, ...(await computer.ended(session, askedAt)) } : answer
+  }
+
+  const acted = async (session: string, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
     const holder = holderOf(session)
     if (holder !== undefined) return holder.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)

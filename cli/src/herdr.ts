@@ -106,6 +106,13 @@ export async function terminalRunning(session: string): Promise<string | undefin
   return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
 }
 
+export async function stopTerminal(session: string): Promise<boolean> {
+  const terminal = await terminalRunning(session)
+  if (terminal === undefined) return false
+  await herdrCore('terminal.kill', { terminal })
+  return true
+}
+
 async function terminalOf(session: string): Promise<string> {
   const found = await terminalRunning(session)
   if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)

@@ -10,7 +10,7 @@ import { routeSessions, sessionsInterface, storeInterface, wantsMessages, type H
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
-import { activeSessions, claudeCode, startTask, stopBackground, withBackgroundStatus } from './claude.js'
+import { activeSessions, claudeCode, startTask, stopSession, withBackgroundStatus } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, runInTerminal, terminalRunning } from './herdr.js'
 import { capture } from './process.js'
@@ -26,6 +26,8 @@ const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
 const olderPluginPollMs = 8000
+
+const endWaitMs = 10_000
 
 export function serveSessions({ index, report }: { readonly index: HistoryIndex; readonly report: (doing: string, error: unknown) => void }): SessionServer {
   const visitsPath = join(storeFolder(process.env), 'visited.json')
@@ -107,9 +109,26 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   }
 
   const stopped = (session: string) =>
-    stopBackground(session).catch((error: unknown) => {
-      report(`did not stop background session ${session}`, error)
+    stopSession(session).catch((error: unknown) => {
+      report(`did not stop session ${session}`, error)
       throw error
+    })
+
+  const endings = new Set<() => void>()
+  const ended: SessionComputer['ended'] = (session, askedAt) =>
+    new Promise((resolve) => {
+      const look = (isLast: boolean) => {
+        const record = runningEntries().find((entry) => entry.session === session)
+        const isWaitingSince = record?.status === 'waiting' && (record.statusAt ?? 0) >= askedAt
+        if (record !== undefined && !isWaitingSince && !isLast) return
+        clearTimeout(timer)
+        endings.delete(onChange)
+        resolve(record === undefined ? { isRunning: false } : { isRunning: true, ...recordedStatus(record) })
+      }
+      const onChange = () => look(false)
+      const timer = setTimeout(() => look(true), endWaitMs)
+      endings.add(onChange)
+      look(false)
     })
 
   let lookAtTranscripts = () => undefined as void
@@ -200,6 +219,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
         })
       },
       stop: stopped,
+      ended,
       async remove(session, context, holding) {
         if (runningEntries().some((entry) => entry.session === session)) throw new Error(`session ${session} runs, so it stays. End it first.`)
         if (!hasTranscript(session, projectOf(session, context, holding))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -234,6 +254,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
       if (before.name !== after.name) routing.changed({ session, part: 'title' })
     }
     told = read
+    for (const look of endings) look()
   }
   const transcripts = new Map<string, string>()
   const listenedTranscripts = () => {

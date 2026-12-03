@@ -299,8 +299,9 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'end') {
     const session = await named('end')
-    const answer = (await act(session, 'end', null)) as { readonly ends?: 'now' | 'afterTurn' } | null
-    process.stdout.write(`Session ${session} ${answer?.ends === 'now' ? 'ends now' : answer?.ends === 'afterTurn' ? 'ends once its turn ends' : 'ends now, or once its turn ends if one runs'}.\n`)
+    const answer = (await act(session, 'end', null)) as ({ readonly ends?: 'now' | 'afterTurn' } & Partial<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>) | null
+    if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
+    process.stdout.write(`Session ${session} ${answer?.isRunning === false ? 'ended' : answer?.ends === 'now' ? 'ends now' : answer?.ends === 'afterTurn' ? 'ends once its turn ends' : 'ends now, or once its turn ends if one runs'}.\n`)
     return 0
   }
   if (command === 'compact') {

@@ -159,7 +159,7 @@ test("the starting session's tasks list a background task, with the status claud
   expect(JSON.parse(listed.stdout)).toEqual([{ id: sessionId, title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, status: 'running' }])
 })
 
-test("cmod task stop stops a session Claude Code records as a background session with claude stop and its job id, and stops no other session", async () => {
+test("cmod task stop on a computer without herdr-core stops a session Claude Code records as a background session with claude stop and its job id, and stops no other session", async () => {
   const home = await backgroundHome()
   const started = await startOf(process.pid)
   await writeFiles(home, {
@@ -167,9 +167,9 @@ test("cmod task stop stops a session Claude Code records as a background session
     '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home, procStart: started, kind: 'interactive' }),
   })
 
-  const interactive = await cmodWith(home, {}, 'task', 'stop', 'starter', '--json')
+  const interactive = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', 'starter', '--json')
   const leftAlone = existsSync(join(home, 'stop-args'))
-  const background = await cmodWith(home, {}, 'task', 'stop', sessionId, '--json')
+  const background = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', sessionId, '--json')
 
   expect(interactive).toEqual({ exitCode: 0, stdout: '{"isStopped":false}\n', stderr: '' })
   expect(leftAlone).toBe(false)

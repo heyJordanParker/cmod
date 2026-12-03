@@ -81,6 +81,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   visit: async () => undefined,
   remove: async () => undefined,
   stop: async () => false,
+  ended: async () => ({ isRunning: false }),
 }
 
 const deviceLink: ProviderIdentity = { mod: 'testMod', program: 'devices' }
@@ -124,6 +125,7 @@ export function fakeServe(
       visit: (...args) => answer('visit')(...args),
       remove: (...args) => answer('remove')(...args),
       stop: (...args) => answer('stop')(...args),
+      ended: (...args) => answer('ended')(...args),
       queue: (...args) => answer('queue')(...args),
       queued: (...args) => answer('queued')(...args),
       delivered: (...args) => answer('delivered')(...args),

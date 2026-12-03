@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { dataFolder, storeFolder } from '@cmodjs/core/src/records.js'
-import { startTask, stopBackground } from '../claude.js'
+import { startTask, stopSession } from '../claude.js'
 import { writeAtomically } from '../files.js'
 import { sessionTranscripts } from '../history.js'
 
@@ -67,8 +67,8 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function stop(session: string, isJson: boolean): Promise<number> {
-  const isStopped = await stopBackground(session)
-  process.stdout.write(isJson ? `${JSON.stringify({ isStopped })}\n` : isStopped ? `Stopped background session ${session}.\n` : `Session ${session} is no background session, so cmod task stop left it running.\n`)
+  const isStopped = await stopSession(session)
+  process.stdout.write(isJson ? `${JSON.stringify({ isStopped })}\n` : isStopped ? `Stopped session ${session}.\n` : `Session ${session} runs neither in Claude Code's daemon nor in a herdr-core terminal, so cmod task stop left it running.\n`)
   return 0
 }
 
