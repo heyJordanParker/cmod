@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { createProviders, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { createProviders, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type HoldingOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { testMod } from '../../src/testing.js'
@@ -1254,6 +1254,31 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
   expect(sent).toEqual({ id: 1, state: 'queued' })
   expect(duringTurn).toEqual([true])
   expect((await watched.mailbox.mail('worker', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("an end through cmod serve drops the ended session from the running ones, and the session's own stop request still gets its answer", async () => {
+  let finishStop = () => undefined as void
+  const listed = (holding: HoldingOf) => (holding('worker') === undefined ? [] : [sessionNamed('worker', true)])
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, sessions: (_scope, holding) => listed(holding), stop: () => new Promise<boolean>((resolve) => (finishStop = () => resolve(true))) } })
+  const asked: { stopping?: Promise<unknown> } = {}
+  const worker = heldBy(fetch, 'worker', () => {
+    asked.stopping = worker.plugin.request('$/stop', {})
+    return { ends: 'now' }
+  })
+  await worker.hold()
+  const { app } = appOn(fetch)
+
+  const ended = await app.request('cmod/Sessions.end', ['worker'])
+  const running = await app.request('cmod/Sessions.sessions', [{ running: true }])
+  finishStop()
+
+  expect(ended).toEqual({ ends: 'now', isRunning: false })
+  expect(running).toEqual([])
+  expect(await asked.stopping).toEqual({ isStopped: true })
   expect(reported).toEqual([])
   await app.close()
   await worker.plugin.close()

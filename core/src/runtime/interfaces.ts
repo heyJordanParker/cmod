@@ -455,6 +455,15 @@ export function routeSessions({
     const holder = holderOf(session)
     return holder === undefined ? undefined : { session: holder.session, project: holder.project, cwd: holder.cwd }
   }
+  const forget = (connection: Pick<Peer, 'request' | 'notify'>) => {
+    const holder = holders.get(connection)
+    if (holder === undefined) return
+    holders.delete(connection)
+    toldShown.delete(holder.session)
+    if (holderOf(holder.session) === undefined) relisted(holder.session)
+    changed({ session: holder.session, part: 'running' })
+    if (Object.keys(holder.told).length > 0) changed({ session: holder.session, part: 'status' })
+  }
   const names = [sessionsInterface, ...aliases]
 
   const changed = (change: SessionsChange) => {
@@ -498,7 +507,7 @@ export function routeSessions({
     const answer = await acted(session, action, input, context)
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
     const ending = await computer.ended(session, askedAt)
-    if (ending.isRunning === false) for (const connection of routes.connections()) if (holders.get(connection)?.session === session) connection.close(new Error(`session ${session} ended`))
+    if (ending.isRunning === false) for (const [connection, holder] of holders) if (holder.session === session) forget(connection)
     return { ...answer, ...ending }
   }
 
@@ -784,15 +793,9 @@ export function routeSessions({
       return (method, params, signal) => providers.handler(connection, method, params, signal) ?? own(method, params, signal)
     },
     onClose: (connection) => {
-      const holder = holders.get(connection)
-      holders.delete(connection)
+      forget(connection)
       interfaces.closed(connection)
       providers.closed(connection)
-      if (holder === undefined) return
-      toldShown.delete(holder.session)
-      if (holderOf(holder.session) === undefined) relisted(holder.session)
-      changed({ session: holder.session, part: 'running' })
-      if (Object.keys(holder.told).length > 0) changed({ session: holder.session, part: 'status' })
     },
     onUnpolled: (connection) => providers.unpolled(connection),
     now,

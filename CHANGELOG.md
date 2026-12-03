@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.3] - 2026-12-03
+
+### Fixed
+- Ending a session no longer logs `Could not end session <id>` in the Log. 8.15.2 cut the ended session's connection to `cmod serve` while its cmod plugin still waited on the answer to its stop request. `cmod serve` now only drops the session from the running ones and keeps the connection until it closes by itself.
+
 ## [8.15.2] - 2026-12-03
 
 ### Fixed

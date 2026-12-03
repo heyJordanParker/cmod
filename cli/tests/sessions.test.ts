@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { connectRpc, isConnectionGone, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -275,11 +275,11 @@ test.concurrent('cmod sessions end stops a background session no cmod plugin hol
 })
 
 test.concurrent("cmod sessions end stops a session in a herdr-core terminal with terminal.kill, says it ended only once Claude Code's record is gone, and names the dialog a session it could not stop waits on", async () => {
-  const asked: { stop?: () => Promise<unknown> } = {}
+  const asked: { stop: () => Promise<unknown>; stopped?: Promise<unknown> } = { stop: async () => undefined }
   const { home, plugins, servePid, stop } = await servedSessions({
     herdr: {
       end: () => {
-        void asked.stop?.()
+        asked.stopped = asked.stop()
         return { ends: 'now' }
       },
     },
@@ -290,7 +290,7 @@ test.concurrent("cmod sessions end stops a session in a herdr-core terminal with
       },
     },
   })
-  asked.stop = () => plugins[0]?.request('$/stop', {}).catch((error: unknown) => (isConnectionGone(error) ? undefined : Promise.reject(error))) ?? Promise.resolve()
+  asked.stop = () => plugins[0]?.request('$/stop', {}) ?? Promise.resolve()
   const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
   const record = (session: string, pid: number, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid, sessionId: session, cwd: home, procStart: started[pid], kind: 'interactive', status, statusUpdatedAt: Date.parse('2026-12-03T00:00:00.000Z'), ...extra })
   await writeFiles(home, {
@@ -308,11 +308,13 @@ esac
   })
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', 'herdr')
+  const stopAnswer = await asked.stopped?.catch((error: unknown) => error)
   const running = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
   const waiting = await cmodWith(home, outside, 'sessions', 'end', 'plain')
   stop()
 
   expect(ended).toEqual({ exitCode: 0, stdout: 'Session herdr ended.\n', stderr: '' })
+  expect(stopAnswer).toEqual({ isStopped: true })
   expect((JSON.parse(running.stdout) as readonly { readonly id: string }[]).map(({ id }) => id)).toEqual(['plain'])
   expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly method: string; readonly params: unknown }).params)).toEqual([{ terminal: 't4' }])
   expect(waiting).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session plain has not ended, because it waits for the person to answer dialog open. cmod terminal screen plain shows it.\n' })
