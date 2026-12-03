@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.4] - 2026-12-03
+
+### Fixed
+- `cmod serve` no longer burns a core of CPU. The session index's write-ahead log never reset while its two workers kept reading, and grew to 4 GB, so every read searched a million pages. It now stays under 16 MB. Listing sessions no longer costs about a second of CPU per long-running session.
+- A message from another session no longer sits at the bottom of a working session as a whole `Prompt from the cmod plugin` row, and no longer comes back after a restart. A message that arrives during a turn reaches Claude with the next tool result, and one that arrives after the turn's last tool call enters as a prompt once the turn ends.
+
 ## [8.15.3] - 2026-12-03
 
 ### Fixed
