@@ -496,7 +496,10 @@ export function routeSessions({
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
     const askedAt = now()
     const answer = await acted(session, action, input, context)
-    return action === 'end' && isObject(answer) && answer['ends'] === 'now' ? { ...answer, ...(await computer.ended(session, askedAt)) } : answer
+    if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
+    const ending = await computer.ended(session, askedAt)
+    if (ending.isRunning === false) for (const connection of routes.connections()) if (holders.get(connection)?.session === session) connection.close(new Error(`session ${session} ended`))
+    return { ...answer, ...ending }
   }
 
   const acted = async (session: string, action: string, input: unknown, context: SessionContext): Promise<unknown> => {

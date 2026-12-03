@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.2] - 2026-12-03
+
+### Fixed
+- A session `cmod sessions end` ended leaves `cmod sessions list --running` at once. It stayed listed as running for up to 30 seconds after the command printed `ended`, until `cmod serve` noticed the ended session's cmod plugin stopped polling.
+
 ## [8.15.1] - 2026-12-03
 
 ### Fixed

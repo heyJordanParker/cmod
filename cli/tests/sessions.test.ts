@@ -304,13 +304,16 @@ esac
 `,
     '.claude/sessions/1.json': record('herdr', process.pid, 'idle'),
     '.claude/sessions/2.json': record('plain', servePid, 'idle'),
+    ...Object.fromEntries(['herdr', 'plain'].map((session) => [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`, `${JSON.stringify({ type: 'user', uuid: `${session}-u1`, sessionId: session, timestamp: '2026-12-03T00:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Serve the docs' } })}\n`])),
   })
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', 'herdr')
+  const running = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
   const waiting = await cmodWith(home, outside, 'sessions', 'end', 'plain')
   stop()
 
   expect(ended).toEqual({ exitCode: 0, stdout: 'Session herdr ended.\n', stderr: '' })
+  expect((JSON.parse(running.stdout) as readonly { readonly id: string }[]).map(({ id }) => id)).toEqual(['plain'])
   expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly method: string; readonly params: unknown }).params)).toEqual([{ terminal: 't4' }])
   expect(waiting).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session plain has not ended, because it waits for the person to answer dialog open. cmod terminal screen plain shows it.\n' })
 })
