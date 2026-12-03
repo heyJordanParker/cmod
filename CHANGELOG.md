@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.1] - 2026-12-03
+
+### Fixed
+- `cmod sessions end` ends a session in a herdr-core terminal that still runs background work, such as a background shell, and stops that work, as `claude stop` already did for a `claude --bg` session. It ran `/exit`, which left the session at Claude Code's `Background work is running` dialog until a person pressed Enter, while the command said the session ended.
+- `cmod sessions end` prints `Session <id> ended.` only once Claude Code's record of the session is gone, waiting up to 10 seconds, as `docker stop` waits for its container. A session that has not ended by then, or that waits on a dialog, makes the command fail with what it still waits on, so an agent that ends its workers knows which ones still run. It printed `ends now` as soon as the session was asked.
+
 ## [8.15.0] - 2026-12-02
 
 ### Added
