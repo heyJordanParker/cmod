@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
+import { connectRpc, isConnectionGone, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -290,7 +290,7 @@ test.concurrent("cmod sessions end stops a session in a herdr-core terminal with
       },
     },
   })
-  asked.stop = () => plugins[0]?.request('$/stop', {}) ?? Promise.resolve()
+  asked.stop = () => plugins[0]?.request('$/stop', {}).catch((error: unknown) => (isConnectionGone(error) ? undefined : Promise.reject(error))) ?? Promise.resolve()
   const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
   const record = (session: string, pid: number, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid, sessionId: session, cwd: home, procStart: started[pid], kind: 'interactive', status, statusUpdatedAt: Date.parse('2026-12-03T00:00:00.000Z'), ...extra })
   await writeFiles(home, {
