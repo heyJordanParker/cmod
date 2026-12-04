@@ -9,7 +9,7 @@ import { sessionTranscripts } from '../history.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
-export const help = `Usage: cmod task start <prompt> --title <title> [--clone [--at <message>]] [--agent <type>] [--model <model>] [--cwd <folder>] [--json]
+export const help = `Usage: cmod task start <prompt> --title <title> [--clone [--from <session>] [--at <message>]] [--agent <type>] [--model <model>] [--cwd <folder>] [--json]
        cmod task stop <session> [--json]
 
 Start a task in a new background Claude Code session, for a mod's startTask with
@@ -17,9 +17,10 @@ isBackground and its fork with isBackground.
 
 The task belongs to the session this command runs in, which Claude Code names
 in CLAUDE_CODE_SESSION_ID. The new session starts fresh on the prompt, or with
---clone on a fork of that session's conversation, which cmod writes as a new
-transcript: the whole conversation, or with --at its first message through the
-message with that id, and nothing after it. --agent and --model pick the agent
+--clone on a fork of that session's conversation, or with --from of another
+session's, which cmod writes as a new transcript: the whole conversation, or with
+--at its first message through the message with that id, and nothing after it.
+The copied session is only the fork's source: it gets no mail of the task. --agent and --model pick the agent
 definition and model of a fresh session, and --cwd the folder it works in.
 When the session this command runs in runs in a herdr-core terminal, the new
 session runs in a herdr-core terminal of its own, a sub-agent of that terminal,
@@ -42,6 +43,7 @@ export async function run(argv: string[]): Promise<number> {
     options: {
       title: { type: 'string' },
       clone: { type: 'boolean', default: false },
+      from: { type: 'string' },
       at: { type: 'string' },
       agent: { type: 'string' },
       model: { type: 'string' },
@@ -56,10 +58,12 @@ export async function run(argv: string[]): Promise<number> {
   if (title === '') throw new Error('cmod task start takes --title <title>, the title the task shows.')
   if (values.clone && (values.agent !== undefined || values.model !== undefined)) throw new Error('cmod task start --clone takes no --agent or --model, because a clone runs as the session it copies.')
   if (values.at !== undefined && !values.clone) throw new Error('cmod task start --at takes --clone, because it names the last message of the fork.')
+  if (values.from !== undefined && !values.clone) throw new Error('cmod task start --from takes --clone, because it names the session the fork copies.')
   const session = process.env['CLAUDE_CODE_SESSION_ID']
   if (session === undefined || session === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
   const cwd = resolve(values.cwd ?? process.cwd())
-  const fork = values.clone ? await writeFork(session, cwd, values.at) : undefined
+  const from = values.from ?? session
+  const fork = values.clone ? { session: await writeFork(from, cwd, values.at), from } : undefined
   const started = await startTask(session, { title, prompt, cwd, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), ...(fork === undefined ? {} : { fork }) })
   await writeAtomically(join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session, `${started.id}.json`), JSON.stringify(started))
   process.stdout.write(values.json ? `${JSON.stringify(started)}\n` : `${started.id}  ${title}\n`)

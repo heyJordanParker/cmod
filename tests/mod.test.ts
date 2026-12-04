@@ -2609,7 +2609,7 @@ test("the reload cmod runs leaves no row in the conversation, and a person's own
   expect(await appendedRow(tested, 'output-2', { kind: 'engine' }, 'system', reloadOutput)).toEqual([{ type: 'text', text: reloadOutput }])
 })
 
-test("an agent's reload asked during the session's turn runs through cmod's own reload after the turn, hides its rows, and leaves the carry-on to the cmod plugin that starts after it", async () => {
+test("an agent's reload asked during the session's turn runs through cmod's own reload after the turn, hides its rows, and carries on in the cmod plugin the reload left running", async () => {
   const { tested, reloads, tick } = await idleSession()
   const reloadAct = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' } as never)
   await prompt(tested, 'Rename the parser')
@@ -2622,7 +2622,7 @@ test("an agent's reload asked during the session's turn runs through cmod's own 
 
   expect(reloads).toEqual(['reload-plugins'])
   expect(await appendedRow(tested, 'echo-1', { kind: 'plugin', name: 'cmod' }, 'user', reloadEcho)).toEqual(hiddenReload)
-  expect(tested.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'cmod ran /reload-plugins. Carry on with the work from before it.' }])
 })
 
 test("cmod's reload hides its output row even when Claude Code restarted the cmod plugin before the echo row reached it", async () => {

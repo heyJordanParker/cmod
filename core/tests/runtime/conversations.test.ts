@@ -158,7 +158,7 @@ test('a session asked to reload its skills while idle runs /reload-skills at onc
   expect(ran()).toEqual([['command.run', { command: 'reload-skills' }]])
 })
 
-test.each([['restart', 'restart'], ['reloadPlugins', 'reload-plugins']])('a session asked to %s during its turn runs /%s once the turn ends, and the cmod plugin that starts after it prompts Claude to carry on, once', async (action, command) => {
+test('a session asked to restart during its turn runs /restart once the turn ends, and the cmod plugin that starts after it prompts Claude to carry on, once', async () => {
   const kept = new Map<string, unknown>()
   const plugin = async () => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
@@ -176,18 +176,42 @@ test.each([['restart', 'restart'], ['reloadPlugins', 'reload-plugins']])('a sess
   const before = await plugin()
   await before.router.dispatch('turn.start', { text: 'Edit the settings', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
 
-  expect(await before.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input: null }, caller: 'cmod' })).toEqual({ value: { runs: 'afterTurn' } })
+  expect(await before.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'restart', input: null }, caller: 'cmod' })).toEqual({ value: { runs: 'afterTurn' } })
   await before.fake.settle()
   expect(ran(before.fake)).toEqual([])
   await before.router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
   await before.fake.settle()
-  expect(ran(before.fake)).toEqual([['command.run', { command }]])
+  expect(ran(before.fake)).toEqual([['command.run', { command: 'restart' }]])
 
   const after = await plugin()
   const again = await plugin()
 
-  expect(ran(after.fake)).toEqual([['prompt.submit', { text: `cmod ran /${command}. Carry on with the work from before it.` }]])
+  expect(ran(after.fake)).toEqual([['prompt.submit', { text: 'cmod ran /restart. Carry on with the work from before it.' }]])
   expect(ran(again.fake)).toEqual([])
+})
+
+test("a session asked to reload its plugins during its turn carries on once the reload returns, when the reload left the cmod plugin running because its code did not change", async () => {
+  const kept = new Map<string, unknown>()
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.cmod.call = async () => null
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
+  await fake.settle()
+  await router.dispatch('turn.start', { text: 'Edit the plugin', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' })
+
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
+  await fake.settle()
+
+  expect(fake.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])).toEqual([
+    ['command.run', { command: 'reload-plugins' }],
+    ['prompt.submit', { text: 'cmod ran /reload-plugins. Carry on with the work from before it.' }],
+  ])
+  expect([...kept.keys()]).toEqual([])
 })
 
 test('a compaction asked for during a turn the person stops with Esc waits for the next turn that ends, because Claude Code runs no command until the person sends input', async () => {
@@ -1165,6 +1189,20 @@ test('a clone runs cmod task start with --clone and none of the owner a listener
 
   expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
   expect(spawned).toEqual([{ prompt: 'Write tests for it.', description: 'Write the tests', subagentType: 'fork' }])
+})
+
+test('a fork of another session starts as a background task of this session, on a copy of the other session, so the session it copies gets none of its mail', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const ran: string[][] = []
+  fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify({ id: 'fork-1', title: 'Try SQL', forkedFrom: 'worker', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) : '[]'))
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+
+  expect(await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'forkSession', input: { title: 'Try SQL', prompt: 'Rebuild this on SQL.', isBackground: true, at: 'm3', source: 'worker' } }, caller: 'cmod' })).toMatchObject({ value: { id: 'fork-1', forkedFrom: 'worker' } })
+
+  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--from', 'worker', '--at', 'm3', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
 })
 
 test('a lookup of one session asks cmod serve for that id and lists no session, because a list of every session on every device took seconds under load', async () => {

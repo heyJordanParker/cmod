@@ -114,8 +114,9 @@ restart. A session that ended resumes on the prompt.
 start starts a background session on a task, and fork starts one on a copy of
 a conversation, this session's or --session's, whole or through the message
 --at names. Each prints the task, as one line of JSON with --json. A start
-belongs to this session, and a fork to the session it copies, which hears when
-the task ends.
+and a fork belong to this session, which hears when the task ends, and the
+session a fork copies is only its source. Outside Claude Code, a fork belongs
+to the session it copies.
 
 stop stops the session's running turn, as Esc does. end ends the session's
 Claude Code now between turns, or once its running turn ends, and says which,
@@ -294,7 +295,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'fork' && rest.length === 1) {
     const source = typeof values['session'] === 'string' ? await resolved(values['session']) : ownOrRefuse('fork')
-    const forked = (await act(source, 'fork', { prompt: rest[0], title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']) })) as TaskData
+    const fork = { prompt: rest[0], title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']) }
+    const forked = (await (own === undefined || own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }

@@ -424,7 +424,7 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession'] as const
 
 export const showLeaseMs = 16_000
 

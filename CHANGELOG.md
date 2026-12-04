@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.16.1] - 2026-12-04
+
+### Fixed
+- A session that asks for `cmod sessions reload-plugins` on itself during its turn carries on after the reload. It stopped and waited when the reload left the cmod plugin running, which it does whenever the cmod plugin's own code did not change.
+- `cmod sessions fork --session <id>` run inside a session makes the fork a task of that session, and a mod's `sessions.get(id).fork(...)` in the background does the same. The session it copies is only the fork's source: it gets none of the fork's mail and is never woken for it. A fork belonged to the session it copied, so its answers went there. `cmod task start --clone` takes `--from <session>` for it.
+
 ## [8.16.0] - 2026-12-04
 
 ### Added

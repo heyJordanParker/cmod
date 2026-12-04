@@ -243,17 +243,17 @@ export async function startBackground(args: readonly string[], cwd: string): Pro
   return found.sessionId
 }
 
-export async function startTask(session: string, { title, prompt, cwd, agentType, model, fork }: { readonly title: string; readonly prompt: string; readonly cwd: string; readonly agentType?: string; readonly model?: string; readonly fork?: string }): Promise<TaskData> {
-  const task = { title, ...(fork === undefined ? {} : { forkedFrom: session }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
+export async function startTask(session: string, { title, prompt, cwd, agentType, model, fork }: { readonly title: string; readonly prompt: string; readonly cwd: string; readonly agentType?: string; readonly model?: string; readonly fork?: { readonly session: string; readonly from: string } }): Promise<TaskData> {
+  const task = { title, ...(fork === undefined ? {} : { forkedFrom: fork.from }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
   const settings = JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session, ...task }) } })
   const owned = [...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), '--name', title, '--settings', settings, '--', prompt]
   const parent = await terminalRunning(session)
   if (parent !== undefined || hasHerdrCore()) {
-    const id = fork ?? randomUUID()
-    await runInTerminal([claudeCode(), ...(fork === undefined ? ['--session-id', id] : ['--resume', fork]), ...owned], cwd, parent)
+    const id = fork?.session ?? randomUUID()
+    await runInTerminal([claudeCode(), ...(fork === undefined ? ['--session-id', id] : ['--resume', fork.session]), ...owned], cwd, parent)
     return { id, ...task }
   }
-  const id = await startBackground([...(fork === undefined ? [] : ['--resume', fork]), ...owned], cwd)
+  const id = await startBackground([...(fork === undefined ? [] : ['--resume', fork.session]), ...owned], cwd)
   return { id, ...task }
 }
 

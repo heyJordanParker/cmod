@@ -146,6 +146,16 @@ test('cmod task start --clone --at forks the conversation from its first message
   expect([missing.exitCode, missing.stderr]).toEqual([1, 'cmod task: session starter holds no message gone to fork from. Its read lists each message\'s id.\n'])
 })
 
+test('cmod task start --clone --from forks another session into a task of the session it runs in, so the copied session is only its source', async () => {
+  const home = await forkedHome()
+  const started = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'planner' }, 'task', 'start', '--title', 'Try SQL', '--clone', '--from', 'starter', '--json', 'Rebuild this on SQL.')
+  const task = JSON.parse(started.stdout) as { readonly id: string; readonly forkedFrom: string }
+
+  expect(task.forkedFrom).toBe('starter')
+  expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/planner', `${task.id}.json`))).toBe(true)
+  expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter'))).toBe(false)
+})
+
 test("the starting session's tasks list a background task, with the status claude agents gives it", async () => {
   const home = await backgroundHome()
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home }) })

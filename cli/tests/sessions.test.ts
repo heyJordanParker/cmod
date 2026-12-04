@@ -135,12 +135,13 @@ test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach 
   ])
 })
 
-test.concurrent('cmod sessions start starts a background task of this session, and fork one on a copy of the session it names, through the plugin that holds it', async () => {
+test.concurrent('cmod sessions start starts a background task of this session, and fork one of this session on a copy of the session it names, which only an outside fork leaves to the session it copies', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
-  const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: task('bg-1') }, worker: { fork: task('bg-2') } })
+  const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: task('bg-1'), forkSession: task('bg-2') }, worker: { fork: task('bg-3') } })
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'sonnet', '--device', 'devbox')
   const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--at', 'm3')
+  const outsideFork = await cmodWith(home, outside, 'sessions', 'fork', 'Try SQL.', '--title', 'SQL', '--session', 'worker')
   const outsideStart = await cmodWith(home, outside, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade')
   const untitled = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.')
   stop()
@@ -149,11 +150,13 @@ test.concurrent('cmod sessions start starts a background task of this session, a
     { exitCode: 0, stdout: 'bg-1  Upgrade\n', stderr: '' },
     { exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' },
   ])
+  expect(outsideFork).toEqual({ exitCode: 0, stdout: 'bg-3  SQL\n', stderr: '' })
   expect([outsideStart.exitCode, outsideStart.stderr]).toEqual([1, 'cmod sessions: cmod sessions start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.\n'])
   expect([untitled.exitCode, untitled.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --title <title>, a few words that name the task.\n'])
   expect(acted).toEqual([
     ['planner', 'startBackgroundTask', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, model: 'sonnet', device: 'devbox' }],
-    ['worker', 'fork', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, at: 'm3' }],
+    ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, at: 'm3', source: 'worker' }],
+    ['worker', 'fork', { prompt: 'Try SQL.', title: 'SQL', isBackground: true }],
   ])
 })
 

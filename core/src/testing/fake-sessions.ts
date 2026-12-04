@@ -256,11 +256,11 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       }
       const text = (key: string) => (typeof input[key] === 'string' ? input[key] : undefined)
       const title = text('title') ?? ''
-      if (action === 'startTask' || action === 'fork' || action === 'startBackgroundTask' || action === 'clone') {
+      if (action === 'startTask' || action === 'fork' || action === 'startBackgroundTask' || action === 'clone' || action === 'forkSession') {
         if (title.trim() === '') throw new Error('a task needs a title.')
-        const isClone = action === 'clone' || (action === 'fork' && input['isBackground'] === true)
+        const isClone = action === 'clone' || action === 'forkSession' || (action === 'fork' && input['isBackground'] === true)
         const isBackground = isClone || action === 'startBackgroundTask'
-        const forkedFrom = isClone || action === 'fork' ? session.data.id : undefined
+        const forkedFrom = action === 'forkSession' ? text('source') : isClone || action === 'fork' ? session.data.id : undefined
         const agentType = forkedFrom === undefined ? text('agentType') : undefined
         const model = forkedFrom === undefined ? text('model') : undefined
         const fresh = { ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), ...(forkedFrom === undefined ? {} : { forkedFrom }) }

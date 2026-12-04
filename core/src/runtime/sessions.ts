@@ -58,7 +58,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -435,10 +435,15 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       },
     })
     if (isOwner) return session as unknown as Sessions['current']
-    const started = async (starting: Promise<TaskData>): Promise<Task> => taskOf(id(), await starting.catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))))
+    const startedBy = async (owner: string, starting: Promise<TaskData>): Promise<Task> => taskOf(owner, await starting.catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))))
+    const started = (starting: Promise<TaskData>): Promise<Task> => startedBy(id(), starting)
     return Object.assign(session, {
       startTask: (task: TaskStartArgs): Promise<Task> => started(task.isBackground === true || task.device !== undefined ? act<TaskData>(id(), 'startBackgroundTask', task) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task)),
-      fork: (task: ForkArgs): Promise<Task> => started(isHere() && task.isBackground !== true && task.at === undefined ? spawnTask(claude, task, current.id) : act<TaskData>(id(), 'fork', task)),
+      fork: (task: ForkArgs): Promise<Task> => {
+        if (isHere() && task.isBackground !== true && task.at === undefined) return started(spawnTask(claude, task, current.id))
+        if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...task, source: id() }))
+        return started(act<TaskData>(id(), 'fork', task))
+      },
       delete: async () => {
         await act(id(), 'delete', null)
       },

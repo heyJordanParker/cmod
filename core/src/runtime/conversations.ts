@@ -241,6 +241,7 @@ export function serveConversations({
       throw error
     }
     if (carriesOn && !outlivesPlugin) await claude.prompt.submit({ text: carriedOn(command) })
+    if (carriesOn && command === devCommands.reloadPlugins) await carryOnAfterCommand()
   }
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn]
@@ -866,6 +867,10 @@ export function serveConversations({
     }
     if (action === 'startTask') return spawnTask(claude, input as TaskStartArgs)
     if (action === 'startBackgroundTask') return startBackground(taskStartArgsOf(input))
+    if (action === 'forkSession') {
+      const fork = input as TaskStartArgs & { readonly at?: string; readonly source: string }
+      return startBackground(fork, fork.source, fork.at)
+    }
     if (action === 'fork' || action === 'clone') {
       const fork = input as TaskStartArgs & { readonly at?: string }
       if (action === 'clone' || fork.isBackground === true) return startBackground(fork, session, fork.at)
@@ -932,6 +937,7 @@ export function serveConversations({
       '--title',
       answer?.title ?? task.title,
       ...(forkedFrom === undefined ? [] : ['--clone']),
+      ...(forkedFrom === undefined || forkedFrom === session ? [] : ['--from', forkedFrom]),
       ...(at === undefined ? [] : ['--at', at]),
       ...textArg('--agent', owner.agentType ?? fresh.agentType),
       ...textArg('--model', owner.model ?? fresh.model),
