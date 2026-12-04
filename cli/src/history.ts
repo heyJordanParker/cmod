@@ -76,6 +76,8 @@ const analysisRows = 400
 
 const walLimitFrames = 4_096
 
+const checkpointWaitMs = 1_000
+
 const walLimitBytes = 16_777_216
 
 const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"forkedFrom"']
@@ -125,7 +127,13 @@ function build(db: Database): void {
 
 function boundWal(db: Database): void {
   const { log } = db.query<{ log: number }, []>('pragma wal_checkpoint(passive)').get() ?? { log: 0 }
-  if (log > walLimitFrames) db.exec('pragma wal_checkpoint(truncate)')
+  if (log <= walLimitFrames) return
+  db.exec(`pragma busy_timeout = ${checkpointWaitMs}`)
+  try {
+    db.exec('pragma wal_checkpoint(truncate)')
+  } finally {
+    db.exec(`pragma busy_timeout = ${busyTimeoutMs}`)
+  }
 }
 
 function switchToWal(db: Database): void {

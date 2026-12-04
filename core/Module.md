@@ -1,4 +1,4 @@
-# @cmodjs/core
+# The mod library
 
 `@cmodjs/core` is the library every mod imports and bundles: it defines a mod, runs it in Claude Code's hooks worker, and tests it without Claude Code. It is not the cmod program, and it never runs a mod's install or uninstall steps.
 
