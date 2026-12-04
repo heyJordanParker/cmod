@@ -1230,7 +1230,7 @@ test('a compact starts a new context, and a task keeps its own messages', async 
   expect((await sessions.current.messages()).map((message) => message.type)).toEqual([Note, Prompt, Note])
 })
 
-test('sessions.search finds messages of the project newest first, and sessions.list lists its sessions', async () => {
+test('sessions.search finds the messages of the project that hold every word, newest first, and sessions.list lists its sessions', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [older] })
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
@@ -1241,7 +1241,7 @@ test('sessions.search finds messages of the project newest first, and sessions.l
   expect(found.map((message) => message.session)).toEqual(['test-session', 'older'])
   expect((await Array.fromAsync(sessions.search('rename', undefined, { before: newest! }))).map((message) => message.session)).toEqual(['older'])
   expect((await Array.fromAsync(sessions.search('rename', { session: 'older' }))).map((message) => message.session)).toEqual(['older'])
-  await expect(Array.fromAsync(sessions.search('pa'))).rejects.toThrow('cmod sessions search takes at least 3 characters.')
+  await expect(Array.fromAsync(sessions.search('...'))).rejects.toThrow('cmod sessions search takes at least one word to find.')
   expect((await sessions.list()).map((session) => session.id)).toEqual(['test-session', 'older'])
   expect((await sessions.list({ running: true })).map((session) => session.id)).toEqual(['test-session'])
 })

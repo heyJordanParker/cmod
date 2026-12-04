@@ -41,7 +41,7 @@ type Sessions = {
 - `current` is the session the mod runs in. It is there from `setup` on, and follows `/clear`, `/resume`, a fork, `/cd`, and a `cd` in a Bash or PowerShell call.
 - `list` lists the project's sessions, the most recent first. `everyProject` lists every project's, `running` keeps the sessions still open in a Claude Code window, and `since` keeps those active since a time, written as `30m`, `6h`, `2d`, `1w`, or a date such as `2026-10-01`. It lists this computer's sessions and those of every sessions provider a mod's program runs ([Sessions providers](#sessions-providers)).
 - `get` finds one session by its `id`, running or ended, on this computer or through any sessions provider, asking each provider for that id alone, and rejects with `no session <id> on any of your devices.` when none holds it.
-- `search` yields the messages whose text contains `text`, any case, newest first, in the project's sessions or, with `everyProject`, every project's. `text` is at least 3 characters. It reads the index a page at a time as the loop asks for more, and `break` stops it. A matcher keeps the messages it matches, and `before` starts after a message, so a "load more" picks up where a loop broke. A tool call is searched by its name and the first 1,024 characters of each input value, an instruction file by its path and text, and a tool result is not searched.
+- `search` yields the messages that best match `text`, in the project's sessions or, with `everyProject`, every project's, ranked as `cmod sessions search` ranks them: by BM25, prompts and replies first, the newest first among equals. Its words are ANDed, any case, and OR, NOT, `-word`, `"a phrase"`, `prefix*`, and parentheses work. Words that match fewer than 3 messages together match any of them instead. The test kit keeps every message holding all the words, newest first. It reads the index a page at a time as the loop asks for more, and `break` stops it. A matcher keeps the messages it matches, and `before` starts after a message, so a "load more" picks up where a loop broke. A tool call is searched by its name and the first 1,024 characters of each input value, an instruction file by its path and text, and a tool result is not searched.
 
 ```ts
 const found: Message[] = []
@@ -132,7 +132,7 @@ type Session = {
 - `context` answers the context it is in now, and `contexts` all of them in order. A context's `turns()` answers its own.
 - `turn` answers the turn running now, and nothing between turns. `turns` answers its turns in order, `last` keeping that many from the end. A turn's `messages()` answers its own.
 - `messages` answers its messages in order, those of its tasks left out. `last` keeps that many from the end, and `after` starts after a message's `id`.
-- `search` yields its messages whose text contains `text`, newest first, the way `sessions.search` does. A goal's, a task's, a context's, and a turn's `search` find only their own.
+- `search` yields its messages that best match `text`, the way `sessions.search` does. A goal's, a task's, a context's, and a turn's `search` find only their own.
 
 ```ts
 const [last] = await sessions.current.turns({ last: 1 })

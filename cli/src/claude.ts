@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readlinkSync } from 'node:fs'
-import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isObject } from '@cmodjs/core/src/records.js'
@@ -11,7 +11,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { hasHerdrCore, runInTerminal, stopTerminal, terminalRunning } from './herdr.js'
-import { runningEntries } from './history.js'
+import { runningEntries, sessionTranscripts } from './history.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
@@ -257,6 +257,14 @@ export async function startTask(session: string, { title, prompt, cwd, agentType
   return { id, ...task }
 }
 
+export async function startFork(source: string, { title, prompt, cwd, at }: { readonly title: string; readonly prompt: string; readonly cwd: string; readonly at?: string }): Promise<{ readonly id: string; readonly title: string; readonly forkedFrom: string }> {
+  const fork = await writeFork(source, cwd, at)
+  const args = ['--resume', fork, '--name', title, '--', prompt]
+  if (!hasHerdrCore()) return { id: await startBackground(args, cwd), title, forkedFrom: source }
+  await runInTerminal([claudeCode(), ...args], cwd, undefined)
+  return { id: fork, title, forkedFrom: source }
+}
+
 export async function stopSession(session: string): Promise<boolean> {
   const record = runningEntries().find((entry) => entry.session === session)
   if (record?.kind !== 'bg') return stopTerminal(session)
@@ -315,4 +323,43 @@ function parse(text: string, command: string): unknown {
   } catch (error) {
     throw new Error(`${command} printed text that is not JSON:\n${text.trim().split('\n').slice(0, 5).join('\n')}`, { cause: error })
   }
+}
+
+type Row = Readonly<Record<string, unknown>> & { readonly type?: unknown; readonly uuid?: unknown; readonly parentUuid?: unknown; readonly isSidechain?: unknown }
+
+const messageTypes = new Set(['user', 'assistant', 'attachment', 'system', 'progress'])
+
+const carriedTypes = new Set(['content-replacement', 'memory-mode', 'relocated'])
+
+export async function writeFork(source: string, project: string, at: string | undefined): Promise<string> {
+  const [main] = sessionTranscripts(source, project)
+  if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
+  const rows = (await readFile(main.path, 'utf8')).split('\n').flatMap((line): Row[] => {
+    try {
+      const row = JSON.parse(line) as unknown
+      return typeof row === 'object' && row !== null && !Array.isArray(row) ? [row as Row] : []
+    } catch (error) {
+      if (error instanceof SyntaxError) return []
+      throw error
+    }
+  })
+  const messages = new Map(rows.flatMap((row) => (typeof row.uuid === 'string' && messageTypes.has(String(row.type)) && row.isSidechain !== true ? [[row.uuid, row] as const] : [])))
+  const last = at ?? rows.findLast((row) => (row.type === 'user' || row.type === 'assistant') && typeof row.uuid === 'string' && messages.has(row.uuid))?.uuid
+  if (typeof last !== 'string' || !messages.has(last)) throw new Error(at === undefined ? `session ${source} holds no message to fork.` : `session ${source} holds no message ${at} to fork from. Its read lists each message's id.`)
+  const chain: Row[] = []
+  for (let uuid: unknown = last; typeof uuid === 'string' && !chain.some((row) => row.uuid === uuid); uuid = messages.get(uuid)?.parentUuid) {
+    const row = messages.get(uuid)
+    if (row === undefined) break
+    chain.unshift(row)
+  }
+  const fork = randomUUID()
+  let parentUuid: unknown = null
+  const lines: unknown[] = []
+  for (const row of chain) {
+    lines.push({ ...row, sessionId: fork, parentUuid, isSidechain: false, forkedFrom: { sessionId: source, messageUuid: row.uuid } })
+    if (row.type !== 'progress') parentUuid = row.uuid
+  }
+  for (const row of rows) if (carriedTypes.has(String(row.type)) && row['sessionId'] === source) lines.push({ ...row, sessionId: fork })
+  await writeFile(join(main.folder, `${fork}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), { flag: 'wx' })
+  return fork
 }

@@ -1039,13 +1039,13 @@ export function serveConversations({
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])
       const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'before', 'limit']), record }
       const pages = await Promise.all((await providers()).map((client) => client.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : []))))
-      const found = pages.flat().sort((first, second) => second.at.localeCompare(first.at))
+      const found = fusedRanks(pages)
       return typeof request['limit'] === 'number' ? found.slice(0, request['limit']) : found
     },
     async [conversationMethods.messages](request) {
       const id = String(request['session'])
-      const saved = () => read<Message[]>(id, 'messages', fields(request, ['turn', 'task', 'after', 'last']))
-      if (id !== session) return saved()
+      const saved = () => read<Message[]>(id, 'messages', fields(request, ['turn', 'task', 'after', 'last', 'around', 'surrounding']))
+      if (id !== session || request['around'] !== undefined) return saved()
       await starting
       const fits = (message: Message) => (request['turn'] === undefined || message.turn === request['turn']) && message.task === request['task']
       const after = typeof request['after'] === 'string' ? live.findIndex((message) => message.id === request['after']) : -1
@@ -1193,4 +1193,18 @@ function taskStartArgsOf(sent: unknown): TaskStartArgs {
 
 function textArg(flag: string, value: unknown): string[] {
   return typeof value === 'string' ? [flag, value] : []
+}
+
+const fusionK = 60
+
+function fusedRanks(pages: readonly (readonly Message[])[]): Message[] {
+  const fused = new Map<string, { readonly message: Message; score: number }>()
+  for (const page of pages)
+    page.forEach((message, rank) => {
+      const key = `${message.session}\n${message.id}`
+      const kept = fused.get(key) ?? { message, score: 0 }
+      kept.score += 1 / (fusionK + rank + 1)
+      fused.set(key, kept)
+    })
+  return [...fused.values()].sort((first, second) => second.score - first.score || second.message.at.localeCompare(first.message.at)).map(({ message }) => message)
 }

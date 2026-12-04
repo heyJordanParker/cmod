@@ -3,7 +3,7 @@ import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries, searchQuery } from '../src/history.js'
+import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries } from '../src/history.js'
 import { cmodWith as cmodWithHere, deleteTemporaryHomes, servedChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -162,7 +162,7 @@ test('readers of a session longer than several write batches, running at once, e
     }
   })
   const expected = rows.map((row) => row.uuid).flatMap((id) => (id === 'a3' ? ['a3:0', 'a3:1'] : [id]))
-  const db = new Database(join(home, '.local/share/cmod/history-14.sqlite'), { readonly: true })
+  const db = new Database(join(home, '.local/share/cmod/history.sqlite'), { readonly: true })
   const counts = db.query<{ total: number; ids: number; unordered: number }, []>("select count(*) as total, count(distinct id) as ids, (select count(*) from messages where seq is null) as unordered from messages where session = 's1'").get()
   db.close()
 
@@ -290,12 +290,12 @@ test('search --session keeps one conversation, and --task, --turn, and --agent k
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
 
-  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1'))).toEqual(['x1', 'a1:1', 'u1'])
+  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1'))).toEqual(['x1', 'u1', 'a1:1'])
   expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--task', 'a7'))).toEqual(['x1'])
-  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--agent'))).toEqual(['a1:1', 'u1'])
+  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--agent'))).toEqual(['u1', 'a1:1'])
   expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--task', 'a7', '--agent'))).toEqual(['x1'])
-  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--turn', 'u1'))).toEqual(['a1:1', 'u1'])
-  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--context', '1'))).toEqual(['a1:1', 'u1'])
+  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--turn', 'u1'))).toEqual(['u1', 'a1:1'])
+  expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--context', '1'))).toEqual(['u1', 'a1:1'])
   expect(ids(await json(home, 'search', 'pane', '--project', project, '--session', 's1', '--task', 'a7', '--context', '1'))).toEqual(['x1'])
   expect((await cmod(home, 'sessions', 'search', 'pane', '--task', 'a7')).stderr).toContain('cmod sessions search takes --task, --turn, --context, and --agent only with --session.')
 })
@@ -477,7 +477,7 @@ test('cmod serve indexes a transcript written while it runs, so list and search 
 
   await appendFile(path, lines([{ type: 'user', uuid: 'u2', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
   expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
-  expect(ids(await json(home, 'search', 'search pane', '--every-project'))).toEqual(['u2'])
+  expect(ids(await json(home, 'search', 'search pane', '--every-project'))).toEqual(['u2', 'u1'])
 
   await rm(path)
   expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
@@ -525,7 +525,7 @@ test("list lists the project's conversations newest first, and --every-project, 
   expect(ids(await json(home, 'list', '--project', project, '--since', '2026-10-05'))).toEqual(['s1'])
   expect(ids(await json(home, 'list', '--project', project, '--running'))).toEqual(['s1'])
   expect(ids(await json(home, 'list', '--running'))).toEqual(['s9', 's1'])
-  expect(ids(await json(home, 'search', 'tree pane', '--project', project, '--running'))).toEqual(['u1'])
+  expect(ids(await json(home, 'search', 'tree pane', '--project', project, '--running'))).toEqual(['u1', 'x1', 'a1:1'])
 })
 
 test('a running session whose process started at another time than Claude Code recorded is a reused pid, so it does not count as running', async () => {
@@ -590,14 +590,14 @@ test('sessions carries the color each session last took with /color, and none af
   expect(await colors()).toEqual({ s1: 'none', s0: 'orange' })
 })
 
-test('search finds every message whose text or tool input holds the text, newest first, in the project or every project, and never a tool result', async () => {
+test('search finds every message whose text or tool input holds every word, best first, in the project or every project, and never a tool result', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await indexed(home)
 
   expect(ids(await json(home, 'search', 'RENAME', '--project', project))).toEqual(['u1'])
   expect(ids(await json(home, 'search', 'rename', '--project', project, '--every-project'))).toEqual(['w1', 'u1'])
-  expect(ids(await json(home, 'search', 'pane file', '--project', project))).toEqual(['x1', 'a1:1'])
+  expect(ids(await json(home, 'search', 'pane file', '--project', project))).toEqual(['x1', 'a1:1', 'u1', 'o1'])
   expect(await json(home, 'search', 'panes/tree.tsx', '--project', project)).toEqual([])
 })
 
@@ -631,7 +631,7 @@ test('two reads started together on a new transcript save each message once', as
 test('several processes that open the conversation index at once, while its file is as empty as its first opener leaves it, each read the same state, with no error', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
-  await writeFiles(home, { '.local/share/cmod/history-14.sqlite': '' })
+  await writeFiles(home, { '.local/share/cmod/history.sqlite': '' })
 
   const read = await Promise.all(Array.from({ length: 6 }, () => startCmod(home, 'sessions', 'read', 'state', 's1', '--project', project, '--json').done))
 
@@ -640,7 +640,7 @@ test('several processes that open the conversation index at once, while its file
   expect(JSON.parse(read[0]?.stdout ?? '')).toMatchObject({ session: 's1', context: 1, turn: { prompt: { id: 'p1' } } })
 })
 
-test('search returns the newest messages up to --limit, and --before pages through a forked copy without repeats or gaps', async () => {
+test('search returns the best messages up to --limit, and --before pages through a forked copy without repeats or gaps', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await writeFiles(home, { [`${projectFolder(project)}/s2.jsonl`]: lines([{ ...conversation(project)[0], forkedFrom: { sessionId: 's1' } }]) })
@@ -656,7 +656,7 @@ test('search returns the newest messages up to --limit, and --before pages throu
   expect([[...first, ...second].toSorted(), third, fourth]).toEqual([['s1:u1', 's2:u1'], ['s0:o1'], []])
 })
 
-test('search finds a value in a tool input, misses one past its first 1,024 characters, and refuses fewer than 3 characters', async () => {
+test('search finds a value in a tool input, misses one past its first 1,024 characters, and refuses a text with no word', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
   const write = { type: 'tool_use', id: 'toolu_9', name: 'Write', input: { file_path: 'notes.md', content: `${'x'.repeat(1100)}needle-after-the-cut` } }
@@ -666,7 +666,7 @@ test('search finds a value in a tool input, misses one past its first 1,024 char
 
   expect(ids(await json(home, 'search', 'deploy-preview', '--project', project))).toEqual(['a1:0'])
   expect(await json(home, 'search', 'needle-after-the-cut', '--project', project)).toEqual([])
-  expect(await cmod(home, 'sessions', 'search', 'ab', '--project', project)).toMatchObject({ exitCode: 1, stderr: 'cmod sessions: cmod sessions search takes at least 3 characters.\n' })
+  expect(await cmod(home, 'sessions', 'search', '...', '--project', project)).toMatchObject({ exitCode: 1, stderr: 'cmod sessions: cmod sessions search takes at least one word to find. Words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and parentheses work.\n' })
 })
 
 test('sessions leaves out a session no one prompted, and lists one whose first prompt follows 64 KB of hook rows', async () => {
@@ -685,15 +685,94 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
   expect(await json(home, 'list', '--project', project)).toEqual([late])
 })
 
-test('an index made by an older cmod is deleted, and the index is history-14.sqlite', async () => {
+test('the numbered index files of an older cmod are deleted, and the index is history.sqlite at its version', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
-  const older = ['history.sqlite', 'history-2.sqlite', 'history-3.sqlite', 'history-4.sqlite', 'history-5.sqlite', 'history-6.sqlite', 'history-7.sqlite', 'history-8.sqlite', 'history-9.sqlite', 'history-10.sqlite', 'history-11.sqlite', 'history-12.sqlite', 'history-13.sqlite']
+  const older = ['history-2.sqlite', 'history-13.sqlite', 'history-14.sqlite', 'history-14.sqlite-wal', 'history-14.sqlite-shm']
   await writeFiles(home, Object.fromEntries(older.map((name) => [`.local/share/cmod/${name}`, 'an older index\n'])))
 
   await json(home, 'list', '--project', project)
+  const db = new Database(join(home, '.local/share/cmod/history.sqlite'), { readonly: true })
+  const version = db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
+  db.close()
 
-  expect([...older, 'history-14.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
+  expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
+  expect(version).toBe(15)
+})
+
+test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const path = join(home, '.local/share/cmod/history.sqlite')
+  await writeFiles(home, { '.local/share/cmod/.keep': '' })
+  const older = new Database(path)
+  older.exec("create table messages (id text); insert into messages values ('stale'); pragma user_version = 14")
+  older.close()
+
+  const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
+  const newer = new Database(path)
+  newer.exec('pragma user_version = 16')
+  newer.close()
+  const refused = await cmod(home, 'sessions', 'index')
+
+  expect(ids(rebuilt)).toEqual(['u1', 'o1'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 16, and this cmod reads version 15. Run cmod update cmod.\n'])
+})
+
+test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const prompt = (uuid: string, second: number, content: string) => ({ type: 'user', uuid, timestamp: at(second), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content } })
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s1.jsonl`]: lines([
+      prompt('u1', 1, 'deploy the parser'),
+      { type: 'assistant', uuid: 'a1', timestamp: at(2), cwd: project, message: { role: 'assistant', content: [{ type: 'text', text: 'the parser deploys on Friday' }] } },
+      { type: 'assistant', uuid: 'a2', timestamp: at(3), cwd: project, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'deploy the parser' } }] } },
+      prompt('u2', 4, 'rename the tree'),
+      prompt('u3', 5, 'parsing tests fail'),
+    ]),
+  })
+  await indexed(home)
+  const search = async (text: string) => ids(await json(home, 'search', text, '--project', project))
+
+  expect(await search('deploy parser')).toEqual(['u1', 'a2', 'a1'])
+  expect(await search('tree banana')).toEqual(['u2'])
+  expect(await search('deploy -Bash')).toEqual(['u1'])
+  expect(await search('"the parser"')).toEqual(['u1', 'a1', 'a2'])
+  expect(await search('pars*')).toEqual(['u3', 'u1', 'a1', 'a2'])
+  expect(await search('rename OR parsing')).toEqual(['u3', 'u2'])
+})
+
+test('search --sessions prints each session with its number of matches, --max-tokens stops the output at its budget, and read messages --around prints a hit with the messages beside it', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await indexed(home)
+
+  const sessions = await json(home, 'search', 'pane', '--project', project, '--sessions')
+  const budget = await cmod(home, 'sessions', 'search', 'pane', '--project', project, '--max-tokens', '20')
+  const around = await json(home, 'read', 'messages', 's1', '--project', project, '--around', 'a1:1', '-C', '1')
+
+  expect(sessions).toEqual([{ session: 's1', matches: 3, lastAt: at(2) }, { session: 's0', matches: 1, lastAt: at(0, 1) }])
+  expect(budget.stdout.trimEnd().split('\n')).toHaveLength(1)
+  expect(ids(around)).toEqual(['a1:0', 'a1:1', 'r1'])
+})
+
+test('a task transcript rewritten under the index is read again alone, and the main conversation keeps its rows', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7')
+  const mainRows = () => {
+    const db = new Database(join(home, '.local/share/cmod/history.sqlite'), { readonly: true })
+    const rows = db.query<{ row: number }, []>("select row from messages where session = 's1' and task = '' order by row").all().map(({ row }) => row)
+    db.close()
+    return rows
+  }
+  const before = mainRows()
+  await writeFiles(home, { [`${projectFolder(project)}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x9', timestamp: at(3), message: { role: 'user', content: 'look again' } }]) })
+
+  expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7'))).toEqual(['x9'])
+  expect(mainRows()).toEqual(before)
+  expect(await json(home, 'read', 'tasks', 's1', '--project', project)).toEqual([{ id: 'a7', title: 'Find the pane', agentType: 'explorer', openedBy: 'toolu_1', openedAt: at(1), closedAt: at(5), status: 'completed' }])
 })
 
 test('the README names the conversation index cmod writes', async () => {
@@ -794,36 +873,6 @@ test('a transcript rewritten under the index returns its new messages', async ()
   expect(await json(home, 'read', 'tasks', 's1', '--project', project)).toEqual([{ id: 'a7', title: 'Find the pane', agentType: 'explorer', openedBy: 'toolu_1', openedAt: at(1), closedAt: at(5), status: 'completed' }])
 })
 
-test('a search with many matches walks the time order of its scope and never sorts every match', async () => {
-  const home = await temporaryHome()
-  const before = process.env['XDG_DATA_HOME']
-  process.env['XDG_DATA_HOME'] = join(home, 'data')
-  const db = openHistory()
-  try {
-    const planOf = (isScoped: boolean) =>
-      db
-        .query<{ detail: string }, (string | number)[]>(`explain query plan ${searchQuery({ isScoped, isRunning: false, hasBefore: true, path: isScoped ? 'folder' : 'time' })}`)
-        .all('"tree"', ...(isScoped ? ['/folder'] : []), '', '', 0, 50)
-        .map((row) => row.detail)
-    expect([planOf(false)[0], planOf(true)[0]]).toEqual([expect.stringContaining('messages_by_time'), expect.stringContaining('messages_by_folder')])
-    expect([...planOf(false), ...planOf(true)].some((detail) => detail.includes('TEMP B-TREE'))).toBe(false)
-  } finally {
-    db.close()
-    process.env['XDG_DATA_HOME'] = before
-  }
-})
-
-test('a search with few matches reads the full-text index once, and fetches its matches by their rows', () => {
-  const db = openHistory({ isInMemory: true })
-  const plan = db
-    .query<{ detail: string }, (string | number)[]>(`explain query plan ${searchQuery({ isScoped: false, isRunning: false, hasBefore: false, path: 'matches' })}`)
-    .all('[1, 2]', '', 50)
-    .map((row) => row.detail)
-    .join('\n')
-
-  expect(plan).not.toContain('message_text')
-})
-
 test("a reader that finds another reader's offsets past its own after a write batch goes on from theirs, so it saves no row they saved", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -856,7 +905,7 @@ test('a conversation whose transcript was deleted leaves the sessions list and t
   await indexed(home)
 
   expect(ids(await json(home, 'list', '--project', project))).toEqual(['s1'])
-  expect(ids(await json(home, 'search', 'tree pane', '--project', project))).toEqual(['u1'])
+  expect(ids(await json(home, 'search', 'tree pane', '--project', project))).toEqual(['u1', 'x1', 'a1:1'])
 })
 
 test("each save's two questions about a session's order seek one index entry, so a session with millions of messages costs a save no walk of its rows", () => {
@@ -886,7 +935,7 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
   const project = join(home, 'work/app')
   const path = join(home, `${projectFolder(project)}/s1.jsonl`)
   const store = join(home, 'data')
-  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: '', 'reader.ts': `import { Database } from 'bun:sqlite'\nconst db = new Database(${JSON.stringify(join(store, 'cmod/history-14.sqlite'))})\ndb.exec('pragma busy_timeout = 120000')\npostMessage('reading')\nfor (;;) db.query('select count(*), sum(length(id)) from messages').get()\n` })
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: '', 'reader.ts': `import { Database } from 'bun:sqlite'\nconst db = new Database(${JSON.stringify(join(store, 'cmod/history.sqlite'))})\ndb.exec('pragma busy_timeout = 120000')\npostMessage('reading')\nfor (;;) db.query('select count(*), sum(length(id)) from messages').get()\n` })
   const before = process.env['XDG_DATA_HOME']
   process.env['XDG_DATA_HOME'] = store
   const db = openHistory()
@@ -898,7 +947,7 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
     for (let round = 0; round < 600; round += 1) {
       appendFileSync(path, lines(Array.from({ length: 10 }, (_, index) => ({ type: 'user', uuid: `u${round}-${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Prompt ${round} ${index} ${crypto.randomUUID().repeat(60)}` } }))))
       readSession(db, transcript)
-      largest = Math.max(largest, statSync(join(store, 'cmod/history-14.sqlite-wal')).size)
+      largest = Math.max(largest, statSync(join(store, 'cmod/history.sqlite-wal')).size)
     }
 
     expect(largest).toBeLessThan(20_971_520)

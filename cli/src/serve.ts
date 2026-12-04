@@ -190,7 +190,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
           if (holding(session) === undefined && !runningEntries().some((entry) => entry.session === session)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           return part === 'tasks' ? withBackgroundStatus(backgroundTasks(session), (error) => report('lists the background tasks with no status', error)) : emptyPart(part)
         }
-        if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('last', options) })
+        if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
         if (part === 'turns') return index.readTurns({ session, project, ...task, ...count('context', options), ...count('last', options) })
         if (part === 'contexts') return index.readContexts({ session, project, ...task })
         if (part === 'tasks') return withDeadTasks(await withBackgroundStatus(await index.readTasks({ session, project, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), (error) => report('lists the background tasks with no status', error)), await diedAt(session, project, holding))

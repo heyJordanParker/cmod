@@ -470,7 +470,7 @@ test.concurrent("cmod serve answers every connection and every call outside the 
   const { home, folder, client, stop } = await servedHome()
   const read = () => client.request<readonly { readonly id: string; readonly text?: string }[]>('cmod/Sessions.read', ['ended', 'messages', { project: project(home) }])
   const before = await read()
-  const holder = new Database(join(home, '.local/share/cmod/history-14.sqlite'))
+  const holder = new Database(join(home, '.local/share/cmod/history.sqlite'))
   holder.exec('begin immediate')
   await appendFile(join(home, folder, 'ended.jsonl'), `${JSON.stringify({ type: 'assistant', uuid: 'ended-b', sessionId: 'ended', timestamp: '2026-11-19T10:00:04.000Z', cwd: project(home), message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Ran it again.' }] } })}\n`)
   const reading = read()
@@ -493,7 +493,7 @@ test.concurrent("cmod serve answers every connection and every call outside the 
 test.concurrent('cmod serve finds one session while a search of every project waits on the conversation index, so a lookup never queues behind a whole-index read', async () => {
   const { home, folder, client, stop } = await servedHome()
   await client.request('cmod/Sessions.session', ['older'])
-  const holder = new Database(join(home, '.local/share/cmod/history-14.sqlite'))
+  const holder = new Database(join(home, '.local/share/cmod/history.sqlite'))
   holder.exec('begin immediate')
   await appendFile(join(home, folder, 'ended.jsonl'), `${JSON.stringify({ type: 'assistant', uuid: 'ended-b', sessionId: 'ended', timestamp: '2026-11-19T10:00:04.000Z', cwd: project(home), message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Ran it again.' }] } })}\n`)
   const searching = client.request('cmod/Sessions.search', ['again', { everyProject: true }])

@@ -156,6 +156,23 @@ test('cmod task start --clone --from forks another session into a task of the se
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter'))).toBe(false)
 })
 
+test('cmod sessions fork outside Claude Code starts a top-level session on a copy of the session it names, which no session owns', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'fork', 'Rebuild this on SQL.', '--title', 'Try SQL', '--session', 'starter', '--json')
+  const args = await lines(home, 'bg-args')
+  serving.child.kill()
+
+  expect([forked.stderr, JSON.parse(forked.stdout)]).toEqual(['', { id: sessionId, title: 'Try SQL', forkedFrom: 'starter' }])
+  expect(args).toEqual(['--bg', '--resume', args[2] ?? '', '--name', 'Try SQL', '--', 'Rebuild this on SQL.'])
+  expect(await lines(home, 'bg-place')).toEqual([work, 'unset'])
+  expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
+})
+
 test("the starting session's tasks list a background task, with the status claude agents gives it", async () => {
   const home = await backgroundHome()
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home }) })

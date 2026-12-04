@@ -17,7 +17,8 @@ import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import { followSessions, foldersIn, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
+import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
+import { startFork } from '../claude.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -26,8 +27,8 @@ export const summary = 'Find, read, and drive Claude Code sessions on every devi
 const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
 
 export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--project <folder>] [--json]
-       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--project <folder>] [--session <id> [--task <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--json]
-       cmod sessions read messages [<session>] [--task <id>] [--turn <id>] [--after <id>] [--last <n>] [--json]
+       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--project <folder>] [--session <id> [--task <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
+       cmod sessions read messages [<session>] [--task <id>] [--turn <id>] [--after <id>] [--last <n>] [--around <id> [-C <n>]] [--json]
        cmod sessions read turns [<session>] [--task <id>] [--context <n>] [--last <n>] [--json]
        cmod sessions read contexts [<session>] [--task <id>] [--json]
        cmod sessions read tasks [<session>] [--task <id> | --nested] [--json]
@@ -66,21 +67,27 @@ names the device the session runs on, and whether it runs or waits on a dialog.
 as 2026-10-01, and --running keeps those open in Claude Code now, in every
 project unless --project names one.
 
-search prints the newest 50 messages whose text or tool input contains the
-text, at least 3 characters, each with the words around the match. Each tool
-input value is searched in its first 1,024 characters, tool results are not
-searched, and earlier cmod sessions searches are left out. --every-project,
+search prints the 50 messages that best match the text, as cass ranks them:
+by BM25, which weighs prompts and replies 3, notes 2, tool calls 1, and any
+other message 1.5, the newest first among equals, each with the words around
+the match. Its words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and
+parentheses work. Words that match fewer than 3 messages together match any of
+them instead. Each tool input value is searched in its first 1,024 characters,
+tool results are not searched, and earlier cmod sessions searches are left out.
+The matches of several devices merge by reciprocal rank fusion. --every-project,
 --since, and --running scope it the way they scope list, --limit changes the
 50, and --before <session>:<id> starts after the last message of the previous
-page. --session searches one conversation, and inside it --task searches a task
+page. --sessions prints each session with its number of matches instead, and
+--max-tokens stops the output at about that many tokens, four characters each. --session searches one conversation, and inside it --task searches a task
 and the tasks it started, --turn one turn, --context one context, and --agent
 keeps the main agent's messages, or with --task that task's own, without the
 tasks it started.
 
 read messages prints one conversation's messages in order, each with its id,
-which --after, fork --at, and search --before take. --task reads a task's
-messages instead, --turn keeps one turn's, --after starts after a message id,
-and --last keeps that many from the end. read turns prints the turns, each
+which --after, --around, fork --at, and search --before take. --task reads a
+task's messages instead, --turn keeps one turn's, --after starts after a message
+id, --last keeps that many from the end, and --around keeps one message and the
+3 before and after it, or -C <n>. read turns prints the turns, each
 opened by a prompt and closed when Claude finishes, --context keeps one
 context's, and --last keeps that many from the end. read contexts prints the
 contexts, a new one after each compaction. read tasks prints the tasks the
@@ -115,8 +122,9 @@ start starts a background session on a task, and fork starts one on a copy of
 a conversation, this session's or --session's, whole or through the message
 --at names. Each prints the task, as one line of JSON with --json. A start
 and a fork belong to this session, which hears when the task ends, and the
-session a fork copies is only its source. Outside Claude Code, a fork belongs
-to the session it copies.
+session a fork copies is only its source. Outside Claude Code, a fork is a
+session of its own that no session owns, as claude --resume --fork-session
+starts one, on the computer that holds the conversation it copies.
 
 stop stops the session's running turn, as Esc does. end ends the session's
 Claude Code now between turns, or once its running turn ends, and says which,
@@ -148,6 +156,8 @@ const parts: readonly string[] = ['messages', 'turns', 'contexts', 'tasks', 'goa
 
 const searchedChars = { before: 60, after: 140 }
 
+const charsPerToken = 4
+
 type Values = { readonly [key: string]: string | boolean | undefined }
 
 export async function run(argv: string[]): Promise<number> {
@@ -171,6 +181,10 @@ export async function run(argv: string[]): Promise<number> {
       last: { type: 'string' },
       after: { type: 'string' },
       limit: { type: 'string' },
+      sessions: { type: 'boolean', default: false },
+      'max-tokens': { type: 'string' },
+      around: { type: 'string' },
+      surrounding: { type: 'string', short: 'C' },
       json: { type: 'boolean', default: false },
       transcripts: { type: 'string' },
       note: { type: 'boolean', default: false },
@@ -208,6 +222,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
+  const forkHere = async (source: string, { prompt, title, at }: { readonly prompt: string; readonly title: string; readonly at?: unknown }) => {
+    const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
+    if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions fork on the computer that holds it. cmod sessions list names each session's device.`)
+    return startFork(source, { title, prompt, cwd: reached.project, ...(typeof at === 'string' ? { at } : {}) })
+  }
   const ownOrRefuse = (verb: string) => {
     if (own === undefined) throw new Error(`cmod sessions ${verb} runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.`)
     return own
@@ -221,14 +240,25 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'search' && rest.length === 1) {
     const text = rest[0] as string
-    if (text.trim().length < 3) throw new Error('cmod sessions search takes at least 3 characters.')
+    const { words } = searchQuery(text)
     const record: Readonly<Record<string, unknown>> = { ...flags(['session', 'task', 'turn']), ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...(values['agent'] === true ? { isAgent: true } : {}) }
     if (record['session'] === undefined && Object.keys(record).length > 0) throw new Error('cmod sessions search takes --task, --turn, --context, and --agent only with --session.')
     const limit = values['limit'] === undefined ? 50 : countOf('--limit', String(values['limit']))
     const found = (await ask<SessionMessage[]>(conversationMethods.search, { text, ...sinceOf(values['since']), ...(values['every-project'] === true || values['all'] === true ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['before'] === undefined ? {} : { before: cursorOf(String(values['before'])) }), ...record, limit }))
       .filter((message) => !isSearchCall(message))
       .slice(0, limit)
-    print(found, () => found.map((message) => foundLine(message, text)).join(''))
+    const budget = values['max-tokens'] === undefined ? Number.POSITIVE_INFINITY : countOf('--max-tokens', String(values['max-tokens'])) * charsPerToken
+    if (values['sessions'] === true) {
+      const bySession = [...new Set(found.map((message) => message.session))].map((session) => {
+        const matches = found.filter((message) => message.session === session)
+        return { session, matches: matches.length, lastAt: matches.map((message) => message.at).toSorted().at(-1) ?? '' }
+      })
+      const kept = withinBudget(bySession, budget, (each) => (values['json'] === true ? JSON.stringify(each) : sessionMatchLine(each)))
+      print(kept, () => kept.map(sessionMatchLine).join(''))
+      return 0
+    }
+    const kept = withinBudget(found, budget, (message) => (values['json'] === true ? JSON.stringify(message) : foundLine(message, words)))
+    print(kept, () => kept.map((message) => foundLine(message, words)).join(''))
     return 0
   }
   if (command === 'read') {
@@ -240,7 +270,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     })()
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     if (part === 'messages') {
-      const messages = await ask<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...flags(['turn', 'after']), ...lasts })
+      const around = values['around'] === undefined ? {} : { around: String(values['around']), surrounding: values['surrounding'] === undefined ? 3 : countOf('-C', String(values['surrounding'])) }
+      const messages = await ask<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...flags(['turn', 'after']), ...lasts, ...around })
       print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
       return 0
     }
@@ -298,8 +329,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'fork' && rest.length === 1) {
     const source = typeof values['session'] === 'string' ? await resolved(values['session']) : ownOrRefuse('fork')
-    const fork = { prompt: rest[0], title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']) }
-    const forked = (await (own === undefined || own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData
+    const fork = { prompt: rest[0] as string, title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']) }
+    const forked = own === undefined ? await forkHere(source, fork) : ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData)
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
@@ -500,16 +531,29 @@ function messageLine(message: SessionMessage, withSession: boolean): string {
   return `${at}  ${message.id}  ${labelOf(message).padEnd(7)}  ${firstLine(lineText(message))}\n`
 }
 
-function foundLine(message: SessionMessage, text: string): string {
-  return `${localTime(message.at, true)}  ${message.session}  ${message.id}  ${labelOf(message).padEnd(7)}  ${snippetOf(searchText(message), text)}\n`
+function foundLine(message: SessionMessage, words: readonly string[]): string {
+  return `${localTime(message.at, true)}  ${message.session}  ${message.id}  ${labelOf(message).padEnd(7)}  ${snippetOf(searchText(message), words)}\n`
 }
 
-function snippetOf(text: string, find: string): string {
+function sessionMatchLine(found: { readonly session: string; readonly matches: number; readonly lastAt: string }): string {
+  return `${localTime(found.lastAt, true)}  ${found.session}  ${found.matches} ${found.matches === 1 ? 'match' : 'matches'}\n`
+}
+
+function withinBudget<Item>(items: readonly Item[], budget: number, printed: (item: Item) => string): Item[] {
+  let spent = 0
+  return items.filter((item) => {
+    spent += printed(item).length
+    return spent <= budget
+  })
+}
+
+function snippetOf(text: string, words: readonly string[]): string {
   const flat = text.replace(/\s+/g, ' ').trim()
-  const at = flat.toLowerCase().indexOf(find.toLowerCase())
+  const lower = flat.toLowerCase()
+  const [at, length] = words.map((word) => [lower.indexOf(word.toLowerCase()), word.length] as const).filter(([found]) => found >= 0).toSorted((first, second) => first[0] - second[0])[0] ?? [-1, 0]
   if (at === -1) return firstLine(flat)
   const start = Math.max(0, at - searchedChars.before)
-  const end = Math.min(flat.length, at + find.length + searchedChars.after)
+  const end = Math.min(flat.length, at + length + searchedChars.after)
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
 

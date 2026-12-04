@@ -161,8 +161,8 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         .toSorted((first, second) => second.lastAt.localeCompare(first.lastAt)),
     [conversationMethods.session]: (request) => sessionOf(String(request['session'])).data,
     [conversationMethods.search](request) {
-      const text = String(request['text'])
-      if ([...text].length < 3) throw new Error('cmod sessions search takes at least 3 characters.')
+      const words = wordsOf(String(request['text']))
+      if (words.length === 0) throw new Error('cmod sessions search takes at least one word to find.')
       const inRecord = (message: Message) => {
         const session = kept.get(message.session)
         const task = request['task']
@@ -174,7 +174,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       const found = [...kept.values()]
         .filter((session) => request['session'] !== undefined || isInScope(session, request))
         .flatMap((session) => session.messages)
-        .filter((message) => inRecord(message) && searchText(message).toLowerCase().includes(text.toLowerCase()))
+        .filter((message) => inRecord(message) && words.every((word) => wordsOf(searchText(message)).includes(word)))
         .toSorted((first, second) => second.at.localeCompare(first.at))
       const before = isObject(request['before']) ? request['before'] : undefined
       const start = before === undefined ? 0 : found.findIndex((message) => message.session === before['session'] && message.id === before['id']) + 1
@@ -354,4 +354,8 @@ function rowOf(draft: MessageDraft, id: string, at: string, cwd: string): Row {
   if (draft.type === InstructionFile) return { ...base, type: 'attachment', name: 'nested_memory', content: text(draft.text), path: draft.path }
   if (draft.type === AttachedFile) return { ...base, type: 'attachment', name: attachmentNameOf(draft.attachmentType), content: text(draft.text), path: draft.path }
   return { ...base, type: 'system', name: 'informational', content: text(draft.text) }
+}
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 }
