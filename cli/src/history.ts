@@ -325,6 +325,10 @@ export function transcriptPaths(session: string, project: string): string[] {
   return [main.path, ...taskTranscripts(main).map((transcript) => transcript.path)]
 }
 
+export function transcriptSessions(): string[] {
+  return [...new Set(foldersIn({ project: '', everyProject: true }).flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => name.slice(0, -'.jsonl'.length))))]
+}
+
 export function hasTranscript(session: string, project: string): boolean {
   return sessionFolder(session, project) !== undefined
 }

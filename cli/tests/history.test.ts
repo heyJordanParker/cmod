@@ -725,6 +725,18 @@ test('sessions read state of a session with no transcript on this computer says 
   expect([state.exitCode, state.stderr]).toEqual([1, 'cmod sessions: cmod sessions read state reads what a conversation on this computer resumes from, and session elsewhere has no transcript on this computer. cmod sessions read turns elsewhere reads it on any device.\n'])
 })
 
+test('sessions read state takes the start of a session id, as every other cmod sessions command does', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const session = 'b0c1aad3-944c-433e-aa6c-7c174fa0a74d'
+  await writeFiles(home, { [`${projectFolder(project)}/${session}.jsonl`]: lines(conversation(project)) })
+
+  const state = await cmod(home, 'sessions', 'read', 'state', 'b0c1aad3', '--project', project)
+
+  expect([state.exitCode, state.stderr]).toEqual([0, ''])
+  expect(JSON.parse(state.stdout)).toMatchObject({ session })
+})
+
 test('a transcript rewritten under the index returns its new messages', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

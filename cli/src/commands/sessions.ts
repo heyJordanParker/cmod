@@ -17,7 +17,7 @@ import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import { followSessions, foldersIn, hasTranscript, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
+import { followSessions, foldersIn, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -184,14 +184,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const act = (session: string, action: string, input: unknown, task?: string) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
-  const resolved = async (given: string): Promise<string> => {
-    if (sessionId.test(given) || !/^[0-9a-f-]+$/.test(given)) return given
-    const matches = (await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true })).filter((session) => session.id.startsWith(given))
-    const [only] = matches
-    if (matches.length === 1 && only !== undefined) return only.id
-    if (matches.length === 0) throw new Error(`no session id starts with ${given}. cmod sessions list --every-project lists the sessions.`)
-    throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(sessionLine).join('').trimEnd()}`)
-  }
+  const resolved = async (given: string): Promise<string> => (isWhole(given) ? given : onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine))
   const named = async (verb: string) => {
     const session = rest[0] ?? own
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
@@ -368,20 +361,22 @@ async function readHere(command: string, rest: readonly string[], values: Values
   const db = openHistory()
   try {
     if (command === 'read') {
-      const session = rest[1] ?? process.env['CLAUDE_CODE_SESSION_ID']
-      if (rest.length > 2 || session === undefined || session === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
+      const given = rest[1] ?? process.env['CLAUDE_CODE_SESSION_ID']
+      if (rest.length > 2 || given === undefined || given === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
+      const session = startingHere(given)
       if (!hasTranscript(session, project)) throw new Error(`cmod sessions read state reads what a conversation on this computer resumes from, and session ${session} has no transcript on this computer. cmod sessions read turns ${session} reads it on any device.`)
       print(readState(db, { session, project }), () => `${JSON.stringify(readState(db, { session, project }))}\n`)
       return 0
     }
     if (command === 'follow' && (rest.length > 0 || values['running'] === true)) {
       const isEveryRunning = values['running'] === true
-      const follower = followSessions(db, { sessions: rest, isEveryRunning }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
-      const serve = followServe(isEveryRunning ? [undefined] : rest, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
+      const sessions = rest.map(startingHere)
+      const follower = followSessions(db, { sessions, isEveryRunning }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
+      const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
         if (told === undefined || told.part === 'running') follower.look()
         follower.step(told?.session)
       })
-      process.stderr.write(`Following ${[...rest, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
+      process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
       await new Promise((resolve) => {
         process.once('SIGINT', resolve)
         process.once('SIGTERM', resolve)
@@ -404,6 +399,22 @@ async function readHere(command: string, rest: readonly string[], values: Values
   } finally {
     db.close()
   }
+}
+
+function isWhole(given: string): boolean {
+  return sessionId.test(given) || !/^[0-9a-f-]+$/.test(given)
+}
+
+function onlyStarting<Session extends { readonly id: string }>(given: string, sessions: readonly Session[], lineOf: (session: Session) => string): string {
+  const matches = sessions.filter((session) => session.id.startsWith(given))
+  const [only] = matches
+  if (matches.length === 1 && only !== undefined) return only.id
+  if (matches.length === 0) throw new Error(`no session id starts with ${given}. cmod sessions list --every-project lists the sessions.`)
+  throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(lineOf).join('').trimEnd()}`)
+}
+
+function startingHere(given: string): string {
+  return isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`)
 }
 
 function titleOf(values: Values, verb: string): string {
