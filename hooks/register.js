@@ -454,7 +454,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.16.0";
+var coreVersion = "8.16.1";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5772,7 +5772,7 @@ function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
 }
-var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart"];
+var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "forkSession"];
 var isAct = (action) => acts.includes(action);
 async function usageOf(claude) {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()]);
@@ -6128,10 +6128,17 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
     });
     if (isOwner)
       return session;
-    const started = async (starting) => taskOf(id(), await starting.catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))));
+    const startedBy = async (owner, starting) => taskOf(owner, await starting.catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))));
+    const started = (starting) => startedBy(id(), starting);
     return Object.assign(session, {
       startTask: (task) => started(task.isBackground === true || task.device !== undefined ? act(id(), "startBackgroundTask", task) : isHere() ? spawnTask(claude, task) : act(id(), "startTask", task)),
-      fork: (task) => started(isHere() && task.isBackground !== true && task.at === undefined ? spawnTask(claude, task, current.id) : act(id(), "fork", task)),
+      fork: (task) => {
+        if (isHere() && task.isBackground !== true && task.at === undefined)
+          return started(spawnTask(claude, task, current.id));
+        if (!isHere() && task.isBackground === true && current.id !== "")
+          return startedBy(current.id, act(current.id, "forkSession", { ...task, source: id() }));
+        return started(act(id(), "fork", task));
+      },
       delete: async () => {
         await act(id(), "delete", null);
       },
@@ -6637,6 +6644,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     }
     if (carriesOn && !outlivesPlugin)
       await claude.prompt.submit({ text: carriedOn(command) });
+    if (carriesOn && command === devCommands.reloadPlugins)
+      await carryOnAfterCommand();
   };
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn];
@@ -7279,6 +7288,10 @@ ${target}`;
       return spawnTask(claude, input);
     if (action === "startBackgroundTask")
       return startBackground(taskStartArgsOf(input));
+    if (action === "forkSession") {
+      const fork = input;
+      return startBackground(fork, fork.source, fork.at);
+    }
     if (action === "fork" || action === "clone") {
       const fork = input;
       if (action === "clone" || fork.isBackground === true)
@@ -7355,6 +7368,7 @@ ${target}`;
       "--title",
       answer?.title ?? task.title,
       ...forkedFrom === undefined ? [] : ["--clone"],
+      ...forkedFrom === undefined || forkedFrom === session ? [] : ["--from", forkedFrom],
       ...at === undefined ? [] : ["--at", at],
       ...textArg("--agent", owner.agentType ?? fresh.agentType),
       ...textArg("--model", owner.model ?? fresh.model),
@@ -12340,7 +12354,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12770,7 +12784,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16728,7 +16742,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -16861,7 +16875,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -16993,7 +17007,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17109,7 +17123,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17186,7 +17200,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17376,7 +17390,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17662,7 +17676,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17692,7 +17706,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18214,7 +18228,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-90D7gs/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-lc06u0/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
