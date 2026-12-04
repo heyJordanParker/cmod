@@ -127,6 +127,9 @@ prompts Claude to carry on. reload-plugins, reload-skills, and restart run
 Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
 once while no turn runs, or once its running turn ends, and say which. One
 asked during the turn then prompts Claude to carry on, even after the restart.
+Claude Code restarts a session only for a /restart typed at its prompt, so
+restart types it in the session's terminal, and fails for a session no
+terminal runs, as one claude --bg started.
 delete deletes a session that ended: its
 transcripts, goal, tasks, and index rows.
 

@@ -158,36 +158,43 @@ test('a session asked to reload its skills while idle runs /reload-skills at onc
   expect(ran()).toEqual([['command.run', { command: 'reload-skills' }]])
 })
 
-test('a session asked to restart during its turn runs /restart once the turn ends, and the cmod plugin that starts after it prompts Claude to carry on, once', async () => {
+test("a session asked to restart during its turn types /restart into its own terminal once the turn ends, as Claude Code restarts only for a typed /restart, and the cmod plugin that starts after it prompts Claude to carry on, once", async () => {
   const kept = new Map<string, unknown>()
-  const plugin = async () => {
-    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
-    Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
-    const router = createRouter()
-    fake.fakes.fs = fakeFiles({})
-    fake.fakes.process.spawn = () => printed('[]')
-    fake.fakes.cmod.call = async () => null
-    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
-    await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
-    await fake.settle()
-    return { fake, router, served }
-  }
-  const ran = (fake: FakeClaude) => fake.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])
-  const before = await plugin()
+  const pressed: string[][] = []
+  const serve = fakeServe(() => ({}), { device: async () => testDevice, terminals: { screen: async () => '', press: async (session, keys) => void pressed.push([session, keys]), show: async () => undefined } })
+  const sharedStore = (fake: FakeClaude) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
+  const prompted = (fake: FakeClaude) => fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])
+  const before = await connected(serve, 'test-session', { configure: sharedStore })
   await before.router.dispatch('turn.start', { text: 'Edit the settings', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
 
   expect(await before.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'restart', input: null }, caller: 'cmod' })).toEqual({ value: { runs: 'afterTurn' } })
-  await before.fake.settle()
-  expect(ran(before.fake)).toEqual([])
+  await settled(before)
+  expect(pressed).toEqual([])
   await before.router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
-  await before.fake.settle()
-  expect(ran(before.fake)).toEqual([['command.run', { command: 'restart' }]])
+  await settled(before)
+  expect(pressed).toEqual([['test-session', '/restart\r']])
+  expect(before.fake.calls.filter((call) => call.call === 'command.run')).toEqual([])
 
-  const after = await plugin()
-  const again = await plugin()
+  const after = await connected(serve, 'test-session', { configure: sharedStore })
+  const again = await connected(serve, 'test-session', { configure: sharedStore })
+  await settled(after, again)
 
-  expect(ran(after.fake)).toEqual([['prompt.submit', { text: 'cmod ran /restart. Carry on with the work from before it.' }]])
-  expect(ran(again.fake)).toEqual([])
+  expect(prompted(after.fake)).toEqual([{ text: 'cmod ran /restart. Carry on with the work from before it.' }])
+  expect(prompted(again.fake)).toEqual([])
+})
+
+test("a restart no terminal can type fails into the Log and leaves no carry-on, because Claude Code restarts a session only for a typed /restart", async () => {
+  const kept = new Map<string, unknown>()
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session', { configure: (fake) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) }) })
+  await plugin.router.dispatch('turn.start', { text: 'Edit the settings', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'restart', input: null }, caller: 'cmod' })
+
+  await plugin.router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
+  await settled(plugin)
+
+  expect(plugin.reported).toEqual(['Could not run /restart: Claude Code restarts a session only when its terminal types /restart, and no program on this computer provides cmod/Terminal.'])
+  expect([...kept.keys()]).toEqual([])
 })
 
 test("a session asked to reload its plugins during its turn carries on once the reload returns, when the reload left the cmod plugin running because its code did not change", async () => {

@@ -1,7 +1,7 @@
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, interfaceListeners, providerActs, routeSessions, serveProviders, type Implementation, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, interfaceListeners, providerActs, routeSessions, serveProviders, type Implementation, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
 import type { Device } from '../session/context/turn/device.js'
 
@@ -94,7 +94,7 @@ const socketOf = (device: string) => `/test/devices/${device}/serve.sock`
 
 export function fakeServe(
   fakes: () => Partial<SessionComputer>,
-  { device, programs, clock = realClock }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock },
+  { device, programs, clock = realClock, terminals }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -104,6 +104,7 @@ export function fakeServe(
   let requests = 0
   const routing = routeSessions({
     device,
+    ...(terminals === undefined ? {} : { terminals }),
     programs: {
       store: programs?.store ?? '/test/store',
       files: programs?.files ?? { list: async () => [], read: async () => undefined },

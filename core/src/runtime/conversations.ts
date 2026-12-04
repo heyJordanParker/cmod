@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { runCmod } from './programs.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
@@ -235,6 +235,7 @@ export function serveConversations({
     if (carriesOn && outlivesPlugin) await claude.store.set(carriesOnKey(), command)
     try {
       if (command === devCommands.reloadPlugins) await reloadPlugins()
+      else if (command === devCommands.restart) await typeInTerminal('/restart\r')
       else await claude.command.run({ command })
     } catch (error) {
       if (carriesOn && outlivesPlugin) await claude.store.delete(carriesOnKey())
@@ -242,6 +243,19 @@ export function serveConversations({
     }
     if (carriesOn && !outlivesPlugin) await claude.prompt.submit({ text: carriedOn(command) })
     if (carriesOn && command === devCommands.reloadPlugins) await carryOnAfterCommand()
+  }
+  const typeInTerminal = async (keys: string) => {
+    const terminals = (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: terminalInterface })).map((identity) => providerPeer(local.client, identity))
+    const refused: string[] = []
+    for (const terminal of terminals) {
+      try {
+        await terminal.request(`${terminalInterface}.press`, [session, keys])
+        return
+      } catch (error) {
+        refused.push(messageOf(error))
+      }
+    }
+    throw new Error(`Claude Code restarts a session only when its terminal types /restart, and ${terminals.length === 0 ? `no program on this computer provides ${terminalInterface}` : `no terminal runs session ${session}: ${refused.join(' ')}`}.`)
   }
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn]

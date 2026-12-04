@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.16.2] - 2026-12-04
+
+### Fixed
+- `cmod sessions restart` and `Session.restart()` restart the session. Claude Code refuses a `/restart` a plugin runs, answering "Can't restart automatically. Type /restart at the prompt.", so cmod types `/restart` in the session's terminal through `cmod/Terminal`, as `cmod terminal press` does. A session no terminal runs, such as one `claude --bg` started, fails the restart into the Log and is not prompted to carry on.
+
 ## [8.16.1] - 2026-12-04
 
 ### Fixed
