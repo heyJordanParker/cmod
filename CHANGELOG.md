@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.6] - 2026-12-04
+
+### Fixed
+- A session's cmod plugin reconnects to `cmod serve` after a restart even when one of its calls never got an answer. A single stalled call stopped the reconnect for good, so the session took no messages and showed in no list as held. Any call with no answer within 30 seconds now counts as lost, and the plugin connects again.
+- A message no session took within 10 minutes now fails even when the receiving session has no cmod plugin connected. `cmod serve` checks its queue at its start and every minute, where it checked only when a message was sent or a session connected.
+- Failures `cmod serve` meets, such as a message that bounced, now show in `cmod log` and the Settings Log. They went only to its service log file.
+
 ## [8.15.5] - 2026-12-03
 
 ### Fixed

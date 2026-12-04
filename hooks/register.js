@@ -417,15 +417,21 @@ ${entry.id}`;
   }
   return [...newest.values()].toSorted((left, right) => right.at.localeCompare(left.at)).slice(0, loggedFailures);
 }
+function countedLog(earlier, entry) {
+  const isSame = (each) => each.mod === entry.mod && each.id === entry.id;
+  const same = earlier.find(isSame);
+  return [{ ...entry, count: (same?.count ?? 0) + 1, firstAt: same?.firstAt ?? same?.at ?? entry.at }, ...earlier.filter((each) => !isSame(each))].slice(0, loggedFailures);
+}
 function versionsLine({ mod, core, cmod, program, claudeCode }) {
   return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(" · ");
 }
 function logReport(entry) {
-  const seen = (entry.count ?? 1) > 1 ? `
-${entry.count} times in session ${entry.session ?? "unknown"}, first at ${entry.firstAt ?? entry.at}` : "";
-  return entry.versions === undefined ? entry.details : `${entry.details}
+  const seen = (entry.count ?? 1) > 1 ? `${entry.count} times${entry.session === undefined ? "" : ` in session ${entry.session}`}, first at ${entry.firstAt ?? entry.at}` : undefined;
+  const footer = [entry.versions === undefined ? undefined : versionsLine(entry.versions), seen].filter((line) => line !== undefined).join(`
+`);
+  return footer === "" ? entry.details : `${entry.details}
 
-${versionsLine(entry.versions)}${seen}`;
+${footer}`;
 }
 function readHotkeys(hotkeys) {
   if (hotkeys === undefined)
@@ -435,7 +441,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "8.15.5";
+var coreVersion = "8.15.6";
 var oldestCmodVersion = "8.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3550,6 +3556,13 @@ function errorDataOf(error) {
   return { code: rpcCodes.internal, message: error instanceof Error ? error.message : String(error) };
 }
 var rpcPath = "/rpc";
+var timers2 = globalThis;
+var wallClock = {
+  after: (ms, run) => {
+    const timer = timers2.setTimeout(run, ms);
+    return { cancel: () => timers2.clearTimeout(timer) };
+  }
+};
 class RpcUnreached extends Error {
 }
 var goneStatus = 410;
@@ -3564,12 +3577,16 @@ function addressCall(fetch, address) {
     return { status: answer.status, text: answer.text };
   };
 }
-function connectRpc({ call, handle, onConnect, onError, onLost, clock, retryMs = 2000, keepsConnecting = false }) {
+function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchClock = wallClock, retryMs = 2000, keepsConnecting = false }) {
   let current;
   let connecting;
   let isClosed = false;
   let queued = [];
   let flushing;
+  const answered = (path, init) => new Promise((resolve) => {
+    const timer = fetchClock.after(callDeadline.ms, () => resolve({ status: 0, text: `cmod serve did not answer ${init.method} ${path} within ${callDeadline.ms / 1000} s` }));
+    call(path, init).then((answer) => (timer.cancel(), resolve(answer)), (error) => (timer.cancel(), resolve({ status: 0, text: String(error) })));
+  });
   const asked = (messages) => messages.flatMap((message) => ("method" in message) && ("id" in message) ? [message.id] : []);
   const flush = (link) => {
     flushing ??= (async () => {
@@ -3577,7 +3594,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, retryMs =
       while (queued.length > 0 && current === link) {
         const batch = queued;
         queued = [];
-        const answer = await call(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch) }).catch((error) => ({ status: 0, text: String(error) }));
+        const answer = await answered(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch) });
         if (answer.status !== 204) {
           if (answer.status === goneStatus)
             for (const id of asked(batch))
@@ -3605,7 +3622,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, retryMs =
   };
   const pollLoop = async (link) => {
     while (current === link && !isClosed) {
-      const answer = await call(`${rpcPath}/${link.id}?chars=${pollChars}`, { method: "GET" }).catch((error) => ({ status: 0, text: String(error) }));
+      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}`, { method: "GET" });
       if (current !== link)
         return;
       if (answer.status !== 200)
@@ -3646,7 +3663,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, retryMs =
     if (isClosed)
       throw new Error("The connection is closed.");
     try {
-      const answer = await call(`${rpcPath}/connect`, { method: "POST" });
+      const answer = await answered(`${rpcPath}/connect`, { method: "POST" });
       if (answer.status !== 200)
         throw new Error(`cmod serve answered the connect with ${answer.status}: ${answer.text}`);
       const { connection: id } = JSON.parse(answer.text);
@@ -3957,6 +3974,8 @@ function providerClient(name, identity, call, listen) {
   });
 }
 var acceptMs = callDeadline.ms;
+var mailTtlMs = longestMs;
+var sweepMs = mailTtlMs / 10;
 async function findSession(ask, id, scope = {}) {
   const isAnswer = (error, code) => error instanceof RpcError && error.code === code;
   try {
@@ -11756,7 +11775,7 @@ var permissionCheck;
 var registered;
 var lockedRetryMs = [100, 300, 600];
 var heldLock = "Lock file is already being held";
-var timers2 = globalThis;
+var timers3 = globalThis;
 async function whenUnlocked(write) {
   for (const waitMs of lockedRetryMs) {
     try {
@@ -11764,7 +11783,7 @@ async function whenUnlocked(write) {
     } catch (error) {
       if (!messageOf(error).includes(heldLock))
         throw error;
-      await new Promise((resolve) => void timers2.setTimeout(resolve, waitMs));
+      await new Promise((resolve) => void timers3.setTimeout(resolve, waitMs));
     }
   }
   return write();
@@ -12253,7 +12272,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12339,12 +12358,10 @@ function failureLog(mod) {
   };
   const add = async (entry) => {
     const path = `${logFolder(await storeOf(mod))}/${entry.session}.json`;
-    const earlier = await readEntries(path);
-    const same = earlier.find(sameFailure(entry));
-    const counted = { ...entry, count: (same?.count ?? 0) + 1, firstAt: same?.firstAt ?? same?.at ?? entry.at };
-    const kept = [counted, ...earlier.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures);
+    const kept = countedLog(await readEntries(path), entry);
     await fs.write(path, `${JSON.stringify(kept, null, 2)}
 `);
+    const [counted] = kept;
     mod.state.memory.log = [counted, ...mod.state.memory.log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures);
   };
   return async (failure) => {
@@ -12685,7 +12702,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -16643,7 +16660,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -16776,7 +16793,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -16908,7 +16925,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17024,7 +17041,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17101,7 +17118,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17291,7 +17308,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -17577,7 +17594,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -17607,7 +17624,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18128,7 +18145,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-aZG4Bn/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-S7hLAi/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
