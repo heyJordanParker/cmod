@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.17.2] - 2026-12-04
+
+### Fixed
+- `cmod sessions search` of a common word answers in a third of the time. SQLite's full-text index ranks the matches itself and hands over the best few hundred, where every match was joined to its message before the sort: "session", with 130,049 matches, took 1.3 seconds and takes about 0.4.
+- `cmod sessions search --session` takes the start of a session id, as every other command does. It failed with "No Claude Code transcript is named <start>.jsonl".
+
 ## [8.17.1] - 2026-12-04
 
 ### Fixed
