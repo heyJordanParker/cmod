@@ -1736,7 +1736,21 @@ test('the Log keeps the failures of every session, and skips a session file that
   expect(skipped).toContain("demo's onPrompt listener failed")
   expect(skipped).not.toContain('The every 1000 ms timer failed')
   expect(skipped).not.toContain('did not load')
-  expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. Delete it, and cmod starts it again.`)
+  expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. Its writer's next failure starts it again.`)
+})
+
+test("a session whose own Log file is not JSON starts it again with its next failure, so that failure reaches the Log", async () => {
+  const { tested, shown } = testSettings({ [`${store}/data/cmod/log/test-session.json`]: '[{ "mod": "demo" }]}]' })
+  await tested.start()
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+
+  await tested.type('/mods cmod')
+  await tested.settle()
+  const log = await shown()
+  const file = JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? 'null') as readonly { readonly message: string }[]
+
+  expect(log).toContain("demo's onPrompt listener failed")
+  expect(file.map((entry) => entry.message)).toContain("demo's onPrompt listener failed")
 })
 
 test('the Log shows 10 failures a page, newest first, and steps through the rest, so Settings stays small for any app that lays it out', async () => {

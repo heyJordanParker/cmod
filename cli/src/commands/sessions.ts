@@ -14,7 +14,7 @@ import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-r
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
 import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { listeningOf, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, hasTranscript, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
@@ -273,7 +273,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const from = own === undefined ? {} : { from: { session: own, title: (await ask<SessionData>(conversationMethods.session, { session: own })).title } }
     const type = values['note'] === true ? Note : Prompt
     const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo })) as SendReceipt | null
-    const arrival = reached === undefined ? undefined : arrivalOf(reached, type)
+    const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isHeld)
     const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}${reached === undefined ? '' : ` in ${reached.project}`}${reached?.device === undefined ? '' : ` on ${reached.device.name}`}`
     const message = receipt?.id === undefined ? 'the message' : `message ${receipt.id}`
     const receiver = reached === undefined ? {} : { session: { id: reached.id, title: reached.title, project: reached.project, isRunning: reached.isRunning, ...(reached.device === undefined ? {} : { device: reached.device }), ...(reached.status === undefined ? {} : { status: reached.status }), ...(reached.waitingFor === undefined ? {} : { waitingFor: reached.waitingFor }) } }
@@ -426,8 +426,9 @@ function sessionLine(session: SessionData): string {
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
 }
 
-function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note): { readonly startsTurn?: boolean; readonly words: string } {
+function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isHeld: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
+  if (isHeld === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
   if (session.status === 'busy' || session.status === 'shell') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
   if (session.status === 'idle') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }

@@ -480,8 +480,20 @@ export function isLogEntry(value: unknown): value is LogEntry {
 
 export function parseLog(value: unknown, path: string): LogEntry[] {
   if (value === undefined) return []
-  if (!Array.isArray(value) || !value.every(isLogEntry)) throw new Error(`${path} is not a list of mod failures. Delete it, and cmod starts it again.`)
+  if (!Array.isArray(value) || !value.every(isLogEntry)) throw new Error(`${path} is not a list of mod failures. Its writer's next failure starts it again.`)
   return value
+}
+
+export function logEntriesOf(text: string | undefined): LogEntry[] {
+  if (text === undefined) return []
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (error) {
+    if (error instanceof SyntaxError) return []
+    throw error
+  }
+  return Array.isArray(value) && value.every(isLogEntry) ? value : []
 }
 
 export function newestLog(entries: readonly LogEntry[]): LogEntry[] {
@@ -524,7 +536,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.15.6'
+export const coreVersion = '8.15.7'
 
 export const oldestCmodVersion = '8.0.0'
 

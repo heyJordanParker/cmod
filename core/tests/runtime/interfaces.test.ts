@@ -1098,7 +1098,7 @@ test('cmod serve acts on no session it does not hold while another device runs i
 
   expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'Session shared runs on devbox, so this computer takes no send for it.'])
   expect(await devices.mac.computer.mail('shared', {})).toEqual([])
-  expect(ended).toEqual({ id: 1, state: 'queued' })
+  expect(ended).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(resumed).toEqual([['ended', 'send']])
   await devices.close()
 })
@@ -1182,9 +1182,9 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   await watched.deliveredTimes(3)
 
   expect([sent, answered, bare]).toEqual([
-    { id: 1, state: 'queued' },
-    { id: 2, state: 'queued' },
-    { id: 3, state: 'queued' },
+    { id: 1, state: 'queued', isHeld: true },
+    { id: 2, state: 'queued', isHeld: true },
+    { id: 3, state: 'queued', isHeld: true },
   ])
   expect(worker.acted).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
@@ -1216,8 +1216,8 @@ test("a prompt from a session a cmod plugin holds to another held session goes t
   await watched.deliveredTimes(2)
 
   expect([sent, noted]).toEqual([
-    { id: 1, state: 'queued' },
-    { id: 2, state: 'queued' },
+    { id: 1, state: 'queued', isHeld: true },
+    { id: 2, state: 'queued', isHeld: true },
   ])
   expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
   expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
@@ -1446,7 +1446,7 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
   endTurn()
   await watched.deliveredTimes(1)
 
-  expect(sent).toEqual({ id: 1, state: 'queued' })
+  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: true })
   expect(duringTurn).toEqual([true])
   expect((await watched.mailbox.mail('worker', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect(reported).toEqual([])
@@ -1524,9 +1524,9 @@ test("a send to a session that runs with no cmod plugin holding it stays queued,
   await watched.deliveredTimes(3)
 
   expect([...queued, after]).toEqual([
-    { id: 1, state: 'queued' },
-    { id: 2, state: 'queued' },
-    { id: 3, state: 'queued' },
+    { id: 1, state: 'queued', isHeld: false },
+    { id: 2, state: 'queued', isHeld: false },
+    { id: 3, state: 'queued', isHeld: true },
   ])
   expect(worker.acted).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
@@ -1563,9 +1563,9 @@ test("a mail whose holder's act fails stays queued, holds back the session's lat
   await watched.deliveredTimes(3)
 
   expect([sent, held, after]).toEqual([
-    { id: 1, state: 'queued' },
-    { id: 2, state: 'queued' },
-    { id: 3, state: 'queued' },
+    { id: 1, state: 'queued', isHeld: true },
+    { id: 2, state: 'queued', isHeld: true },
+    { id: 3, state: 'queued', isHeld: true },
   ])
   expect(kept).toEqual([1, 2])
   expect(reported).toEqual(['Error: Claude Code dropped the prompt: the session is closing'])
@@ -1590,7 +1590,7 @@ test('a note queued before a cmod serve restart reaches the holder with the mod 
   await worker.hold()
   await worker.actedTimes(1)
 
-  expect(queued).toEqual({ id: 1, state: 'queued' })
+  expect(queued).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect((await mailbox.mail('worker', {})).map((mail) => mail.caller)).toEqual(['demo'])
   expect(worker.acted).toEqual([['send', { type: 'note', text: 'The deploy key rotated.' }]])
   expect(worker.callers).toEqual(['demo'])
@@ -1608,7 +1608,7 @@ test('a send to a session that ended resumes it with the labelled text, marks th
   const gone = await send('gone', { type: 'prompt', text: 'Run it again' }).catch((error: unknown) => error as RpcError)
   await watched.deliveredTimes(1)
 
-  expect(sent).toEqual({ id: 1, state: 'queued' })
+  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]])
   expect((await computer.mail('ended', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect([(gone as RpcError).code, (gone as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session gone on this computer.'])

@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.7] - 2026-12-04
+
+### Fixed
+- `cmod sessions send` to a running session that no cmod plugin holds says the message waits in its mail and fails after 10 minutes, where it said the message starts a turn now. `send`'s receipt and `--json` carry `isHeld`. A session runs with no holder when its plugin lost `cmod serve` and is too old to reconnect, and Reload on its `Plugins changed` toast fixes it.
+- Each different failure `cmod serve` meets keeps its own entry in `cmod log` and the Settings Log, such as each message that bounced, naming its mail and the session it was for. Every failure of one kind shared one entry, so a later one replaced what an earlier one said and seven bounces showed as one unrelated warning.
+- A session whose Log file could not be read writes its next failure again. That session's failures never reached the Log, and every read of the Log warned that it skipped the file.
+
 ## [8.15.6] - 2026-12-04
 
 ### Fixed

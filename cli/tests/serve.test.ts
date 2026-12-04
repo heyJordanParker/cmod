@@ -216,7 +216,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   await act('delete', 'ended')
   stop()
 
-  expect(resumed).toEqual({ id: 1, state: 'queued' })
+  expect(resumed).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', 'Run it again'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
@@ -256,7 +256,7 @@ test.concurrent('cmod serve starts no copy of a session Claude Code still runs, 
   await waitForOutput('Session alive runs')
   const { stderr } = await stopped()
 
-  expect(queued).toEqual({ id: 1, state: 'queued' })
+  expect(queued).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(stderr).toContain('Session alive runs, but no cmod plugin in it reaches cmod serve, so it takes no send, and cmod starts no copy of it. Run /reload-plugins in it.')
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -299,8 +299,8 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
   stop()
 
   expect([queued, after]).toEqual([
-    { id: 1, state: 'queued' },
-    { id: 2, state: 'queued' },
+    { id: 1, state: 'queued', isHeld: false },
+    { id: 2, state: 'queued', isHeld: true },
   ])
   expect(heardAll.map((each) => [(each as { readonly input: unknown }).input, (each as { readonly caller?: unknown }).caller])).toEqual([
     [{ type: 'prompt', text: '<cmod-message from="4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57" title="Plan" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nGo on\n</cmod-message>' }, 'demo'],
@@ -416,6 +416,24 @@ test.concurrent('a failure cmod serve reports reaches the Log from its own file,
   expect(file).toEqual(logged)
 })
 
+test.concurrent('two messages that bounce at a cmod serve start each reach the Log as their own warning, naming its mail', async () => {
+  const first = await servedHome()
+  await first.act('send', 'older', { type: 'prompt', text: 'Go on' })
+  await first.act('send', 'older', { type: 'prompt', text: 'Stop there' })
+  await first.stopped()
+  const mail = new Database(join(first.home, '.local/share/cmod/mail.sqlite'))
+  mail.run("update mail set sentAt = '2026-01-01T00:00:00.000Z'")
+  mail.close()
+
+  const { client, stopped } = await servedHome({}, first.home)
+  const states = await client.request<readonly { readonly id: number; readonly failure?: string }[]>('cmod/Sessions.read', ['older', 'mail', {}])
+  await stopped()
+  const logged = JSON.parse((await cmod(first.home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string; readonly count: number }[]
+
+  expect(states.map((each) => [each.id, each.failure === undefined ? 'queued' : 'failed'])).toEqual([[1, 'failed'], [2, 'failed']])
+  expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:')), each.count]).toSorted()).toEqual([['warning', 'Mail 1 to session older', 1], ['warning', 'Mail 2 to session older', 1]])
+})
+
 test.concurrent('cmod serve keeps the replies cmod web serve before 7.0.0 marked read as the visits of their sessions', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/web-read.json': JSON.stringify({ s1: '2026-11-18T09:00:00.000Z' }) })
@@ -438,7 +456,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   stop()
 
   expect(unknown).toBe('No session gone on this computer.')
-  expect(older).toEqual({ id: 1, state: 'queued' })
+  expect(older).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(running).toBe('session older runs, so it stays. End it first.')
   expect(ended).toBe('session ended has ended, so it takes no abort. Message it to resume it.')
   expect(elsewhere).toBe('No session gone on this computer.')

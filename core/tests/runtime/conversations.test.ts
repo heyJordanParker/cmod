@@ -176,8 +176,8 @@ test("a mod's as: Session send to another session goes through cmod serve, which
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const send = (to: string, input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: to, action: 'send', input }, caller: 'demo' } as never)
 
-  expect(await send('deployer', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ value: { id: 1, state: 'queued' } })
-  expect(await send('deployer', { type: 'prompt', text: 'Tag it', from: { session: 'cli-session', title: 'From the CLI' } })).toEqual({ value: { id: 2, state: 'queued' } })
+  expect(await send('deployer', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ value: { id: 1, state: 'queued', isHeld: false } })
+  expect(await send('deployer', { type: 'prompt', text: 'Tag it', from: { session: 'cli-session', title: 'From the CLI' } })).toEqual({ value: { id: 2, state: 'queued', isHeld: false } })
   expect(await send('test-session', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ deny: 'session test-session cannot send as itself to itself.' })
   expect((await mailbox.mail('deployer', {})).map(({ from, fromTitle, caller }) => ({ from, fromTitle, caller }))).toEqual([
     { from: 'test-session', fromTitle: 'Release', caller: 'demo' },
@@ -1363,7 +1363,7 @@ test("a mod's prompt to another running session reaches it as Claude Code's own 
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
   const other = await connected(serve, 'other')
 
-  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued' } })
+  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued', isHeld: true } })
   await settled(here, other)
 
   expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])

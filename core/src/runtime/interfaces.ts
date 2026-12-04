@@ -664,7 +664,7 @@ export function routeSessions({
     const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
     changed({ session, part: 'mail' })
     void deliver(session, found?.isRunning === false).catch(report)
-    return { id, state: 'queued' }
+    return { id, state: 'queued', isHeld: found === undefined }
   }
 
   const readMail = async (session: string, options: Readonly<Record<string, unknown>>) => {

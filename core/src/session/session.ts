@@ -141,7 +141,7 @@ export type SessionSend = {
   readonly as?: typeof Person | typeof Session
 }
 
-export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered' }
+export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isHeld?: boolean }
 
 export type TaskStartArgs = {
   readonly prompt: string

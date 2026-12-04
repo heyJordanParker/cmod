@@ -212,6 +212,7 @@ test.concurrent('a send names the title, project, and device of the session it r
     '.claude/sessions/1.json': record('idle', 'idle'),
     '.claude/sessions/2.json': record('working', 'busy'),
     '.claude/sessions/3.json': record('asking', 'waiting', { waitingFor: 'permission prompt' }),
+    '.claude/sessions/4.json': record('unheld', 'idle'),
   })
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly id: string; readonly name: string }
 
@@ -220,6 +221,7 @@ test.concurrent('a send names the title, project, and device of the session it r
     await cmodWith(home, outside, 'sessions', 'send', 'idle', 'The deploy is green.', '--note'),
     await cmodWith(home, outside, 'sessions', 'send', 'working', 'Rerun the deploy'),
     await cmodWith(home, outside, 'sessions', 'send', 'asking', 'Rerun the deploy'),
+    await cmodWith(home, outside, 'sessions', 'send', 'unheld', 'Rerun the deploy'),
   ]
   const json = await cmodWith(home, outside, 'sessions', 'send', 'idle', 'Rerun the deploy', '--json')
   await actedTimes('idle', 3)
@@ -231,8 +233,9 @@ test.concurrent('a send names the title, project, and device of the session it r
     { exitCode: 0, stdout: `Sent message 2 to ${reached('idle')}. It is idle, so it reads the note with its next prompt. cmod sessions read mail idle shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 3 to ${reached('working')}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail working shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 4 to ${reached('asking')}. It waits for the person to answer permission prompt, so the message waits in its mail until then. cmod sessions read mail asking shows when it arrives.\n`, stderr: '' },
+    { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within 10 minutes. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
   ])
-  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 5, state: 'queued', session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
+  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isHeld: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
 })
 
 test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, from its own process and outside the session's, and stops no other", async () => {

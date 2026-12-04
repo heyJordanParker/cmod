@@ -2,10 +2,10 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { countedLog, dataFolder, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { countedLog, dataFolder, logEntriesOf, logFolder, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { ifMissing, readJson, writeAtomically } from '../files.js'
+import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
 import { openIndex, runningEntries } from '../history.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
@@ -136,9 +136,9 @@ function serveLog(store: string): (doing: string, error: unknown, level?: LogLev
   let writing = Promise.resolve()
   return (doing, error, level = 'error') => {
     process.stderr.write(`cmod serve: ${doing}: ${messageOf(error)}\n`)
-    const entry = { mod: 'cmod', id: `serve:${doing}`, level, message: `cmod serve ${doing}`, details: messageOf(error), at: new Date().toISOString() }
+    const entry = { mod: 'cmod', id: `serve:${doing}:${messageOf(error)}`, level, message: `cmod serve ${doing}`, details: messageOf(error), at: new Date().toISOString() }
     writing = writing
-      .then(async () => writeAtomically(path, `${JSON.stringify(countedLog(parseLog(await readJson(path), path), entry), null, 2)}\n`))
+      .then(async () => writeAtomically(path, `${JSON.stringify(countedLog(logEntriesOf(await readText(path)), entry), null, 2)}\n`))
       .catch((failed: unknown) => void process.stderr.write(`cmod serve: wrote no Log entry to ${path}: ${messageOf(failed)}\n`))
   }
 }
