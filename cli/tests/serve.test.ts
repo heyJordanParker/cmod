@@ -401,6 +401,21 @@ esac
   expect([(ended as RpcError).message, (ended as RpcError).code]).toEqual(['No session ended runs in a herdr-core terminal on this computer.', rpcCodes.notHeld])
 })
 
+test.concurrent('a failure cmod serve reports reaches the Log from its own file, counted on each repeat, and still reaches standard error', async () => {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { '.local/share/cmod/visited.json': '{ not json' })
+  const { client, stopped } = await servedHome({}, home)
+
+  await client.request('cmod/Sessions.sessions', [{ project: project(home), everyProject: true }])
+  const { stderr } = await stopped()
+  const logged = JSON.parse((await cmod(home, 'log', '--json')).stdout) as readonly { readonly mod: string; readonly level: string; readonly message: string; readonly count: number }[]
+  const file = JSON.parse(readFileSync(join(home, '.local/share/cmod/data/cmod/log/cmod-serve.json'), 'utf8')) as readonly unknown[]
+
+  expect(stderr).toContain('cmod serve: starts with no visits')
+  expect(logged).toEqual([expect.objectContaining({ mod: 'cmod', level: 'error', message: expect.stringContaining('cmod serve starts with no visits'), count: 1 })])
+  expect(file).toEqual(logged)
+})
+
 test.concurrent('cmod serve keeps the replies cmod web serve before 7.0.0 marked read as the visits of their sessions', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/web-read.json': JSON.stringify({ s1: '2026-11-18T09:00:00.000Z' }) })

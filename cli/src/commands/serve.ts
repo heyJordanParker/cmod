@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { dataFolder, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type ServeApps } from '@cmodjs/core/src/records.js'
+import { countedLog, dataFolder, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, writeAtomically } from '../files.js'
@@ -131,10 +131,22 @@ async function printStatus(argv: readonly string[]): Promise<number> {
   return 0
 }
 
+function serveLog(store: string): (doing: string, error: unknown, level?: LogLevel) => void {
+  const path = join(logFolder(store), 'cmod-serve.json')
+  let writing = Promise.resolve()
+  return (doing, error, level = 'error') => {
+    process.stderr.write(`cmod serve: ${doing}: ${messageOf(error)}\n`)
+    const entry = { mod: 'cmod', id: `serve:${doing}`, level, message: `cmod serve ${doing}`, details: messageOf(error), at: new Date().toISOString() }
+    writing = writing
+      .then(async () => writeAtomically(path, `${JSON.stringify(countedLog(parseLog(await readJson(path), path), entry), null, 2)}\n`))
+      .catch((failed: unknown) => void process.stderr.write(`cmod serve: wrote no Log entry to ${path}: ${messageOf(failed)}\n`))
+  }
+}
+
 export async function serve(): Promise<number> {
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
-  const report = (doing: string, error: unknown) => process.stderr.write(`cmod serve: ${doing}: ${messageOf(error)}\n`)
+  const report = serveLog(store)
   await forgetEndedBefores(store)
   await keepReadMarks(store)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
@@ -189,7 +201,7 @@ export async function serve(): Promise<number> {
         await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
         process.stderr.write('cmod serve: closed the browser app, because it is off in Settings\n')
       }
-    }).catch((error: unknown) => void report('kept the browser app as it was', error)))
+    }).catch((error: unknown) => report('kept the browser app as it was', error)))
   const own = { request: () => Promise.reject(new Error('cmod serve hears its own cmod/Store and answers no request.')), notify: check }
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()

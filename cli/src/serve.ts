@@ -3,7 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
-import { dataFolder, devicePath, isObject, storeFolder, type ServeApps } from '@cmodjs/core/src/records.js'
+import { dataFolder, devicePath, isObject, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { routeSessions, sessionsInterface, storeInterface, wantsMessages, type HoldingOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -29,7 +29,7 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, report }: { readonly index: HistoryIndex; readonly report: (doing: string, error: unknown) => void }): SessionServer {
+export function serveSessions({ index, report }: { readonly index: HistoryIndex; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   const visitsPath = join(storeFolder(process.env), 'visited.json')
   let visited: Promise<VisitedAt> | undefined
   let writes = Promise.resolve()
@@ -137,7 +137,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     device: async () => (await device).device ?? { id: '', name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
-    report: (error) => report('missed a message between sessions, programs, and devices', error),
+    report: (error) => report('missed a message between sessions, programs, and devices', error, 'warning'),
     aliases: olderPluginNames,
     terminals: herdrTerminals,
     programs: {
@@ -329,7 +329,7 @@ pragma user_version = 1;`
 const mailFailures = `alter table mail add column failure text;
 pragma user_version = 2;`
 
-function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'failed' | 'mail'>; close(): void } {
+function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail'>; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -358,6 +358,7 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
             .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt).lastInsertRowid,
         ),
       queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
+      queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from mail where deliveredAt is null and failure is null').all().map((row) => row.session),
       delivered: async (id, at) => void db.query('update mail set deliveredAt = ? where id = ?').run(at, id),
       failed: async (id, failure) => void db.query('update mail set failure = ? where id = ?').run(failure, id),
       mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from mail where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),

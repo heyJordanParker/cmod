@@ -493,13 +493,20 @@ export function newestLog(entries: readonly LogEntry[]): LogEntry[] {
   return [...newest.values()].toSorted((left, right) => right.at.localeCompare(left.at)).slice(0, loggedFailures)
 }
 
+export function countedLog(earlier: readonly LogEntry[], entry: Omit<LogEntry, 'count' | 'firstAt'>): LogEntry[] {
+  const isSame = (each: LogEntry) => each.mod === entry.mod && each.id === entry.id
+  const same = earlier.find(isSame)
+  return [{ ...entry, count: (same?.count ?? 0) + 1, firstAt: same?.firstAt ?? same?.at ?? entry.at }, ...earlier.filter((each) => !isSame(each))].slice(0, loggedFailures)
+}
+
 export function versionsLine({ mod, core, cmod, program, claudeCode }: LogVersions): string {
   return [mod === undefined ? undefined : `mod ${mod}`, core === undefined ? undefined : `@cmodjs/core ${core}`, `cmod ${cmod}`, program === undefined ? undefined : `cmod program ${program}`, `Claude Code ${claudeCode}`].filter((part) => part !== undefined).join(' · ')
 }
 
 export function logReport(entry: LogEntry): string {
-  const seen = (entry.count ?? 1) > 1 ? `\n${entry.count} times in session ${entry.session ?? 'unknown'}, first at ${entry.firstAt ?? entry.at}` : ''
-  return entry.versions === undefined ? entry.details : `${entry.details}\n\n${versionsLine(entry.versions)}${seen}`
+  const seen = (entry.count ?? 1) > 1 ? `${entry.count} times${entry.session === undefined ? '' : ` in session ${entry.session}`}, first at ${entry.firstAt ?? entry.at}` : undefined
+  const footer = [entry.versions === undefined ? undefined : versionsLine(entry.versions), seen].filter((line) => line !== undefined).join('\n')
+  return footer === '' ? entry.details : `${entry.details}\n\n${footer}`
 }
 
 export function parseConsent(value: unknown, path: string): Record<string, string[]> {
@@ -517,7 +524,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.15.5'
+export const coreVersion = '8.15.6'
 
 export const oldestCmodVersion = '8.0.0'
 

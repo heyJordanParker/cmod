@@ -721,6 +721,30 @@ test('a request that waits for cmod serve fails at its 30 s deadline on the clie
   await client.close()
 })
 
+test('a client whose poll Claude Code never settles, as after a cmod serve restart, connects again once the poll passes its 30 s deadline', async () => {
+  const { serve, fetch, clock } = servedComputer()
+  let stalls = true
+  const stalling: HttpFetch = (url, init) => (stalls && init.method === 'GET' ? new Promise<never>(() => undefined) : fetch(url, init))
+  const connects: (() => void)[] = []
+  let connected = 0
+  let lost = () => undefined as void
+  const isLost = new Promise<void>((resolve) => (lost = resolve))
+  const plugin = connectRpc({ call: addressCall(stalling, 'unix:/store/serve.sock'), handle: async () => null, clock, fetchClock: clock, keepsConnecting: true, onLost: () => lost(), onConnect: () => ((connected += 1), connects.shift()?.()) })
+  const connectedTimes = (times: number) => new Promise<void>((resolve) => (connected >= times ? resolve() : connects.push(resolve)))
+
+  plugin.notify('demo/Echo.echo', [])
+  await connectedTimes(1)
+  stalls = false
+  clock.pass(30_000)
+  await isLost
+  clock.pass(2_000)
+  await connectedTimes(2)
+
+  expect(connected).toBe(2)
+  await plugin.close()
+  serve.close()
+})
+
 async function rawProvider(fetch: HttpFetch, program: string) {
   const ask = async (method: 'GET' | 'POST', path: string, body?: unknown) => fetch(`http://localhost${path}`, { method, socketPath: '/store/serve.sock', ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const { connection } = JSON.parse((await ask('POST', '/rpc/connect')).text) as { readonly connection: string }
@@ -1127,8 +1151,15 @@ function watchedMail() {
     count += 1
     for (const each of waiting.filter((wait) => count >= wait.count)) each.resolve()
   }
+  let bounced = () => undefined as void
+  const bounces = new Promise<void>((resolve) => (bounced = resolve))
+  const failed = async (id: number, failure: string) => {
+    await kept.failed(id, failure)
+    bounced()
+  }
   return {
-    mailbox: { ...kept, delivered } satisfies Mailbox,
+    mailbox: { ...kept, delivered, failed } satisfies Mailbox,
+    bounces,
     deliveredTimes: (times: number) => new Promise<void>((resolve) => (count >= times ? resolve() : waiting.push({ count: times, resolve }))),
   }
 }
@@ -1296,6 +1327,24 @@ test('a mail no session took within mailTtlMs of its send bounces at the next de
   expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
   await app.close()
   await worker.plugin.close()
+  serve.close()
+})
+
+test('a mail to a running session no cmod plugin holds bounces once it passes mailTtlMs, with no send or $/hold to start a delivery', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy' })
+  const kept = (await computer.queued('worker')).map((mail) => mail.id)
+  clock.pass(mailTtlMs + mailTtlMs / 10)
+  await watched.bounces
+
+  expect(kept).toEqual([1])
+  expect(await computer.queued('worker')).toEqual([])
+  expect((await computer.mail('worker', {})).map((mail) => mail.failure)).toEqual(['No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.'])
+  expect(reported).toHaveLength(1)
+  await app.close()
   serve.close()
 })
 

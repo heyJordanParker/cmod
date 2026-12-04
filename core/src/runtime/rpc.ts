@@ -212,6 +212,13 @@ export type RpcRoutes = {
 
 const timers = globalThis as unknown as { setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void }
 
+const wallClock: RpcClock = {
+  after: (ms, run) => {
+    const timer = timers.setTimeout(run, ms)
+    return { cancel: () => timers.clearTimeout(timer) }
+  },
+}
+
 export function rpcRoutes({
   handle,
   onClose,
@@ -281,9 +288,9 @@ export function rpcRoutes({
       each.isUnpolled = false
       each.chars = chars
       if (each.outbox.length > 0) return resolve(takenWithin(each.outbox, chars))
-      const timer = timers.setTimeout(() => answer([]), pollMs)
+      const timer = wallClock.after(pollMs, () => answer([]))
       const answer = (messages: RpcMessage[]) => {
-        timers.clearTimeout(timer)
+        timer.cancel()
         if (each.poll === answer) each.poll = undefined
         each.seenAt = now()
         resolve(messages)
@@ -292,7 +299,7 @@ export function rpcRoutes({
       signal.addEventListener('abort', () => {
         if (each.poll !== answer) return
         each.poll = undefined
-        timers.clearTimeout(timer)
+        timer.cancel()
         resolve([])
         drop(each.connection.id, new Error('the client left its poll'))
       })
@@ -430,6 +437,7 @@ export function connectRpc({
   onError,
   onLost,
   clock,
+  fetchClock = wallClock,
   retryMs = 2000,
   keepsConnecting = false,
 }: {
@@ -439,6 +447,7 @@ export function connectRpc({
   readonly onError?: (error: unknown) => void
   readonly onLost?: () => void
   readonly clock: RpcClock
+  readonly fetchClock?: RpcClock
   readonly retryMs?: number
   readonly keepsConnecting?: boolean
 }): RpcClient {
@@ -449,6 +458,15 @@ export function connectRpc({
   let queued: RpcMessage[] = []
   let flushing: Promise<void> | undefined
 
+  const answered: HttpCall = (path, init) =>
+    new Promise((resolve) => {
+      const timer = fetchClock.after(callDeadline.ms, () => resolve({ status: 0, text: `cmod serve did not answer ${init.method} ${path} within ${callDeadline.ms / 1000} s` }))
+      void call(path, init).then(
+        (answer) => (timer.cancel(), resolve(answer)),
+        (error: unknown) => (timer.cancel(), resolve({ status: 0, text: String(error) })),
+      )
+    })
+
   const asked = (messages: readonly RpcMessage[]) => messages.flatMap((message) => ('method' in message && 'id' in message ? [message.id] : []))
 
   const flush = (link: Link) => {
@@ -457,7 +475,7 @@ export function connectRpc({
       while (queued.length > 0 && current === link) {
         const batch = queued
         queued = []
-        const answer = await call(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch) }).catch((error: unknown) => ({ status: 0, text: String(error) }))
+        const answer = await answered(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch) })
         if (answer.status !== 204) {
           if (answer.status === goneStatus) for (const id of asked(batch)) link.undelivered.add(id)
           lose(link, new RpcUnreached(`cmod serve answered ${answer.status}: ${answer.text}`))
@@ -482,7 +500,7 @@ export function connectRpc({
 
   const pollLoop = async (link: Link) => {
     while (current === link && !isClosed) {
-      const answer = await call(`${rpcPath}/${link.id}?chars=${pollChars}`, { method: 'GET' }).catch((error: unknown) => ({ status: 0, text: String(error) }))
+      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}`, { method: 'GET' })
       if (current !== link) return
       if (answer.status !== 200) return lose(link, new RpcUnreached(`cmod serve answered the poll with ${answer.status}: ${answer.text}`))
       for (const message of [JSON.parse(answer.text) as unknown].flat()) {
@@ -518,7 +536,7 @@ export function connectRpc({
   const open = async () => {
     if (isClosed) throw new Error('The connection is closed.')
     try {
-      const answer = await call(`${rpcPath}/connect`, { method: 'POST' })
+      const answer = await answered(`${rpcPath}/connect`, { method: 'POST' })
       if (answer.status !== 200) throw new Error(`cmod serve answered the connect with ${answer.status}: ${answer.text}`)
       const { connection: id } = JSON.parse(answer.text) as { readonly connection: string }
       const link: Link = {

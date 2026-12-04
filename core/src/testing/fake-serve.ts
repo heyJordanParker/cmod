@@ -29,9 +29,9 @@ export type FakeServe = {
 
 export type ServeClock = { now(): number; after(ms: number, run: () => void): unknown }
 
-declare function setTimeout(run: () => void, ms: number): unknown
+declare function setTimeout(run: () => void, ms: number): { unref(): unknown }
 
-const realClock: ServeClock = { now: () => Date.now(), after: (ms, run) => setTimeout(run, ms) }
+const realClock: ServeClock = { now: () => Date.now(), after: (ms, run) => setTimeout(run, ms).unref() }
 
 declare function clearTimeout(timer: unknown): void
 
@@ -54,7 +54,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'delivered' | 'failed' | 'mail'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -62,9 +62,11 @@ export function memoryMail(): Mailbox {
     const mail = kept[id - 1]
     if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
   }
+  const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   return {
     queue: async (mail) => kept.push({ ...mail, id: kept.length + 1 }),
-    queued: async (session) => kept.filter((mail) => mail.session === session && mail.deliveredAt === undefined && mail.failure === undefined),
+    queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
+    queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
     failed: async (id, failure) => change(id, { failure }),
     mail: async (session, { last }) => {
@@ -130,6 +132,7 @@ export function fakeServe(
       ended: (...args) => answer('ended')(...args),
       queue: (...args) => answer('queue')(...args),
       queued: (...args) => answer('queued')(...args),
+      queuedSessions: (...args) => answer('queuedSessions')(...args),
       delivered: (...args) => answer('delivered')(...args),
       failed: (...args) => answer('failed')(...args),
       mail: (...args) => answer('mail')(...args),

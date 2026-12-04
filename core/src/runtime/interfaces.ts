@@ -391,6 +391,8 @@ export const acceptMs = callDeadline.ms
 
 export const mailTtlMs = longestMs
 
+const sweepMs = mailTtlMs / 10
+
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, holding: HoldingOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: string, holding: HoldingOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
@@ -403,6 +405,7 @@ export type SessionComputer = {
   ended(session: string, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<number>
   queued(session: string): Promise<readonly Mail[]>
+  queuedSessions(): Promise<readonly string[]>
   delivered(id: number, at: string): Promise<void>
   failed(id: number, failure: string): Promise<void>
   mail(session: string, options: { readonly last?: number }): Promise<readonly Mail[]>
@@ -609,12 +612,12 @@ export function routeSessions({
       const done: number[] = []
       const owner = resumes && holderOf(session) === undefined ? await ownerHere(session) : undefined
       for (const mail of await computer.queued(session)) {
-        const holder = holderOf(session)
-        if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
         if (now() - Date.parse(mail.sentAt) > mailTtlMs) {
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
           continue
         }
+        const holder = holderOf(session)
+        if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         const sender = holder === undefined ? undefined : senderOf(mail)
@@ -636,6 +639,15 @@ export function routeSessions({
         done.push(mail.id)
       }
     })
+
+  const expireQueued = async () => {
+    for (const session of await computer.queuedSessions()) void deliver(session, false).catch(report)
+  }
+  const sweepQueued = () => {
+    void expireQueued().catch(report)
+    after(sweepMs, sweepQueued)
+  }
+  after(0, sweepQueued)
 
   const unheldSession = async (session: string) => {
     const runner = await runnerElsewhere(session)
