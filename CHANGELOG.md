@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.15.8] - 2026-12-04
+
+### Fixed
+- `cmod sessions read state` and `cmod sessions follow` take the start of a session id, as every other `cmod sessions` command does. They said the session had no transcript on this computer.
+
 ## [8.15.7] - 2026-12-04
 
 ### Fixed
