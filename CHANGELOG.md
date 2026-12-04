@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.17.1] - 2026-12-04
+
+### Fixed
+- `cmod serve` keeps the conversation index's write-ahead log small while it indexes. A checkpoint that waited up to two minutes for the lock another index worker held kept every other checkpoint from running, so the log grew to 4.7 GB during the first index of 8.17.0. A checkpoint now waits at most a second.
+
 ## [8.17.0] - 2026-12-04
 
 ### Added
