@@ -22,7 +22,8 @@ newer() {
 
 store="${XDG_DATA_HOME:-$HOME/.local/share}/cmod/bin/cmod"
 installed=
-package=$(CDPATH='' cd -- "$(dirname -- "$(readlink -f -- "$0")")/.." && pwd)
+self=$(readlink -f -- "$0")
+package=${self%/*/*}
 
 if [ -f "$package/package.json" ]; then
   version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$package/package.json")
@@ -70,13 +71,7 @@ if [ -f "$package/package.json" ]; then
   fi
 fi
 
-newest=
-for folder in "$store"/*/; do
-  name=${folder%/}
-  name=${name##*/}
-  [ -x "${folder}cmod" ] || continue
-  if [ -z "$newest" ] || newer "$name" "$newest"; then newest=$name; fi
-done
+newest=$(ls -1 "$store" | sort -t. -k1,1nr -k2,2nr -k3,3nr | while read -r name; do [ -x "$store/$name/cmod" ] && { echo "$name"; break; }; done)
 [ -n "$newest" ] || fail "no cmod is installed in $store. Run npm i -g @cmodjs/cli, or install the cmod plugin in Claude Code."
 if [ -n "$installed" ]; then
   CMOD_INSTALLED_VERSION=$installed exec "$store/$newest/cmod" "$@"

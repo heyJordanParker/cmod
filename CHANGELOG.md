@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.16.0] - 2026-12-04
+
+### Added
+- Agents run Claude Code's dev commands on any session cmod reaches: `cmod sessions reload-plugins`, `cmod sessions reload-skills`, and `cmod sessions restart`, and a mod runs them as `Session.reloadPlugins()`, `reloadSkills()`, and `restart()`. Each runs at once on an idle session, or once the session's turn ends. A session that asks for one during its own turn carries on by itself afterwards, across the plugin reload and the restart.
+- `cmod serve` tells a `cmod/Sessions` `Change` of `part: 'indexed'` for each session it indexed, to a listener whose matcher names that part.
+
+### Changed
+- `cmod sessions list` and `cmod sessions search` answer from the conversation index alone. `cmod serve` keeps the index current by itself, within 5 seconds of a change, where each list and search first checked all 6,000 or more transcripts on the computer. A list over every project takes about 20 ms where it took about 115, and a search with fewer than 20,000 matches reads the full-text index once, so a rare word comes back in about 20 ms where it took 200.
+- A short session id resolves against this computer's transcripts first, so `cmod sessions read`, `send`, and every other command that names a session by the start of its id no longer list every session of every device first.
+- The `cmod` launcher finds the newest installed cmod with one sort, so every `cmod` run, including each one a session makes for a mod, starts about 13 ms sooner.
+
+### Fixed
+- `cmod sessions read turns` of a long session answers in a fraction of a second. A session with 1,417 turns and 723,000 messages took 26 seconds, because the index had no statistics for SQLite to choose its lookups by. The index now keeps them current as it grows.
+
 ## [8.15.8] - 2026-12-04
 
 ### Fixed
