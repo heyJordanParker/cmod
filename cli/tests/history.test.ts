@@ -775,6 +775,15 @@ test('a task transcript rewritten under the index is read again alone, and the m
   expect(await json(home, 'read', 'tasks', 's1', '--project', project)).toEqual([{ id: 'a7', title: 'Find the pane', agentType: 'explorer', openedBy: 'toolu_1', openedAt: at(1), closedAt: at(5), status: 'completed' }])
 })
 
+test('search --session takes the start of a session id, as read does', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const session = 'b0c1aad3-944c-433e-aa6c-7c174fa0a74d'
+  await writeFiles(home, { [`${projectFolder(project)}/${session}.jsonl`]: lines(conversation(project)) })
+
+  expect(ids(await json(home, 'search', 'tree pane', '--project', project, '--session', 'b0c1aad3'))).toEqual(['u1', 'a1:1'])
+})
+
 test('the README names the conversation index cmod writes', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

@@ -241,7 +241,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'search' && rest.length === 1) {
     const text = rest[0] as string
     const { words } = searchQuery(text)
-    const record: Readonly<Record<string, unknown>> = { ...flags(['session', 'task', 'turn']), ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...(values['agent'] === true ? { isAgent: true } : {}) }
+    const record: Readonly<Record<string, unknown>> = { ...flags(['task', 'turn']), ...(typeof values['session'] === 'string' ? { session: await resolved(values['session']) } : {}), ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...(values['agent'] === true ? { isAgent: true } : {}) }
     if (record['session'] === undefined && Object.keys(record).length > 0) throw new Error('cmod sessions search takes --task, --turn, --context, and --agent only with --session.')
     const limit = values['limit'] === undefined ? 50 : countOf('--limit', String(values['limit']))
     const found = (await ask<SessionMessage[]>(conversationMethods.search, { text, ...sinceOf(values['since']), ...(values['every-project'] === true || values['all'] === true ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['before'] === undefined ? {} : { before: cursorOf(String(values['before'])) }), ...record, limit }))

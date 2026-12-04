@@ -60,7 +60,9 @@ const indexVersion = 15
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
-const textWeights = 'bm25(message_text, 3.0, 2.0, 1.0, 1.5)'
+const textRank = 'bm25(3.0, 2.0, 1.0, 1.5)'
+
+const rankedWindow = 400
 
 const fallbackHits = 3
 
@@ -1066,7 +1068,7 @@ export function searchMessages(db: Database, text: string, scope: SearchScope): 
   const running: Filter = scope.running === true ? { sql: 'and m.session in (select value from json_each($running))', params: { $running: JSON.stringify([...runningSessions()]) } } : { sql: '', params: {} }
   const filters = `${inFolder.sql} ${running.sql} ${record.sql} and m.at >= $since`
   const params = { ...inFolder.params, ...running.params, ...record.params, $since: scope.since ?? '' }
-  const matched = `(select rowid, ${textWeights} as score from message_text where message_text match $match) f join messages m on m.row = f.rowid`
+  const inScope = (match: string, window: number) => `(select rowid, rank as score from message_text where message_text match ${match} and rank match '${textRank}' order by rank limit ${window}) f join messages m on m.row = f.rowid`
   const matching = <Row>(sql: string, match: string, more: Readonly<Record<string, string | number>> = {}) => {
     try {
       return db.query<Row, [Record<string, string | number>]>(sql).all({ ...params, ...more, $match: match })
@@ -1078,13 +1080,19 @@ export function searchMessages(db: Database, text: string, scope: SearchScope): 
   return readTwice('The transcripts changed while cmod searched them. Run the command again.', () => {
     if (session !== undefined) readSession(db, sessionTranscripts(session, scope.project))
     const { any } = query
-    const match = any !== undefined && matching<{ found: number }>(`select count(*) as found from (select 1 from ${matched} where 1 ${filters} limit ${fallbackHits})`, query.all)[0]?.found !== fallbackHits ? any : query.all
+    const isFew = () => matching<{ found: number }>(`select count(*) as found from (select 1 from (select rowid from message_text where message_text match $match) f join messages m on m.row = f.rowid where 1 ${filters} limit ${fallbackHits})`, query.all)[0]?.found !== fallbackHits
+    const match = any !== undefined && isFew() ? any : query.all
+    const total = matching<{ found: number }>('select count(*) as found from message_text where message_text match $match', match)[0]?.found ?? 0
     const before = scope.before
-    const [cursor] = before === undefined ? [] : matching<{ score: number; at: string; row: number }>(`select f.score, m.at, m.row from ${matched} where m.session = $cursorSession and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id })
+    const [cursor] = before === undefined ? [] : matching<{ score: number; at: string; row: number }>("select f.rank as score, m.at, m.row from messages m join message_text f on f.rowid = m.row where m.session = $cursorSession and m.id = $cursorId and f.message_text match $match and f.rank match '" + textRank + "' limit 1", match, { $cursorSession: before.session, $cursorId: before.id })
     if (before !== undefined && cursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
     const after = cursor === undefined ? '' : 'and (f.score > $score or (f.score = $score and (m.at, m.row) < ($at, $row)))'
-    const places = matching<Place>(`select ${placeColumns} from ${matched} where 1 ${filters} ${after} order by f.score, m.at desc, m.row desc limit $limit`, match, { $limit: scope.limit ?? searchLimit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) })
-    return messagesAt(db, places)
+    const limit = scope.limit ?? searchLimit
+    const ranked = (window: number): Place[] => {
+      const places = matching<Place>(`select ${placeColumns} from ${inScope('$match', window)} where 1 ${filters} ${after} order by f.score, m.at desc, m.row desc limit $limit`, match, { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) })
+      return places.length >= limit || window >= total ? places : ranked(window * 4)
+    }
+    return messagesAt(db, ranked(Math.max(rankedWindow, limit * 8)))
   })
 }
 
