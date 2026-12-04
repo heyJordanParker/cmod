@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.17.0] - 2026-12-04
+
+### Added
+- `cmod sessions search` reads cass's query syntax: words are ANDed, and `OR`, `NOT`, `-word`, `"a phrase"`, `prefix*`, and parentheses work. Words that match fewer than 3 messages together match any of them instead, so a search in other words than the answer still finds it.
+- `cmod sessions search --sessions` prints each session with its number of matches, and `--max-tokens <n>` stops the output at about n tokens.
+- `cmod sessions read messages <session> --around <id>` prints a message with the 3 messages before and after it, or as many as `-C <n>` asks.
+
+### Changed
+- `cmod sessions search` and a mod's `sessions.search` rank the matches as cass does: by BM25, which weighs prompts and replies 3, notes 2, tool calls 1, and every other message 1.5, the newest first among equals. They printed the newest messages that held the text. The matches of several devices merge by reciprocal rank fusion. A search takes any word, where it took at least 3 characters.
+- The conversation index searches a word index, about a sixth of the size of the letter-triple index it replaces and 5 to 8 times faster to write. It lives in `history.sqlite` in the cmod store, which keeps its version inside the file. A newer cmod rebuilds it, and an older one refuses it. Each `history-<n>.sqlite` is deleted, and the first `cmod serve` of this version reads every conversation into the new index.
+- `cmod sessions fork --session <id>` run outside Claude Code starts a session of its own that no session owns, as `claude --resume <id> --fork-session` does, on the computer that holds the conversation. It made the fork a task of the session it copied.
+
+### Fixed
+- A subagent transcript Claude Code rewrote is read again alone. The index read the whole session again, which for a session of 3.9 GB took most of an hour.
+
 ## [8.16.2] - 2026-12-04
 
 ### Fixed

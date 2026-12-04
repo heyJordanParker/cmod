@@ -11,18 +11,18 @@ allowed-tools: Bash(cmod sessions:*)
 
 ## 1. Search for the text
 
-`cmod sessions search "<text>"` prints the newest 50 messages that hold the text, each with its time, session, message id, and the words around the match. `--every-project` searches every project, `--since 2d` the last two days, and `--running` the sessions that run now.
+`cmod sessions search "<text>"` prints the 50 messages that best match its words, ranked by BM25 with prompts and replies first, each with its time, session, message id, and the words around the match. `--every-project` searches every project, `--since 2d` the last two days, and `--running` the sessions that run now.
 
 ### Search the words the work would have used
-A search matches text, at least 3 characters, in messages and in the first 1,024 characters of each tool input, never in tool results. Search for a file name, a command, or an error message, then widen the scope.
-Example: `cmod sessions search "docker build -t" --every-project --since 1w`
+A search ANDs its words in messages and in the first 1,024 characters of each tool input, never in tool results, and matches any of them when fewer than 3 messages hold all. `"a phrase"`, `OR`, `NOT`, `-word`, and `prefix*` work. Search for a file name, a command, or an error message, then widen the scope.
+Example: `cmod sessions search '"docker build" -compose' --every-project --since 1w`
 
 ### Page and narrow the search
-`--limit <n>` changes the 50. `--before <session>:<id>` takes the last line of a page and prints the next. `--session <id>` searches one conversation, and inside it `--task`, `--turn`, `--context`, and `--agent` keep one part.
+`--limit <n>` changes the 50. `--before <session>:<id>` takes the last line of a page and prints the next. `--session <id>` searches one conversation, and inside it `--task`, `--turn`, `--context`, and `--agent` keep one part. `--sessions` prints each session with its number of matches, and `--max-tokens <n>` stops the output at about n tokens.
 
 ## 2. Read the session
 
-`cmod sessions read messages <session>` prints its messages in order, each with its id. `--last <n>` keeps the newest, `--after <id>` starts after a message, `--turn <id>` keeps one turn, and `--task <id>` reads a task's own messages.
+`cmod sessions read messages <session>` prints its messages in order, each with its id. `--last <n>` keeps the newest, `--after <id>` starts after a message, `--turn <id>` keeps one turn, `--task <id>` reads a task's own messages, and `--around <id>` prints a search hit with the 3 messages before and after it, or `-C <n>`.
 
 The other parts read the same way:
 - `read turns`: each prompt and when Claude finished it
