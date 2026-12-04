@@ -1,5 +1,5 @@
 import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
-import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isObject, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
+import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
@@ -99,7 +99,7 @@ const sameFailure = (left: Pick<LogEntry, 'mod' | 'id'>) => (right: LogEntry) =>
 
 async function readEntries(path: string): Promise<LogEntry[]> {
   const value = await readJson(path).catch((error: unknown) => {
-    throw new Error(`${path} is not JSON (${messageOf(error)}). Delete it, and cmod starts it again.`)
+    throw new Error(`${path} is not JSON (${messageOf(error)}). Its writer's next failure starts it again.`)
   })
   return parseLog(value, path)
 }
@@ -143,7 +143,7 @@ export function failureLog<State extends SettingsState>(mod: Mod<State>): (failu
   }
   const add = async (entry: Omit<LogEntry, 'count' | 'firstAt'>) => {
     const path = `${logFolder(await storeOf(mod))}/${entry.session}.json`
-    const kept = countedLog(await readEntries(path), entry)
+    const kept = countedLog(logEntriesOf(await fs.read(path).catch(ifMissing(undefined))), entry)
     await fs.write(path, `${JSON.stringify(kept, null, 2)}\n`)
     const [counted] = kept as [LogEntry]
     mod.state.memory.log = [counted, ...mod.state.memory.log.filter((each) => !sameFailure(entry)(each))].slice(0, loggedFailures)
