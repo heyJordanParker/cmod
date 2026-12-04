@@ -62,6 +62,7 @@ async function servedHome(status: object = {}, served?: string) {
   const folder = projectFolder(home)
   const heardAll: unknown[] = []
   let hear: (heard: unknown) => void = () => undefined
+  await cmod(home, 'sessions', 'index')
   const serving = startCmod(home, 'serve')
   await serving.waitForOutput('unix:')
   const socket = join(home, '.local/share/cmod/serve.sock')
@@ -81,7 +82,8 @@ async function servedHome(status: object = {}, served?: string) {
   const nextHeard = () => new Promise<unknown>((resolve) => void (hear = resolve))
   const stop = () => serving.child.kill()
   const mailChanges = (session: string) => serveChanges(home).listen('cmod/Sessions', { session, part: 'mail' })
-  return { home, folder, client, act, nextHeard, heardAll, mailChanges, waitForOutput: serving.waitForOutput, stop, stopped: () => (stop(), serving.done), exited: serving.done }
+  const indexChanges = () => serveChanges(home).listen('cmod/Sessions', { part: 'indexed' })
+  return { home, folder, client, act, nextHeard, heardAll, mailChanges, indexChanges, waitForOutput: serving.waitForOutput, stop, stopped: () => (stop(), serving.done), exited: serving.done }
 }
 
 test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and a newer cmod is in the cmod store, so its service starts the newer one', async () => {
@@ -328,23 +330,25 @@ test.concurrent('cmod serve reads a session record Claude Code left with bytes a
 
 const answeredTranscript = (session: string, folder: string) =>
   [
-    { type: 'user', uuid: `${session}-u`, sessionId: session, timestamp: '2026-11-19T10:00:00.000Z', cwd: folder, message: { role: 'user', content: 'Deploy the app' } },
-    { type: 'assistant', uuid: `${session}-a`, sessionId: session, timestamp: '2026-11-19T10:00:02.000Z', cwd: folder, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Deployed to production.\nDetails follow.' }] } },
-    { type: 'system', subtype: 'turn_duration', uuid: `${session}-d`, sessionId: session, timestamp: '2026-11-19T10:00:03.000Z', cwd: folder, durationMs: 3000 },
+    { type: 'user', uuid: `${session}-deploy`, sessionId: session, timestamp: '2026-11-19T10:01:00.000Z', cwd: folder, message: { role: 'user', content: 'Deploy the app' } },
+    { type: 'assistant', uuid: `${session}-deployed`, sessionId: session, timestamp: '2026-11-19T10:01:02.000Z', cwd: folder, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Deployed to production.\nDetails follow.' }] } },
+    { type: 'system', subtype: 'turn_duration', uuid: `${session}-d`, sessionId: session, timestamp: '2026-11-19T10:01:03.000Z', cwd: folder, durationMs: 3000 },
   ]
     .map((row) => `${JSON.stringify(row)}\n`)
     .join('')
 
 test.concurrent("cmod serve lists a running session no cmod plugin holds with the last turn its index holds, so an older cmod plugin's session still shows its reply", async () => {
-  const { home, folder, client, stop } = await servedHome()
-  await writeFiles(home, { [`${folder}/older.jsonl`]: answeredTranscript('older', project(home)) })
+  const { home, folder, client, indexChanges, stop } = await servedHome()
+  const indexed = await indexChanges()
+  await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
+  await indexed()
 
   const [listed] = await client.request<readonly { readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
   const found = await client.request<{ readonly lastTurn?: unknown }>('cmod/Sessions.session', ['older'])
   stop()
 
-  expect(listed?.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:00:03.000Z', reply: 'Deployed to production.' })
-  expect(found.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:00:03.000Z', reply: 'Deployed to production.' })
+  expect(listed?.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' })
+  expect(found.lastTurn).toEqual({ reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' })
 })
 
 test.concurrent('cmod serve lists the last turn a holding cmod plugin tells over the one its index holds', async () => {
@@ -359,22 +363,22 @@ test.concurrent('cmod serve lists the last turn a holding cmod plugin tells over
   expect(listed?.lastTurn).toEqual({ reason: 'stopped', at: '2026-11-19T10:05:00.000Z' })
 })
 
-test.concurrent('cmod serve lists a running session a cmod plugin holds with no last turn from its index and leaves its transcript unread in full, and a running one no plugin holds with its index last turn', async () => {
-  const { home, folder, client, stop } = await servedHome()
-  await writeFiles(home, { [`${folder}/older.jsonl`]: answeredTranscript('older', project(home)), [`${folder}/held.jsonl`]: answeredTranscript('held', project(home)) })
+test.concurrent('cmod serve lists a running session a cmod plugin holds with no last turn from its index, and a running one no plugin holds with its index last turn', async () => {
+  const { home, folder, client, indexChanges, stop } = await servedHome()
+  const indexed = await indexChanges()
+  await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
+  await writeFiles(home, { [`${folder}/held.jsonl`]: answeredTranscript('held', project(home)) })
+  const told = new Set([await indexed(), await indexed()])
   await client.request('$/hold', { session: 'held', project: project(home), cwd: project(home) })
   await client.request('$/status', { session: 'held', status: 'idle' })
 
   const listed = await client.request<readonly { readonly id: string; readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
   const found = await client.request<{ readonly lastTurn?: unknown }>('cmod/Sessions.session', ['held'])
-  const index = new Database(join(home, '.local/share/cmod/history-14.sqlite'), { readonly: true })
-  const heldMessages = index.query<{ count: number }, []>("select count(*) as count from messages where session = 'held'").get()?.count
-  index.close()
   stop()
 
-  expect(Object.fromEntries(listed.map(({ id, lastTurn }) => [id, lastTurn]))).toEqual({ held: undefined, older: { reason: 'answered', at: '2026-11-19T10:00:03.000Z', reply: 'Deployed to production.' } })
+  expect(told).toEqual(new Set([{ session: 'older', part: 'indexed' }, { session: 'held', part: 'indexed' }]))
+  expect(Object.fromEntries(listed.map(({ id, lastTurn }) => [id, lastTurn]))).toEqual({ held: undefined, older: { reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' } })
   expect(found.lastTurn).toBeUndefined()
-  expect(heldMessages).toBe(0)
 })
 
 test.concurrent("cmod serve reads and types into the herdr-core terminal that runs a session's process, though no cmod plugin in the session reaches it, and answers not held for a session no terminal of this computer runs", async () => {

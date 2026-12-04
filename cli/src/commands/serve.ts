@@ -33,7 +33,9 @@ changed, so its service starts the newer one.
 On that socket it serves the cmod/Sessions interface: the reads cmod sessions
 answers, from the conversation index it keeps open, the actions on a session,
 and a Change event for each session that starts or stops running, is visited,
-or changes its tasks, goal, or status. It lists each running session's status
+or changes its tasks, goal, or status. It keeps the conversation index current
+by following every transcript, within 5 s of a change, and tells an indexed
+Change for each session the index read again, to a listener that names it. It lists each running session's status
 from Claude Code's record of it and from what the session's cmod plugin hears:
 whether a turn runs, what a dialog waits on, how full its context is, and how
 its last turn ended. Each session's cmod plugin holds one connection

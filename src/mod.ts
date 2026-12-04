@@ -293,7 +293,7 @@ export const cmodPlugin = defineMod({
       loadedState = state
       loading = keepLoaded()
     }
-    const reload = async () => {
+    const reloadNow = async () => {
       withdrawOffer()
       try {
         const state = await pluginsState()
@@ -303,12 +303,14 @@ export const cmodPlugin = defineMod({
         await widgets.recheck()
       } catch (error) {
         await claude.store.delete(await hidingReloadKey())
-        if (messageOf(error).includes(heldInput)) isReloadDue = true
-        else report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true })
+        if (!messageOf(error).includes(heldInput)) throw error
+        isReloadDue = true
         return
       }
       await checkChanges()
     }
+    const reload = (): Promise<void> => reloadNow().catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true }))
+    engineOf(mod).onReloadPlugins(reloadNow)
     const stopWorking = () => {
       isWorking = false
       if (isReloadDue && reloadWait?.isRunning !== true) reloadAfter(reloadDelayMs)

@@ -76,7 +76,7 @@ export type HeldStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPer
 
 export type VisitedAt = Readonly<Record<string, string>>
 
-export type SessionsChange = { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'mail' }
+export type SessionsChange = { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail' }
 
 export const storeInterface = 'cmod/Store'
 
@@ -169,9 +169,11 @@ export function isHeardAt(listening: Pick<Listening, 'args' | 'matcher'>, args: 
   return listening.matcher === undefined || matches(payload, receivedMatcher(listening.matcher))
 }
 
-export function wantsMessages({ matcher }: Pick<Listening, 'matcher'>): boolean {
+const namedOnlyParts: readonly unknown[] = ['messages', 'indexed'] satisfies SessionsChange['part'][]
+
+export function wantsPart({ matcher }: Pick<Listening, 'matcher'>, wanted: SessionsChange['part']): boolean {
   const part = isObject(matcher) && 'part' in matcher ? matcher['part'] : undefined
-  return part === 'messages' || (Array.isArray(part) && part.includes('messages'))
+  return part === wanted || (Array.isArray(part) && part.includes(wanted))
 }
 
 export type Implementation = Readonly<Record<string, (...args: never[]) => unknown>>
@@ -422,7 +424,7 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart'] as const
 
 export const showLeaseMs = 16_000
 
@@ -779,7 +781,7 @@ export function routeSessions({
         }
 
   const interfaces = interfaceServer({
-    hears: (listening, payload) => !isObject(payload) || payload['part'] !== 'messages' || wantsMessages(listening),
+    hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {

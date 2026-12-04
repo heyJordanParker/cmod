@@ -1,6 +1,6 @@
 import { Database, SQLiteError } from 'bun:sqlite'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, type Stats } from 'node:fs'
-import { basename, dirname, join, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
 import { dataFolder, isAtLeast, isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
@@ -69,6 +69,8 @@ const sortedMatches = 20_000
 
 const busyTimeoutMs = 120_000
 
+const analysisRows = 400
+
 const walLimitFrames = 4_096
 
 const walLimitBytes = 16_777_216
@@ -95,6 +97,7 @@ export function openHistory({ isInMemory = false }: { readonly isInMemory?: bool
         if (!isBuilt()) db.exec(schema)
       }).immediate()
     db.exec(orderIndexes)
+    db.exec(`pragma analysis_limit = ${analysisRows}`)
     return db
   } catch (error) {
     db.close()
@@ -160,8 +163,10 @@ function startIndexWorker(): IndexWorker {
 export function openIndex(): HistoryIndex {
   const reads = startIndexWorker()
   const scans = startIndexWorker()
+  const writes = startIndexWorker()
   const read = <Method extends keyof IndexMethods>(method: Method, worker = reads) => ((...args: readonly unknown[]) => worker.ask(method, args)) as IndexReads[Method]
   return {
+    indexPaths: read('indexPaths', writes),
     listSessions: read('listSessions'),
     getSession: read('getSession'),
     searchMessages: read('searchMessages', scans),
@@ -173,7 +178,7 @@ export function openIndex(): HistoryIndex {
     readState: read('readState'),
     removeSession: read('removeSession'),
     async close() {
-      await Promise.all([reads.close(), scans.close()])
+      await Promise.all([reads.close(), scans.close(), writes.close()])
     },
   }
 }
@@ -341,15 +346,33 @@ export function sessionTranscripts(session: string, project: string): Transcript
   return [main, ...taskTranscripts(main)]
 }
 
-export function readFolders(db: Database, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): void {
-  if (only === undefined) forgetDeleted(db)
+export function readFolders(db: Database, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
+  return [...(only === undefined ? forgetDeleted(db) : []), ...readTranscripts(db, folders, fully, fullSessions, only)]
+}
+
+export function indexPaths(db: Database, paths?: readonly string[]): string[] {
+  if (paths === undefined) return [...new Set(readFolders(db, foldersIn({ project: '', everyProject: true }), true))]
+  const wholeFolders = new Set<string>()
+  const sessions = new Map<string, Set<string>>()
+  for (const path of paths) {
+    const [project, name] = relative(projectsFolder(), path).split(sep)
+    if (project === undefined || project === '' || project === '..') continue
+    const folder = join(projectsFolder(), project)
+    if (name === undefined) wholeFolders.add(folder)
+    else sessions.set(folder, (sessions.get(folder) ?? new Set()).add(name.replace(/\.jsonl$/, '')))
+  }
+  const read = [...wholeFolders].flatMap((folder) => readTranscripts(db, [folder], true))
+  const readSessions = [...sessions].filter(([folder]) => !wholeFolders.has(folder)).flatMap(([folder, only]) => readTranscripts(db, [folder], true, new Set(), only))
+  return [...new Set([...forgetDeleted(db, paths), ...read, ...readSessions])]
+}
+
+function readTranscripts(db: Database, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
   const offsets = offsetsOf(db)
   const mains = folders.flatMap((folder) => mainTranscripts(folder, only))
-  for (const { main, stat } of mains.sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs)) {
-    if (fully || offsets.has(main.path) || fullSessions.has(main.session)) readSession(db, [main, ...taskTranscripts(main)], offsets)
-    else summarize(db, main, stat.size)
-  }
-  if (fully && folders.length > 0) checkForks(db, folders)
+  const changed = mains
+    .sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs)
+    .flatMap(({ main, stat }) => ((fully || offsets.has(main.path) || fullSessions.has(main.session) ? readSession(db, [main, ...taskTranscripts(main)], offsets) : summarize(db, main, stat.size)) ? [main.session] : []))
+  return fully && folders.length > 0 ? [...changed, ...checkForks(db, folders)] : changed
 }
 
 function offsetsOf(db: Database): Map<string, number> {
@@ -360,9 +383,9 @@ function sizeOf(path: string): number {
   return existsSync(path) ? statSync(path).size : 0
 }
 
-export function readSession(db: Database, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(db)): void {
+export function readSession(db: Database, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(db)): boolean {
   const [main] = transcripts
-  if (main === undefined || !transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))) return
+  if (main === undefined || !transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))) return false
   db.exec('begin immediate')
   try {
     const offsets = offsetsOf(db)
@@ -401,12 +424,14 @@ export function readSession(db: Database, transcripts: readonly Transcript[], kn
     if (ended === undefined) {
       db.exec('commit')
       readSession(db, transcripts)
-      return
+      return true
     }
     for (const [path, offset] of ended) reached.set(path, offset)
     save()
     db.exec('commit')
     boundWal(db)
+    db.exec('pragma optimize')
+    return true
   } catch (error) {
     if (db.inTransaction) db.exec('rollback')
     throw error
@@ -608,9 +633,9 @@ function saveSummary(db: Database, session: string, summary: Summary): void {
   ).run(summary.startedAt, summary.lastAt, summary.project, summary.cwd, summary.model, summary.title, summary.customTitle, summary.color, summary.forkedFrom, summary.isPrompted, session, summary.agentType)
 }
 
-function summarize(db: Database, main: Transcript, size: number): void {
+function summarize(db: Database, main: Transcript, size: number): boolean {
   const known = db.query<{ title: string; summarized_size: number | null }, [string]>('select title, summarized_size from sessions where id = ?').get(main.session)
-  if (known?.summarized_size === size) return
+  if (known?.summarized_size === size) return false
   const summary = emptySummary()
   const isTitled = known !== null && known.title !== ''
   let reached = known?.summarized_size ?? 0
@@ -634,11 +659,13 @@ function summarize(db: Database, main: Transcript, size: number): void {
     saveSummary(db, main.session, summary)
     db.query('update sessions set summarized_size = ? where id = ?').run(isTitled || summary.title !== '' ? size : reached, main.session)
   }).immediate()
+  return true
 }
 
-function forgetDeleted(db: Database): void {
-  const files = db.query<{ id: number; path: string }, []>('select id, path from files').all()
-  const sessions = db.query<{ id: string; folder: string }, []>('select id, folder from sessions').all()
+function forgetDeleted(db: Database, under?: readonly string[]): string[] {
+  const isUnder = (path: string) => under === undefined || under.some((each) => path === each || path.startsWith(`${each}${sep}`))
+  const files = db.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
+  const sessions = db.query<{ id: string; folder: string }, []>('select id, folder from sessions').all().filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
   const listings = new Map<string, ReadonlySet<string>>()
   const exists = (path: string) => {
     const folder = dirname(path)
@@ -648,7 +675,7 @@ function forgetDeleted(db: Database): void {
   }
   const gone = files.filter((file) => !exists(file.path))
   const ended = sessions.filter((session) => !exists(join(session.folder, `${session.id}.jsonl`)))
-  if (gone.length === 0 && ended.length === 0) return
+  if (gone.length === 0 && ended.length === 0) return []
   db.transaction(() => {
     for (const session of ended) removeSession(db, session.id)
     for (const file of gone) {
@@ -657,6 +684,7 @@ function forgetDeleted(db: Database): void {
       db.query('delete from files where id = ?').run(file.id)
     }
   }).immediate()
+  return [...ended.map((session) => session.id), ...gone.map((file) => file.session)]
 }
 
 export function removeSession(db: Database, session: string): void {
@@ -675,13 +703,15 @@ function forgetSession(db: Database, session: string): void {
   db.query('update sessions set state = null where id = ?').run(session)
 }
 
-function checkForks(db: Database, folders: readonly string[]): void {
+function checkForks(db: Database, folders: readonly string[]): string[] {
   const unchecked = db
     .query<{ id: string; started_at: string }, string[]>(`select id, started_at from sessions s where folder in (${foldersMarks(folders.length)}) and is_fork_checked = 0 and exists (select 1 from messages where session = s.id and task = '')`)
     .all(...folders)
-  for (const session of unchecked) {
-    db.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parentOf(db, session.id, session.started_at) ?? null, session.id)
-  }
+  return unchecked.flatMap((session) => {
+    const parent = parentOf(db, session.id, session.started_at)
+    db.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parent ?? null, session.id)
+    return parent === undefined ? [] : [session.id]
+  })
 }
 
 export function indexedProjects(db: Database): string[] {
@@ -704,13 +734,13 @@ function sessionDataOf(db: Database, row: SessionRow, running: ReadonlySet<strin
 }
 
 export function listSessions(db: Database, scope: Scope): SessionData[] {
-  const folders = foldersIn(scope)
+  const folders = scope.everyProject ? [] : [folderOf(scope.project)]
   const held = scope.held ?? []
   const unheld = new Set([...runningSessions()].filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
-  readFolders(db, folders, false, unheld, scope.running === true ? running : undefined)
+  const inFolder = scope.everyProject ? '' : 'folder = ? and'
   const rows = db
-    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where folder in (${foldersMarks(folders.length)}) and last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
+    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
     .all(...folders, scope.since ?? '')
     .filter((row) => scope.running !== true || running.has(row.id))
   const lastTurns = answeredTurnsOf(db, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
@@ -928,8 +958,9 @@ export function searchQuery(scope: { readonly isScoped: boolean; readonly isRunn
   const inFolder = scope.isScoped ? 'and folder = (select id from folders where path = ?)' : ''
   const running = scope.isRunning ? 'and session in (select value from json_each(?))' : ''
   const before = scope.hasBefore ? 'and (at, row) < (?, ?)' : ''
+  const matched = scope.path === 'matches' ? 'select value from json_each(?)' : 'select rowid from message_text where message_text match ?'
   return `select ${placeColumns} from messages ${searchPaths[scope.path]}
-    where row in (select rowid from message_text where message_text match ?) ${inFolder} ${running} ${recordFilter(scope.record ?? {})} and at >= ? ${before}
+    where row in (${matched}) ${inFolder} ${running} ${recordFilter(scope.record ?? {})} and at >= ? ${before}
     order by at desc, row desc limit ?`
 }
 
@@ -952,21 +983,19 @@ type SearchScope = Scope & { readonly limit?: number; readonly before?: { readon
 export function searchMessages(db: Database, text: string, scope: SearchScope): SessionMessage[] {
   if ([...text].length < 3) throw new Error('cmod sessions search takes at least 3 characters.')
   const session = scope.record?.session
-  const folders = session === undefined ? foldersIn(scope) : []
   const phrase = `"${text.replaceAll('"', '""')}"`
-  const scoped = scope.everyProject ? [] : folders
+  const scoped = scope.everyProject || session !== undefined ? [] : [folderOf(scope.project)]
   const running = scope.running === true ? [JSON.stringify([...runningSessions()])] : []
   return readTwice('The transcripts changed while cmod searched them. Run the command again.', () => {
-    if (session === undefined) readFolders(db, folders, true)
-    else readSession(db, sessionTranscripts(session, scope.project))
+    if (session !== undefined) readSession(db, sessionTranscripts(session, scope.project))
     const before = scope.before
     const cursor = before === undefined ? undefined : db.query<{ at: string; row: number }, [string, string]>('select at, row from messages where session = ? and id = ? limit 1').get(before.session, before.id)
     if (cursor === null) throw new Error(`No indexed message ${before?.id} is in session ${before?.session}.`)
-    const matches = db.query<{ found: number }, [string, number]>('select count(*) as found from (select rowid from message_text where message_text match ? limit ?)').get(phrase, sortedMatches)?.found ?? 0
-    const path = matches < sortedMatches ? 'matches' : scoped.length > 0 ? 'folder' : 'time'
+    const matches = db.query<{ rowid: number }, [string, number]>('select rowid from message_text where message_text match ? limit ?').all(phrase, sortedMatches).map(({ rowid }) => rowid)
+    const path = matches.length < sortedMatches ? 'matches' : scoped.length > 0 ? 'folder' : 'time'
     const record = scope.record ?? {}
     const query = searchQuery({ isScoped: scoped.length > 0, isRunning: running.length > 0, hasBefore: cursor !== undefined, path, record })
-    const places = db.query<Place, (string | number)[]>(query).all(phrase, ...scoped, ...running, ...recordParams(record), scope.since ?? '', ...(cursor === undefined ? [] : [cursor.at, cursor.row]), scope.limit ?? searchLimit)
+    const places = db.query<Place, (string | number)[]>(query).all(path === 'matches' ? JSON.stringify(matches) : phrase, ...scoped, ...running, ...recordParams(record), scope.since ?? '', ...(cursor === undefined ? [] : [cursor.at, cursor.row]), scope.limit ?? searchLimit)
     return messagesAt(db, places)
   })
 }

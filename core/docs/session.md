@@ -101,8 +101,13 @@ type Session = {
   end(): Promise<void>
   visit(at?: string): Promise<void>
   delete(): Promise<void>
+  reloadPlugins(): Promise<{ runs: 'now' | 'afterTurn' }>
+  reloadSkills(): Promise<{ runs: 'now' | 'afterTurn' }>
+  restart(): Promise<{ runs: 'now' | 'afterTurn' }>
 }
 ```
+
+- `reloadPlugins`, `reloadSkills`, and `restart` run Claude Code's `/reload-plugins`, `/reload-skills`, and `/restart` in the session, at once when no turn runs, or once its running turn ends, and answer which. One asked during the turn then prompts Claude to carry on, also after the plugins reload or Claude Code restarts. A command Claude Code refuses fails the call when it runs at once, and lands in the Log when it runs after the turn. A task's owner has none of the three.
 
 - `id` is Claude Code's session id, and a task owner's `id` is its task's id. `title` is the name the person gave it with `/rename`, or the first line of its first prompt. A resumed or forked session with no name, and a session the mod started in after its first prompt, has an empty `sessions.current.title` until `sessions.list()` reads it. `sessions.current.device` is empty until `sessions.list()` reads the current session from `cmod serve`, which names this computer, and holds from then on.
 - `color` is the color the person last picked with `/color`, such as `cyan`, and is absent when they never picked one or reset it with `/color default`. A task's owner has none. `sessions.current.color` follows each `/color` the person runs, and a resumed session's color holds from the mod's start, as `title` does.

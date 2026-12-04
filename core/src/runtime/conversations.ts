@@ -19,6 +19,7 @@ import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { runCmod } from './programs.js'
+import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
@@ -49,6 +50,12 @@ const permissionPrompt = 'permission prompt'
 
 const carryOn = 'The conversation was compacted. Carry on with the work from before the compaction.'
 
+const devCommands = { reloadPlugins: 'reload-plugins', reloadSkills: 'reload-skills', restart: 'restart' } as const
+
+type DevCommand = (typeof devCommands)[keyof typeof devCommands]
+
+const carriedOn = (command: string) => `cmod ran /${command}. Carry on with the work from before it.`
+
 export type Conversations = {
   answer(e: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): Promise<EventResult<'cmod.call'> | undefined>
   moved(): void
@@ -58,6 +65,7 @@ export type Conversations = {
   onColor(listener: (told: SessionColor) => void): void
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
+  onReloadPlugins(reload: () => Promise<void>): void
   tellStore(part: StorePart): void
   serveUi(methods: Implementation): void
   tellUi(event: string, payload: object): void
@@ -120,6 +128,10 @@ export function serveConversations({
   const engineTurns = new Map<string, string>()
   let endsAfterTurn = false
   let compactsAfterTurn: { readonly keep?: string } | undefined
+  const commandsAfterTurn = new Set<DevCommand>()
+  let reloadPlugins = async () => {
+    await claude.command.run({ command: devCommands.reloadPlugins })
+  }
   let isWorking = false
   let waitingFor: HeldStatus['waitingFor']
   let waitingOn: string | undefined
@@ -203,6 +215,7 @@ export function serveConversations({
     if (!isInterrupted) dispatch(conversation.endTurn(new Date().toISOString(), ending, task))
     if (task === undefined && endsAfterTurn) endSoon()
     if (task === undefined && compactsAfterTurn !== undefined && !isInterrupted) claude.clock.after(1, () => void compactNow())
+    if (task === undefined && commandsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void runAfterTurn())
     return below
   }
   const compactNow = async () => {
@@ -215,6 +228,30 @@ export function serveConversations({
     } catch (error) {
       report('compact', 'Could not compact the conversation', error)
     }
+  }
+  const carriesOnKey = () => sessionKeyOf(cmodPluginName, 'carriesOn', session)
+  const runCommand = async (command: DevCommand, carriesOn: boolean) => {
+    const outlivesPlugin = command !== devCommands.reloadSkills
+    if (carriesOn && outlivesPlugin) await claude.store.set(carriesOnKey(), command)
+    try {
+      if (command === devCommands.reloadPlugins) await reloadPlugins()
+      else await claude.command.run({ command })
+    } catch (error) {
+      if (carriesOn && outlivesPlugin) await claude.store.delete(carriesOnKey())
+      throw error
+    }
+    if (carriesOn && !outlivesPlugin) await claude.prompt.submit({ text: carriedOn(command) })
+  }
+  const runAfterTurn = async () => {
+    const asked = [...commandsAfterTurn]
+    commandsAfterTurn.clear()
+    for (const command of asked) await runCommand(command, true).catch((error: unknown) => report(command, `Could not run /${command}`, error))
+  }
+  const carryOnAfterCommand = async () => {
+    const command = await claude.store.get(carriesOnKey())
+    if (typeof command !== 'string') return
+    await claude.store.delete(carriesOnKey())
+    await claude.prompt.submit({ text: carriedOn(command) })
   }
   router.add('classic.Stop', async (e, next) => endTurn({ reason: 'answer', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted))
   router.add('classic.StopFailure', async (e, next) => {
@@ -615,6 +652,7 @@ export function serveConversations({
     listening = Promise.all([restored, holding]).then(() => undefined)
     listenToServe()
     void starting.then(() => reconcileTasks())
+    void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))
   }
@@ -799,6 +837,14 @@ export function serveConversations({
       compactsAfterTurn = typeof keep === 'string' && keep.trim() !== '' ? { keep } : {}
       if (!engineTurns.has('')) claude.clock.after(0, () => void compactNow())
       return null
+    }
+    if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') {
+      if (engineTurns.has('')) {
+        commandsAfterTurn.add(devCommands[action])
+        return { runs: 'afterTurn' }
+      }
+      await runCommand(devCommands[action], false)
+      return { runs: 'now' }
     }
     if (action === 'send') {
       const { type, text, as } = input as SessionSend
@@ -1073,6 +1119,9 @@ export function serveConversations({
     },
     onStoreChange(listener) {
       storeChanged = listener
+    },
+    onReloadPlugins(reload) {
+      reloadPlugins = reload
     },
     tellStore(part) {
       void local.client.request(methodName(storeInterface, 'changed'), [part]).catch((error: unknown) => {

@@ -1,10 +1,10 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
-import { appendFile, readFile, rm } from 'node:fs/promises'
+import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries, searchQuery } from '../src/history.js'
-import { cmodWith as cmodWithHere, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith as cmodWithHere, deleteTemporaryHomes, servedChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -81,6 +81,8 @@ function writeLockOn(home: string): Database {
   }
 }
 
+const indexed = (home: string) => cmod(home, 'sessions', 'index')
+
 const json = async (home: string, ...args: string[]): Promise<unknown> => {
   const result = await cmod(home, 'sessions', ...args, '--json')
   expect(result.stderr).toBe('')
@@ -109,6 +111,7 @@ test("the index names each message's agent type, a task's from its agent, and th
     [`${projectFolder(project)}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x1', timestamp: at(2), message: { role: 'user', content: 'find the pane file' } }]),
     [`${projectFolder(project)}/s1/subagents/agent-a7.meta.json`]: JSON.stringify({ agentType: 'explorer', description: 'Find the pane', toolUseId: 'toolu_1' }),
   })
+  await indexed(home)
 
   const listed = (await json(home, 'list', '--project', project)) as { id: string; agentType?: string }[]
   const main = (await json(home, 'read', 'messages', 's1', '--project', project)) as { id: string; agentType?: string }[]
@@ -173,6 +176,7 @@ test('readers of a session longer than several write batches, running at once, e
 test('each cmod history form a released session or the inbox runs prints what its cmod sessions form prints, on the same store', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
+  await indexed(home)
   const forms = [
     [['history', 'sessions', '--all', '--json'], ['sessions', 'list', '--every-project', '--json']],
     [['history', 'sessions', '--project', project], ['sessions', 'list', '--project', project]],
@@ -459,6 +463,41 @@ test('follow reads a session again only when told to, as cmod serve tells it eac
   }
 })
 
+test('cmod serve indexes a transcript written while it runs, so list and search show it once cmod serve tells its Change, and a deleted one leaves them', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  const serve = await servedChanges(home)
+  serves.set(home, serve.serving)
+  const indexed = await serve.listen('cmod/Sessions', { part: 'indexed' })
+
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([conversation(project)[0] as object]) })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(ids(await json(home, 'list', '--every-project'))).toEqual(['s1'])
+
+  await appendFile(path, lines([{ type: 'user', uuid: 'u2', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(ids(await json(home, 'search', 'search pane', '--every-project'))).toEqual(['u2'])
+
+  await rm(path)
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(await json(home, 'list', '--every-project')).toEqual([])
+})
+
+test('list and search over every project read the index alone, so they answer while the projects folder cannot be listed', async () => {
+  const home = await temporaryHome()
+  await writeHistory(home)
+  await cmod(home, 'sessions', 'index')
+  const projects = join(home, '.claude/projects')
+  await chmod(projects, 0o311)
+  try {
+    expect(ids(await json(home, 'list', '--every-project'))).toEqual(['s9', 's1', 's0'])
+    expect(ids(await json(home, 'search', 'rename', '--every-project'))).toEqual(['w1', 'u1'])
+  } finally {
+    await chmod(projects, 0o755)
+  }
+})
+
 test('the conversation the command runs in has no messages before its first is saved, and another unsaved session id fails', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
@@ -475,6 +514,7 @@ test("list lists the project's conversations newest first, and --every-project, 
   const home = await temporaryHome()
   const { project, other } = await writeHistory(home)
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: project }), '.claude/sessions/2.json': JSON.stringify({ pid: 2 ** 22 + 7, sessionId: 's0', cwd: project }), '.claude/sessions/3.json': JSON.stringify({ pid: process.pid, sessionId: 's9', cwd: other }) })
+  await indexed(home)
 
   expect(await json(home, 'list', '--project', project)).toEqual([
     { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object) },
@@ -493,6 +533,7 @@ test('a running session whose process started at another time than Claude Code r
   const { project } = await writeHistory(home)
   const started = await startOf(process.pid)
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: project, procStart: 'Mon Jan  1 00:00:00 2001' }), '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 's0', cwd: project, procStart: started }) })
+  await indexed(home)
 
   expect(ids(await json(home, 'list', '--project', project, '--running'))).toEqual(['s0'])
 })
@@ -538,12 +579,13 @@ test('sessions carries the color each session last took with /color, and none af
   const transcript = (session: string) => join(home, projectFolder(project), `${session}.jsonl`)
   const colors = async () => Object.fromEntries(((await json(home, 'list', '--project', project)) as { id: string; color?: string }[]).map(({ id, color }) => [id, color ?? 'none']))
   await appendFile(transcript('s1'), lines([{ type: 'agent-color', agentColor: 'cyan', sessionId: 's1' }, { type: 'agent-color', agentColor: 'green', sessionId: 's1' }]))
-  await json(home, 'read', 'messages', 's1', '--project', project)
+  await indexed(home)
 
   expect(await colors()).toEqual({ s1: 'green', s0: 'none' })
 
   await appendFile(transcript('s1'), lines([{ type: 'agent-color', agentColor: 'default', sessionId: 's1' }]))
   await appendFile(transcript('s0'), lines([{ type: 'agent-color', agentColor: 'purple', sessionId: 's0' }, { type: 'agent-color', agentColor: 'orange', sessionId: 's0' }]))
+  await indexed(home)
 
   expect(await colors()).toEqual({ s1: 'none', s0: 'orange' })
 })
@@ -551,6 +593,7 @@ test('sessions carries the color each session last took with /color, and none af
 test('search finds every message whose text or tool input holds the text, newest first, in the project or every project, and never a tool result', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
+  await indexed(home)
 
   expect(ids(await json(home, 'search', 'RENAME', '--project', project))).toEqual(['u1'])
   expect(ids(await json(home, 'search', 'rename', '--project', project, '--every-project'))).toEqual(['w1', 'u1'])
@@ -601,6 +644,7 @@ test('search returns the newest messages up to --limit, and --before pages throu
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await writeFiles(home, { [`${projectFolder(project)}/s2.jsonl`]: lines([{ ...conversation(project)[0], forkedFrom: { sessionId: 's1' } }]) })
+  await indexed(home)
 
   const page = async (...before: string[]) => ((await json(home, 'search', 'tree pane', '--project', project, '--limit', '1', ...before)) as { session: string; id: string }[]).map((message) => `${message.session}:${message.id}`)
 
@@ -618,6 +662,7 @@ test('search finds a value in a tool input, misses one past its first 1,024 char
   const write = { type: 'tool_use', id: 'toolu_9', name: 'Write', input: { file_path: 'notes.md', content: `${'x'.repeat(1100)}needle-after-the-cut` } }
   const bash = { type: 'tool_use', id: 'toolu_8', name: 'Bash', input: { command: 'bun run deploy-preview' } }
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([{ type: 'assistant', uuid: 'a1', timestamp: at(1), cwd: project, message: { role: 'assistant', content: [bash, write] } }]) })
+  await indexed(home)
 
   expect(ids(await json(home, 'search', 'deploy-preview', '--project', project))).toEqual(['a1:0'])
   expect(await json(home, 'search', 'needle-after-the-cut', '--project', project)).toEqual([])
@@ -632,6 +677,7 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
     [`${projectFolder(project)}/quiet.jsonl`]: lines([hook('h1', 1)]),
     [`${projectFolder(project)}/late.jsonl`]: lines([hook('h2', 2), hook('h3', 3), { type: 'user', uuid: 'u9', timestamp: at(4), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the late session' } }]),
   })
+  await indexed(home)
   const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object) }
 
   expect(await json(home, 'list', '--project', project)).toEqual([late])
@@ -767,6 +813,17 @@ test('a search with many matches walks the time order of its scope and never sor
   }
 })
 
+test('a search with few matches reads the full-text index once, and fetches its matches by their rows', () => {
+  const db = openHistory({ isInMemory: true })
+  const plan = db
+    .query<{ detail: string }, (string | number)[]>(`explain query plan ${searchQuery({ isScoped: false, isRunning: false, hasBefore: false, path: 'matches' })}`)
+    .all('[1, 2]', '', 50)
+    .map((row) => row.detail)
+    .join('\n')
+
+  expect(plan).not.toContain('message_text')
+})
+
 test("a reader that finds another reader's offsets past its own after a write batch goes on from theirs, so it saves no row they saved", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -793,8 +850,10 @@ test("a reader that finds another reader's offsets past its own after a write ba
 test('a conversation whose transcript was deleted leaves the sessions list and the search', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
+  await indexed(home)
   await json(home, 'search', 'tree pane', '--project', project)
   await rm(join(home, `${projectFolder(project)}/s0.jsonl`))
+  await indexed(home)
 
   expect(ids(await json(home, 'list', '--project', project))).toEqual(['s1'])
   expect(ids(await json(home, 'search', 'tree pane', '--project', project))).toEqual(['u1'])
@@ -806,6 +865,20 @@ test("each save's two questions about a session's order seek one index entry, so
 
   expect(plan('select exists (select 1 from messages where session = ? and seq is null) as found')).toContain('messages_by_seq (session=? AND seq=?)')
   expect(plan('select coalesce(max(seq), 0) from messages where session = ?')).toContain('messages_by_seq')
+})
+
+test("a session's turns read each prompt by its id once the session is indexed, so a session with hundreds of thousands of messages costs a turns read no walk of its rows", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const rows = Array.from({ length: 40 }, (_, index) => ({ type: 'user', uuid: `u${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Prompt ${index}` } }))
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows) })
+  const db = openHistory({ isInMemory: true })
+
+  readSession(db, [{ path, folder: dirname(path), session: 's1', task: undefined }])
+
+  const plan = db.query<{ detail: string }, [string, string, string]>('explain query plan select row from messages where session = ?1 and task = ?2 and id = ?3').all('s1', '', 'u1')
+  expect(plan.map((step) => step.detail).join('\n')).toContain('messages_by_id (id=?)')
 })
 
 test("the index's write-ahead log stays bounded while a session keeps adding messages and two other threads keep reading the index", async () => {

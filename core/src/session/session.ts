@@ -194,11 +194,16 @@ export type Session = Pick<RecordPart, 'search'> & {
   end(): Promise<void>
   visit(at?: string): Promise<void>
   delete(): Promise<void>
+  reloadPlugins(): Promise<CommandRunsAt>
+  reloadSkills(): Promise<CommandRunsAt>
+  restart(): Promise<CommandRunsAt>
 }
+
+export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
 export type ForkArgs = Pick<TaskStartArgs, 'prompt' | 'title' | 'isBackground'> & { readonly at?: string }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

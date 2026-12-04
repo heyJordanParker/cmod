@@ -4,6 +4,7 @@ import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.j
 import { elements, findElement } from '../node_modules/@cmodjs/core/testing/fake-elements.js'
 import type { Claude } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
+import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { register } from '../hooks/register.js'
@@ -2606,6 +2607,22 @@ test("the reload cmod runs leaves no row in the conversation, and a person's own
   expect(await appendedRow(tested, 'output-1', { kind: 'engine' }, 'system', reloadOutput)).toEqual(hiddenReload)
   expect(await appendedRow(tested, 'echo-2', { kind: 'composer' }, 'user', reloadEcho)).toEqual([{ type: 'text', text: reloadEcho }])
   expect(await appendedRow(tested, 'output-2', { kind: 'engine' }, 'system', reloadOutput)).toEqual([{ type: 'text', text: reloadOutput }])
+})
+
+test("an agent's reload asked during the session's turn runs through cmod's own reload after the turn, hides its rows, and leaves the carry-on to the cmod plugin that starts after it", async () => {
+  const { tested, reloads, tick } = await idleSession()
+  const reloadAct = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' } as never)
+  await prompt(tested, 'Rename the parser')
+
+  expect(await reloadAct()).toEqual({ value: { runs: 'afterTurn' } })
+  await tick()
+  expect(reloads).toEqual([])
+  await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
+  await tick()
+
+  expect(reloads).toEqual(['reload-plugins'])
+  expect(await appendedRow(tested, 'echo-1', { kind: 'plugin', name: 'cmod' }, 'user', reloadEcho)).toEqual(hiddenReload)
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
 test("cmod's reload hides its output row even when Claude Code restarted the cmod plugin before the echo row reached it", async () => {

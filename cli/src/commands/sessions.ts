@@ -23,6 +23,8 @@ import { storePath, takeLock } from '../store.js'
 
 export const summary = 'Find, read, and drive Claude Code sessions on every device cmod reaches.'
 
+const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
+
 export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--project <folder>] [--json]
        cmod sessions search <text> [--every-project] [--since 2d] [--running] [--project <folder>] [--session <id> [--task <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--json]
        cmod sessions read messages [<session>] [--task <id>] [--turn <id>] [--after <id>] [--last <n>] [--json]
@@ -40,6 +42,9 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions stop <session>
        cmod sessions end <session>
        cmod sessions compact [<session>] [--keep <text>]
+       cmod sessions reload-plugins [<session>]
+       cmod sessions reload-skills [<session>]
+       cmod sessions restart [<session>]
        cmod sessions delete <session>
        cmod sessions follow [<session>...] [--running] [--json]
        cmod sessions index
@@ -117,7 +122,11 @@ Claude Code now between turns, or once its running turn ends, and says which,
 through claude stop for a background session and /exit for any other, and its
 conversation stays. compact compacts
 the conversation once its turn ends, keeping what --keep names, and then
-prompts Claude to carry on. delete deletes a session that ended: its
+prompts Claude to carry on. reload-plugins, reload-skills, and restart run
+Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
+once while no turn runs, or once its running turn ends, and say which. One
+asked during the turn then prompts Claude to carry on, even after the restart.
+delete deletes a session that ended: its
 transcripts, goal, tasks, and index rows.
 
 follow prints each message, turn, context, task, and goal change of this
@@ -184,7 +193,12 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const act = (session: string, action: string, input: unknown, task?: string) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
-  const resolved = async (given: string): Promise<string> => (isWhole(given) ? given : onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine))
+  const resolved = async (given: string): Promise<string> => {
+    if (isWhole(given)) return given
+    const [here, ...others] = transcriptSessions().filter((id) => id.startsWith(given))
+    if (here !== undefined && others.length === 0) return here
+    return onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine)
+  }
   const named = async (verb: string) => {
     const session = rest[0] ?? own
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
@@ -303,13 +317,20 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} compacts once its turn ends, and then carries on.\n`)
     return 0
   }
+  const devCommand = devCommands.get(command)
+  if (devCommand !== undefined) {
+    const session = await named(command)
+    const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' }
+    process.stdout.write(runs === 'now' ? `Session ${session} ran /${command}.\n` : `Session ${session} runs /${command} once its turn ends, and then carries on.\n`)
+    return 0
+  }
   if (command === 'delete') {
     const session = await named('delete')
     await act(session, 'delete', null)
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail> [<session>], send <session> <text>, start <prompt>, fork <prompt>, stop, end, compact, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail> [<session>], send <session> <text>, start <prompt>, fork <prompt>, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {

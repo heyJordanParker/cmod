@@ -147,6 +147,49 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
   ])
 })
 
+test('a session asked to reload its skills while idle runs /reload-skills at once and prompts nothing', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const ran = () => tested.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])
+
+  expect(await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadSkills', input: null }, caller: 'cmod' } as never)).toEqual({ value: { runs: 'now' } })
+  await tested.settle()
+
+  expect(ran()).toEqual([['command.run', { command: 'reload-skills' }]])
+})
+
+test.each([['restart', 'restart'], ['reloadPlugins', 'reload-plugins']])('a session asked to %s during its turn runs /%s once the turn ends, and the cmod plugin that starts after it prompts Claude to carry on, once', async (action, command) => {
+  const kept = new Map<string, unknown>()
+  const plugin = async () => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.cmod.call = async () => null
+    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+    return { fake, router, served }
+  }
+  const ran = (fake: FakeClaude) => fake.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])
+  const before = await plugin()
+  await before.router.dispatch('turn.start', { text: 'Edit the settings', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+
+  expect(await before.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action, input: null }, caller: 'cmod' })).toEqual({ value: { runs: 'afterTurn' } })
+  await before.fake.settle()
+  expect(ran(before.fake)).toEqual([])
+  await before.router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Edited.' } as never, async () => ({}))
+  await before.fake.settle()
+  expect(ran(before.fake)).toEqual([['command.run', { command }]])
+
+  const after = await plugin()
+  const again = await plugin()
+
+  expect(ran(after.fake)).toEqual([['prompt.submit', { text: `cmod ran /${command}. Carry on with the work from before it.` }]])
+  expect(ran(again.fake)).toEqual([])
+})
+
 test('a compaction asked for during a turn the person stops with Esc waits for the next turn that ends, because Claude Code runs no command until the person sends input', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

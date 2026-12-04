@@ -115,6 +115,26 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   ])
 })
 
+test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach the cmod plugin that holds the session as their actions, and say whether the command runs now or once the turn ends', async () => {
+  const { home, acted, stop } = await servedSessions({ idle: { reloadSkills: () => ({ runs: 'now' }) }, working: { reloadPlugins: () => ({ runs: 'afterTurn' }), restart: () => ({ runs: 'afterTurn' }) } })
+
+  const skills = await cmodWith(home, outside, 'sessions', 'reload-skills', 'idle')
+  const plugins = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'working' }, 'sessions', 'reload-plugins')
+  const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'working')
+  stop()
+
+  expect([skills, plugins, restarted]).toEqual([
+    { exitCode: 0, stdout: 'Session idle ran /reload-skills.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session working runs /reload-plugins once its turn ends, and then carries on.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session working runs /restart once its turn ends, and then carries on.\n', stderr: '' },
+  ])
+  expect(acted).toEqual([
+    ['idle', 'reloadSkills', null],
+    ['working', 'reloadPlugins', null],
+    ['working', 'restart', null],
+  ])
+})
+
 test.concurrent('cmod sessions start starts a background task of this session, and fork one on a copy of the session it names, through the plugin that holds it', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: task('bg-1') }, worker: { fork: task('bg-2') } })
@@ -147,9 +167,11 @@ test.concurrent('cmod sessions list names the device each session runs on and wh
     ]
       .map((row) => `${JSON.stringify(row)}\n`)
       .join('')
+  const indexed = await serveChanges(home).listen('cmod/Sessions', { part: 'indexed' })
   await writeFiles(home, {
     [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: transcript('worker', 'Tree pane rename', '2026-11-25T10:00:00.000Z').replace('worker-u1', 'u1'),
   })
+  await indexed()
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const listed = await cmodWith(home, { ...outside, TZ: 'UTC' }, 'sessions', 'list')
@@ -173,7 +195,10 @@ test.concurrent('cmod sessions takes any unique start of a session id, refuses a
       .map((row) => `${JSON.stringify(row)}\n`)
       .join('')
   const folder = `.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}`
+  const indexed = await serveChanges(home).listen('cmod/Sessions', { part: 'indexed' })
   await writeFiles(home, { [`${folder}/${maintainer}.jsonl`]: transcript(maintainer, 'php#', '2026-11-25T10:00:00.000Z'), [`${folder}/${fork}.jsonl`]: transcript(fork, 'php# fork', '2026-11-25T11:00:00.000Z') })
+  await indexed()
+  await indexed()
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const sent = await cmodWith(home, outside, 'sessions', 'send', '345d85', 'Rerun the deploy')

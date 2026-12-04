@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: Talk to and drive other Claude Code sessions on any of the person's devices with the cmod command. Find one, message it, start or fork a background session on a task, stop its turn, end it, compact it, delete it, or answer a dialog in its terminal. TRIGGER when work needs another session, such as handing off a task, asking a running session something, checking on a worker, or answering a session that waits on a permission dialog. DO NOT TRIGGER to search or read what past sessions did; use /cmod:search-history.
+description: Talk to and drive other Claude Code sessions on any of the person's devices with the cmod command. Find one, message it, start or fork a background session on a task, stop its turn, end it, compact it, reload its plugins or skills, restart it, delete it, or answer a dialog in its terminal. TRIGGER when work needs another session, such as handing off a task, asking a running session something, checking on a worker, or answering a session that waits on a permission dialog. DO NOT TRIGGER to search or read what past sessions did; use /cmod:search-history.
 allowed-tools: Bash(cmod sessions:*), Bash(cmod terminal:*), Bash(cmod run:*)
 ---
 
@@ -39,6 +39,7 @@ Each command acts on the session's own cmod plugin:
 - `cmod sessions stop <session>` stops its running turn, as Esc does
 - `cmod sessions end <session>` ends its Claude Code and the background work it runs, now between turns or once its turn ends, keeps its conversation, and prints `ended` only once the session is gone, or fails naming the dialog it still waits on
 - `cmod sessions compact [<session>] --keep "<what the summary keeps>"` compacts it once its turn ends, then prompts it to carry on
+- `cmod sessions reload-plugins [<session>]`, `reload-skills`, and `restart` run that Claude Code command in it, at once between turns or once its turn ends, and one asked during its turn prompts it to carry on after, so a session reloads its own plugin, skill, or settings change and goes on by itself
 - `cmod sessions delete <session>` deletes a session that ended
 
 ## 5. Answer a dialog in its terminal

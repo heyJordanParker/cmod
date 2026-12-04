@@ -1,12 +1,12 @@
 import { Database } from 'bun:sqlite'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { dataFolder, devicePath, isObject, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { routeSessions, sessionsInterface, storeInterface, wantsMessages, type HoldingOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { routeSessions, sessionsInterface, storeInterface, wantsPart, type HoldingOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
@@ -15,7 +15,7 @@ import { ifMissing, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, runInTerminal, terminalRunning } from './herdr.js'
 import { capture } from './process.js'
 import { hasExited } from './program.js'
-import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, runningFolder, transcriptPaths, type HistoryIndex, type RunningEntry } from './history.js'
+import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, projectsFolder, readUsage, runningEntries, runningFolder, transcriptPaths, type HistoryIndex, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
@@ -133,7 +133,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
 
   let lookAtTranscripts = () => undefined as void
   const routing = routeSessions({
-    onListen: (listening) => (listening.interface === sessionsInterface && wantsMessages(listening) ? lookAtTranscripts() : undefined),
+    onListen: (listening) => (listening.interface === sessionsInterface && wantsPart(listening, 'messages') ? lookAtTranscripts() : undefined),
     device: async () => (await device).device ?? { id: '', name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
@@ -258,7 +258,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   }
   const transcripts = new Map<string, string>()
   const listenedTranscripts = () => {
-    const listened = routing.interfaces.listeners(sessionsInterface, 'Change').filter(wantsMessages)
+    const listened = routing.interfaces.listeners(sessionsInterface, 'Change').filter((listening) => wantsPart(listening, 'messages'))
     transcripts.clear()
     if (listened.length === 0) return []
     const running = new Map([...runningEntries().map((entry) => [entry.session, entry.cwd] as const), ...routing.heldSessions().map((held) => [held.session, held.project] as const)])
@@ -279,7 +279,15 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     report: (error) => report("missed a change of a session's messages", error),
   })
   lookAtTranscripts = () => void messages.look()
+  const indexing = followTranscripts({
+    index,
+    indexed: (sessions) => {
+      for (const session of new Set(sessions)) routing.changed({ session, part: 'indexed' })
+    },
+    report: (error) => report('kept the conversation index as it was', error),
+  })
   const observers = [
+    indexing,
     messages,
     observe({
       folders: () => [runningFolder()],
@@ -305,6 +313,69 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
       routing.close()
       mail.close()
     },
+  }
+}
+
+const indexQuietMs = 2_000
+
+const indexLatestMs = 5_000
+
+const indexSweepMs = 300_000
+
+function followTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly string[]) => void; readonly report: (error: unknown) => void }): { close(): void } {
+  const projects = projectsFolder()
+  const changed = new Set<string>()
+  let isSweep = true
+  let quiet: Timer | undefined
+  let latest: Timer | undefined
+  let passes = Promise.resolve()
+  const pass = () => {
+    clearTimeout(quiet)
+    clearTimeout(latest)
+    quiet = latest = undefined
+    const paths = isSweep ? undefined : [...changed]
+    isSweep = false
+    changed.clear()
+    passes = passes.then(() => index.indexPaths(paths)).then(indexed, report)
+  }
+  mkdirSync(projects, { recursive: true })
+  const watcher = watchedFolder(
+    projects,
+    (name) => {
+      if (name === null) isSweep = true
+      else changed.add(join(projects, name))
+      clearTimeout(quiet)
+      quiet = setTimeout(pass, indexQuietMs)
+      latest ??= setTimeout(pass, indexLatestMs)
+    },
+    report,
+  )
+  const sweeps = setInterval(() => {
+    isSweep = true
+    pass()
+  }, indexSweepMs)
+  pass()
+  return {
+    close: () => {
+      watcher?.close()
+      clearInterval(sweeps)
+      clearTimeout(quiet)
+      clearTimeout(latest)
+    },
+  }
+}
+
+const watchLimits: readonly unknown[] = ['ENOSPC', 'EMFILE', 'ENFILE']
+
+function watchedFolder(folder: string, onChange: (name: string | null) => void, report: (error: unknown) => void): FSWatcher | undefined {
+  try {
+    const watcher = watch(folder, { recursive: true }, (_event, name) => onChange(name))
+    watcher.on('error', report)
+    return watcher
+  } catch (error) {
+    if (!watchLimits.includes((error as NodeJS.ErrnoException).code)) throw error
+    report(new Error(`cmod serve cannot watch ${folder}, so a new message reaches a list or search within ${indexSweepMs / 60_000} minutes instead of 5 seconds: ${(error as Error).message}`))
+    return undefined
   }
 }
 
