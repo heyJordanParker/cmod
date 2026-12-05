@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.17.4] - 2026-12-05
+
+### Fixed
+- The Log no longer warns that it skips a file another session was writing that moment, which it read again whole at its next look. `cmod serve` leaves such a file in place too, and sets aside only one that has stayed unreadable for a minute.
+
 ## [8.17.3] - 2026-12-05
 
 ### Fixed

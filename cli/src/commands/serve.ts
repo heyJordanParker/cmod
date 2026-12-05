@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises'
+import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { countedLog, dataFolder, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { countedLog, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
@@ -255,6 +255,8 @@ async function setAsideUnreadableLogs(store: string, report: (doing: string, err
     try {
       parseLog(JSON.parse((await readText(path)) ?? '[]'), path)
     } catch (error) {
+      const changed = await stat(path).catch(ifMissing(undefined))
+      if (changed === undefined || isLogMidWrite(changed.mtimeMs, Date.now())) continue
       await rename(path, `${path}~`).catch(ifMissing(undefined))
       report(`set aside the unreadable Log file ${name} as ${name}~`, error, 'warning')
     }

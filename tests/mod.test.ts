@@ -1751,6 +1751,20 @@ test('the Log keeps the failures of every session, and skips a session file that
   expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. cmod serve sets it aside at its next start.`)
 })
 
+test('the Log skips a file another process is writing that moment with no debug line, since its next read finds it whole', async () => {
+  const { tested, shown } = testSettings({ [`${store}/data/cmod/log/other-session.json`]: '[\n  {' })
+  const list = tested.fakes.fs.list
+  tested.fakes.fs.list = async (path) => ((await list?.(path)) ?? []).map((entry) => (entry.name === 'other-session.json' ? { ...entry, mtimeMs: Number.MAX_SAFE_INTEGER } : entry))
+  await tested.start()
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+
+  await tested.type('/mods cmod')
+  await tested.settle()
+
+  expect(await shown()).toContain("demo's onPrompt listener failed")
+  expect(tested.shown.debug.filter((line) => line.includes('the Log skips a file'))).toEqual([])
+})
+
 test('two copies of the cmod plugin in one session, as two Claude Code processes on one session id run, each keep their own Log file, so neither cuts the other', async () => {
   const first = testSettings()
   await first.tested.start()

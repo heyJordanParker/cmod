@@ -1,5 +1,5 @@
 import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
-import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
+import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
@@ -111,8 +111,9 @@ export async function readLog(mod: Mod<object>): Promise<LogEntry[]> {
   for (const file of files) {
     const oldestKept = newestLog(read)[loggedFailures - 1]
     if (oldestKept !== undefined && Date.parse(oldestKept.at) > file.modifiedAt) break
-    const entries = await readEntries(`${folder}/${file.name}`).catch((error: unknown) => {
-      engineOf(mod).claude.ui.warn('log:read', `cmod: the Log skips a file: ${messageOf(error)}`)
+    const entries = await readEntries(`${folder}/${file.name}`).catch(async (error: unknown) => {
+      const { claude } = engineOf(mod)
+      if (!isLogMidWrite(file.modifiedAt, await claude.clock.now())) claude.ui.warn('log:read', `cmod: the Log skips a file: ${messageOf(error)}`)
       return []
     })
     read.push(...entries)

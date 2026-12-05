@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -420,11 +420,14 @@ test.concurrent('a failure cmod serve reports reaches the Log from its own file,
   expect(file).toEqual(logged)
 })
 
-test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at its start, so the Log reads every other file with no skip', async () => {
+test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at its start, and leaves one still being written, so the Log reads every other file with no skip', async () => {
   const home = await servedFiles(await temporaryHome())
+  const log = join(home, '.local/share/cmod/data/cmod/log')
   const failure = { mod: 'demo', id: 'timer', message: 'The every 1000 ms timer failed', details: 'demo 1.0.0', at: '2026-10-25T08:00:00.000Z' }
   const cut = `${JSON.stringify([failure], null, 2)}\n    "count": 4\n  }\n]\n`
-  await writeFiles(home, { '.local/share/cmod/data/cmod/log/cut-session.json': cut, '.local/share/cmod/data/cmod/log/whole-session.json': JSON.stringify([failure]) })
+  await writeFiles(home, { '.local/share/cmod/data/cmod/log/cut-session.json': cut, '.local/share/cmod/data/cmod/log/writing-session.json': '[\n  {', '.local/share/cmod/data/cmod/log/whole-session.json': JSON.stringify([failure]) })
+  const hourAgo = new Date(Date.now() - 3_600_000)
+  await utimes(join(log, 'cut-session.json'), hourAgo, hourAgo)
   const { stopped } = await servedHome({}, home)
 
   await stopped()
@@ -432,7 +435,7 @@ test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at
 
   expect(stderr).toBe('')
   expect((JSON.parse(stdout) as readonly { readonly message: string }[]).map((entry) => entry.message)).toEqual(expect.arrayContaining(['The every 1000 ms timer failed', expect.stringContaining('set aside the unreadable Log file cut-session.json')]))
-  expect(readFileSync(join(home, '.local/share/cmod/data/cmod/log/cut-session.json~'), 'utf8')).toBe(cut)
+  expect([readFileSync(join(log, 'cut-session.json~'), 'utf8'), readFileSync(join(log, 'writing-session.json'), 'utf8')]).toEqual([cut, '[\n  {'])
 })
 
 test.concurrent('two messages that bounce at a cmod serve start each reach the Log as their own warning, naming its mail', async () => {

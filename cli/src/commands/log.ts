@@ -1,7 +1,7 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { logFolder, logReport, newestLog, parseLog, storeFolder, type LogEntry } from '@cmodjs/core/src/records.js'
+import { isLogMidWrite, logFolder, logReport, newestLog, parseLog, storeFolder, type LogEntry } from '@cmodjs/core/src/records.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 
@@ -21,7 +21,8 @@ async function readEntries(path: string): Promise<LogEntry[]> {
   try {
     return parseLog(JSON.parse(await readFile(path, 'utf8')), path)
   } catch (error) {
-    process.stderr.write(`cmod log: skips ${path}: ${messageOf(error)}\n`)
+    const changed = await stat(path).catch(ifMissing(undefined))
+    if (changed !== undefined && !isLogMidWrite(changed.mtimeMs, Date.now())) process.stderr.write(`cmod log: skips ${path}: ${messageOf(error)}\n`)
     return []
   }
 }

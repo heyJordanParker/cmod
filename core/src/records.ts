@@ -470,6 +470,12 @@ export type LogEntry = {
 
 export const loggedFailures = 100
 
+export const logSettleMs = 60_000
+
+export function isLogMidWrite(modifiedAt: number, now: number): boolean {
+  return now - modifiedAt < logSettleMs
+}
+
 export function logFolder(store: string): string {
   return `${dataFolder(store, 'cmod')}/log`
 }
@@ -536,7 +542,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.17.3'
+export const coreVersion = '8.17.4'
 
 export const oldestCmodVersion = '8.0.0'
 
