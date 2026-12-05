@@ -480,7 +480,7 @@ export function isLogEntry(value: unknown): value is LogEntry {
 
 export function parseLog(value: unknown, path: string): LogEntry[] {
   if (value === undefined) return []
-  if (!Array.isArray(value) || !value.every(isLogEntry)) throw new Error(`${path} is not a list of mod failures. Its writer's next failure starts it again.`)
+  if (!Array.isArray(value) || !value.every(isLogEntry)) throw new Error(`${path} is not a list of mod failures. cmod serve sets it aside at its next start.`)
   return value
 }
 
@@ -536,7 +536,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.17.2'
+export const coreVersion = '8.17.3'
 
 export const oldestCmodVersion = '8.0.0'
 

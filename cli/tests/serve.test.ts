@@ -420,6 +420,21 @@ test.concurrent('a failure cmod serve reports reaches the Log from its own file,
   expect(file).toEqual(logged)
 })
 
+test.concurrent('cmod serve sets aside a Log file a cut write left unreadable at its start, so the Log reads every other file with no skip', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const failure = { mod: 'demo', id: 'timer', message: 'The every 1000 ms timer failed', details: 'demo 1.0.0', at: '2026-10-25T08:00:00.000Z' }
+  const cut = `${JSON.stringify([failure], null, 2)}\n    "count": 4\n  }\n]\n`
+  await writeFiles(home, { '.local/share/cmod/data/cmod/log/cut-session.json': cut, '.local/share/cmod/data/cmod/log/whole-session.json': JSON.stringify([failure]) })
+  const { stopped } = await servedHome({}, home)
+
+  await stopped()
+  const { stdout, stderr } = await cmod(home, 'log', '--json')
+
+  expect(stderr).toBe('')
+  expect((JSON.parse(stdout) as readonly { readonly message: string }[]).map((entry) => entry.message)).toEqual(expect.arrayContaining(['The every 1000 ms timer failed', expect.stringContaining('set aside the unreadable Log file cut-session.json')]))
+  expect(readFileSync(join(home, '.local/share/cmod/data/cmod/log/cut-session.json~'), 'utf8')).toBe(cut)
+})
+
 test.concurrent('two messages that bounce at a cmod serve start each reach the Log as their own warning, naming its mail', async () => {
   const first = await servedHome()
   await first.act('send', 'older', { type: 'prompt', text: 'Go on' })

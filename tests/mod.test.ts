@@ -7,6 +7,7 @@ import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
+import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { register } from '../hooks/register.js'
 import { cmodPlugin, type CmodPluginState } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
@@ -146,7 +147,7 @@ test('a Linux computer with no machine id in /etc/machine-id or /var/lib/dbus/ma
   expect(started).toBeUndefined()
   expect(tested.shown.debug.filter((line) => line.includes('names no device'))).toEqual(["cmod: this start's note names no device, because cmod could not read this computer: neither /etc/machine-id nor /var/lib/dbus/machine-id holds a machine id."])
   expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([])
-  expect(await tested.fakes.fs.exists?.(`${store}/data/cmod/log/test-session.json`)).toBe(false)
+  expect(await sessionLogs(tested)).toEqual([])
 })
 
 test('a watched file that changes while cmod rules runs makes the next prompt run it again', async () => {
@@ -890,8 +891,18 @@ test('a start whose hotkey bind fails tries again at the next start', async () =
   expect(await ownLog(tested)).toContain('Could not bind meta+0 to Show or hide the Sidebar')
 })
 
+async function sessionLogs(tested: ReturnType<typeof testMod>): Promise<string[]> {
+  const files = (await tested.fakes.fs.list?.(`${store}/data/cmod/log`).catch(ifMissing([]))) ?? []
+  return files.map((file) => file.name).filter((name) => name.startsWith('test-session-'))
+}
+
+async function ownLogText(tested: ReturnType<typeof testMod>): Promise<string | undefined> {
+  const [name] = await sessionLogs(tested)
+  return name === undefined ? undefined : tested.fakes.fs.read?.(`${store}/data/cmod/log/${name}`)
+}
+
 async function ownLog(tested: ReturnType<typeof testMod>): Promise<string[]> {
-  const logged = JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? '[]') as { readonly message: string; readonly level: string }[]
+  const logged = JSON.parse((await ownLogText(tested)) ?? '[]') as { readonly message: string; readonly level: string }[]
   return logged.filter(({ level }) => level === 'error').map(({ message }) => message)
 }
 
@@ -1688,7 +1699,7 @@ test("a linked mod's failure in a session of another project shows no toast, and
   await tested.start()
 
   const answer = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'), caller: 'other' } as never)
-  const logged = JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? '[]') as { readonly mod: string; readonly message: string }[]
+  const logged = JSON.parse((await ownLogText(tested)) ?? '[]') as { readonly mod: string; readonly message: string }[]
 
   expect(answer).toEqual({ value: { showsToast: false } })
   expect(logged.filter((entry) => entry.mod === 'other').map((entry) => entry.message)).toEqual(["other's onPrompt listener failed"])
@@ -1714,7 +1725,7 @@ test('the Log keeps the failures of every session, and skips a session file that
   const log = await shown()
 
   expect(log.indexOf("demo's onPrompt listener failed")).toBeLessThan(log.indexOf('The every 1000 ms timer failed'))
-  expect((JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? '[]') as Record<string, unknown>[]).filter((entry) => entry['mod'] === 'demo')).toEqual([
+  expect((JSON.parse((await ownLogText(tested)) ?? '[]') as Record<string, unknown>[]).filter((entry) => entry['mod'] === 'demo')).toEqual([
     {
       mod: 'demo',
       id: 'session:onPrompt',
@@ -1737,21 +1748,27 @@ test('the Log keeps the failures of every session, and skips a session file that
   expect(skipped).toContain("demo's onPrompt listener failed")
   expect(skipped).not.toContain('The every 1000 ms timer failed')
   expect(skipped).not.toContain('did not load')
-  expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. Its writer's next failure starts it again.`)
+  expect(tested.shown.debug).toContain(`cmod: the Log skips a file: ${store}/data/cmod/log/other-session.json is not a list of mod failures. cmod serve sets it aside at its next start.`)
 })
 
-test("a session whose own Log file is not JSON starts it again with its next failure, so that failure reaches the Log", async () => {
-  const { tested, shown } = testSettings({ [`${store}/data/cmod/log/test-session.json`]: '[{ "mod": "demo" }]}]' })
-  await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+test('two copies of the cmod plugin in one session, as two Claude Code processes on one session id run, each keep their own Log file, so neither cuts the other', async () => {
+  const first = testSettings()
+  await first.tested.start()
+  await first.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+  const [firstFile = ''] = await sessionLogs(first.tested)
+  const second = testSettings({ [`${store}/data/cmod/log/${firstFile}`]: (await ownLogText(first.tested)) ?? '' })
+  await second.tested.start()
+  await second.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:02:00.000Z'), caller: 'other' } as never)
 
-  await tested.type('/mods cmod')
-  await tested.settle()
-  const log = await shown()
-  const file = JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? 'null') as readonly { readonly message: string }[]
+  const files = await sessionLogs(second.tested)
+  const messages = await Promise.all(files.map(async (name) => (JSON.parse((await second.tested.fakes.fs.read?.(`${store}/data/cmod/log/${name}`)) ?? '[]') as { readonly mod: string; readonly message: string }[]).filter((entry) => entry.mod !== 'cmod').map((entry) => entry.message)))
+  await second.tested.type('/mods cmod')
+  await second.tested.settle()
+  const log = await second.shown()
 
-  expect(log).toContain("demo's onPrompt listener failed")
-  expect(file.map((entry) => entry.message)).toContain("demo's onPrompt listener failed")
+  expect(files).toHaveLength(2)
+  expect(messages.toSorted()).toEqual([["demo's onPrompt listener failed"], ["other's onPrompt listener failed"]])
+  expect([log.includes("demo's onPrompt listener failed"), log.includes("other's onPrompt listener failed")]).toEqual([true, true])
 })
 
 test('the Log shows 10 failures a page, newest first, and steps through the rest, so Settings stays small for any app that lays it out', async () => {
@@ -1777,7 +1794,7 @@ test('a warning lands in the Log as a warning with the versions it ran on, count
   const warn = (at: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { ...warning, at }, caller: 'demo' } as never)
 
   const answers = [await warn('2026-10-26T09:01:00.000Z'), await warn('2026-10-26T09:05:00.000Z')]
-  const logged = (JSON.parse((await tested.fakes.fs.read?.(`${store}/data/cmod/log/test-session.json`)) ?? '[]') as Record<string, unknown>[]).filter((entry) => entry['mod'] === 'demo')
+  const logged = (JSON.parse((await ownLogText(tested)) ?? '[]') as Record<string, unknown>[]).filter((entry) => entry['mod'] === 'demo')
   await tested.type('/mods cmod')
   await tested.settle()
   const log = await shown()
@@ -2408,7 +2425,7 @@ test('Reload pressed during a turn the person stops with Esc reloads after the n
   await tick()
   expect(reloads).toEqual(['reload-plugins'])
   expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([])
-  expect(await tested.fakes.fs.exists?.(`${store}/data/cmod/log/test-session.json`)).toBe(false)
+  expect(await sessionLogs(tested)).toEqual([])
 })
 
 test('a message typed during a turn leaves a Reload pressed in that turn waiting for the turn to end', async () => {

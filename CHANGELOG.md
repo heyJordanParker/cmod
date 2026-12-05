@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [8.17.3] - 2026-12-05
+
+### Fixed
+- The Log no longer loses a session's failures when Claude Code runs that session in two processes. Each copy of the cmod plugin keeps its own Log file, where two copies sharing one file left it unreadable, and Settings and `cmod log` skipped every failure in it.
+- `cmod serve` sets aside a Log file it cannot read at its start, as `<name>~`, so `cmod log` stops printing a skip line for it on every run.
+
 ## [8.17.2] - 2026-12-04
 
 ### Fixed

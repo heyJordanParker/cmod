@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { countedLog, dataFolder, logEntriesOf, logFolder, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { countedLog, dataFolder, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
@@ -151,6 +151,7 @@ export async function serve(): Promise<number> {
   const report = serveLog(store)
   await forgetEndedBefores(store)
   await keepReadMarks(store)
+  await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
   const sessions = serveSessions({ index, report })
@@ -244,6 +245,20 @@ async function forgetEndedBefores(store: string): Promise<void> {
   if (files.length > 0) await rmdir(folder).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error
   })
+}
+
+async function setAsideUnreadableLogs(store: string, report: (doing: string, error: unknown, level?: LogLevel) => void): Promise<void> {
+  const folder = logFolder(store)
+  for (const name of await readdir(folder).catch(ifMissing([]))) {
+    if (!name.endsWith('.json')) continue
+    const path = join(folder, name)
+    try {
+      parseLog(JSON.parse((await readText(path)) ?? '[]'), path)
+    } catch (error) {
+      await rename(path, `${path}~`).catch(ifMissing(undefined))
+      report(`set aside the unreadable Log file ${name} as ${name}~`, error, 'warning')
+    }
+  }
 }
 
 async function keepReadMarks(store: string): Promise<void> {
