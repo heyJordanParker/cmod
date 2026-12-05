@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [9.0.2] - 2026-12-05
+
+### Fixed
+- A mod that provides `cmod/Sessions` types its `label` and `harnesses` methods, its sessions' `harness`, `parent`, `isHeadless`, and `labels`, a `startTask` with a harness, its fields, and labels, a `fork` with labels, a list by labels, and the `indexed` change from `@cmodjs/core` alone. Each one cmod serve already sent or asked for was missing from the published types.
+
 ## [9.0.1] - 2026-12-05
 
 ### Fixed
