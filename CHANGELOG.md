@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [9.0.1] - 2026-12-05
+
+### Fixed
+- A session Claude Code forks from another, as `claude --resume <id> --fork-session` does, lists with its own parent, labels, and headless run. It listed with the ones of the session it copied.
+
 ## [9.0.0] - 2026-12-05
 
 ### Changed

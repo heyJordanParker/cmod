@@ -668,7 +668,7 @@ export function serveConversations({
     listenToServe()
     void starting.then(() => reconcileTasks())
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
-    void starting.then(() => describeStart(id, isNew)).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its labels`, error))
+    void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its labels`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))
   }
