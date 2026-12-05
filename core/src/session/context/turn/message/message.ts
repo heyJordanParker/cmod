@@ -1,4 +1,4 @@
-import { isObject } from '../../../../records.js'
+import { isObject, sessionMetadataOf } from '../../../../records.js'
 import { Task } from '../../../goal/task.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from './attached-file.js'
 import { InstructionFile, isRulePath } from './instruction-file.js'
@@ -44,6 +44,7 @@ export type Row = {
   readonly cwd?: string
   readonly path?: string
   readonly model?: string
+  readonly entrypoint?: string
 }
 
 export const messageTypes: readonly MessageType[] = [Prompt, Note, Reply, ToolCall, ToolResult, Skill, InstructionFile, AttachedFile, Notice]
@@ -80,6 +81,7 @@ export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefin
     ...(typeof row['cwd'] === 'string' ? { cwd: row['cwd'] } : {}),
     ...(typeof path === 'string' ? { path } : {}),
     ...(typeof message['model'] === 'string' ? { model: message['model'] } : {}),
+    ...(typeof row['entrypoint'] === 'string' ? { entrypoint: row['entrypoint'] } : {}),
   }
 }
 
@@ -120,7 +122,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   const base = { id: row.id, at: row.at }
   const text = textOf(row.content).trim()
   const notesFrom = (each: readonly { readonly mod: string; readonly text: string }[]): Unplaced[] => each.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } }))
-  if (row.type === 'system') return row.name === 'turn_duration' || row.name === 'compact_boundary' || text === '' ? [] : [{ ...base, type: Notice, text }]
+  if (row.type === 'system') return row.name === 'turn_duration' || row.name === 'compact_boundary' || text === '' || sessionMetadataOf(text) !== undefined ? [] : [{ ...base, type: Notice, text }]
   if (row.type === 'attachment' && row.name === 'hook_additional_context') return notesFrom(row.content.flatMap((entry) => modNotesIn(typeof entry === 'string' ? entry : textOf([entry]))))
   if (row.type === 'attachment' && row.name === 'nested_memory') return [{ ...base, type: InstructionFile, path: row.path ?? '', text, isRule: isRulePath(row.path ?? '') }]
   if (row.type === 'attachment') {

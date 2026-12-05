@@ -1,10 +1,10 @@
-import { instanceFolder, interfaceName, isObject } from '../records.js'
+import { claudeCodeHarness, instanceFolder, interfaceName, isObject } from '../records.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { SendReceipt, SessionScope } from '../session/session.js'
+import type { ListOptions, SendReceipt } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -424,11 +424,13 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'label'] as const
+
+const harnessStarts: readonly string[] = ['startTask', 'startBackgroundTask']
 
 export const showLeaseMs = 16_000
 
-export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: SessionScope = {}): Promise<SessionData | undefined> {
+export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: ListOptions = {}): Promise<SessionData | undefined> {
   const isAnswer = (error: unknown, code: number) => error instanceof RpcError && error.code === code
   try {
     return (await ask('session', [id])) as SessionData
@@ -526,6 +528,8 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
+    const harness = isObject(input) && typeof input['harness'] === 'string' ? input['harness'] : claudeCodeHarness
+    if (harness !== claudeCodeHarness && harnessStarts.includes(action)) return providers.call({ interface: sessionsInterface, method: 'startTask', args: [session, input, context], ...(await runnerOf(harness)) })
     const askedAt = now()
     const answer = await acted(session, action, input, context)
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
@@ -595,10 +599,31 @@ export function routeSessions({
     }
   }
 
-  const ownerHere = async (session: string): Promise<ProviderIdentity | undefined> => {
+  const providersHere = async (): Promise<ProviderIdentity[]> => {
     const here = await device()
-    for (const other of await providers.list(sessionsInterface)) {
-      if (other.mod === cmodPluginName || (other.device !== undefined && other.device.id !== here.id)) continue
+    return (await providers.list(sessionsInterface)).filter((other) => other.mod !== cmodPluginName && (other.device === undefined || other.device.id === here.id))
+  }
+
+  const harnessesOf = async (provider: ProviderIdentity): Promise<readonly string[]> => {
+    try {
+      const listed = await providers.call({ interface: sessionsInterface, method: 'harnesses', args: [], ...provider })
+      if (Array.isArray(listed) && listed.every((each) => typeof each === 'string')) return listed
+      throw new Error(`it answered ${JSON.stringify(listed)}, where cmod takes a list of harness names`)
+    } catch (error) {
+      if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(new Error(`cmod could not ask ${provider.mod} which harnesses it runs, so it lists none of them: ${messageOf(error)}`))
+      return []
+    }
+  }
+
+  const harnesses = async () => [...new Set([claudeCodeHarness, ...(await Promise.all((await providersHere()).map(harnessesOf))).flat()])]
+
+  const runnerOf = async (harness: string): Promise<ProviderIdentity> => {
+    for (const provider of await providersHere()) if ((await harnessesOf(provider)).includes(harness)) return provider
+    throw new RpcError(rpcCodes.invalidParams, `No ${sessionsInterface} provider runs the harness ${harness}. This computer runs ${(await harnesses()).join(', ')}.`)
+  }
+
+  const ownerHere = async (session: string): Promise<ProviderIdentity | undefined> => {
+    for (const other of await providersHere()) {
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
       const found = await findSession(ask, session).catch((error: unknown) => {
         report(new Error(`cmod could not ask ${other.mod} whether it owns session ${session}, so it does not hand that session's mail there: ${messageOf(error)}`))
@@ -609,9 +634,10 @@ export function routeSessions({
     return undefined
   }
 
-  const deliver = (session: string, resumes: boolean) =>
+  const deliver = (session: string, ended?: SessionData) =>
     inOrder(session, async () => {
       const done: number[] = []
+      const resumes = ended !== undefined
       const owner = resumes && holderOf(session) === undefined ? await ownerHere(session) : undefined
       for (const mail of await computer.queued(session)) {
         if (now() - Date.parse(mail.sentAt) > mailTtlMs) {
@@ -619,6 +645,10 @@ export function routeSessions({
           continue
         }
         const holder = holderOf(session)
+        if (holder === undefined && owner === undefined && ended?.isHeadless === true) {
+          await bounce(mail, `Session ${session} ran headless, with no terminal, and has ended, so cmod wakes no copy of it. Start a new session for it with cmod sessions start.`)
+          continue
+        }
         if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
@@ -643,7 +673,7 @@ export function routeSessions({
     })
 
   const expireQueued = async () => {
-    for (const session of await computer.queuedSessions()) void deliver(session, false).catch(report)
+    for (const session of await computer.queuedSessions()) void deliver(session).catch(report)
   }
   const sweepQueued = () => {
     void expireQueued().catch(report)
@@ -665,7 +695,7 @@ export function routeSessions({
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
     changed({ session, part: 'mail' })
-    void deliver(session, found?.isRunning === false).catch(report)
+    void deliver(session, found?.isRunning === false ? found : undefined).catch(report)
     return { id, state: 'queued', isHeld: found === undefined }
   }
 
@@ -691,6 +721,7 @@ export function routeSessions({
       return withStatus(found, holderOf(session)?.told)
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
+    harnesses,
     read: async (session: string, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
       const saved = await computer.read(session, part, options, holding)
@@ -818,7 +849,7 @@ export function routeSessions({
         relisted(session)
         toldShown.delete(session)
         tellShown(session)
-        void deliver(session, false).catch(report)
+        void deliver(session).catch(report)
         return { result: {} }
       }
       if (method === sessionActs.changed) {

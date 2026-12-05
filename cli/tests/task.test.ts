@@ -2,6 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { labelProblem } from '@cmodjs/core/src/records.js'
 import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -46,6 +47,68 @@ test('cmod task start on a computer without herdr-core runs claude --bg named wi
   expect(args).toEqual(['--bg', '--agent', 'Explore', '--model', 'haiku', '--name', 'Upgrade', '--settings', settings, '--', 'Upgrade every dependency.'])
   expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', ...task })
   expect(await lines(home, 'bg-place')).toEqual([join(home, 'work'), 'unset'])
+})
+
+test('cmod task start puts each --label in CMOD_TASK beside the starting session, so the new session records its parent and labels, and refuses a label Kubernetes would refuse', async () => {
+  const home = await backgroundHome()
+
+  const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--label', 'team=ops', '--label', 'acme.dev/nightly=yes', '--harness', 'claude-code', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const settings = (await lines(home, 'bg-args')).find((arg) => arg.startsWith('{')) ?? '{}'
+  const refused = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--label', 'Bad Key!=x', 'Upgrade every dependency.')
+
+  expect(started.stderr).toBe('')
+  expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, labels: { team: 'ops', 'acme.dev/nightly': 'yes' } })
+  expect([refused.exitCode, refused.stderr]).toEqual([1, `cmod task: cmod task start takes no label Bad Key!=x, because ${labelProblem('Bad Key!', 'x')}\n`])
+})
+
+test("cmod task start turns each harness field into Claude Code's own control, and refuses a field Claude Code has no control for, naming the ones it takes", async () => {
+  const home = await backgroundHome()
+
+  const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--effort', 'low', '--compact-at=300000', '--agent-type', 'Explore', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const args = await lines(home, 'bg-args')
+  const settings = JSON.parse(args.find((arg) => arg.startsWith('{')) ?? '{}') as { env: Record<string, string> }
+  const refused = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--colour', 'red', 'Upgrade every dependency.')
+
+  expect(started.stderr).toBe('')
+  expect(args.slice(0, 7)).toEqual(['--bg', '--agent', 'Explore', '--effort', 'low', '--name', 'Upgrade'])
+  expect(settings.env['CLAUDE_CODE_AUTO_COMPACT_WINDOW']).toBe('300000')
+  expect(JSON.parse(settings.env['CMOD_TASK'] ?? '{}')).toEqual({ session: 'starter', title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod task: cmod task start runs Claude Code, which takes no field colour. It takes effort, compactAt, agentType, and model.\n'])
+})
+
+const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
+
+const codexProgram = `import { appendFileSync } from 'node:fs'
+import { connect, NotHeld } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => [],
+  session: (session) => {
+    throw new NotHeld(session)
+  },
+  harnesses: () => ['codex'],
+  startTask: (session, task) => {
+    appendFileSync(\`\${process.env.HOME}/codex-started\`, \`\${JSON.stringify([session, task])}\\n\`)
+    return { id: 'codex-1', title: task.title, openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }
+  },
+})
+`
+
+test('cmod task start --harness of another provider hands the task to that provider through cmod serve, with the starting session as its parent, and keeps it among that session\'s tasks', async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
+
+  const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--harness', 'codex', '--label', 'team=ops', '--model', 'gpt-6', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  serving.child.kill()
+
+  expect([started.stderr, JSON.parse(started.stdout)]).toEqual(['', { id: 'codex-1', title: 'Upgrade', openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }])
+  expect(JSON.parse((await lines(home, 'codex-started'))[0] ?? '')).toEqual(['starter', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', model: 'gpt-6', cwd: join(home, 'work'), labels: { team: 'ops' } }])
+  expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter/codex-1.json'))).toBe(true)
+  expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
 test("cmod task start runs the task as a sub-agent of the starting session's herdr-core terminal, so Herdr lists, peeks, and keeps it under that session, and gives it its session id", async () => {
@@ -146,12 +209,14 @@ test('cmod task start --clone --at forks the conversation from its first message
   expect([missing.exitCode, missing.stderr]).toEqual([1, 'cmod task: session starter holds no message gone to fork from. Its read lists each message\'s id.\n'])
 })
 
-test('cmod task start --clone --from forks another session into a task of the session it runs in, so the copied session is only its source', async () => {
+test('cmod task start --clone --from forks another session into a task of the session it runs in, which is the fork\'s parent, so the copied session is only its source', async () => {
   const home = await forkedHome()
   const started = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'planner' }, 'task', 'start', '--title', 'Try SQL', '--clone', '--from', 'starter', '--json', 'Rebuild this on SQL.')
   const task = JSON.parse(started.stdout) as { readonly id: string; readonly forkedFrom: string }
+  const settings = JSON.parse((await lines(home, 'bg-args')).find((arg) => arg.startsWith('{')) ?? '{}') as { env: { CMOD_TASK: string } }
 
   expect(task.forkedFrom).toBe('starter')
+  expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: 'planner', forkedFrom: 'starter' })
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/planner', `${task.id}.json`))).toBe(true)
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter'))).toBe(false)
 })
@@ -171,6 +236,22 @@ test('cmod sessions fork outside Claude Code starts a top-level session on a cop
   expect(args).toEqual(['--bg', '--resume', args[2] ?? '', '--name', 'Try SQL', '--', 'Rebuild this on SQL.'])
   expect(await lines(home, 'bg-place')).toEqual([work, 'unset'])
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
+})
+
+test('cmod sessions fork --label outside Claude Code hands the labels to the fork in CMOD_TASK, with no parent', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'fork', 'Rebuild this on SQL.', '--title', 'Try SQL', '--session', 'starter', '--label', 'team=ops', '--json')
+  const args = await lines(home, 'bg-args')
+  serving.child.kill()
+
+  expect(forked.stderr).toBe('')
+  expect(args.slice(3, 6)).toEqual(['--name', 'Try SQL', '--settings'])
+  expect(JSON.parse((JSON.parse(args[6] ?? '{}') as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: '', title: 'Try SQL', forkedFrom: 'starter', openedBy: '', openedAt: expect.any(String), isBackground: true, labels: { team: 'ops' } })
 })
 
 test("the starting session's tasks list a background task, with the status claude agents gives it", async () => {

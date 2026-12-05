@@ -1,4 +1,4 @@
-import { isObject } from '../records.js'
+import { claudeCodeHarness, isObject, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
 import { Message, messagesOf, noFiles, searchText, skillPrefix, type Row } from '../session/context/turn/message/message.js'
@@ -17,7 +17,7 @@ import { createConversation, emptyConversation, placedMessage, searchLimit, task
 import type { Decide, Place } from '../runtime/before.js'
 import type { Claude } from '../runtime/claude.js'
 import { testDevice } from './fake-claude.js'
-import { conversationMethods, isHeardBy, resultOf, type Listened, type SessionColor } from '../runtime/sessions.js'
+import { conversationMethods, isHeardBy, labelsProblem, relabeled, resultOf, type LabelChanges, type Listened, type SessionColor, type ToldMetadata } from '../runtime/sessions.js'
 import { receivedMatcher } from '../utils/matcher.js'
 import { firstLine, messageOf } from '../utils/text.js'
 
@@ -49,7 +49,7 @@ type Kept = {
 
 type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 
-export type StartedTask = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: string; readonly isBackground?: true; readonly forkedFrom?: string }
+export type StartedTask = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: string; readonly isBackground?: true; readonly forkedFrom?: string; readonly labels?: Readonly<Record<string, string>> }
 
 
 export type FakeSessions = {
@@ -63,6 +63,7 @@ export type FakeSessions = {
   startTask(task: StartedTask): string
   start(id: string): void
   color(): SessionColor
+  metadata(): ToldMetadata
   recolor(color: string | undefined): SessionColor
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: string; readonly task?: string; readonly type: string; readonly text: string; readonly as?: string; readonly from?: string }[]
@@ -79,8 +80,8 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
   let ids = 0
   const now = () => new Date((clock += 1000)).toISOString()
 
-  const keep = (data: SessionData): Kept => {
-    const session: Kept = { data: { device: { id: testDevice.id, name: testDevice.name }, ...data }, conversation: createConversation(emptyConversation(data.id)), messages: [], turns: new Map(), contexts: new Map(), tasks: new Map() }
+  const keep = (data: Omit<SessionData, keyof SessionMetadata> & Partial<SessionMetadata>): Kept => {
+    const session: Kept = { data: { device: { id: testDevice.id, name: testDevice.name }, harness: claudeCodeHarness, isHeadless: false, labels: {}, ...data }, conversation: createConversation(emptyConversation(data.id)), messages: [], turns: new Map(), contexts: new Map(), tasks: new Map() }
     kept.set(data.id, session)
     return session
   }
@@ -104,10 +105,10 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
     return session.messages.slice(before)
   }
 
-  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom }: StartedTask): TaskData => {
+  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom, labels = {} }: StartedTask): TaskData => {
     const owner = forkedFrom !== undefined ? { forkedFrom } : isBackground === true ? (agentType === undefined ? {} : { agentType }) : { agentType: agentType ?? 'general-purpose' }
     const data: TaskData = { id: `task-${(ids += 1)}`, title, ...owner, openedBy, openedAt: now(), ...(model === undefined ? {} : { model }), ...(parent === undefined ? {} : { parent }), ...(isBackground === true ? { isBackground } : {}) }
-    if (isBackground === true) keep({ id: data.id, title, project: session.data.project, cwd: session.data.cwd, model: model ?? session.data.model, startedAt: data.openedAt, lastAt: data.openedAt, isRunning: true, ...owner })
+    if (isBackground === true) keep({ id: data.id, title, project: session.data.project, cwd: session.data.cwd, model: model ?? session.data.model, parent: session.data.id, labels, startedAt: data.openedAt, lastAt: data.openedAt, isRunning: true, ...owner })
     record(session, session.conversation.startTask(data))
     return data
   }
@@ -127,6 +128,8 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
   const currentSession = () => sessionOf(current)
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
+
+  const metadataOf = ({ data: { id, harness, parent, isHeadless, labels } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, labels })
 
   const place = (): Place => {
     const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
@@ -151,7 +154,10 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
   const lastOf = <Item>(items: readonly Item[], last: unknown): Item[] => (typeof last === 'number' ? items.slice(-last) : [...items])
 
   const isInScope = (session: Kept, request: Readonly<Record<string, unknown>>) =>
-    (request['everyProject'] === true || session.data.project === project()) && session.data.lastAt >= (typeof request['since'] === 'string' ? request['since'] : '') && (request['running'] !== true || session.data.isRunning)
+    (request['everyProject'] === true || session.data.project === project()) &&
+    session.data.lastAt >= (typeof request['since'] === 'string' ? request['since'] : '') &&
+    (request['running'] !== true || session.data.isRunning) &&
+    Object.entries(isObject(request['labels']) ? request['labels'] : {}).every(([key, value]) => session.data.labels[key] === value)
 
   const methods: Readonly<Record<string, (request: Readonly<Record<string, unknown>>, caller: string) => unknown>> = {
     [conversationMethods.sessions]: (request) =>
@@ -160,6 +166,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         .map((session) => session.data)
         .toSorted((first, second) => second.lastAt.localeCompare(first.lastAt)),
     [conversationMethods.session]: (request) => sessionOf(String(request['session'])).data,
+    [conversationMethods.harnesses]: () => [claudeCodeHarness],
     [conversationMethods.search](request) {
       const words = wordsOf(String(request['text']))
       if (words.length === 0) throw new Error('cmod sessions search takes at least one word to find.')
@@ -238,6 +245,13 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       const isLive = task === undefined ? session.data.isRunning : session.data.isRunning && taskOf(session, task).closedAt === undefined
       if (action === 'usage') return { model: task === undefined ? session.data.model : (taskOf(session, task).model ?? session.data.model), contextWindow: {} }
       if (action === 'surfaces') return isLive ? ['terminal'] : []
+      if (action === 'label') {
+        const changes = isObject(input['changes']) ? input['changes'] : {}
+        const problem = labelsProblem(changes)
+        if (problem !== undefined) throw new Error(problem)
+        session.data = { ...session.data, labels: relabeled(session.data.labels, changes as LabelChanges) }
+        return metadataOf(session)
+      }
       if (!isLive) throw new Error(`session ${task ?? session.data.id} has ended`)
       if (action === 'abort') {
         const open = task === undefined ? session.conversation.state.turn : session.conversation.state.taskTurns[task]
@@ -271,7 +285,8 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
         const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
         const chosen = { ...(owner.agentType === undefined ? {} : { agentType: owner.agentType }), ...(owner.model === undefined ? {} : { model: owner.model }) }
-        return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true })
+        const labels = isObject(input['labels']) ? (input['labels'] as Readonly<Record<string, string>>) : undefined
+        return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(labels === undefined ? {} : { labels }) })
       }
       if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ ...input['input'] as object, tool: String(input['name']) } as never))
       return { id: '', type: ToolResult, at: now(), session: session.data.id, context: session.conversation.state.context, callId: '', name: '', input: {}, cwd: project(), files: noFiles, output: '', isError: false }
@@ -330,6 +345,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       if (session.conversation.state.context === 0) record(session, session.conversation.startContext(now()))
     },
     color: () => colorOf(currentSession()),
+    metadata: () => metadataOf(currentSession()),
     recolor(color) {
       const session = currentSession()
       const { color: _color, ...data } = session.data

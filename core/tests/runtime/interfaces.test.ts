@@ -960,7 +960,7 @@ test("an app that asks for the views of a session whose cmod plugin predates cmo
 })
 
 test("an app that asks for the views of a session that runs on this computer with no cmod plugin holding it hears to reload it, and one for a session that runs nowhere here hears that it runs nowhere here", async () => {
-  const running: Computer = { ...noSessions, sessions: (scope) => (scope['running'] === true ? [{ id: 's1', title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true }] : []) }
+  const running: Computer = { ...noSessions, sessions: (scope) => (scope['running'] === true ? [{ id: 's1', title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }] : []) }
   const { serve, fetch } = servedComputer({}, {}, { computer: running })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
@@ -1062,7 +1062,7 @@ test("a session reaches a program on another device over the message channel a c
 
 test("a session lists another device's sessions over the message channel, and a message to one of them reaches that device", async () => {
   const started: unknown[] = []
-  const ended = { id: 'devbox-1', title: 'Upgrade the dependencies', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: false, device: devboxDevice }
+  const ended = { id: 'devbox-1', title: 'Upgrade the dependencies', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: false, device: devboxDevice }
   const devices = linkedDevices({
     ...noSessions,
     sessions: () => [ended],
@@ -1087,7 +1087,7 @@ test("a session lists another device's sessions over the message channel, and a 
 test('cmod serve acts on no session it does not hold while another device runs it, so a message never starts a second copy there and is not stored here, and acts on one no device runs', async () => {
   const resumed: unknown[] = []
   const watched = watchedMail()
-  const running = { id: 'shared', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: true, device: devboxDevice }
+  const running = { id: 'shared', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: true, device: devboxDevice }
   const devices = linkedDevices({ ...noSessions, session: (id) => (id === 'shared' ? running : undefined) }, { ...noSessions, ...watched.mailbox, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined), unheld: async (session, action) => void resumed.push([session, action]) })
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
@@ -1108,7 +1108,7 @@ const planner = { session: '4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57', title: 'Plan 
 const fromPlanner = (id: number, text: string) => `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to ${id}">\n${text}\n</cmod-message>`
 
 function sessionNamed(id: string, isRunning: boolean) {
-  return { id, title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning }
+  return { id, title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning }
 }
 
 function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unknown = () => null, message: (input: unknown) => unknown = () => null) {

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { labelProblem } from '@cmodjs/core/src/records.js'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
@@ -156,6 +157,64 @@ test.concurrent('cmod sessions start starts a background task of this session, a
   expect(acted).toEqual([
     ['planner', 'startBackgroundTask', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, model: 'sonnet', device: 'devbox' }],
     ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, at: 'm3', source: 'worker' }],
+  ])
+})
+
+const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
+
+const codexProgram = `import { appendFileSync } from 'node:fs'
+import { connect, NotHeld } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => [],
+  session: (session) => {
+    throw new NotHeld(session)
+  },
+  harnesses: () => ['codex'],
+  startTask: (session, task) => {
+    appendFileSync(\`\${process.env.HOME}/codex-started\`, \`\${JSON.stringify([session, task])}\\n\`)
+    return { id: 'codex-1', title: task.title, openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }
+  },
+})
+`
+
+test.concurrent('cmod sessions start hands --harness, each --label, and every flag start does not know, in camelCase, to the provider of that harness with this session as the parent, harnesses lists every harness, and a label Kubernetes would refuse starts nothing', async () => {
+  const { home, acted, stop } = await servedSessions({ planner: {} })
+  await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
+  expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--label', 'team=ops', '--harness', 'codex', '--reasoning-effort', 'low', '--label', 'acme.dev/nightly=yes')
+  const harnesses = await cmodWith(home, outside, 'sessions', 'harnesses')
+  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--label', 'Bad Key!=x')
+  const unvalued = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--label', 'team')
+  stop()
+
+  expect(started).toEqual({ exitCode: 0, stdout: 'codex-1  Upgrade\n', stderr: '' })
+  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['planner', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', labels: { team: 'ops', 'acme.dev/nightly': 'yes' }, reasoningEffort: 'low' }]])
+  expect(harnesses).toEqual({ exitCode: 0, stdout: 'claude-code\ncodex\n', stderr: '' })
+  expect([refused.exitCode, refused.stderr]).toEqual([1, `cmod sessions: cmod sessions start takes no label Bad Key!=x, because ${labelProblem('Bad Key!', 'x')}\n`])
+  expect([unvalued.exitCode, unvalued.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --label key=value, not team.\n'])
+  expect(acted).toEqual([])
+})
+
+test.concurrent('cmod sessions label sets key=value and removes key- through the cmod plugin that holds the session, refuses a label Kubernetes would refuse, and fork --label hands the labels to the fork', async () => {
+  const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
+  const { home, acted, stop } = await servedSessions({ planner: { forkSession: task('bg-2') }, worker: {} })
+
+  const labelled = await cmodWith(home, outside, 'sessions', 'label', 'worker', 'team=ops', 'nightly-')
+  const refused = await cmodWith(home, outside, 'sessions', 'label', 'worker', 'Bad Key!=x')
+  const bare = await cmodWith(home, outside, 'sessions', 'label', 'worker')
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--label', 'team=ops')
+  stop()
+
+  expect(labelled).toEqual({ exitCode: 0, stdout: 'session/worker labeled\n', stderr: '' })
+  expect([refused.exitCode, refused.stderr]).toEqual([1, `cmod sessions: cmod sessions label takes no label Bad Key!=x, because ${labelProblem('Bad Key!', 'x')}\n`])
+  expect([bare.exitCode, bare.stderr]).toEqual([1, 'cmod sessions: cmod sessions label takes a session and at least one key=value to set or key- to remove.\n'])
+  expect(forked).toEqual({ exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' })
+  expect(acted).toEqual([
+    ['worker', 'label', { changes: { team: 'ops', nightly: null } }],
+    ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, labels: { team: 'ops' }, source: 'worker' }],
   ])
 })
 

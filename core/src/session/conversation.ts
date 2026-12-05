@@ -8,7 +8,8 @@ import { ToolResult } from './context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
-import type { Session, UsageChange, Usage } from './session.js'
+import { claudeCodeHarness, isObject, sessionMetadataOf, type SessionMetadata } from '../records.js'
+import type { Labels, Session, UsageChange, Usage } from './session.js'
 
 export type SessionData = {
   readonly id: string
@@ -18,6 +19,10 @@ export type SessionData = {
   readonly cwd: string
   readonly transcriptPath?: string
   readonly model: string
+  readonly harness: string
+  readonly parent?: string
+  readonly isHeadless: boolean
+  readonly labels: Labels
   readonly startedAt: string
   readonly lastAt: string
   readonly forkedFrom?: string
@@ -76,6 +81,8 @@ export type ConversationState = {
   readonly turn?: TurnData
   readonly goal?: string
   readonly device?: Device
+  readonly metadata?: SessionMetadata
+  readonly isHeadless?: boolean
   readonly agentCalls: readonly string[]
   readonly endedCalls: Readonly<Record<string, string>>
   readonly tasks: Readonly<Record<string, RunningTask>>
@@ -93,7 +100,23 @@ export type Conversation = {
   endTurn(at: string, ending: TurnEnding, task?: string): SessionChange[]
   changeGoal(text: string): SessionChange[]
   changeAgentType(agentType: string): void
+  changeMetadata(metadata: SessionMetadata): void
   readonly state: ConversationState
+}
+
+export const taskVariable = 'CMOD_TASK'
+
+const headlessEntrypoint = /^sdk-/
+
+export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadless'>): SessionMetadata {
+  return state.metadata ?? { harness: claudeCodeHarness, isHeadless: state.isHeadless === true, labels: {} }
+}
+
+export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
+  const asked = isObject(env) ? env[taskVariable] : undefined
+  const { session, labels } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly labels?: unknown }
+  const given = isObject(labels) ? Object.fromEntries(Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}
+  return { harness: claudeCodeHarness, ...(typeof session === 'string' && session !== '' ? { parent: session } : {}), isHeadless, labels: given }
 }
 
 export type MessagePlace = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
@@ -125,7 +148,7 @@ export function emptyConversation(session: string): ConversationState {
 }
 
 export function createConversation(start: ConversationState): Conversation {
-  let { agentType, context, contextOpenedAt, turn, goal, device } = start
+  let { agentType, context, contextOpenedAt, turn, goal, device, metadata, isHeadless } = start
   const agentCalls = new Set(start.agentCalls)
   const endedCalls = new Map(Object.entries(start.endedCalls))
   const tasks = new Map(Object.entries(start.tasks))
@@ -203,6 +226,8 @@ export function createConversation(start: ConversationState): Conversation {
     add(row, task) {
       const changes: SessionChange[] = []
       if (task === undefined && context === 0) changes.push(...startContext(row.at))
+      if (task === undefined && row.entrypoint !== undefined) isHeadless = headlessEntrypoint.test(row.entrypoint)
+      if (task === undefined && row.type === 'system') metadata = sessionMetadataOf(textOf(row.content)) ?? metadata
       if (task === undefined && row.type === 'system' && row.name === 'turn_duration') return [...changes, ...endTurn(row.at)]
       if (row.type === 'system' && row.name === 'compact_boundary') return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]
       const owner = task === undefined ? undefined : tasks.get(task)
@@ -267,6 +292,9 @@ export function createConversation(start: ConversationState): Conversation {
     changeAgentType(next) {
       agentType = next
     },
+    changeMetadata(next) {
+      metadata = next
+    },
     get state() {
       return {
         session: start.session,
@@ -276,6 +304,8 @@ export function createConversation(start: ConversationState): Conversation {
         ...(turn === undefined ? {} : { turn }),
         ...(goal === undefined ? {} : { goal }),
         ...(device === undefined ? {} : { device }),
+        ...(metadata === undefined ? {} : { metadata }),
+        ...(isHeadless === undefined ? {} : { isHeadless }),
         agentCalls: [...agentCalls],
         endedCalls: Object.fromEntries(endedCalls),
         tasks: Object.fromEntries(tasks),

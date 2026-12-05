@@ -143,16 +143,27 @@ export type SessionSend = {
 
 export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isHeld?: boolean }
 
-export type TaskStartArgs = {
-  readonly prompt: string
-  readonly agentType?: string
-  readonly model?: string
-  readonly title: string
-  readonly name?: string
-  readonly cwd?: string
-  readonly isBackground?: boolean
-  readonly device?: string
+export interface Harnesses {
+  'claude-code': {
+    readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+    readonly compactAt?: number
+    readonly agentType?: string
+    readonly name?: string
+    readonly isBackground?: boolean
+  }
 }
+
+export type Labels = Readonly<Record<string, string>>
+
+export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
+  readonly prompt: string
+  readonly title: string
+  readonly harness?: H
+  readonly model?: string
+  readonly cwd?: string
+  readonly device?: string
+  readonly labels?: Labels
+} & Harnesses[H]
 
 export type ToolCallArgs = {
   readonly name: string
@@ -164,8 +175,12 @@ export type Session = Pick<RecordPart, 'search'> & {
   readonly title: string
   readonly color?: string
   readonly project: string
+  readonly harness: string
   readonly agentType?: string
   readonly model: string
+  readonly parent?: string
+  readonly isHeadless: boolean
+  readonly labels: Labels
   readonly cwd: string
   readonly transcriptPath?: string
   readonly isRunning: boolean
@@ -186,8 +201,9 @@ export type Session = Pick<RecordPart, 'search'> & {
   turns(options?: { readonly last?: number }): Promise<Turn[]>
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
-  startTask(task: TaskStartArgs): Promise<Task>
+  startTask<H extends keyof Harnesses = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
   fork(task: ForkArgs): Promise<Task>
+  label(changes: Readonly<Record<string, string | null>>): Promise<void>
   callTool(call: ToolCallArgs): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
@@ -201,9 +217,9 @@ export type Session = Pick<RecordPart, 'search'> & {
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type ForkArgs = Pick<TaskStartArgs, 'prompt' | 'title' | 'isBackground'> & { readonly at?: string }
+export type ForkArgs = Pick<TaskStartArgs, 'prompt' | 'title' | 'isBackground' | 'labels'> & { readonly at?: string }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'label'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 
@@ -366,17 +382,19 @@ export type CurrentSession = Omit<Session, 'goal'> & OnMethods & BeforeMethods &
   caption(toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined): void
 }
 
-export type SessionScope = {
+export type ListOptions = {
   readonly running?: boolean
   readonly since?: string
   readonly everyProject?: boolean
+  readonly labels?: Labels
 }
 
-export type SearchOptions = SessionScope & { readonly before?: Pick<Message, 'session' | 'id'> }
+export type SearchOptions = ListOptions & { readonly before?: Pick<Message, 'session' | 'id'> }
 
 export type Sessions = {
   readonly current: CurrentSession
-  list(options?: SessionScope): Promise<Session[]>
+  list(options?: ListOptions): Promise<Session[]>
+  harnesses(): Promise<string[]>
   get(id: string): Promise<Session>
   search(text: string, matcher?: Matcher<Message>, options?: SearchOptions): AsyncIterable<Message>
 }

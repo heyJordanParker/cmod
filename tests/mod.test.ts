@@ -8,6 +8,7 @@ import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessio
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
+import { sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
 import { register } from '../hooks/register.js'
 import { cmodPlugin, type CmodPluginState } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
@@ -1504,7 +1505,7 @@ test('a session started with a linked mod starts cmod watch only while no watche
 const askCmod = (tested: ReturnType<typeof cmodAnswering>['tested'], caller: string, method: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method, input, caller } as never)
 
 test("the sessions service asks cmod serve with each request's options, and the session start indexes the conversations", async () => {
-  const session = { id: 's1', title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const session = { id: 's1', title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
   const { tested, spawned } = cmodAnswering({})
   const asked: unknown[] = []
   tested.fakes.serve.sessions = (scope) => (asked.push(['sessions', scope]), [session])
@@ -2297,7 +2298,7 @@ test('Reload pressed while Claude works says the session reloads when the turn e
 
 test("Reload pressed in a session whose cmod plugin started during the running turn, so it heard no turn start, waits for the turn's end, because Claude Code's own record says the session is busy", async () => {
   const { tested, reloads, tick } = await idleSession()
-  tested.fakes.serve.sessions = () => [{ id: 'test-session', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
+  tested.fakes.serve.sessions = () => [{ id: 'test-session', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
   await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
   await tick()
 
@@ -2885,7 +2886,7 @@ test("with Run Claude's background agents as background sessions on, an Agent ca
 
   const answer = await tested.raise.beforeToolCall({ name: 'Agent', input: { description: 'Map the auth code', prompt: 'Map every file the auth code reads.', subagent_type: 'Explore', model: 'haiku' } })
 
-  expect(started.map((argv) => argv.slice(1))).toEqual([['task', 'start', '--title', 'Map the auth code', '--agent', 'Explore', '--model', 'haiku', '--cwd', '/test/plugins/cmod', '--json', '--', 'Map every file the auth code reads.']])
+  expect(started.map((argv) => argv.slice(1))).toEqual([['task', 'start', '--title', 'Map the auth code', '--agent-type', 'Explore', '--model', 'haiku', '--cwd', '/test/plugins/cmod', '--json', '--', 'Map every file the auth code reads.']])
   expect(answer).toEqual({
     result: { status: 'async_launched', agentId: '1a2b3c4d-0000-4000-8000-000000000001', description: 'Map the auth code', prompt: 'Map every file the auth code reads.', outputFile: '/test/transcripts/1a2b3c4d-0000-4000-8000-000000000001.jsonl', canReadOutputFile: false, canContinueAgent: false },
     note: expect.stringContaining('"Map the auth code" runs as the background Claude Code session 1a2b3c4d-0000-4000-8000-000000000001'),
@@ -2910,7 +2911,49 @@ test("an Agent call Claude needs at once, one with a name or a worktree, and eve
   expect([taskStarts(on), taskStarts(off)]).toEqual([[], []])
 })
 
-const auditor = { id: '8e6bec5f-5eb4-4398-a2f7-f0c19ab73f82', title: 'Independent orchestration audit', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true, agentType: 'cto' }
+test("with Run Claude's background agents as background sessions on, a headless session leaves its background Agent call to Claude Code, and a session with a terminal still starts a background session", async () => {
+  const runsAgentsAsSessions = { state: bound, files: { [`${store}/preferences.json`]: JSON.stringify({ runsAgentsAsSessions: true }) } }
+  const startsTasks = (tested: ReturnType<typeof testMod>) => {
+    const started: string[][] = []
+    const spawn = tested.fakes.process.spawn
+    tested.fakes.process.spawn = (request) => {
+      if (request.argv[1] !== 'task') return spawn?.(request) ?? exited(0)
+      started.push([...request.argv])
+      return exited(0, { stream: 'stdout', text: `${JSON.stringify({ id: '1a2b3c4d-0000-4000-8000-000000000001', title: 'Map the auth code', openedBy: '', openedAt: '2026-11-28T10:00:00.000Z', isBackground: true })}\n` })
+    }
+    return started
+  }
+  const headless = testMod(cmodPlugin, runsAgentsAsSessions)
+  headless.fakes.session.isInteractive = async () => false
+  const inTerminal = testMod(cmodPlugin, runsAgentsAsSessions)
+  const [startedHeadless, startedInTerminal] = [startsTasks(headless), startsTasks(inTerminal)]
+  const agent = { name: 'Agent', input: { description: 'Map the auth code', prompt: 'Map every file the auth code reads.' } }
+
+  const left = await headless.raise.beforeToolCall(agent)
+  const routed = await inTerminal.raise.beforeToolCall(agent)
+
+  expect(left).toBeUndefined()
+  expect(startedHeadless).toEqual([])
+  expect(routed).toMatchObject({ result: { status: 'async_launched', agentId: '1a2b3c4d-0000-4000-8000-000000000001' } })
+  expect(startedInTerminal).toHaveLength(1)
+})
+
+test("a session another session started records who started it and its labels in one metadata row at its first start, and never again", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'parent-session', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-28T10:00:00.000Z', isBackground: true, labels: { team: 'ops' } }) } })
+  const metadataRows = () => tested.calls.filter(({ call }) => call === 'session.append').map(({ args }) => sessionMetadataOf((args[0] as { readonly message: { readonly content: readonly { readonly text: string }[] } }).message.content[0]?.text ?? '')).filter((metadata) => metadata !== undefined)
+
+  await tested.startSession({ source: 'startup' })
+  await tested.settle()
+  const first = metadataRows()
+  await tested.startSession({ source: 'resume' })
+  await tested.settle()
+
+  expect(first).toEqual([{ harness: 'claude-code', parent: 'parent-session', isHeadless: false, labels: { team: 'ops' } }])
+  expect(metadataRows()).toEqual(first)
+})
+
+const auditor = { id: '8e6bec5f-5eb4-4398-a2f7-f0c19ab73f82', title: 'Independent orchestration audit', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, agentType: 'cto' }
 
 test("another session's message draws as one line: its agent as a badge, its title, and the start of what it says", async () => {
   const tested = testMod(cmodPlugin, { state: bound })

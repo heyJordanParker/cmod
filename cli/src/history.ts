@@ -2,7 +2,7 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, type Stats } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
-import { dataFolder, isAtLeast, isObject, storeFolder } from '@cmodjs/core/src/records.js'
+import { dataFolder, isAtLeast, isObject, storeFolder, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { Message, messagesOf, rowOfLine, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
@@ -14,8 +14,8 @@ import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-cal
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
 import { TaskEnd, TaskStart, type TaskStatus } from '@cmodjs/core/src/session/goal/task.js'
-import { UsageChange, type Usage } from '@cmodjs/core/src/session/session.js'
-import { createConversation, emptyConversation, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
+import { UsageChange, type Labels, type Usage } from '@cmodjs/core/src/session/session.js'
+import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
 import type { IndexMethods } from './history-worker.js'
 import { configRoot } from './settings.js'
@@ -35,11 +35,11 @@ type Meta = { readonly task: string; readonly title: string; readonly agentType:
 
 type Step = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw; readonly changes: readonly SessionChange[] }
 
-export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly held?: readonly string[] }
+export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly labels?: Labels; readonly held?: readonly string[] }
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text);
 create table folders (id integer primary key, path text not null unique);
 create table messages (row integer primary key, id text not null, session text not null, task text not null, type text not null, context integer not null, turn text, agent_type text, folder integer not null, at text not null, file integer not null, offset integer not null, length integer not null, part integer not null, seq integer, unique (file, offset, part));
 create index messages_by_id on messages (id);
@@ -56,7 +56,7 @@ create virtual table message_text using fts5 (said, note, call, other, tokenize 
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 15
+const indexVersion = 16
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
@@ -431,7 +431,7 @@ export function readSession(db: Database, transcripts: readonly Transcript[], kn
     const save = () => {
       saveSummary(db, main.session, summary)
       summary = emptySummary()
-      db.query('update sessions set state = ? where id = ?').run(JSON.stringify(conversation.state), main.session)
+      db.query('update sessions set state = ?, metadata = ? where id = ?').run(JSON.stringify(conversation.state), JSON.stringify(metadataOf(conversation.state)), main.session)
       for (const [path, offset] of reached) db.query('update files set offset = ? where path = ?').run(offset, path)
       assignSeq(db, main.session)
     }
@@ -771,14 +771,15 @@ export function indexedProjects(db: Database): string[] {
   }
 }
 
-type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; is_fork_checked: number; is_indexed: number }
+type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; is_fork_checked: number; is_indexed: number; metadata: string | null }
 
-const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, is_fork_checked,
+const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, is_fork_checked, metadata,
   case when forked_from is null and is_fork_checked = 0 then exists (select 1 from messages where session = sessions.id and task = '') else 0 end as is_indexed`
 
 function sessionDataOf(db: Database, row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
   const forkedFrom = row.forked_from ?? (row.is_fork_checked === 0 && row.is_indexed === 1 ? foundParent(db, row.id, row.started_at) : undefined)
-  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, startedAt: row.started_at, lastAt: row.last_at, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  const { harness, parent, isHeadless, labels } = row.metadata === null ? metadataOf({}) : (JSON.parse(row.metadata) as SessionMetadata)
+  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, labels, startedAt: row.started_at, lastAt: row.last_at, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(db: Database, scope: Scope): SessionData[] {
@@ -787,9 +788,11 @@ export function listSessions(db: Database, scope: Scope): SessionData[] {
   const unheld = new Set([...runningSessions()].filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
   const inFolder = scope.everyProject ? '' : 'folder = ? and'
+  const labels = Object.keys(scope.labels ?? {}).length === 0 ? [] : [JSON.stringify(scope.labels)]
+  const labelled = labels.length === 0 ? '' : "and (select count(*) from json_each(metadata, '$.labels') own join json_each(?) wanted on own.key = wanted.key and own.value = wanted.value) = (select count(*) from json_each(?))"
   const rows = db
-    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
-    .all(...folders, scope.since ?? '')
+    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) ${labelled} order by last_at desc`)
+    .all(...folders, scope.since ?? '', ...labels, ...labels)
     .filter((row) => scope.running !== true || running.has(row.id))
   const lastTurns = answeredTurnsOf(db, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
   return rows.map((row) => sessionDataOf(db, row, running, lastTurns.get(row.id)))

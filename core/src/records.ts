@@ -542,7 +542,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '8.17.4'
+export const coreVersion = '9.0.0'
 
 export const oldestCmodVersion = '8.0.0'
 
@@ -677,6 +677,50 @@ export function isAtLeast(version: string, minimum: string): boolean {
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export const claudeCodeHarness = 'claude-code'
+
+export type SessionMetadata = {
+  readonly harness: string
+  readonly parent?: string
+  readonly isHeadless: boolean
+  readonly labels: Readonly<Record<string, string>>
+}
+
+const metadataTag = 'cmod_session_metadata'
+
+const labelName = /^([A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?)$/
+
+const labelPrefix = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+
+export function labelProblem(key: string, value: string | null): string | undefined {
+  const slash = key.lastIndexOf('/')
+  const prefix = slash < 0 ? undefined : key.slice(0, slash)
+  const name = slash < 0 ? key : key.slice(slash + 1)
+  if (prefix !== undefined && (prefix.length > 253 || !labelPrefix.test(prefix))) return `the label key ${key} has a prefix that is no lowercase DNS name of at most 253 characters, as Kubernetes requires.`
+  if (!labelName.test(name)) return `the label key ${key} needs a name of 1 to 63 letters, digits, "-", "_", or ".", starting and ending with a letter or digit, as Kubernetes requires.`
+  if (value !== null && value !== '' && !labelName.test(value)) return `the label value ${value} of ${key} needs 0 to 63 letters, digits, "-", "_", or ".", starting and ending with a letter or digit, as Kubernetes requires.`
+  return undefined
+}
+
+export function sessionMetadataText(metadata: SessionMetadata): string {
+  return `<${metadataTag}>${JSON.stringify(metadata)}</${metadataTag}>`
+}
+
+export function sessionMetadataOf(text: string): SessionMetadata | undefined {
+  const found = new RegExp(`<${metadataTag}>([\\s\\S]*)</${metadataTag}>`).exec(text)?.[1]
+  if (found === undefined) return undefined
+  let value: unknown
+  try {
+    value = JSON.parse(found)
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+  if (!isObject(value) || typeof value['harness'] !== 'string' || typeof value['isHeadless'] !== 'boolean' || !isObject(value['labels'])) return undefined
+  const labels = Object.fromEntries(Object.entries(value['labels']).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+  return { harness: value['harness'], ...(typeof value['parent'] === 'string' ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], labels }
 }
 
 function isTextList(value: unknown): value is string[] {

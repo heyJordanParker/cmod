@@ -216,9 +216,11 @@ export function testMod<State extends object, Declared extends Options = Options
   const tellColor = async (told: SessionColor) => {
     if (name !== cmodPluginName) await callMod(conversationMethods.sessionColor, told)
   }
-  const tellHeldColor = async () => {
+  const tellHeld = async () => {
     const held = conversations.color()
     if (held.color !== undefined) await tellColor(held)
+    const metadata = conversations.metadata()
+    if (name !== cmodPluginName && (metadata.parent !== undefined || Object.keys(metadata.labels).length > 0)) await callMod(conversationMethods.sessionMetadata, metadata)
   }
   let declaredViews: ReturnType<typeof viewsOf> = []
   let declaredPages: ReturnType<typeof pagesOf> = []
@@ -517,7 +519,7 @@ export function testMod<State extends object, Declared extends Options = Options
     await deviceNoted
     if (isColorTold) return
     isColorTold = true
-    await tellHeldColor()
+    await tellHeld()
   }
 
   const cmodPlugin = createRouter()
@@ -758,7 +760,7 @@ export function testMod<State extends object, Declared extends Options = Options
       const noted = start().then(() => (isStartNote ? undefined : noteDevice()))
       const routed = 'transcript_path' in input ? noted.then(() => route('classic.SessionStart', filled, below)) : Promise.all([noted, files.write(transcript, '')]).then(() => route('classic.SessionStart', filled, below))
       const started = routed.then((answer) => ((answeredId = startedAs), answer))
-      return source === 'startup' || source === 'clear' ? started : started.then(async (answer) => (await tellHeldColor(), answer))
+      return source === 'startup' || source === 'clear' ? started : started.then(async (answer) => (await tellHeld(), answer))
     }
     if (event === 'ConfigChange') return route('classic.ConfigChange', filled, below, signal).then(loadSettings)
     if (event === 'UserPromptSubmit' || event === 'PostToolBatch') return route(`classic.${event}`, filled, below, signal).then(noted)

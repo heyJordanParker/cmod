@@ -93,6 +93,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
       model: () => $.session.model(),
       usage: () => $.session.usage(),
       surfaces: () => $.session.surfaces(),
+      isInteractive: async () => eventInput.isInteractive,
       version: async () => (await $.session.version()).version,
     info: () => $.session.info(),
       messages: ((args?: Parameters<Claude['session']['messages']>[0]) => (args === undefined ? $.session.messages() : $.session.messages(args))) as Claude['session']['messages'],

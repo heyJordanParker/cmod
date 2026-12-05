@@ -98,6 +98,7 @@ export type Claude = {
     model(): Promise<string>
     usage(): Promise<SessionUsage>
     surfaces(): Promise<readonly RenderSurface[]>
+    isInteractive(): Promise<boolean>
     version(): Promise<string>
     info(): Promise<Pick<SessionInfo, 'transcriptPath'>>
     messages: EngineInterface['session']['messages']

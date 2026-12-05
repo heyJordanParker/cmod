@@ -12,13 +12,13 @@ import { Skill } from '@cmodjs/core/src/session/context/turn/message/skill.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
-import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
+import type { Labels, SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
-import { startFork } from '../claude.js'
+import { harnessFieldsOf, labelChange, labelsOf, startFork } from '../claude.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -38,8 +38,10 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read mail [<session>] [--last <n>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start <prompt> --title <title> [--agent-type <type>] [--model <model>] [--cwd <folder>] [--device <name>] [--json]
-       cmod sessions fork <prompt> --title <title> [--session <id>] [--at <message>] [--json]
+       cmod sessions start <prompt> --title <title> [--harness <id>] [--label <key>=<value>]... [--agent-type <type>] [--model <model>] [--cwd <folder>] [--device <name>] [--<field> <value>]... [--json]
+       cmod sessions fork <prompt> --title <title> [--session <id>] [--at <message>] [--label <key>=<value>]... [--json]
+       cmod sessions label <session> <key>=<value>|<key>-... [--json]
+       cmod sessions harnesses [--json]
        cmod sessions stop <session>
        cmod sessions end <session>
        cmod sessions compact [<session>] [--keep <text>]
@@ -116,7 +118,8 @@ the sender's id and title and the command that answers it, which --reply-to
 <mail> sends. read mail shows when a session took it. A session whose cmod
 plugin does not reach cmod serve, as when Claude Code turns its mods off after
 its hooks worker crashes, gets it once the session is resumed, even after a
-restart. A session that ended resumes on the prompt.
+restart. A session that ended resumes on the prompt, unless it ran headless, as
+claude -p runs one, whose mail bounces to the Log as a warning.
 
 start starts a background session on a task, and fork starts one on a copy of
 a conversation, this session's or --session's, whole or through the message
@@ -125,6 +128,16 @@ and a fork belong to this session, which hears when the task ends, and the
 session a fork copies is only its source. Outside Claude Code, a fork is a
 session of its own that no session owns, as claude --resume --fork-session
 starts one, on the computer that holds the conversation it copies.
+
+start runs Claude Code, or with --harness the harness a sessions provider
+runs, which cmod sessions harnesses lists. Each flag start does not know goes
+to the harness as a field, camelCase from kebab-case, as --reasoning-effort low
+goes as reasoningEffort, and the harness refuses a field it does not take. A
+start or fork from inside Claude Code makes this session its parent. Each
+--label key=value labels the new session, with a key and value as Kubernetes
+takes them, such as team=ops or acme.dev/nightly=yes. label sets each
+key=value on a session and removes each key-, as kubectl label does, and list
+--json and a mod's sessions.list read them back.
 
 stop stops the session's running turn, as Esc does. end ends the session's
 Claude Code now between turns, or once its running turn ends, and says which,
@@ -158,55 +171,56 @@ const searchedChars = { before: 60, after: 140 }
 
 const charsPerToken = 4
 
-type Values = { readonly [key: string]: string | boolean | undefined }
+type Values = { readonly [key: string]: string | boolean | readonly string[] | undefined }
+
+const options = {
+  'every-project': { type: 'boolean', default: false },
+  all: { type: 'boolean', default: false },
+  since: { type: 'string' },
+  running: { type: 'boolean', default: false },
+  project: { type: 'string' },
+  session: { type: 'string' },
+  task: { type: 'string' },
+  agent: { type: 'boolean', default: false },
+  'agent-type': { type: 'string' },
+  nested: { type: 'boolean', default: false },
+  turn: { type: 'string' },
+  context: { type: 'string' },
+  before: { type: 'string' },
+  last: { type: 'string' },
+  after: { type: 'string' },
+  limit: { type: 'string' },
+  sessions: { type: 'boolean', default: false },
+  'max-tokens': { type: 'string' },
+  around: { type: 'string' },
+  surrounding: { type: 'string', short: 'C' },
+  json: { type: 'boolean', default: false },
+  transcripts: { type: 'string' },
+  note: { type: 'boolean', default: false },
+  'reply-to': { type: 'string' },
+  keep: { type: 'string' },
+  title: { type: 'string' },
+  at: { type: 'string' },
+  model: { type: 'string' },
+  cwd: { type: 'string' },
+  device: { type: 'string' },
+  label: { type: 'string', multiple: true },
+  harness: { type: 'string' },
+} as const
 
 export async function run(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      'every-project': { type: 'boolean', default: false },
-      all: { type: 'boolean', default: false },
-      since: { type: 'string' },
-      running: { type: 'boolean', default: false },
-      project: { type: 'string' },
-      session: { type: 'string' },
-      task: { type: 'string' },
-      agent: { type: 'boolean', default: false },
-      'agent-type': { type: 'string' },
-      nested: { type: 'boolean', default: false },
-      turn: { type: 'string' },
-      context: { type: 'string' },
-      before: { type: 'string' },
-      last: { type: 'string' },
-      after: { type: 'string' },
-      limit: { type: 'string' },
-      sessions: { type: 'boolean', default: false },
-      'max-tokens': { type: 'string' },
-      around: { type: 'string' },
-      surrounding: { type: 'string', short: 'C' },
-      json: { type: 'boolean', default: false },
-      transcripts: { type: 'string' },
-      note: { type: 'boolean', default: false },
-      'reply-to': { type: 'string' },
-      keep: { type: 'string' },
-      title: { type: 'string' },
-      at: { type: 'string' },
-      model: { type: 'string' },
-      cwd: { type: 'string' },
-      device: { type: 'string' },
-    },
-  })
+  const { known, fields } = harnessFieldsOf(argv, options, 'cmod sessions start')
+  const { values, positionals } = parseArgs({ args: known, allowPositionals: true, options })
   const [given = ''] = positionals
   const [command = '', ...rest] = given === 'sessions' ? ['list', ...positionals.slice(1)] : parts.includes(given) ? ['read', ...positionals] : positionals
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
   if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state')) return readHere(command, rest, values, project, print)
-  return withScript('sessions', project, (script) => onServe(script, command, rest, values, print))
+  return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print))
 }
 
-async function onServe(script: Script, command: string, rest: readonly string[], values: Values, print: (value: unknown, lines: () => string) => void): Promise<number> {
+async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void): Promise<number> {
   const own = process.env['CLAUDE_CODE_SESSION_ID'] || undefined
   const act = (session: string, action: string, input: unknown, task?: string) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
@@ -222,10 +236,14 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
-  const forkHere = async (source: string, { prompt, title, at }: { readonly prompt: string; readonly title: string; readonly at?: unknown }) => {
+  const forkHere = async (source: string, { prompt, title, at, labels }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly labels?: Labels }) => {
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
     if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions fork on the computer that holds it. cmod sessions list names each session's device.`)
-    return startFork(source, { title, prompt, cwd: reached.project, ...(typeof at === 'string' ? { at } : {}) })
+    return startFork(source, { title, prompt, cwd: reached.project, ...(typeof at === 'string' ? { at } : {}), ...(labels === undefined ? {} : { labels }) })
+  }
+  const labelled = (verb: string) => {
+    const labels = labelsOf(values['label'] as readonly string[] | undefined, `cmod sessions ${verb}`)
+    return labels === undefined ? {} : { labels }
   }
   const ownOrRefuse = (verb: string) => {
     if (own === undefined) throw new Error(`cmod sessions ${verb} runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.`)
@@ -323,13 +341,27 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     return 0
   }
   if (command === 'start' && rest.length === 1) {
-    const started = (await act(ownOrRefuse('start'), 'startBackgroundTask', { prompt: rest[0], title: titleOf(values, 'start'), isBackground: true, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'device']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData
+    const started = (await act(ownOrRefuse('start'), 'startBackgroundTask', { ...fields, prompt: rest[0], title: titleOf(values, 'start'), isBackground: true, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...labelled('start') })) as TaskData
     print(started, () => `${started.id}  ${started.title}\n`)
+    return 0
+  }
+  if (command === 'harnesses' && rest.length === 0) {
+    const harnesses = await ask<string[]>(conversationMethods.harnesses, {})
+    print(harnesses, () => harnesses.map((harness) => `${harness}\n`).join(''))
+    return 0
+  }
+  if (command === 'label') {
+    const [given, ...entries] = rest
+    if (given === undefined || entries.length === 0) throw new Error('cmod sessions label takes a session and at least one key=value to set or key- to remove.')
+    const changes = Object.fromEntries(entries.map((each) => labelChange(each, 'cmod sessions label', true)))
+    const session = await resolved(given)
+    await act(session, 'label', { changes })
+    print({ session, changes }, () => `session/${session} labeled\n`)
     return 0
   }
   if (command === 'fork' && rest.length === 1) {
     const source = typeof values['session'] === 'string' ? await resolved(values['session']) : ownOrRefuse('fork')
-    const fork = { prompt: rest[0] as string, title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']) }
+    const fork = { prompt: rest[0] as string, title: titleOf(values, 'fork'), isBackground: true, ...flags(['at']), ...labelled('fork') }
     const forked = own === undefined ? await forkHere(source, fork) : ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData)
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
@@ -366,7 +398,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail> [<session>], send <session> <text>, start <prompt>, fork <prompt>, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail> [<session>], send <session> <text>, start <prompt>, fork <prompt>, label <session> <key>=<value>, harnesses, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {

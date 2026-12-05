@@ -3,7 +3,7 @@ import type { Step } from '../installer.js'
 
 import type { Imports, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
 import type { Options, OptionValues } from '../options.js'
-import { cacheFolder, dataFolder, finishStepsMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
+import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
 import { firstLine, formatExit, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
@@ -22,7 +22,7 @@ import { fitsOption } from '../options.js'
 import { createInstaller, type Installer } from './installer.js'
 import { createOptions, MissingOptions } from './options.js'
 import { createRouter, unaborted, type Router, type RouterNext } from './router.js'
-import { conversationMethods, createSessionsClient, type SessionColor, type SessionsClient } from './sessions.js'
+import { conversationMethods, createSessionsClient, type SessionColor, type SessionsClient, type ToldMetadata } from './sessions.js'
 import type { SessionChange, TurnData } from '../session/conversation.js'
 import type { BeforeEvent } from '../session/session.js'
 import { matches } from '../utils/matcher.js'
@@ -1126,9 +1126,10 @@ async function createMod<State extends object, Declared extends Options>(definit
       report({ id: 'cmod:follow', message: `Keeps the state of ${modState.root} until the next prompt or folder move`, error })
     }
   }
+  const isHeadlessIn = async (id: string) => (followed?.id === id ? followed.isHeadless : !(await claude.session.isInteractive()))
   const followCurrent = async (id: string, title: string | undefined) => {
-    const [model, usage, { transcriptPath }] = await Promise.all([claude.session.model(), claude.session.usage(), claude.session.info()])
-    followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
+    const [model, usage, { transcriptPath }, isHeadless] = await Promise.all([claude.session.model(), claude.session.usage(), claude.session.info(), isHeadlessIn(id)])
+    followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, harness: claudeCodeHarness, isHeadless, labels: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
     client.follow(followed)
   }
   router.add('classic.SessionStart', async (e, next) => {
@@ -1200,6 +1201,18 @@ async function createMod<State extends object, Declared extends Options>(definit
     client.recolor(told)
     for (const { mod: to } of servedParts?.declared() ?? []) tellColor(to, told)
   })
+  const tellMetadata = (to: string, told: ToldMetadata | undefined) => {
+    if (told === undefined || to === cmodPluginName) return
+    claude.clock.after(0, () =>
+      void claude.cmod.call({ to, method: conversationMethods.sessionMetadata, input: told }).catch((error: unknown) => {
+        if (!isStillInstalling(to, error)) claude.ui.warn('metadata:tell', `cmod: ${to} did not hear the session's labels: ${messageOf(error)}`)
+      }),
+    )
+  }
+  conversations?.onMetadata((told) => {
+    client.redescribe(told)
+    for (const { mod: to } of servedParts?.declared() ?? []) tellMetadata(to, told)
+  })
   router.add('cmod.call', async (e, next) => {
     if (e.to !== definition.name) return next(e)
     const call = e as typeof e & { readonly caller?: string }
@@ -1212,13 +1225,20 @@ async function createMod<State extends object, Declared extends Options>(definit
       client.recolor(e.input as SessionColor)
       return { value: null }
     }
+    if (e.method === conversationMethods.sessionMetadata && call.caller === cmodPluginName) {
+      client.redescribe(e.input as ToldMetadata)
+      return { value: null }
+    }
     const forProvider = call.caller === undefined ? undefined : provided.answer(e.method, e.input ?? {}, call.caller, next.signal)
     if (forProvider !== undefined) return { value: await forProvider }
     const ask = beforeAskOf(call)
     if (ask !== undefined) return { value: (await client.answerBefore(ask.session, ask.event, ask.change, next.signal)) ?? null }
     if (e.method === partMethods.changed && call.caller !== undefined && servedParts !== undefined) {
       const update = e.input as PartsUpdate
-      if (update.parts !== undefined && conversations !== undefined) tellColor(call.caller, conversations.color())
+      if (update.parts !== undefined && conversations !== undefined) {
+        tellColor(call.caller, conversations.color())
+        tellMetadata(call.caller, conversations.metadata())
+      }
       return { value: { isHeld: servedParts.update(call.caller, update), stylers: servedParts.stylers() } }
     }
     if (call.caller !== undefined) {

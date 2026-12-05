@@ -1,16 +1,17 @@
 import { expect, test } from 'bun:test'
 import type { Args, Caught, Frozen } from 'claude-code'
-import { defineMod, notInstalled, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
-import { coreVersion } from '../../src/records.js'
+import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
+import type { CurrentSession } from '../../src/session/session.js'
+import { coreVersion, labelProblem, sessionMetadataOf } from '../../src/records.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { Claude } from '../../src/runtime/claude.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
-import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, sessionsInterface, uiInterface, type SessionComputer } from '../../src/runtime/interfaces.js'
+import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
 import { createRouter } from '../../src/runtime/router.js'
-import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes } from '../../src/runtime/rpc.js'
+import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnection } from '../../src/runtime/rpc.js'
 import { partMethods } from '../../src/runtime/ui.js'
-import { conversationMethods } from '../../src/runtime/sessions.js'
+import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import type { ConversationState, SessionData } from '../../src/session/conversation.js'
@@ -688,7 +689,7 @@ async function servedHere() {
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.process.spawn = () => printed('[]')
-  fake.fakes.serve.sessions = () => [{ id: 'here', title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', startedAt: '', lastAt: '', isRunning: true }]
+  fake.fakes.serve.sessions = () => [{ id: 'here', title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }]
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'startup' } as never, async () => ({}))
   await fake.settle()
@@ -1214,7 +1215,7 @@ test('a fork of another session starts as a background task of this session, on 
 
 test('a lookup of one session asks cmod serve for that id and lists no session, because a list of every session on every device took seconds under load', async () => {
   let lists = 0
-  const worker = { id: 'worker', title: 'Worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true }
+  const worker = { id: 'worker', title: 'Worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }
   const serve = fakeServe(() => ({ sessions: () => ((lists += 1), []), session: (id) => (id === 'worker' ? worker : undefined) }), { device: async () => testDevice })
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
@@ -1271,6 +1272,42 @@ test("a background session's cmod plugin records its task's answer at the sessio
   expect(starter.fake.calls.filter((each) => each.call === 'prompt.submit')).toEqual([])
 })
 
+test('a fork started outside any session answers at its first stop and writes no task file, because no session owns the task', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+  fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: '', id: '', title: 'Try the other parser', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) } })
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+
+  await router.dispatch('classic.Stop', { session_id: 'test-session', last_assistant_message: 'Parsed.' } as never, async () => ({}))
+  await fake.settle()
+
+  expect(await fake.claude.store.get('cmod:task-answered:test-session')).toBe(true)
+  expect(fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toEqual([])
+})
+
+test("every new session records at its first start whether it runs headless, from Claude Code's isInteractive alone, whatever the apps show it", async () => {
+  const startedRow = async (isInteractive: boolean) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.session.isInteractive = async () => isInteractive
+    fake.fakes.session.surfaces = async () => []
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
+  }
+
+  expect(await startedRow(false)).toEqual([{ harness: 'claude-code', isHeadless: true, labels: {} }])
+  expect(await startedRow(true)).toEqual([{ harness: 'claude-code', isHeadless: false, labels: {} }])
+})
+
 test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this cmod knows, so it is never refused as unknown', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const actions = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort']
@@ -1287,7 +1324,7 @@ test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this c
 
 test("the cmod plugin tells each mod of its session the color the index holds at the session's start, and each color /color picks", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
-  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', startedAt: '', lastAt: '', isRunning: true, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
   let color = 'green'
   tested.fakes.serve.sessions = () => [{ ...indexed, color }]
   const told: unknown[] = []
@@ -1316,7 +1353,7 @@ test("the cmod plugin tells each mod of its session the color the index holds at
 
 test("a mod still installing misses the session's color with no warning, and hears it when its start tells its parts", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
-  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', startedAt: '', lastAt: '', isRunning: true, color: 'green', device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, color: 'green', device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
   tested.fakes.serve.sessions = () => [indexed]
   let isInstalling = true
   const told: unknown[] = []
@@ -1445,7 +1482,7 @@ test("a mod's action on another running session reaches that session through cmo
 })
 
 test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {
-  const running = (id: string) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', startedAt: '', lastAt: '', isRunning: true })
+  const running = (id: string) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true })
   const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
   const sent: unknown[] = []
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
@@ -1691,7 +1728,7 @@ test('a background task whose devbox session stops running between the start and
 test('a background task started on this computer gets no listener on the devbox and no read there, even after the cmod plugin reconnects to cmod serve', async () => {
   const devbox = devboxProvider()
   const local = { id: 'bg-local', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true }
-  const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
+  const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
   const served = await servedThroughRestarts(devbox.serve([indexed]), (fake) => void (fake.fakes.process.spawn = () => printed(JSON.stringify(local))))
   const answer = await served.plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'startBackgroundTask', input: { title: local.title, prompt: 'Upgrade every dependency.' } }, caller: 'demo' })
   await settled(served.plugin)
@@ -2030,4 +2067,150 @@ test("cmod/UI lists a released core's mod.sidebar.add page as a view, and its Se
   ])
   expect(await ui.pages('test-session')).toEqual([{ mod: 'demo', id: 'log', title: 'Log' }])
   await close()
+})
+
+async function heldByStub(answers: Readonly<Record<string, (params: unknown) => unknown>>, configure: (fake: FakeClaude) => void = () => undefined) {
+  const asked: { readonly method: string; readonly params: unknown }[] = []
+  let holder: RpcConnection | undefined
+  const routes = rpcRoutes({
+    handle: (connection) => async (method, params) => {
+      asked.push({ method, params })
+      if (method === sessionActs.hold) holder = connection
+      if (method === providerActs.providers) return []
+      return answers[method]?.(params) ?? null
+    },
+    now: () => Date.now(),
+  })
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.http.fetch = async (url, init = {}) => {
+    const answer = await routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown })
+    return { status: answer?.status ?? 404, ok: answer !== undefined && answer.status < 300, headers: {}, text: answer?.json === undefined ? '' : JSON.stringify(answer.json) }
+  }
+  fake.fakes.process.spawn = () => printed('[]')
+  configure(fake)
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+  await settled({ fake })
+  const demo = fakeClaude({ name: 'demo', root: '/plugins/demo' })
+  demo.fakes.cmod.call = async (call) => calledAnswer('demo', (await served.answer({ ...call, caller: 'demo' })) ?? { deny: `cmod has no method ${call.method}.` })
+  const client = createSessionsClient({ name: 'demo', claude: demo.claude, report: () => {} })
+  client.follow({ id: 'test-session', title: '', project: '/work/app', cwd: '/work/app', model: 'test-model', startedAt: '', harness: 'claude-code', isHeadless: false, labels: {} })
+  const rows = () => fake.calls.filter((call) => call.call === 'session.append').map((call) => sessionMetadataOf((call.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text ?? ''))
+  return { fake, served, sessions: client.sessions, asked, rows, holder: () => holder, close: () => routes.close() }
+}
+
+async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: FakeClaude) => void = () => undefined) {
+  const cmod = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  Object.assign(cmod.fakes.fs, fakeFiles({}))
+  configure(cmod)
+  const plugin = createLifecycle(defineMod({ name: 'cmod', setup() {} }), undefined, {}, true, serveCmodPlugin)
+  const seen: Record<string, CurrentSession> = {}
+  const mods = new Map(['first', 'second'].map((name) => [name, { fake: fakeClaude({ name, root: `/plugins/${name}` }), lifecycle: createLifecycle(defineMod({ name, setup: () => void (seen[name] = sessions.current) })) }]))
+  const askedBy =
+    (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
+    async ({ to, method, input }: { readonly to: string; readonly method: string; readonly input: unknown }) =>
+      calledAnswer(caller, await lifecycle.route('cmod.call', { to, method, input, caller } as never, async () => ({ deny: notInstalled(to) })))
+  cmod.fakes.cmod.call = (call) => askedBy('cmod', mods.get(call.to)?.lifecycle ?? plugin)(call)
+  for (const [name, { fake }] of mods) fake.fakes.cmod.call = askedBy(name, plugin)
+  await plugin.start(cmod.claude, startedAs('cmod'))
+  await plugin.route('classic.SessionStart', { session_id: 'test-session', source } as never, async () => ({}))
+  for (const [name, { fake, lifecycle }] of mods) await lifecycle.start(fake.claude, startedAs(name))
+  const settle = () => settled({ fake: cmod }, ...[...mods.values()].map(({ fake }) => ({ fake })))
+  await settle()
+  const sessionOf = (name: string) => {
+    const found = seen[name]
+    if (found === undefined) throw new Error(`${name} never ran its setup.`)
+    return found
+  }
+  return { sessionOf, settle }
+}
+
+test('a mod reads the labels another mod of its session just set', async () => {
+  const { sessionOf, settle } = await modsOfOneSession('startup')
+
+  await sessionOf('first').label({ team: 'ops' })
+  await settle()
+
+  expect(sessionOf('second').labels).toEqual({ team: 'ops' })
+  expect(sessionOf('second').id).toBe('test-session')
+})
+
+test('a session resumed with no CMOD_TASK reads the parent and labels its transcript holds', async () => {
+  const described = { harness: 'claude-code', parent: 'parent-session', isHeadless: false, labels: { team: 'ops' } }
+  const { sessionOf } = await modsOfOneSession('resume', (cmod) => void (cmod.fakes.serve.read = (_session, part) => (part === 'state' ? { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata: described } : part === 'goal' ? { text: '' } : [])))
+
+  expect([sessionOf('first').parent, sessionOf('first').labels, sessionOf('second').parent, sessionOf('second').labels]).toEqual(['parent-session', { team: 'ops' }, 'parent-session', { team: 'ops' }])
+})
+
+const startedAsTask = (labels: Readonly<Record<string, string>>) => (fake: FakeClaude) => void (fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true, labels }) } }))
+
+test("a mod changes its own session's labels: a value sets a label, null removes it, the cmod plugin writes one metadata row with the result, and a key Kubernetes refuses changes nothing", async () => {
+  const plugin = await heldByStub({}, startedAsTask({ nightly: 'yes' }))
+
+  await plugin.sessions.current.label({ team: 'ops', nightly: null })
+  const refused = await plugin.sessions.current.label({ 'Bad Key!': 'x' }).catch((error: unknown) => messageOf(error))
+
+  expect(plugin.rows()).toEqual([
+    { harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { nightly: 'yes' } },
+    { harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { team: 'ops' } },
+  ])
+  expect(plugin.sessions.current.labels).toEqual({ team: 'ops' })
+  expect(refused).toBe(`demo: ${labelProblem('Bad Key!', 'x')}`)
+  plugin.close()
+})
+
+test("the cmod plugin answers cmod serve's label action for its own session with the same metadata row", async () => {
+  const plugin = await heldByStub({}, startedAsTask({ nightly: 'yes' }))
+  const holder = plugin.holder()
+  if (holder === undefined) throw new Error('The cmod plugin never held its session.')
+
+  await holder.request(sessionActs.act, { action: 'label', input: { changes: { team: 'ops', nightly: null } } })
+  const refused = await holder.request(sessionActs.act, { action: 'label', input: { changes: { 'Bad Key!': 'x' } } }).catch((error: unknown) => messageOf(error))
+
+  expect(plugin.rows().at(-1)).toEqual({ harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { team: 'ops' } })
+  expect(plugin.rows()).toHaveLength(2)
+  expect(refused).toBe(labelProblem('Bad Key!', 'x'))
+  plugin.close()
+})
+
+test("a mod lists the sessions carrying every label it names, and the harnesses the sessions providers run, through cmod serve's cmod/Sessions", async () => {
+  const plugin = await heldByStub({ [`${sessionsInterface}.sessions`]: () => [], [`${sessionsInterface}.harnesses`]: () => ['claude-code'] })
+
+  await plugin.sessions.list({ labels: { team: 'ops' } })
+  const harnesses = await plugin.sessions.harnesses()
+
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.sessions`).map(({ params }) => params)).toEqual([[{ project: '/work/app', labels: { team: 'ops' } }]])
+  expect(harnesses).toEqual(['claude-code'])
+  plugin.close()
+})
+
+test('a background task or fork starts with its labels, and a task of another harness starts in the background on the provider that runs that harness', async () => {
+  const ran: string[][] = []
+  const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
+  const plugin = await heldByStub({}, (fake) => void (fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))))
+  const labelsOf = (argv: readonly string[]) => argv.flatMap((arg, index) => (argv[index - 1] === '--label' || argv[index - 1] === '--harness' ? [`${argv[index - 1]} ${arg}`] : []))
+
+  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, labels: { team: 'ops', nightly: 'yes' } })
+  await plugin.sessions.current.fork({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, labels: { team: 'ops' } })
+  const startUnlisted = plugin.sessions.current.startTask as (task: { readonly title: string; readonly prompt: string; readonly harness: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>
+  await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', labels: { team: 'ops' } })
+  const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', labels: { team: 'ops' } }).catch((error: unknown) => messageOf(error))
+
+  expect(ran.filter((argv) => argv[1] === 'task').map(labelsOf)).toEqual([['--label team=ops', '--label nightly=yes'], ['--label team=ops'], ['--harness codex', '--label team=ops']])
+  expect(subagent).toBe('demo: labels belong to a session, so a task with labels runs as a background session. Add isBackground: true.')
+  plugin.close()
+})
+
+test('a background task passes each harness field to cmod task start as its kebab-case flag', async () => {
+  const ran: string[][] = []
+  const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
+  const plugin = await heldByStub({}, (fake) => void (fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))))
+
+  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, effort: 'low', compactAt: 300000, agentType: 'Explore' })
+
+  const [argv = []] = ran.filter((each) => each[1] === 'task')
+  expect(argv.slice(argv.indexOf('--title') + 2, argv.indexOf('--cwd'))).toEqual(['--effort', 'low', '--compact-at', '300000', '--agent-type', 'Explore'])
+  plugin.close()
 })

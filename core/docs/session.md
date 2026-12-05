@@ -32,14 +32,16 @@ Every part of the record answers `search`, which finds its messages. Every part 
 ```ts
 type Sessions = {
   readonly current: CurrentSession
-  list(options?: { running?: boolean; since?: string; everyProject?: boolean }): Promise<Session[]>
+  list(options?: { running?: boolean; since?: string; everyProject?: boolean; labels?: Record<string, string> }): Promise<Session[]>
+  harnesses(): Promise<string[]>
   get(id: string): Promise<Session>
-  search(text: string, matcher?: Matcher<Message>, options?: { running?: boolean; since?: string; everyProject?: boolean; before?: Message }): AsyncIterable<Message>
+  search(text: string, matcher?: Matcher<Message>, options?: { running?: boolean; since?: string; everyProject?: boolean; labels?: Record<string, string>; before?: Message }): AsyncIterable<Message>
 }
 ```
 
 - `current` is the session the mod runs in. It is there from `setup` on, and follows `/clear`, `/resume`, a fork, `/cd`, and a `cd` in a Bash or PowerShell call.
-- `list` lists the project's sessions, the most recent first. `everyProject` lists every project's, `running` keeps the sessions still open in a Claude Code window, and `since` keeps those active since a time, written as `30m`, `6h`, `2d`, `1w`, or a date such as `2026-10-01`. It lists this computer's sessions and those of every sessions provider a mod's program runs ([Sessions providers](#sessions-providers)).
+- `list` lists the project's sessions, the most recent first. `everyProject` lists every project's, `running` keeps the sessions still open in a Claude Code window, and `since` keeps those active since a time, written as `30m`, `6h`, `2d`, `1w`, or a date such as `2026-10-01`, and `labels` keeps the sessions that carry every label it names with that value. It lists this computer's sessions and those of every sessions provider a mod's program runs ([Sessions providers](#sessions-providers)).
+- `harnesses` lists the harnesses some sessions provider runs sessions on, such as `claude-code`, which `cmod serve` runs. Each harness has one sessions provider that owns it.
 - `get` finds one session by its `id`, running or ended, on this computer or through any sessions provider, asking each provider for that id alone, and rejects with `no session <id> on any of your devices.` when none holds it.
 - `search` yields the messages that best match `text`, in the project's sessions or, with `everyProject`, every project's, ranked as `cmod sessions search` ranks them: by BM25, prompts and replies first, the newest first among equals. Its words are ANDed, any case, and OR, NOT, `-word`, `"a phrase"`, `prefix*`, and parentheses work. Words that match fewer than 3 messages together match any of them instead. The test kit keeps every message holding all the words, newest first. It reads the index a page at a time as the loop asks for more, and `break` stops it. A matcher keeps the messages it matches, and `before` starts after a message, so a "load more" picks up where a loop broke. A tool call is searched by its name and the first 1,024 characters of each input value, an instruction file by its path and text, and a tool result is not searched.
 
@@ -70,8 +72,12 @@ type Session = {
   readonly title: string
   readonly color?: string
   readonly project: string
+  readonly harness: string
   readonly agentType?: string
   readonly model: string
+  readonly parent?: string
+  readonly isHeadless: boolean
+  readonly labels: Record<string, string>
   readonly cwd: string
   readonly transcriptPath?: string
   readonly isRunning: boolean
@@ -93,8 +99,9 @@ type Session = {
   messages(options?: { after?: string; last?: number }): Promise<Message[]>
   search(text: string, matcher?: Matcher<Message>): AsyncIterable<Message>
   send(message: { type: Prompt | Note; text: string; as?: Person | Session }): Promise<SendReceipt>
-  startTask(task: { prompt: string; title: string; agentType?: string; model?: string; name?: string; cwd?: string; isBackground?: boolean; device?: string }): Promise<Task>
-  fork(task: { prompt: string; title: string; isBackground?: boolean; at?: string }): Promise<Task>
+  startTask(task: { prompt: string; title: string; harness?: string; agentType?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; compactAt?: number; name?: string; cwd?: string; isBackground?: boolean; device?: string; labels?: Record<string, string> }): Promise<Task>
+  fork(task: { prompt: string; title: string; isBackground?: boolean; at?: string; labels?: Record<string, string> }): Promise<Task>
+  label(changes: Record<string, string | null>): Promise<void>
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
@@ -114,7 +121,11 @@ type Session = {
 - `project` is the project the session works in, and `cwd` is its working folder. For the current session both follow `/cd`, and `cwd` follows a `cd` in a Bash or PowerShell call.
 - `agentType` is the agent definition the session runs, such as `Explore` for a task's owner, or the agent a session started with `claude --agent` runs. A plain session has none.
 - `model` is the model the session runs on. `startedAt` and `lastAt` are ISO times.
-- `forkedFrom` names the session a `/branch` or a fork copied it from, and for a task's owner the session whose `fork` started it.
+- `harness` is the program the session runs in, `claude-code` for every Claude Code session. A sessions provider names the harness of each session it lists.
+- `parent` names the session that started this one, through `startTask` or `fork` with `isBackground: true`, or `cmod task start`. A session the person started has none.
+- `isHeadless` is true for a session Claude Code started with no person at its prompt, a `claude -p` run or the Claude Agent SDK, as Claude Code's `isInteractive` says at the session's start. Such a session takes no mail that wakes it, and the cmod plugin leaves its background Agent calls to Claude Code.
+- `labels` are the session's labels, each key with its value, as Kubernetes writes labels: a key is an optional DNS subdomain prefix and `/`, then a name of up to 63 letters, digits, `-`, `_`, and `.` that starts and ends with a letter or digit, and a value is empty or such a name. A session has none until a mod gives it some, and any mod reads and writes every label. `harness`, `parent`, `isHeadless`, and `labels` come from the newest metadata row of the session's transcript, which the cmod plugin writes at every session's first start, so a resumed session reads them as it left them.
+- `forkedFrom` names the session a `/branch` or a fork copied it from, and for a task's owner the session whose `fork` started it. A background fork names this session as both its `forkedFrom` and its `parent`.
 - `visitedAt` is when the person last opened the session's reply, in the browser app or in a mod that calls `visit`, as an ISO time. A reply after it is unread. A session nobody visited has none.
 - `transcriptPath` is the file Claude Code writes the session's conversation to. A task's owner names its own file, `subagents/agent-<task>.jsonl` in the folder beside the session's file, and a background task names the file of the session that runs it.
 - `isRunning` is true while the session is open in a Claude Code window, and for a task's owner while its task runs.
@@ -291,15 +302,19 @@ Every action works on the current session and on every other running session, on
   - To a session that has ended and a program on this computer owns, such as a mod that keeps sessions across computers, cmod hands each mail to that program's `cmod/Sessions` `send`, and the program wakes the session. A program owns a session when its `session` method answers for it. To any other session that has ended, the mail wakes it under its own session id, with `claude --resume` in a herdr-core terminal, which answers it. A computer without herdr-core keeps the mail queued, because Claude Code 2.1.333's `claude --bg --resume` continues the conversation under a new session id. A session Claude Code still runs is never resumed, so a message never starts a second copy of it: its mail stays queued until a cmod plugin in it reaches `cmod serve`.
 - `startTask` starts a task in the session, the way the Agent tool starts one, and resolves the `Task` once it started. It does not wait for the task to finish. `title` is the task's title, `agentType` names the owner's agent type, such as `Explore`, `name` is the address a teammate's `SendMessage` reaches it by, and `model` and `cwd` change what it runs on and where. It rejects with `<mod>: Claude Code refused the task: <reason>` when a hook refuses it.
   - With `isBackground: true`, the owner is a new background Claude Code session, which starts fresh on the prompt and keeps running after this session ends. In a session that runs in a herdr-core terminal, it runs in a terminal of its own that is that terminal's sub-agent, as `hc run --parent` starts one, so the Herdr app lists it under this session, peeks at it, keeps it as a tab, and sends it back. Any other session starts it in a herdr-core terminal with no parent, and only a computer without herdr-core starts it as `claude --bg` does. It takes no `name`, and rejects with `<mod>: a background task takes no name.` for one. Its first answer reaches this session as a `Prompt` sent `as: Session` from the task's session, as Claude Code tells a session that its background agent finished, so the agent reads it at its next tool call, as Claude Code's own message from the task's session.
+  - `labels` gives the background session its labels from its start, and needs `isBackground: true`, else the call rejects with `<mod>: labels belong to a session, so a task with labels runs as a background session. Add isBackground: true.`
+  - `harness` names the harness the session runs on, `claude-code` when absent. Another harness always starts a background session, through the sessions provider that owns that harness ([Sessions providers](#sessions-providers)), as `cmod task start --harness <harness>` does.
+  - Every other field is the harness's own, and reaches a background session's harness as a flag of `cmod task start` in kebab-case, such as `effort: 'low'` as `--effort low`, `compactAt: 300000` as `--compact-at 300000`, and `agentType: 'Explore'` as `--agent-type Explore`. Claude Code takes `effort`, `compactAt`, the tokens at which it compacts the session, `agentType`, and `model`.
   - `device` names the device the background session runs on, by its name or its cmod device id. A `device` other than this computer starts through the sessions provider that serves it ([Sessions providers](#sessions-providers)): cmod asks the `startTask` of each provider on that device, its `cmod serve` among them, or of every provider when none runs there, in turn, with the whole task, `device` included, and the first that does not answer not-held starts the session there and answers its task. A device's `cmod serve` starts it in the task's `cwd`, or the project of this session when the task names none, and rejects with `<device> has no folder <cwd>, so the task did not start. Give the task a cwd on <device>.` when that device lacks the folder. With no such provider, the call rejects with `<mod>: no mod starts sessions on <device>, so the task did not start. Leave device out to start it on <this computer>.`
 - `fork` starts a subagent that keeps this session's whole conversation and does what the prompt says.
   - With `isBackground: true`, the owner is a new background session on a copy of the conversation, which cmod writes as a transcript of its own, and which carries on with the prompt. A background fork of another session, as `sessions.get(id).fork(...)`, belongs to the session the mod runs in, which hears when it ends, and the session it copies is only its source. In a `cmod run` script, which runs in no session, it belongs to the session it copies.
   - `at` is the `id` of a message of the conversation. The copy holds the conversation from its first message through that one, and nothing after it, and needs `isBackground: true`, else the call rejects with `<mod>: a fork through a message runs as a background session. Add isBackground: true.`
+- `label` changes the session's labels: a value sets its key, and `null` removes it. The session's cmod plugin writes the labels that result into its transcript, so they hold after a restart, and tells every mod of the session, so `sessions.current.labels` in each reads them once the call resolves. `cmod serve` writes them for a session that has ended. A key or value Kubernetes refuses rejects the call with the reason, such as `<mod>: the label key Bad Key! needs a name of 1 to 63 letters, digits, "-", "_", or ".", starting and ending with a letter or digit, as Kubernetes requires.`, and changes nothing. A task's owner has no `label`.
 - `end` ends the session's Claude Code once its running turn ends, or at once between turns, a background session through `claude stop` and any other through `/exit`. Its conversation stays, so a `Prompt` sent to it later resumes it.
 - `visit` marks the session's reply read at `at`, an ISO time, or now, which moves its `visitedAt`.
 - `delete` deletes a session that has ended: its transcripts, its goal, its tasks, and its rows in the index. A running session stays, and the call rejects with `session <id> runs, so it stays. End it first.`
 
-Every task shows in this session's goal. `fork` takes only `prompt`, `title`, `isBackground`, and `at`, because the owner is a copy of this session. A `beforeTaskStart` listener that refuses a background task or a background fork rejects the call with `<mod>: a beforeTaskStart listener refused the task: <reason>`.
+Every task shows in this session's goal. `fork` takes only `prompt`, `title`, `isBackground`, `at`, and `labels`, because the owner is a copy of this session. A `beforeTaskStart` listener that refuses a background task or a background fork rejects the call with `<mod>: a beforeTaskStart listener refused the task: <reason>`.
 
 ```ts
 await sessions.current.startTask({ title: 'Map the auth code', prompt, agentType: 'Explore' })

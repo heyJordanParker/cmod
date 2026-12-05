@@ -3,8 +3,9 @@ import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries } from '../src/history.js'
-import { cmodWith as cmodWithHere, deleteTemporaryHomes, servedChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith as cmodWithHere, deleteTemporaryHomes, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -517,8 +518,8 @@ test("list lists the project's conversations newest first, and --every-project, 
   await indexed(home)
 
   expect(await json(home, 'list', '--project', project)).toEqual([
-    { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object) },
-    { id: 's0', title: 'Add the tree pane', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's0.jsonl'), model: '', startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object) },
+    { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object) },
+    { id: 's0', title: 'Add the tree pane', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's0.jsonl'), model: '', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object) },
   ])
   expect(ids(await json(home, 'list', '--project', project, '--every-project'))).toEqual(['s9', 's1', 's0'])
   expect(ids(await json(home, 'list', '--project', other, '--since', '2026-10-05'))).toEqual(['s9'])
@@ -678,7 +679,7 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
     [`${projectFolder(project)}/late.jsonl`]: lines([hook('h2', 2), hook('h3', 3), { type: 'user', uuid: 'u9', timestamp: at(4), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the late session' } }]),
   })
   await indexed(home)
-  const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object) }
+  const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object) }
 
   expect(await json(home, 'list', '--project', project)).toEqual([late])
   await cmod(home, 'sessions', 'index')
@@ -697,7 +698,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(15)
+  expect(version).toBe(16)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -706,17 +707,17 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const path = join(home, '.local/share/cmod/history.sqlite')
   await writeFiles(home, { '.local/share/cmod/.keep': '' })
   const older = new Database(path)
-  older.exec("create table messages (id text); insert into messages values ('stale'); pragma user_version = 14")
+  older.exec("create table messages (id text); insert into messages values ('stale'); pragma user_version = 15")
   older.close()
 
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
-  newer.exec('pragma user_version = 16')
+  newer.exec('pragma user_version = 17')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 16, and this cmod reads version 15. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 17, and this cmod reads version 16. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -973,4 +974,29 @@ test("the newest turn of each running session the list names is found in one pas
   const perRow = plan.filter((step) => step.detail.startsWith('CORRELATED SCALAR SUBQUERY')).map((subquery) => plan.filter((step) => step.parent === subquery.id).map((step) => step.detail))
 
   expect(perRow).toEqual([[expect.stringContaining('SEARCH messages')]])
+})
+
+const metadataRow = (uuid: string, second: number, project: string, metadata: SessionMetadata) => ({ type: 'system', subtype: 'informational', uuid, timestamp: at(second), cwd: project, content: sessionMetadataText(metadata), isMeta: false, level: 'info' })
+
+test("the index reads each session's harness, parent, headless run, and labels from its newest metadata row, and cmod/Sessions.sessions with labels answers only the sessions carrying every one", async () => {
+  const home = await temporaryHome()
+  const { project, other } = await writeHistory(home)
+  await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([metadataRow('m1', 7, project, { harness: 'claude-code', parent: 'planner', isHeadless: true, labels: { team: 'web' } }), metadataRow('m2', 8, project, { harness: 'claude-code', parent: 'planner', isHeadless: true, labels: { team: 'ops', 'acme.dev/nightly': 'yes' } })]))
+  await appendFile(join(home, projectFolder(other), 's9.jsonl'), lines([metadataRow('m3', 31, other, { harness: 'claude-code', isHeadless: false, labels: { team: 'ops' } })]))
+  await indexed(home)
+  const serve = serveChanges(home)
+
+  const listed = (await json(home, 'list', '--every-project')) as { id: string; harness: string; parent?: string; isHeadless: boolean; labels: Record<string, string> }[]
+  const ops = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, labels: { team: 'ops' } }])) as { id: string }[]
+  const nightlyOps = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, labels: { team: 'ops', 'acme.dev/nightly': 'yes' } }])) as { id: string }[]
+  const web = (await serve.tell('cmod/Sessions', 'sessions', [{ everyProject: true, labels: { team: 'web' } }])) as { id: string }[]
+
+  expect(listed.map(({ id, harness, parent, isHeadless, labels }) => ({ id, harness, parent, isHeadless, labels })).toSorted((first, second) => first.id.localeCompare(second.id))).toEqual([
+    { id: 's0', harness: 'claude-code', parent: undefined, isHeadless: false, labels: {} },
+    { id: 's1', harness: 'claude-code', parent: 'planner', isHeadless: true, labels: { team: 'ops', 'acme.dev/nightly': 'yes' } },
+    { id: 's9', harness: 'claude-code', parent: undefined, isHeadless: false, labels: { team: 'ops' } },
+  ])
+  expect(ops.map(({ id }) => id).toSorted()).toEqual(['s1', 's9'])
+  expect(nightlyOps.map(({ id }) => id)).toEqual(['s1'])
+  expect(web).toEqual([])
 })

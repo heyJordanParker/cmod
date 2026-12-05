@@ -1,10 +1,10 @@
 import type { Args, EventResult, Frozen } from 'claude-code'
-import { coreVersion, dataFolder, isObject, serveSocketPath } from '../records.js'
+import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import { createConversation, emptyConversation, ownerOfSpawn, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
+import { createConversation, emptyConversation, ownerOfSpawn, startedMetadata, taskVariable, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Session, UsageChange, type BeforeEvent, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/goal/goal.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
@@ -23,7 +23,7 @@ import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
-import { conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor } from './sessions.js'
+import { conversationMethods, everySession, harnessOf, isAct, isHeardBy, isInScope, labelsProblem, pickedColor, relabeled, resultOf, spawnTask, usageOf, type Act, type LabelChanges, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -37,8 +37,6 @@ type Relay =
   | { readonly kind: 'taskEnd'; readonly task: TaskData }
 
 const relayKinds: ReadonlySet<unknown> = new Set(['act', 'goal', 'taskEnd'] satisfies Relay['kind'][])
-
-const taskVariable = 'CMOD_TASK'
 
 const isRelay = (value: unknown): value is Relay => isObject(value) && relayKinds.has(value['kind'])
 
@@ -63,6 +61,8 @@ export type Conversations = {
   onTurnClosed(listener: (turn: TurnData) => void): void
   color(): SessionColor
   onColor(listener: (told: SessionColor) => void): void
+  metadata(): ToldMetadata | undefined
+  onMetadata(listener: (told: ToldMetadata) => void): void
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
   onReloadPlugins(reload: () => Promise<void>): void
@@ -668,8 +668,52 @@ export function serveConversations({
     listenToServe()
     void starting.then(() => reconcileTasks())
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
+    void starting.then(() => describeStart(id, isNew)).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its labels`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))
+  }
+
+  let described: ToldMetadata | undefined
+  let onMetadata: (told: ToldMetadata) => void = () => undefined
+
+  const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), labels: {} }
+
+  const tellMetadata = async (id: string) => {
+    const metadata = await heldMetadata()
+    if (session !== id) return
+    described = { session: id, ...metadata }
+    onMetadata(described)
+    return described
+  }
+
+  let describing: Promise<unknown> = Promise.resolve()
+  const describe = (change: (metadata: SessionMetadata) => SessionMetadata) => {
+    const written = describing.then(async () => {
+      const id = session
+      const metadata = change(await heldMetadata())
+      const appended = await claude.session.append({ message: { type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] } })
+      if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the session's metadata row: ${appended.deny}`)
+      conversation.changeMetadata(metadata)
+      return (await tellMetadata(id)) ?? { session: id, ...metadata }
+    })
+    describing = Promise.allSettled([written])
+    return written
+  }
+
+  const describeStart = async (id: string, isNew: boolean) => {
+    if (isNew) {
+      const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
+      if (session === id) await describe(() => startedMetadata(env, !isInteractive))
+    }
+    await tellMetadata(id)
+  }
+
+  const label = async (input: unknown) => {
+    const changes = isObject(input) && isObject(input['changes']) ? input['changes'] : undefined
+    if (changes === undefined) throw new Error('label takes { changes }: each label key with its new value, or null to remove it.')
+    const problem = labelsProblem(changes)
+    if (problem !== undefined) throw new Error(problem)
+    return describe((metadata) => ({ ...metadata, labels: relabeled(metadata.labels, changes as LabelChanges) }))
   }
 
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
@@ -839,6 +883,7 @@ export function serveConversations({
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
+    if (action === 'label') return label(input)
     if (action === 'end') {
       if (engineTurns.has('')) {
         endsAfterTurn = true
@@ -953,8 +998,10 @@ export function serveConversations({
       ...(forkedFrom === undefined ? [] : ['--clone']),
       ...(forkedFrom === undefined || forkedFrom === session ? [] : ['--from', forkedFrom]),
       ...(at === undefined ? [] : ['--at', at]),
-      ...textArg('--agent', owner.agentType ?? fresh.agentType),
+      ...harnessFlags({ ...fresh, ...owner }),
       ...textArg('--model', owner.model ?? fresh.model),
+      ...(harnessOf(task) === claudeCodeHarness ? [] : ['--harness', harnessOf(task)]),
+      ...Object.entries(task.labels ?? {}).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
       '--cwd',
       folder === undefined ? here : resolve(here, folder),
       '--json',
@@ -974,10 +1021,11 @@ export function serveConversations({
     if ((await claude.store.get(answered)) === true) return
     await claude.store.set(answered, true)
     const { session: from, ...task } = JSON.parse(asked) as TaskData & { readonly session: string }
+    if (from === '') return
     const closed: TaskData = { ...task, id: session, closedAt: new Date().toISOString() }
     await claude.fs.write(`${backgroundTasks}/${from}/${session}.json`, JSON.stringify(closed))
     local.client.notify(sessionActs.changed, { session: from, part: 'tasks' })
-    if (from === '' || answer.trim() === '') return
+    if (answer.trim() === '') return
     await actOn(from, 'send', { type: Prompt, text: answer, from: { session, title: task.title } }, { caller: cmodPluginName })
   }
 
@@ -1021,23 +1069,35 @@ export function serveConversations({
 
   const fields = (request: Request, keys: readonly string[]) => Object.fromEntries(keys.flatMap((key) => (request[key] === undefined ? [] : [[key, request[key]]])))
 
+  const asHeld = (found: SessionData): SessionData => {
+    if (found.id !== session) return found
+    if (described?.session !== session) return { ...found, isRunning: true }
+    const { parent: _parent, ...data } = found
+    const { session: _session, ...metadata } = described
+    return { ...data, ...metadata, isRunning: true }
+  }
+
   const sessionNamed = async (id: string): Promise<SessionData> => {
     for (const client of await providers()) {
       const found = await findSession(sessionsAsk(client), id)
-      if (found !== undefined) return found.id === session ? { ...found, isRunning: true } : found
+      if (found !== undefined) return asHeld(found)
     }
     throw new Error(`no session ${id} on any of your devices.`)
   }
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running']) })
-      return found.map((each) => (each.id === session ? { ...each, isRunning: true } : each))
+      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'labels']) })
+      return found.map(asHeld)
+    },
+    async [conversationMethods.harnesses]() {
+      const lists = await Promise.all((await providers()).map((client) => client.request<string[]>(`${sessionsInterface}.harnesses`, []).catch((error: unknown) => (client === local.client ? Promise.reject(error) : (report('store', 'Lists no harnesses of another sessions provider', error), [])))))
+      return [...new Set(lists.flat())]
     },
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.search](request) {
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])
-      const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'before', 'limit']), record }
+      const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'labels', 'before', 'limit']), record }
       const pages = await Promise.all((await providers()).map((client) => client.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : []))))
       const found = fusedRanks(pages)
       return typeof request['limit'] === 'number' ? found.slice(0, request['limit']) : found
@@ -1160,6 +1220,10 @@ export function serveConversations({
     onColor(listener) {
       onColor = listener
     },
+    metadata: () => described,
+    onMetadata(listener) {
+      onMetadata = listener
+    },
     moved() {
       void holdHere(local.client).catch((error: unknown) => report('hold', 'Other sessions see this session in its old project until cmod serve answers', error))
     },
@@ -1193,6 +1257,12 @@ function taskStartArgsOf(sent: unknown): TaskStartArgs {
 
 function textArg(flag: string, value: unknown): string[] {
   return typeof value === 'string' ? [flag, value] : []
+}
+
+const taskStartKeys: ReadonlySet<string> = new Set(['prompt', 'title', 'harness', 'model', 'cwd', 'device', 'labels', 'isBackground', 'name'])
+
+function harnessFlags(task: object): string[] {
+  return Object.entries(task).flatMap(([key, value]) => (taskStartKeys.has(key) || value === undefined ? [] : [`--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`, String(value)]))
 }
 
 const fusionK = 60

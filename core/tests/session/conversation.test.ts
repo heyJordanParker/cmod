@@ -13,7 +13,8 @@ import { Skill } from '../../src/session/context/turn/message/skill.js'
 import { ToolCall } from '../../src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '../../src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '../../src/session/context/turn/turn.js'
-import { createConversation, emptyConversation, type SessionChange } from '../../src/session/conversation.js'
+import { sessionMetadataText, type SessionMetadata } from '../../src/records.js'
+import { createConversation, emptyConversation, metadataOf, type SessionChange } from '../../src/session/conversation.js'
 import { GoalChange } from '../../src/session/goal/goal.js'
 import { TaskEnd, TaskStart } from '../../src/session/goal/task.js'
 
@@ -350,4 +351,29 @@ test("a task's device note leaves the session's device alone, so the main turns 
 
   expect([...deviceOfTurn(built), ...deviceOfTurn(explored), ...deviceOfTurn(shipped)]).toEqual(['linux', 'mac', 'linux'])
   expect(conversation.state.device).toEqual(linux)
+})
+
+test("a session's newest metadata row names its harness, parent, headless run, and labels, and no metadata row is a message", () => {
+  const conversation = createConversation(emptyConversation('s1'))
+  const described = (metadata: SessionMetadata) => line({ type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] })
+
+  const first = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { nightly: 'yes' } }))
+  conversation.add(line({ type: 'user', entrypoint: 'cli', message: { role: 'user', content: 'Upgrade the dependencies' } }))
+  const second = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { team: 'ops' } }))
+
+  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { team: 'ops' } })
+  expect([...kinds(first), ...kinds(second)]).toEqual([ContextStart])
+})
+
+test('a session with no metadata row is a Claude Code session with no parent or labels, headless when Claude Code recorded a -p or SDK run', () => {
+  const run = (entrypoint: string) => {
+    const conversation = createConversation(emptyConversation('s1'))
+    conversation.add(line({ type: 'user', entrypoint, message: { role: 'user', content: 'Summarize the logs' } }))
+    return metadataOf(conversation.state)
+  }
+
+  expect(run('cli')).toEqual({ harness: 'claude-code', isHeadless: false, labels: {} })
+  expect(run('sdk-cli')).toEqual({ harness: 'claude-code', isHeadless: true, labels: {} })
+  expect(run('sdk-ts')).toEqual({ harness: 'claude-code', isHeadless: true, labels: {} })
+  expect(metadataOf(emptyConversation('s1'))).toEqual({ harness: 'claude-code', isHeadless: false, labels: {} })
 })

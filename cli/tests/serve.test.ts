@@ -3,6 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { labelProblem, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
@@ -537,6 +538,97 @@ test.concurrent('a cmod command that changes the set of mods tells every listene
 
   expect(told).toEqual({ id: 'store', payload: { part: 'plugins' }, cursor: '1' })
   expect(existsSync(join(home, '.local/share/cmod/plugins-changed'))).toBe(true)
+})
+
+const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
+
+const codexProgram = `import { appendFileSync } from 'node:fs'
+import { connect, NotHeld } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => [],
+  session: (session) => {
+    throw new NotHeld(session)
+  },
+  harnesses: () => ['codex', 'claude-code'],
+  startTask: (session, task, context) => {
+    appendFileSync(\`\${process.env.HOME}/codex-started\`, \`\${JSON.stringify([session, task, context])}\\n\`)
+    return { id: 'codex-1', title: task.title }
+  },
+})
+`
+
+test.concurrent("cmod/Sessions.harnesses answers claude-code and each other provider's harnesses, and a startTask on one of them goes to that provider with the whole task and the calling session", async () => {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
+  const { client, act, stop } = await servedHome({}, home)
+  expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
+  const task = { prompt: 'Upgrade every dependency.', title: 'Upgrade', harness: 'codex', labels: { team: 'ops' }, reasoningEffort: 'low' }
+
+  const harnesses = await client.request('cmod/Sessions.harnesses', [])
+  const started = await act('startTask', 'older', task, { caller: 'demo' })
+  const unknown = await act('startTask', 'older', { ...task, harness: 'gemini' }).catch((error: unknown) => (error as Error).message)
+  stop()
+
+  expect(harnesses).toEqual(['claude-code', 'codex'])
+  expect(started).toEqual({ id: 'codex-1', title: 'Upgrade' })
+  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['older', task, { project: project(home), caller: 'demo' }]])
+  expect(unknown).toBe('No cmod/Sessions provider runs the harness gemini. This computer runs claude-code, codex.')
+})
+
+test.concurrent('label on a session a cmod plugin holds reaches that plugin as the $/act action label with its changes', async () => {
+  const { home, client, act, heardAll, stop } = await servedHome()
+  await client.request('$/hold', { session: 'older', project: project(home), cwd: project(home) })
+
+  await act('label', 'older', { changes: { team: 'ops', nightly: null } })
+  stop()
+
+  expect(heardAll).toContainEqual({ action: 'label', input: { changes: { team: 'ops', nightly: null } }, project: project(home) })
+})
+
+test.concurrent('label on an ended Claude Code session appends one metadata row chained after its last row, which the index then reads, and refuses a label Kubernetes would refuse', async () => {
+  const { home, folder, client, act, indexChanges, stop } = await servedHome()
+  const indexed = await indexChanges()
+
+  await act('label', 'ended', { changes: { team: 'ops', nightly: null } })
+  await indexed()
+  const labelled = await client.request<readonly { readonly id: string; readonly labels: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), labels: { team: 'ops' } }])
+  const refused = await act('label', 'ended', { changes: { 'Bad Key!': 'x' } }).catch((error: unknown) => (error as Error).message)
+  const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+  stop()
+
+  expect(rows.length).toBe(3)
+  expect(rows[2]).toMatchObject({ type: 'system', parentUuid: 'ended-a', isSidechain: false, sessionId: 'ended', cwd: project(home) })
+  expect(sessionMetadataOf(String(rows[2]?.['content']))).toEqual({ harness: 'claude-code', isHeadless: false, labels: { team: 'ops' } })
+  expect(labelled.map(({ id, labels }) => ({ id, labels }))).toEqual([{ id: 'ended', labels: { team: 'ops' } }])
+  expect(refused).toBe(`cmod takes no label change for session ended, because ${labelProblem('Bad Key!', 'x')}`)
+})
+
+test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const headless = transcript('headless', project(home))
+    .trimEnd()
+    .split('\n')
+    .map((line) => `${JSON.stringify({ ...(JSON.parse(line) as object), entrypoint: 'sdk-cli' })}\n`)
+    .join('')
+  await writeFiles(home, { [`${projectFolder(home)}/headless.jsonl`]: headless })
+  const { act, mailChanges, stopped } = await servedHome({}, home)
+  const nextHeadlessChange = await mailChanges('headless')
+  const nextEndedChange = await mailChanges('ended')
+
+  await act('send', 'headless', { type: 'prompt', text: 'Run it again' })
+  await nextHeadlessChange()
+  await nextHeadlessChange()
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextEndedChange()
+  await nextEndedChange()
+  await stopped()
+  const logged = JSON.parse((await cmod(home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string }[]
+
+  expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:'))])).toEqual([['warning', 'Mail 1 to session headless']])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', 'Run it again'])
+  expect(readFileSync(join(home, 'hc-args'), 'utf8')).not.toContain('headless')
 })
 
 test('the build compiles each worker the cmod program starts, because a compiled cmod loads no file its build did not name', async () => {
