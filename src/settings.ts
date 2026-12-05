@@ -99,7 +99,7 @@ const sameFailure = (left: Pick<LogEntry, 'mod' | 'id'>) => (right: LogEntry) =>
 
 async function readEntries(path: string): Promise<LogEntry[]> {
   const value = await readJson(path).catch((error: unknown) => {
-    throw new Error(`${path} is not JSON (${messageOf(error)}). Its writer's next failure starts it again.`)
+    throw new Error(`${path} is not JSON (${messageOf(error)}). cmod serve sets it aside at its next start.`)
   })
   return parseLog(value, path)
 }
@@ -132,6 +132,7 @@ export async function refreshPreferences<State extends SettingsState>(mod: Mod<S
 export function failureLog<State extends SettingsState>(mod: Mod<State>): (failure: LoggedFailure) => Promise<{ readonly showsToast: boolean }> {
   const { claude } = engineOf(mod)
   let writing: Promise<unknown> = Promise.resolve()
+  const writer = crypto.randomUUID().slice(0, 8)
   const cmodVersion = fs
     .read(`${claude.plugin.root}/.claude-plugin/plugin.json`)
     .then((text) => String((JSON.parse(text) as { readonly version?: unknown }).version))
@@ -142,7 +143,7 @@ export function failureLog<State extends SettingsState>(mod: Mod<State>): (failu
     return { ...(failure.version === undefined ? {} : { mod: failure.version }), ...(failure.core === undefined ? {} : { core: failure.core }), cmod: await cmodVersion, ...(program === undefined ? {} : { program }), claudeCode }
   }
   const add = async (entry: Omit<LogEntry, 'count' | 'firstAt'>) => {
-    const path = `${logFolder(await storeOf(mod))}/${entry.session}.json`
+    const path = `${logFolder(await storeOf(mod))}/${entry.session}-${writer}.json`
     const kept = countedLog(logEntriesOf(await fs.read(path).catch(ifMissing(undefined))), entry)
     await fs.write(path, `${JSON.stringify(kept, null, 2)}\n`)
     const [counted] = kept as [LogEntry]
