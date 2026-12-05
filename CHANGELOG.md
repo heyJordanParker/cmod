@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [9.0.0] - 2026-12-05
+
+### Changed
+- `SessionScope` is now `ListOptions`. A mod that imports the type by name imports `ListOptions` instead. `SearchOptions` is `ListOptions` with `before`.
+
+### Added
+- Every session names its `harness` (`claude-code`, or one another mod runs, such as Codex), its `parent` (the session that started it with a task or a fork), whether it `isHeadless` (it ran with no terminal, as `claude -p` or the SDK does), and its `labels`.
+- Labels classify sessions. `session.label({ key: value })` sets one and `{ key: null }` removes it, `sessions.list({ labels })` lists only the sessions carrying them, and `cmod sessions label <session> key=value key-` does the same from the command line. Any mod reads and writes any label; a prefix such as `anyhost/` names whose a key is by convention.
+- `startTask` and `fork` take `labels`, and `startTask` takes a `harness` and that harness's own fields. Claude Code's are `effort`, `compactAt` (the tokens before the session compacts), `agentType`, `name`, and `isBackground`. A mod that runs another harness adds its fields to the `Harnesses` interface. `cmod sessions start` takes `--harness`, `--label key=value`, and hands any flag it does not know to the harness, such as `--effort low`.
+- `sessions.harnesses()` and `cmod sessions harnesses` list the harnesses something on this computer runs.
+- Any program hands a new Claude Code session its parent, title, and labels through `CMOD_TASK` in a `--settings` layer's `env`.
+
+### Fixed
+- Mail to an ended headless session goes to the Log as a warning instead of resuming it in a terminal, so a `claude -p` run nobody opened no longer appears and notifies.
+- A headless session's background Agent calls stay Claude Code's own subagents, where they used to become background sessions that mailed an answer to a session that had exited.
+
 ## [8.17.4] - 2026-12-05
 
 ### Fixed

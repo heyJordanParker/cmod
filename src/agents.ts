@@ -9,8 +9,8 @@ const builtInType = 'general-purpose'
 export function routeAgents(mod: Mod<object>): void {
   sessions.current.beforeToolCall({ name: 'Agent' }, async (call) => {
     const { input } = call
-    const { transcriptPath } = sessions.current
-    if (input['run_in_background'] === false || input['name'] !== undefined || input['isolation'] !== undefined || transcriptPath === undefined) return undefined
+    const { transcriptPath, isHeadless } = sessions.current
+    if (isHeadless || input['run_in_background'] === false || input['name'] !== undefined || input['isolation'] !== undefined || transcriptPath === undefined) return undefined
     if (!(await readPreferences(mod)).runsAgentsAsSessions) return undefined
     const title = typeof input['description'] === 'string' && input['description'].trim() !== '' ? input['description'].trim() : 'Agent'
     const prompt = typeof input['prompt'] === 'string' ? input['prompt'] : ''
