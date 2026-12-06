@@ -249,7 +249,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         const { metadata, ...settings } = updateOf(input)
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
-        session.data = { ...session.data, ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.model === undefined ? {} : { model: settings.model }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
+        session.data = { ...session.data, ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
         return metadata === undefined ? null : metadataOf(session)
       }
       if (!isLive) throw new Error(`session ${task ?? session.data.id} has ended`)

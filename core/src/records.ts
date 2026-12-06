@@ -543,7 +543,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '10.0.0'
+export const coreVersion = '11.0.0'
 
 export const oldestCmodVersion = '10.0.0'
 
@@ -703,22 +703,26 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?: from .+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata?: JsonValue | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null }
 
-export const settingCommands = { title: 'rename', model: 'model', effort: 'effort', color: 'color' } as const
+export const settingCommands = { title: 'rename', color: 'color' } as const
 
-export const runningSettings = ['model', 'effort', 'color'] as const
+export const runningSettings = ['color'] as const
+
+const startSettings = ['model', 'effort']
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, model, effort, color, metadata }.')
+  if (!isObject(input)) throw new Error('update takes { title, color, metadata }.')
   const named = [...Object.keys(settingCommands), 'metadata']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
-  if (unknown.length > 0) throw new Error(`update takes title, model, effort, color, and metadata, not ${unknown.join(', ')}.`)
+  const atStart = unknown.filter((key) => startSettings.includes(key))
+  if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, and metadata, not ${unknown.join(', ')}.`)
   for (const key of Object.keys(settingCommands)) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, model, effort, color, or metadata.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, or metadata.')
   return input
 }
 

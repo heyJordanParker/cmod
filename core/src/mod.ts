@@ -128,7 +128,7 @@ declare module 'claude-code' {
         end(session: string, input: null, context?: { project?: string; caller?: string }): void
         fork(session: string, task: ForkArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; forkedFrom?: string; isBackground?: true }
         startTask(session: string, task: TaskStartArgs<keyof Harnesses>, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; isBackground?: true }
-        update(session: string, input: { title?: string; model?: string; effort?: string; color?: string; metadata?: JsonValue | null }, context?: { project?: string; caller?: string }): void
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null }, context?: { project?: string; caller?: string }): void
         harnesses(): string[]
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
         usage(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } }

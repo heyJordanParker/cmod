@@ -13,7 +13,7 @@ import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-cal
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
 import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
-import { isObject, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
+import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -44,7 +44,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start <prompt> --title <title> [--harness <id>] [--metadata <name>=<json>]... [--agent-type <type>] [--model <model>] [--color <color>] [--cwd <folder>] [--device <name>] [--<field> <value>]... [--json]
        cmod sessions fork <prompt> --title <title> [--session <id>] [--at <message>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>]... [--json]
-       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>]
+       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>]
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
@@ -396,11 +396,12 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'update') {
     const session = await named('update')
     const settings = flags(['title', 'model', 'effort', 'color'])
+    if (Object.keys(settings).length > 0) updateOf(settings)
     const given = values['metadata'] as readonly string[] | undefined
     if (given !== undefined && given.length > 1) throw new Error('cmod sessions update takes one --metadata <name>=<json>|null, the entry of the mod it names.')
     const [name, text] = given === undefined || given[0] === undefined ? [] : pairOf(given[0], 'cmod sessions update', '--metadata', '<name>=<json>')
     const goal = typeof values['goal'] === 'string' ? values['goal'] : undefined
-    if (Object.keys(settings).length === 0 && name === undefined && goal === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --color, --metadata, or --goal.')
+    if (Object.keys(settings).length === 0 && name === undefined && goal === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, or --goal.')
     if (Object.keys(settings).length > 0) await act(session, 'update', settings)
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)

@@ -639,7 +639,7 @@ test.concurrent('cmod sessions update --metadata on an ended session appends a r
   expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id)).toEqual(['ended'])
 })
 
-test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --model there is refused, because it changes only a running session', async () => {
+test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --color there is refused, because it changes only a running session', async () => {
   const { home, folder, indexChanges, stop } = await servedHome()
   const outside = { CLAUDE_CODE_SESSION_ID: '' }
   const indexed = await indexChanges()
@@ -647,14 +647,14 @@ test.concurrent('cmod sessions update --title on an ended session appends a cust
   const renamed = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--title', 'Port the parser')
   await indexed()
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')
-  const refused = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--model', 'opus')
+  const refused = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--color', 'blue')
   const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
   stop()
 
   expect(renamed).toEqual({ exitCode: 0, stdout: 'Updated session ended.\n', stderr: '' })
   expect(rows.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Port the parser', sessionId: 'ended' })
   expect((JSON.parse(listed.stdout) as { readonly id: string; readonly title: string }[]).find(({ id }) => id === 'ended')?.title).toBe('Port the parser')
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: ended is not running, so its model changes when it runs again. Resume it, then update it.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: ended is not running, so its color changes when it runs again. Resume it, then update it.\n'])
 })
 
 test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {

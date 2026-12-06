@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.0.0] - 2026-12-06
+
+### Removed
+
+- `session.update` takes no `model` or `effort`, and `cmod sessions update` refuses `--model` and `--effort`. Claude Code's `/model` and `/effort` also change the person's default model and effort for every new session, and `/model` stops on a confirmation the person must answer when the switch loses the prompt cache, so an update of one session changed every later session and could wait on nobody. Pass `model` and `effort` to `startTask` or `fork`, or `--model` and `--effort` to `cmod sessions start` and `fork`, which set them for that session alone.
+
 ## [10.0.0] - 2026-12-06
 
 ### Fixed
