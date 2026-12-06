@@ -63,10 +63,11 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
 
 export const parentCheckMs = 5000
 
+const startedUnder = process.ppid
+
 export function whenParentEnds(end: () => void): () => void {
-  const parent = process.ppid
   const check = setInterval(() => {
-    if (process.ppid !== parent) end()
+    if (process.ppid !== startedUnder) end()
   }, parentCheckMs)
   return () => clearInterval(check)
 }

@@ -466,13 +466,14 @@ async function readHere(command: string, rest: readonly string[], values: Values
         if (told === undefined || told.part === 'running') follower.look()
         follower.step(told?.session)
       })
-      process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
       let stopParentCheck = () => undefined as void
-      await new Promise((resolve) => {
+      const stopped = new Promise((resolve) => {
         process.once('SIGINT', resolve)
         process.once('SIGTERM', resolve)
         stopParentCheck = whenParentEnds(() => resolve(undefined))
       })
+      process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
+      await stopped
       stopParentCheck()
       await serve.close()
       return 0
