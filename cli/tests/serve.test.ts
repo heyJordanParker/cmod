@@ -3,7 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { labelProblem, sessionMetadataOf } from '@cmodjs/core/src/records.js'
+import { sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
@@ -236,7 +236,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   stop()
 
   expect(resumed).toEqual({ id: 1, state: 'queued', isHeld: false })
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', 'Run it again'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
   expect([existsSync(join(home, folder, 'ended.jsonl')), existsSync(join(home, '.local/share/cmod/data/cmod/goals/ended.txt'))]).toEqual([false, false])
@@ -264,7 +264,7 @@ esac
   await nextMailChange()
   stop()
 
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', 'Run it again'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
@@ -297,7 +297,7 @@ test.concurrent('two messages that reach an ended session at once wake it once, 
     [1, 'string'],
     [2, 'undefined'],
   ])
-  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', 'Run it again'])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
 
 test.concurrent("a message to a running session no cmod plugin holds survives a cmod serve restart in mail.sqlite, and its cmod plugin's $/hold after the restart delivers it once", async () => {
@@ -580,7 +580,7 @@ test.concurrent("cmod/Sessions.harnesses answers claude-code and each other prov
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
   const { client, act, stop } = await servedHome({}, home)
   expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
-  const task = { prompt: 'Upgrade every dependency.', title: 'Upgrade', harness: 'codex', labels: { team: 'ops' }, reasoningEffort: 'low' }
+  const task = { prompt: 'Upgrade every dependency.', title: 'Upgrade', harness: 'codex', metadata: { anyhost: { effort: 'low' } }, reasoningEffort: 'low' }
 
   const harnesses = await client.request('cmod/Sessions.harnesses', [])
   const started = await act('startTask', 'older', task, { caller: 'demo' })
@@ -593,32 +593,68 @@ test.concurrent("cmod/Sessions.harnesses answers claude-code and each other prov
   expect(unknown).toBe('No cmod/Sessions provider runs the harness gemini. This computer runs claude-code, codex.')
 })
 
-test.concurrent('label on a session a cmod plugin holds reaches that plugin as the $/act action label with its changes', async () => {
+test.concurrent("update on a session a cmod plugin holds reaches that plugin as the $/act action update with its changes and the caller's name", async () => {
   const { home, client, act, heardAll, stop } = await servedHome()
   await client.request('$/hold', { session: 'older', project: project(home), cwd: project(home) })
 
-  await act('label', 'older', { changes: { team: 'ops', nightly: null } })
+  await act('update', 'older', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
   stop()
 
-  expect(heardAll).toContainEqual({ action: 'label', input: { changes: { team: 'ops', nightly: null } }, project: project(home) })
+  expect(heardAll).toContainEqual({ action: 'update', input: { metadata: { effort: 'xhigh' } }, project: project(home), caller: 'anyhost' })
 })
 
-test.concurrent('label on an ended Claude Code session appends one metadata row chained after its last row, which the index then reads, and refuses a label Kubernetes would refuse', async () => {
+test.concurrent("update of metadata on an ended Claude Code session appends one metadata row chained after its last row under the caller's name, which the index then reads, and refuses a call with no caller", async () => {
   const { home, folder, client, act, indexChanges, stop } = await servedHome()
   const indexed = await indexChanges()
 
-  await act('label', 'ended', { changes: { team: 'ops', nightly: null } })
+  await act('update', 'ended', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
   await indexed()
-  const labelled = await client.request<readonly { readonly id: string; readonly labels: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), labels: { team: 'ops' } }])
-  const refused = await act('label', 'ended', { changes: { 'Bad Key!': 'x' } }).catch((error: unknown) => (error as Error).message)
+  const described = await client.request<readonly { readonly id: string; readonly metadata: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), metadata: { anyhost: { effort: 'xhigh' } } }])
+  const refused = await act('update', 'ended', { metadata: 1 }).catch((error: unknown) => (error as Error).message)
   const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
   stop()
 
   expect(rows.length).toBe(3)
   expect(rows[2]).toMatchObject({ type: 'system', parentUuid: 'ended-a', isSidechain: false, sessionId: 'ended', cwd: project(home) })
-  expect(sessionMetadataOf(String(rows[2]?.['content']))).toEqual({ harness: 'claude-code', isHeadless: false, labels: { team: 'ops' } })
-  expect(labelled.map(({ id, labels }) => ({ id, labels }))).toEqual([{ id: 'ended', labels: { team: 'ops' } }])
-  expect(refused).toBe(`cmod takes no label change for session ended, because ${labelProblem('Bad Key!', 'x')}`)
+  expect(sessionMetadataOf(String(rows[2]?.['content']))).toEqual({ harness: 'claude-code', isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })
+  expect(described.map(({ id, metadata }) => ({ id, metadata }))).toEqual([{ id: 'ended', metadata: { anyhost: { effort: 'xhigh' } } }])
+  expect(refused).toBe('cmod/Sessions.update takes the calling mod as context.caller, the name of the metadata entry it sets.')
+})
+
+test.concurrent('cmod sessions update --metadata on an ended session appends a row, read metadata shows the entry, and list --metadata keeps that session and no other', async () => {
+  const { home, folder, indexChanges, stop } = await servedHome()
+  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  const indexed = await indexChanges()
+
+  const set = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--metadata', 'anyhost={"effort":"xhigh"}')
+  await indexed()
+  const read = await cmodWith(home, outside, 'sessions', 'read', 'metadata', 'ended', '--json')
+  const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--metadata', 'anyhost.effort=xhigh', '--json')
+  const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n')
+  stop()
+
+  expect(set).toEqual({ exitCode: 0, stdout: 'Updated session ended.\n', stderr: '' })
+  expect(rows).toHaveLength(3)
+  expect(JSON.parse(read.stdout)).toEqual({ anyhost: { effort: 'xhigh' } })
+  expect((JSON.parse(listed.stdout) as { readonly id: string }[]).map(({ id }) => id)).toEqual(['ended'])
+})
+
+test.concurrent('cmod sessions update --title on an ended session appends a custom-title row the list shows, and --model there is refused, because it changes only a running session', async () => {
+  const { home, folder, indexChanges, stop } = await servedHome()
+  const outside = { CLAUDE_CODE_SESSION_ID: '' }
+  const indexed = await indexChanges()
+
+  const renamed = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--title', 'Port the parser')
+  await indexed()
+  const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')
+  const refused = await cmodWith(home, outside, 'sessions', 'update', 'ended', '--model', 'opus')
+  const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+  stop()
+
+  expect(renamed).toEqual({ exitCode: 0, stdout: 'Updated session ended.\n', stderr: '' })
+  expect(rows.at(-1)).toEqual({ type: 'custom-title', customTitle: 'Port the parser', sessionId: 'ended' })
+  expect((JSON.parse(listed.stdout) as { readonly id: string; readonly title: string }[]).find(({ id }) => id === 'ended')?.title).toBe('Port the parser')
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: ended is not running, so its model changes when it runs again. Resume it, then update it.\n'])
 })
 
 test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
@@ -643,7 +679,7 @@ test.concurrent('mail to an ended headless session bounces to the Log as a warni
   const logged = JSON.parse((await cmod(home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string }[]
 
   expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:'))])).toEqual([['warning', 'Mail 1 to session headless']])
-  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', 'Run it again'])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', '<cmod-message id="2">', 'Run it again', '</cmod-message>'])
   expect(readFileSync(join(home, 'hc-args'), 'utf8')).not.toContain('headless')
 })
 

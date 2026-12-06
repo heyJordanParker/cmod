@@ -3,7 +3,6 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { labelProblem } from '@cmodjs/core/src/records.js'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
@@ -28,6 +27,7 @@ async function servedSessions(held: Readonly<Record<string, Answers>>) {
   expect(await serving.firstLine()).toBe(`unix:${join(home, '.local/share/cmod/serve.sock')}`)
   const socket = join(home, '.local/share/cmod/serve.sock')
   const acted: Acted[] = []
+  const callers: string[] = []
   const waiting: { readonly session: string; readonly count: number; readonly resolve: () => void }[] = []
   const actedOn = (session: string) => acted.filter((each) => each[0] === session).length
   const plugins: RpcClient[] = []
@@ -39,8 +39,9 @@ async function servedSessions(held: Readonly<Record<string, Answers>>) {
       },
       handle: async (method, params) => {
         if (method !== '$/act') throw new Error(`The fake cmod plugin answers no ${method}.`)
-        const { action, input } = params as { readonly action: string; readonly input: unknown }
+        const { action, input, caller } = params as { readonly action: string; readonly input: unknown; readonly caller?: string }
         acted.push([session, action, input])
+        callers.push(caller ?? '')
         for (const each of waiting.filter((wait) => actedOn(wait.session) >= wait.count)) each.resolve()
         return answers[action]?.(input) ?? null
       },
@@ -51,7 +52,7 @@ async function servedSessions(held: Readonly<Record<string, Answers>>) {
     await plugin.request('$/hold', { session, project: home, cwd: home })
   }
   const actedTimes = (session: string, count: number) => new Promise<void>((resolve) => (actedOn(session) >= count ? resolve() : waiting.push({ session, count, resolve })))
-  return { home, acted, actedTimes, plugins, servePid: serving.child.pid, stop: () => serving.child.kill() }
+  return { home, acted, callers, actedTimes, plugins, servePid: serving.child.pid, stop: () => serving.child.kill() }
 }
 
 test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cmod plugin that holds the session, a send from inside Claude Code names that session as its sender, and read mail lists each mail with its state', async () => {
@@ -104,10 +105,10 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
     ['1  delivered  from outside a session to worker  prompt  Rerun the deploy', '2  delivered  from planner to worker  note  Tests pass.', '3  delivered  from planner to worker  prompt  Merged.'],
   ])
   expect(acted).toEqual([
-    ['worker', 'send', { type: 'prompt', text: 'Rerun the deploy' }],
+    ['worker', 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }],
     ['worker', 'send', { type: 'note', text: '<cmod-message from="planner" reply="cmod sessions send planner --reply-to 2">\nTests pass.\n</cmod-message>' }],
     ['worker', 'send', { type: 'prompt', text: '<cmod-message from="planner" reply="cmod sessions send planner --reply-to 3" reply-to="1">\nMerged.\n</cmod-message>' }],
-    ['stalled', 'send', { type: 'prompt', text: 'Go on' }],
+    ['stalled', 'send', { type: 'prompt', text: '<cmod-message id="4">\nGo on\n</cmod-message>' }],
     ['worker', 'abort', {}],
     ['worker', 'end', null],
     ['stalled', 'end', null],
@@ -179,43 +180,54 @@ provide('cmod/Sessions', {
 })
 `
 
-test.concurrent('cmod sessions start hands --harness, each --label, and every flag start does not know, in camelCase, to the provider of that harness with this session as the parent, harnesses lists every harness, and a label Kubernetes would refuse starts nothing', async () => {
+test.concurrent('cmod sessions start hands --harness, each --metadata entry, and every flag start does not know, in camelCase, to the provider of that harness with this session as the parent, harnesses lists every harness, and an entry name no mod could have starts nothing', async () => {
   const { home, acted, stop } = await servedSessions({ planner: {} })
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
   expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--label', 'team=ops', '--harness', 'codex', '--reasoning-effort', 'low', '--label', 'acme.dev/nightly=yes')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--metadata', 'anyhost={"effort":"high"}', '--harness', 'codex', '--reasoning-effort', 'low', '--metadata', 'oneclaude=a@b.c')
   const harnesses = await cmodWith(home, outside, 'sessions', 'harnesses')
-  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--label', 'Bad Key!=x')
-  const unvalued = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--label', 'team')
+  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--metadata', 'Any Host=1')
+  const unvalued = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade', '--metadata', 'anyhost')
   stop()
 
   expect(started).toEqual({ exitCode: 0, stdout: 'codex-1  Upgrade\n', stderr: '' })
-  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['planner', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', labels: { team: 'ops', 'acme.dev/nightly': 'yes' }, reasoningEffort: 'low' }]])
+  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['planner', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', metadata: { anyhost: { effort: 'high' }, oneclaude: 'a@b.c' }, reasoningEffort: 'low' }]])
   expect(harnesses).toEqual({ exitCode: 0, stdout: 'claude-code\ncodex\n', stderr: '' })
-  expect([refused.exitCode, refused.stderr]).toEqual([1, `cmod sessions: cmod sessions start takes no label Bad Key!=x, because ${labelProblem('Bad Key!', 'x')}\n`])
-  expect([unvalued.exitCode, unvalued.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --label key=value, not team.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: "Any Host" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.\n'])
+  expect([unvalued.exitCode, unvalued.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --metadata <name>=<json>, not anyhost.\n'])
   expect(acted).toEqual([])
 })
 
-test.concurrent('cmod sessions label sets key=value and removes key- through the cmod plugin that holds the session, refuses a label Kubernetes would refuse, and fork --label hands the labels to the fork', async () => {
+test.concurrent('cmod sessions update sets and removes a metadata entry as that mod and changes the title, model, effort, and color through the cmod plugin that holds the session, refuses a name no mod could have, and fork hands its model, effort, and metadata to the fork', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
-  const { home, acted, stop } = await servedSessions({ planner: { forkSession: task('bg-2') }, worker: {} })
+  const { home, acted, callers, stop } = await servedSessions({ planner: { forkSession: task('bg-2') }, worker: { callTool: () => ({ content: 'ok' }), surfaces: () => ['terminal', 'browser'] } })
 
-  const labelled = await cmodWith(home, outside, 'sessions', 'label', 'worker', 'team=ops', 'nightly-')
-  const refused = await cmodWith(home, outside, 'sessions', 'label', 'worker', 'Bad Key!=x')
-  const bare = await cmodWith(home, outside, 'sessions', 'label', 'worker')
-  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--label', 'team=ops')
+  const set = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--metadata', 'anyhost={"effort":"xhigh"}')
+  const removed = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--metadata', 'oneclaude=null')
+  const refused = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--metadata', 'Any Host=1')
+  const settings = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--title', 'Port the parser', '--model', 'opus', '--effort', 'low', '--color', 'blue')
+  const called = await cmodWith(home, outside, 'sessions', 'call-tool', 'worker', 'Read', '{"file_path":"/work/app/a.ts"}')
+  const surfaces = await cmodWith(home, outside, 'sessions', 'read', 'surfaces', 'worker')
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--model', 'opus', '--effort', 'low', '--metadata', 'anyhost={"effort":"low"}')
   stop()
 
-  expect(labelled).toEqual({ exitCode: 0, stdout: 'session/worker labeled\n', stderr: '' })
-  expect([refused.exitCode, refused.stderr]).toEqual([1, `cmod sessions: cmod sessions label takes no label Bad Key!=x, because ${labelProblem('Bad Key!', 'x')}\n`])
-  expect([bare.exitCode, bare.stderr]).toEqual([1, 'cmod sessions: cmod sessions label takes a session and at least one key=value to set or key- to remove.\n'])
+  expect(set).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect(removed).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect(settings).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: "Any Host" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.\n'])
+  expect(called).toEqual({ exitCode: 0, stdout: '{"content":"ok"}\n', stderr: '' })
+  expect(surfaces).toEqual({ exitCode: 0, stdout: 'terminal\nbrowser\n', stderr: '' })
   expect(forked).toEqual({ exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' })
   expect(acted).toEqual([
-    ['worker', 'label', { changes: { team: 'ops', nightly: null } }],
-    ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, labels: { team: 'ops' }, source: 'worker' }],
+    ['worker', 'update', { metadata: { effort: 'xhigh' } }],
+    ['worker', 'update', { metadata: null }],
+    ['worker', 'update', { title: 'Port the parser', model: 'opus', effort: 'low', color: 'blue' }],
+    ['worker', 'callTool', { name: 'Read', input: { file_path: '/work/app/a.ts' } }],
+    ['worker', 'surfaces', null],
+    ['planner', 'forkSession', { prompt: 'Try the other parser.', title: 'Other parser', isBackground: true, model: 'opus', effort: 'low', metadata: { anyhost: { effort: 'low' } }, source: 'worker' }],
   ])
+  expect(callers.slice(0, 2)).toEqual(['anyhost', 'oneclaude'])
 })
 
 test.concurrent('cmod sessions list names the device each session runs on and whether it runs, and read messages starts each line with the message id', async () => {
@@ -271,7 +283,7 @@ test.concurrent('cmod sessions takes any unique start of a session id, refuses a
   expect(sent).toEqual({ exitCode: 0, stdout: `Sent message 1 to session 345d8519 (php#) in ${home} on ${device.name}. It arrives as soon as the session can take it. cmod sessions read mail 345d8519 shows when it arrives.\n`, stderr: '' })
   expect(ambiguous).toEqual({ exitCode: 1, stdout: '', stderr: `cmod sessions: 2 sessions start with 345d. Give more of the id:\n2026-11-25 11:00  ${fork}  php# fork  running  on ${device.name}\n2026-11-25 10:00  ${maintainer}  php#  running  on ${device.name}\n` })
   expect(missing).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: no session id starts with abcdef12. cmod sessions list --every-project lists the sessions.\n' })
-  expect(acted).toEqual([[maintainer, 'send', { type: 'prompt', text: 'Rerun the deploy' }]])
+  expect(acted).toEqual([[maintainer, 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }]])
 })
 
 test.concurrent('a session Claude Code records as running before cmod indexed any transcript of it is listed with every project, and its id start reaches it', async () => {
@@ -287,7 +299,7 @@ test.concurrent('a session Claude Code records as running before cmod indexed an
 
   expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as readonly { readonly id: string; readonly title: string; readonly cwd: string; readonly startedAt: string; readonly isRunning: boolean; readonly status?: string }[]).map(({ id, title, cwd, startedAt, isRunning, status }) => ({ id, title, cwd, startedAt, isRunning, status }))]).toEqual([0, '', [{ id: started, title: 'Upgrade', cwd: home, startedAt: '2026-11-25T10:00:00.000Z', isRunning: true, status: 'busy' }]])
   expect(sent).toEqual({ exitCode: 0, stdout: `Sent message 1 to session b2349836 (Upgrade) in ${home} on ${device.name}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail b2349836 shows when it arrives.\n`, stderr: '' })
-  expect(acted).toEqual([[started, 'send', { type: 'prompt', text: 'Rerun the deploy' }]])
+  expect(acted).toEqual([[started, 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }]])
 })
 
 test.concurrent('a send names the title, project, and device of the session it reached, and whether the message starts a turn now or waits in its mail', async () => {

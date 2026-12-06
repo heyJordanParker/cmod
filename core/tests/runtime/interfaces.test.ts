@@ -965,7 +965,7 @@ test("an app that asks for the views of a session whose cmod plugin predates cmo
 })
 
 test("an app that asks for the views of a session that runs on this computer with no cmod plugin holding it hears to reload it, and one for a session that runs nowhere here hears that it runs nowhere here", async () => {
-  const running: Computer = { ...noSessions, sessions: (scope) => (scope['running'] === true ? [{ id: 's1', title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }] : []) }
+  const running: Computer = { ...noSessions, sessions: (scope) => (scope['running'] === true ? [{ id: 's1', title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }] : []) }
   const { serve, fetch } = servedComputer({}, {}, { computer: running })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
@@ -1069,7 +1069,7 @@ test("a session lists another device's sessions over the message channel, and a 
   const started: unknown[] = []
   let woke = () => undefined as void
   const isWoken = new Promise<void>((resolve) => (woke = resolve))
-  const ended = { id: 'devbox-1', title: 'Upgrade the dependencies', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: false, device: devboxDevice }
+  const ended = { id: 'devbox-1', title: 'Upgrade the dependencies', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: false, device: devboxDevice }
   const devices = linkedDevices({
     ...noSessions,
     sessions: () => [ended],
@@ -1090,7 +1090,7 @@ test("a session lists another device's sessions over the message channel, and a 
 
   expect(found.map((each) => each.device?.id)).toEqual([devboxDevice.id])
   expect(listed?.map((each) => [each.id, each.device])).toEqual([['devbox-1', devboxDevice]])
-  expect(started).toEqual([['devbox-1', 'send', { type: 'prompt', text: 'Run it again' }]])
+  expect(started).toEqual([['devbox-1', 'send', { type: 'prompt', text: unsigned(1, 'Run it again') }]])
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await devices.close()
 })
@@ -1098,7 +1098,7 @@ test("a session lists another device's sessions over the message channel, and a 
 test('cmod serve acts on no session it does not hold while another device runs it, so a message never starts a second copy there and is not stored here, and acts on one no device runs', async () => {
   const resumed: unknown[] = []
   const watched = watchedMail()
-  const running = { id: 'shared', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: true, device: devboxDevice }
+  const running = { id: 'shared', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: true, device: devboxDevice }
   const devices = linkedDevices({ ...noSessions, session: (id) => (id === 'shared' ? running : undefined) }, { ...noSessions, ...watched.mailbox, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined), unheld: async (session, action) => void resumed.push([session, action]) })
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
@@ -1116,10 +1116,11 @@ test('cmod serve acts on no session it does not hold while another device runs i
 
 const planner = { session: '4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57', title: 'Plan the release' }
 
+const unsigned = (id: number, text: string) => `<cmod-message id="${id}">\n${text}\n</cmod-message>`
 const fromPlanner = (id: number, text: string) => `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to ${id}">\n${text}\n</cmod-message>`
 
 function sessionNamed(id: string, isRunning: boolean) {
-  return { id, title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning }
+  return { id, title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning }
 }
 
 function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unknown = () => null, message: (input: unknown) => unknown = () => null) {
@@ -1164,14 +1165,19 @@ function watchedMail() {
   }
   let bounced = () => undefined as void
   const bounces = new Promise<void>((resolve) => (bounced = resolve))
+  const failing: { readonly count: number; readonly resolve: () => void }[] = []
+  let failures = 0
   const failed = async (id: number, failure: string) => {
     await kept.failed(id, failure)
+    failures += 1
+    for (const each of failing.filter((wait) => failures >= wait.count)) each.resolve()
     bounced()
   }
   return {
     mailbox: { ...kept, delivered, failed } satisfies Mailbox,
     bounces,
     deliveredTimes: (times: number) => new Promise<void>((resolve) => (count >= times ? resolve() : waiting.push({ count: times, resolve }))),
+    failedTimes: (times: number) => new Promise<void>((resolve) => (failures >= times ? resolve() : failing.push({ count: times, resolve }))),
   }
 }
 
@@ -1258,10 +1264,11 @@ test("a delivery a cmod plugin that accepts mail does not take within acceptMs b
   await send('worker', { type: 'note', text: 'The deploy key rotated.' })
   await inFlight
   clock.pass(acceptMs)
-  await watched.deliveredTimes(1)
+  await watched.deliveredTimes(2)
 
   const failure = `Session ${planner.session} did not take $/message within 30 s, so cmod stopped delivering it. Send it again.`
-  expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
+  expect(sender.acted).toEqual([['send', { type: 'note', text: `Mail 1 to session worker bounced: ${failure}` }]])
+  expect((await computer.mail('worker', {})).filter((mail) => mail.session === 'worker').map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
     [1, true, failure],
     [2, false, undefined],
   ])
@@ -1293,7 +1300,7 @@ test("a delivery whose holder's connection closes before it answers bounces as f
     [1, true, failure],
     [2, false, undefined],
   ])
-  expect(worker.acted).toEqual([['send', { type: 'prompt', text: 'Ship it.' }]])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: unsigned(2, 'Ship it.') }]])
   expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
   await app.close()
   await worker.plugin.close()
@@ -1334,10 +1341,37 @@ test('a mail no session took within mailTtlMs of its send bounces at the next de
     [1, true, failure],
     [2, false, undefined],
   ])
-  expect(worker.acted).toEqual([['send', { type: 'prompt', text: 'Ship it.' }]])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: unsigned(2, 'Ship it.') }]])
   expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
   await app.close()
   await worker.plugin.close()
+  serve.close()
+})
+
+test('a bounced mail sends its sender a note naming the mail, the receiver, and why, and a bounce of that note sends no further note', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' || id === 'planner' ? sessionNamed(id, true) : undefined) } })
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: { session: 'planner', title: 'Plan' } })
+  clock.pass(mailTtlMs + 1)
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await watched.failedTimes(1)
+  clock.pass(mailTtlMs + 1)
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  await watched.failedTimes(2)
+
+  const failure = 'No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.'
+  expect((await computer.mail('planner', {})).filter((mail) => mail.session === 'planner').map((mail) => [mail.type, mail.text, mail.from, mail.failure])).toEqual([
+    ['note', `Mail 1 to session worker bounced: ${failure}`, undefined, failure],
+  ])
+  expect(planner.acted).toEqual([])
+  expect((await computer.mail('worker', {})).filter((mail) => mail.session === 'worker')).toHaveLength(1)
+  await app.close()
+  await worker.plugin.close()
+  await planner.plugin.close()
   serve.close()
 })
 
@@ -1372,7 +1406,7 @@ test('an ended session a send resumes gets only the fresh mail, and the mail tha
   await send('worker', { type: 'prompt', text: 'Ship it.' })
   await watched.deliveredTimes(1)
 
-  expect(resumed).toEqual([['worker', 'send', { type: 'prompt', text: 'Ship it.' }]])
+  expect(resumed).toEqual([['worker', 'send', { type: 'prompt', text: unsigned(2, 'Ship it.') }]])
   expect((await computer.mail('worker', {})).map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure === undefined])).toEqual([
     [1, true, false],
     [2, false, true],
@@ -1542,7 +1576,7 @@ test("a send to a session that runs with no cmod plugin holding it stays queued,
   expect(worker.acted).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
     ['send', { type: 'note', text: 'The deploy key rotated.' }],
-    ['send', { type: 'prompt', text: 'Ship it.' }],
+    ['send', { type: 'prompt', text: unsigned(3, 'Ship it.') }],
   ])
   expect((await computer.queued('worker')).map((mail) => mail.id)).toEqual([])
   expect(reported).toEqual([])
@@ -1580,7 +1614,7 @@ test("a mail whose holder's act fails stays queued, holds back the session's lat
   ])
   expect(kept).toEqual([1, 2])
   expect(reported).toEqual(['Error: Claude Code dropped the prompt: the session is closing'])
-  expect(worker.acted.map((each) => (each as readonly [string, { readonly text: string }])[1].text)).toEqual(['Rerun the deploy', 'Rerun the deploy', 'Rerun the deploy', 'Rerun the deploy', 'Ship it.', 'Tag it.'])
+  expect(worker.acted.map((each) => (each as readonly [string, { readonly text: string }])[1].text)).toEqual([unsigned(1, 'Rerun the deploy'), unsigned(1, 'Rerun the deploy'), unsigned(1, 'Rerun the deploy'), unsigned(1, 'Rerun the deploy'), unsigned(2, 'Ship it.'), unsigned(3, 'Tag it.')])
   expect(await computer.queued('worker')).toEqual([])
   await app.close()
   await worker.plugin.close()
@@ -1696,7 +1730,7 @@ test('mail to an ended session stays queued while a cmod/Sessions provider does 
 
   const silent = (session: string) => `Error: cmod could not ask mac whether it runs session ${session}, so it starts no copy of it here: The devbox did not answer within 30 s.`
   expect(keptWhileSilent).toEqual([1])
-  expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: 'Run it again' }]])
+  expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: unsigned(1, 'Run it again') }]])
   expect((await computer.mail('ended', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect((await computer.mail('lost', {})).map((mail) => [mail.deliveredAt === undefined, mail.failure])).toEqual([[true, 'No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.']])
   expect(reported).toEqual([silent('ended'), silent('lost'), 'Error: Mail 2 to session lost failed: No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.'])
@@ -1728,11 +1762,11 @@ test('cmod serve asks every cmod/Sessions provider at once whether it runs a ses
   }
   const { app } = appOn(fetch)
 
-  const labelled = app.request('cmod/Sessions.label', ['ended', { changes: { team: 'core' } }])
+  const described = app.request('cmod/Sessions.update', ['ended', { metadata: { effort: 'high' } }, { caller: 'anyhost' }])
   await isBothAsked
   release()
 
-  expect(await labelled).toEqual({ session: 'ended', action: 'label' })
+  expect(await described).toEqual({ session: 'ended', action: 'update' })
   expect(asked.toSorted()).toEqual(['anyhost', 'fleet'])
   await app.close()
   for (const program of programs) await program.client.close()

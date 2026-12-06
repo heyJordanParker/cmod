@@ -15,7 +15,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 
 export type Script = {
   readonly sessions: SessionsClient['sessions']
-  answer(method: string, input: unknown): Promise<unknown>
+  answer(method: string, input: unknown, caller?: string): Promise<unknown>
   provide: ReturnType<typeof serveConversations>['provide']
   readonly providers: Imports['providers']
   close(): Promise<void>
@@ -37,16 +37,16 @@ export function connectScript(name: string, project: string = process.cwd()): Sc
     tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal),
   })
   const provided = createProviders({ name, call: (to, method, input) => answer(method, input, to), changed: () => undefined, after: (ms, then) => claude.clock.after(ms, then), report: (error) => report('providers', 'A provider listener failed', error) })
-  const answer = async (method: string, input: unknown, to: string = cmodPluginName): Promise<unknown> => {
+  const answer = async (method: string, input: unknown, to: string = cmodPluginName, caller = name): Promise<unknown> => {
     if (to !== cmodPluginName) throw new Error(`${to} is not installed. A cmod run script reaches only cmod serve.`)
-    const answered = await conversations.answer({ to, method, input, caller: name })
+    const answered = await conversations.answer({ to, method, input, caller })
     if (answered === undefined) throw new Error(`cmod ${name}: the script's sessions have no ${method}.`)
     if ('deny' in answered && typeof answered.deny === 'string') throw new Error(answered.deny)
     return 'value' in answered ? answered.value : undefined
   }
   return {
     sessions: client.sessions,
-    answer: (method, input) => answer(method, input),
+    answer: (method, input, caller) => answer(method, input, cmodPluginName, caller),
     provide: (named, methods) => conversations.provide(named, methods),
     providers: (named) => provided.providers(named) as never,
     close: () => conversations.close(),

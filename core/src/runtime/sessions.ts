@@ -10,10 +10,10 @@ import { TurnEnd, TurnStart, type Turn } from '../session/context/turn/turn.js'
 import { forkAgentType, searchLimit, type ContextData, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '../session/conversation.js'
 import { GoalChange, type Goal } from '../session/goal/goal.js'
 import { TaskEnd, TaskStart, type Task } from '../session/goal/task.js'
-import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type ForkArgs, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type SessionEvent, type ListOptions, type Labels, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
+import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type ForkArgs, type Mail, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
-import { claudeCodeHarness, labelProblem, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
@@ -48,20 +48,8 @@ export const conversationMethods = {
 
 export type ToldMetadata = SessionMetadata & { readonly session: string }
 
-export type LabelChanges = Readonly<Record<string, string | null>>
-
-export function labelsProblem(labels: Readonly<Record<string, unknown>>): string | undefined {
-  return Object.entries(labels)
-    .map(([key, value]) => (typeof value === 'string' || value === null ? labelProblem(key, value) : `the label ${key} takes a text value, or null to remove it.`))
-    .find((problem) => problem !== undefined)
-}
-
 export function harnessOf(task: { readonly harness?: string }): string {
   return task.harness ?? claudeCodeHarness
-}
-
-export function relabeled(labels: Labels, changes: LabelChanges): Labels {
-  return Object.fromEntries(Object.entries({ ...labels, ...changes }).filter((entry): entry is [string, string] => entry[1] !== null))
 }
 
 export type SessionColor = { readonly session: string; readonly color?: string }
@@ -72,14 +60,14 @@ export function subagentTranscript(sessionTranscript: string | undefined, task: 
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
-const sessionFields: Readonly<Record<keyof SessionData, true>> = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, harness: true, parent: true, isHeadless: true, labels: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true }
+const sessionFields: Readonly<Record<keyof SessionData, true>> = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, harness: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true }
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'label'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -177,7 +165,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
   const parents = new Map<string, Map<string, string | undefined>>()
   const readingParents = new Map<string, Promise<Map<string, string | undefined>>>()
   const known = new Map<string, SessionData>()
-  let current: SessionData = { id: '', title: '', project: '', cwd: '', model: '', harness: claudeCodeHarness, isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }
+  let current: SessionData = { id: '', title: '', project: '', cwd: '', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
   let told: SessionColor = { session: '' }
   let described: ToldMetadata | undefined
 
@@ -349,8 +337,8 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       ...data,
       ...recordPart({ ...scope, ...(task === undefined ? {} : { task }), turn: data.prompt.id }, data.closedAt === undefined ? undefined : `turn ${data.prompt.id}`),
       messages: () => messagesFrom(conversationMethods.messages, { session: scope.session, turn: data.prompt.id, ...(task === undefined ? {} : { task }) }),
-      abort: async () => {
-        if (data.closedAt !== undefined) throw new Error(`${name}: turn ${data.prompt.id} has ended, so there is nothing to abort.`)
+      stop: async () => {
+        if (data.closedAt !== undefined) throw new Error(`${name}: turn ${data.prompt.id} has ended, so there is nothing to stop.`)
         const session = scope.session ?? current.id
         await act(session, 'abort', { turn: data.prompt.id }, task === undefined ? undefined : { session, task })
       },
@@ -475,24 +463,35 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     if (isOwner) return session as unknown as Sessions['current']
     const startedBy = async (owner: string, starting: Promise<TaskData>): Promise<Task> => taskOf(owner, await starting.catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))))
     const started = (starting: Promise<TaskData>): Promise<Task> => startedBy(id(), starting)
+    const named = <Given extends { readonly metadata?: JsonValue }>(task: Given): Given => (task.metadata === undefined ? task : { ...task, metadata: withMetadataEntry({}, name, task.metadata) })
     return Object.assign(session, {
-      startTask: (task: TaskStartArgs): Promise<Task> => started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act<TaskData>(id(), 'startBackgroundTask', task) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task)),
-      label: async (changes: LabelChanges): Promise<void> => {
-        const problem = labelsProblem(changes)
-        if (problem !== undefined) throw new Error(`${name}: ${problem}`)
-        const told = await act<ToldMetadata | null>(id(), 'label', { changes })
+      startTask: (task: TaskStartArgs): Promise<Task> => started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act<TaskData>(id(), 'startBackgroundTask', named(task)) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task)),
+      update: async (changes: SessionUpdate): Promise<void> => {
+        try {
+          updateOf(changes)
+          if (changes.metadata !== undefined) withMetadataEntry(read().metadata, name, changes.metadata)
+        } catch (error) {
+          throw new Error(`${name}: ${messageOf(error)}`)
+        }
+        const told = await act<ToldMetadata | null>(id(), 'update', changes)
         if (told === null) return
         if (told.session === current.id) redescribe(told)
         else relist(told)
       },
       fork: (task: ForkArgs): Promise<Task> => {
         if (isHere() && task.isBackground !== true && task.at === undefined) return started(spawnTask(claude, task, current.id))
-        if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...task, source: id() }))
-        return started(act<TaskData>(id(), 'fork', task))
+        if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...named(task), source: id() }))
+        return started(act<TaskData>(id(), 'fork', named(task)))
       },
       delete: async () => {
         await act(id(), 'delete', null)
       },
+      compact: async (options: { readonly keep?: string } = {}): Promise<CommandRunsAt> => {
+        const isTurning = (await session.turn()) !== undefined
+        await act(id(), 'compact', options)
+        return { runs: isTurning ? 'afterTurn' : 'now' }
+      },
+      mail: (options: { readonly last?: number } = {}) => call<Mail[]>(conversationMethods.mail, { session: id(), ...options }),
       reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null),
       reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null),
       restart: () => act<CommandRunsAt>(id(), 'restart', null),
@@ -514,7 +513,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
         harness: claudeCodeHarness,
         ...(isBackground ? { parent: session } : {}),
         isHeadless: isBackground ? (known.get(data.id)?.isHeadless ?? false) : (parent?.isHeadless ?? false),
-        labels: (isBackground ? known.get(data.id)?.labels : undefined) ?? {},
+        metadata: (isBackground ? known.get(data.id)?.metadata : undefined) ?? {},
         cwd: parent?.cwd ?? '',
         ...(transcriptPath === undefined ? {} : { transcriptPath }),
         isRunning: data.closedAt === undefined && (isBackground || (parent?.isRunning ?? true)),
@@ -807,7 +806,7 @@ const processFields: { readonly [Name in ProcessFieldsName]: (input: HookFields)
 
 export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartArgs, forkedFrom?: string): Promise<TaskData> {
   if (task.title.trim() === '') throw new Error('a task needs a title.')
-  if (task.labels !== undefined) throw new Error('labels belong to a session, so a task with labels runs as a background session. Add isBackground: true.')
+  if (task.metadata !== undefined) throw new Error('metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
   const { name, agentType, model, cwd }: TaskStartArgs = forkedFrom === undefined ? task : { prompt: task.prompt, title: task.title, agentType: forkAgentType }
   const started = await claude.agent.spawn({
     prompt: task.prompt,
@@ -849,12 +848,12 @@ export function resultOf(where: Pick<Place, 'session' | 'context' | 'turn'>, cal
   return { ...base, output: answered.result ?? answered.text, isError: answered.isError === true }
 }
 
-function searchOptionsOf({ running, since, everyProject, labels, before }: SearchOptions): Readonly<Record<string, unknown>> {
+function searchOptionsOf({ running, since, everyProject, metadata, before }: SearchOptions): Readonly<Record<string, unknown>> {
   return {
     ...(running === undefined ? {} : { running }),
     ...(since === undefined ? {} : { since }),
     ...(everyProject === undefined ? {} : { everyProject }),
-    ...(labels === undefined ? {} : { labels }),
+    ...(metadata === undefined ? {} : { metadata }),
     ...(before === undefined ? {} : { before: { session: before.session, id: before.id } }),
   }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { CmodInterfaces } from 'claude-code'
+import type { CmodInterfaces, JsonValue } from 'claude-code'
 import { defineMod } from '../src/mod.js'
 import { formatEvent, parseEvent, scriptsSha256, type RunnerEvent, type Steps } from '../src/records.js'
 import { testMod } from '../src/testing.js'
@@ -69,19 +69,19 @@ test('a mod answers every method the cmod plugin of @cmodjs/core 7.0.0 added', a
   for (const method of ['cmod:provided', 'cmod:heard']) expect(await refusal(method)).not.toContain('has no method')
 })
 
-test('a sessions provider typed by the published contract answers the harness, parent, headless run, and labels cmod serve routes to it', () => {
+test('a sessions provider typed by the published contract answers the harness, parent, headless run, and metadata cmod serve routes to it', () => {
   type Provided = CmodInterfaces['cmod/Sessions']['methods']
-  const labelled: Record<string, Record<string, string>> = {}
-  const provider: Pick<Provided, 'harnesses' | 'label' | 'session' | 'startTask'> = {
+  const described: Record<string, Record<string, JsonValue>> = {}
+  const provider: Pick<Provided, 'harnesses' | 'update' | 'session' | 'startTask'> = {
     harnesses: () => ['codex'],
-    label: (session, { changes }) => void (labelled[session] = Object.fromEntries(Object.entries(changes).filter((entry): entry is [string, string] => entry[1] !== null))),
-    session: (id) => ({ id, title: 'Port the parser', project: '/work/app', cwd: '/work/app', model: 'gpt-5', startedAt: '2026-12-05T10:00:00.000Z', lastAt: '2026-12-05T10:05:00.000Z', harness: 'codex', parent: 'orchestrator', isHeadless: true, labels: labelled[id] ?? {}, isRunning: false }),
+    update: (session, { metadata }, context) => void (described[session] = { ...described[session], [context?.caller ?? '']: metadata ?? null }),
+    session: (id) => ({ id, title: 'Port the parser', project: '/work/app', cwd: '/work/app', model: 'gpt-5', startedAt: '2026-12-05T10:00:00.000Z', lastAt: '2026-12-05T10:05:00.000Z', harness: 'codex', parent: 'orchestrator', isHeadless: true, metadata: described[id] ?? {}, isRunning: false }),
     startTask: (_session, task) => ({ id: 'worker', title: task.title, openedBy: 'orchestrator', openedAt: '2026-12-05T10:00:00.000Z', ...(task.effort === undefined ? {} : { isBackground: true }) }),
   }
 
-  provider.label('worker', { changes: { team: 'ops', nightly: null } })
+  provider.update('worker', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
 
   expect(provider.harnesses()).toEqual(['codex'])
-  expect(provider.session('worker')).toMatchObject({ harness: 'codex', parent: 'orchestrator', isHeadless: true, labels: { team: 'ops' } })
-  expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', labels: { team: 'ops' } })).toMatchObject({ isBackground: true })
+  expect(provider.session('worker')).toMatchObject({ harness: 'codex', parent: 'orchestrator', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' } } })
+  expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })

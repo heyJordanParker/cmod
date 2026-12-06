@@ -1,10 +1,10 @@
 import type { Args, EventResult, Frozen } from 'claude-code'
-import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import { createConversation, emptyConversation, ownerOfSpawn, startedMetadata, taskVariable, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
+import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, taskVariable, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Session, UsageChange, type BeforeEvent, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/goal/goal.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
@@ -17,13 +17,13 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { runCmod } from './programs.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
-import { conversationMethods, everySession, harnessOf, isAct, isHeardBy, isInScope, labelsProblem, pickedColor, relabeled, resultOf, spawnTask, usageOf, type Act, type LabelChanges, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
+import { conversationMethods, everySession, harnessOf, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -129,6 +129,7 @@ export function serveConversations({
   let endsAfterTurn = false
   let compactsAfterTurn: { readonly keep?: string } | undefined
   const commandsAfterTurn = new Set<DevCommand>()
+  const settingsAfterTurn = new Map<string, string>()
   let reloadPlugins = async () => {
     await claude.command.run({ command: devCommands.reloadPlugins })
   }
@@ -142,6 +143,14 @@ export function serveConversations({
   const openCalls = new Map<string, ToolCallArgs>()
   type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
   const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
+  const submitMail = async (text: string): Promise<Entered> => {
+    const line = mailLineOf(text)
+    if (line === undefined) return claude.prompt.submit({ text })
+    const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
+    void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
+    return claude.prompt.submit({ text: line })
+  }
   const tellStatus = () => {
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
@@ -181,7 +190,7 @@ export function serveConversations({
     const failure = e.reason === 'refusal' ? (e.refusal.explanation ?? e.refusal.category ?? 'Claude refused to answer.') : failedWith
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
-    for (const { text, enter } of intoTurn.splice(0)) enter(claude.prompt.submit({ text }))
+    for (const { text, enter } of intoTurn.splice(0)) enter(submitMail(text))
     return completed
   })
   router.add('tool.call', async (e, next) => {
@@ -216,6 +225,7 @@ export function serveConversations({
     if (task === undefined && endsAfterTurn) endSoon()
     if (task === undefined && compactsAfterTurn !== undefined && !isInterrupted) claude.clock.after(1, () => void compactNow())
     if (task === undefined && commandsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void runAfterTurn())
+    if (task === undefined && settingsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void changeSettings())
     return below
   }
   const compactNow = async () => {
@@ -244,6 +254,11 @@ export function serveConversations({
     if (carriesOn && !outlivesPlugin) await claude.prompt.submit({ text: carriedOn(command) })
     if (carriesOn && command === devCommands.reloadPlugins) await carryOnAfterCommand()
   }
+  const changeSettings = async () => {
+    const asked = [...settingsAfterTurn]
+    settingsAfterTurn.clear()
+    for (const [command, args] of asked) await claude.command.run({ command, args }).catch((error: unknown) => report(command, `Could not run /${command}`, error))
+  }
   const typeInTerminal = async (keys: string) => {
     const terminals = (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: terminalInterface })).map((identity) => providerPeer(local.client, identity))
     const refused: string[] = []
@@ -268,7 +283,7 @@ export function serveConversations({
     await claude.store.delete(carriesOnKey())
     await claude.prompt.submit({ text: carriedOn(command) })
   }
-  router.add('classic.Stop', async (e, next) => endTurn({ reason: 'answer', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted))
+  router.add('classic.Stop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted))
   router.add('classic.StopFailure', async (e, next) => {
     const text = e.error_details ?? e.last_assistant_message ?? String(e.error)
     failedWith = text
@@ -276,9 +291,9 @@ export function serveConversations({
       endedTurn = { ...endedTurn, failure: text }
       tellStatus()
     }
-    return endTurn({ reason: 'error', failure: { type: String(e.error), text } })(await next(e))
+    return endTurn({ reason: 'failed', failure: text })(await next(e))
   })
-  router.add('classic.SubagentStop', async (e, next) => endTurn({ reason: 'answer', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, e.agent_id)(await next(e), next.signal.aborted))
+  router.add('classic.SubagentStop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, e.agent_id)(await next(e), next.signal.aborted))
   router.add('classic.Stop', async (e, next) => {
     const below = await next(e)
     if (below.block === undefined && !next.signal.aborted) {
@@ -324,6 +339,7 @@ export function serveConversations({
     if (method === sessionActs.act) {
       const { action, input, caller, task } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string }
       if (!isAct(action)) throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message)
+      if (action === 'update' && caller === undefined && isObject(input) && input['metadata'] !== undefined) throw new RpcError(rpcCodes.invalidParams, 'update takes the calling mod as its caller, the name of the metadata entry it sets.')
       return perform(caller ?? cmodPluginName, action, input, task)
     }
     if (method === sessionActs.ui) {
@@ -668,7 +684,7 @@ export function serveConversations({
     listenToServe()
     void starting.then(() => reconcileTasks())
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
-    void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its labels`, error))
+    void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))
   }
@@ -676,7 +692,7 @@ export function serveConversations({
   let described: ToldMetadata | undefined
   let onMetadata: (told: ToldMetadata) => void = () => undefined
 
-  const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), labels: {} }
+  const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
   const tellMetadata = async (id: string) => {
     const metadata = await heldMetadata()
@@ -704,16 +720,23 @@ export function serveConversations({
     if (isNew) {
       const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
       if (session === id) await describe(() => startedMetadata(env, !isInteractive))
+      const color = startedColor(env)
+      if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })
     }
     await tellMetadata(id)
   }
 
-  const label = async (input: unknown) => {
-    const changes = isObject(input) && isObject(input['changes']) ? input['changes'] : undefined
-    if (changes === undefined) throw new Error('label takes { changes }: each label key with its new value, or null to remove it.')
-    const problem = labelsProblem(changes)
-    if (problem !== undefined) throw new Error(problem)
-    return describe((metadata) => ({ ...metadata, labels: relabeled(metadata.labels, changes as LabelChanges) }))
+  const update = async (caller: string, input: unknown) => {
+    const changes = updateOf(input)
+    const { metadata } = changes
+    if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
+    for (const [setting, command] of Object.entries(settingCommands)) {
+      const value = changes[setting as keyof typeof settingCommands]
+      if (value === undefined) continue
+      if (engineTurns.has('')) settingsAfterTurn.set(command, value)
+      else await claude.command.run({ command, args: value })
+    }
+    return metadata === undefined ? null : describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
   }
 
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
@@ -883,7 +906,7 @@ export function serveConversations({
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
-    if (action === 'label') return label(input)
+    if (action === 'update') return update(caller, input)
     if (action === 'end') {
       if (engineTurns.has('')) {
         endsAfterTurn = true
@@ -921,7 +944,7 @@ export function serveConversations({
           })
           .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
       if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
-      else landed(claude.prompt.submit({ text, ...(as === Person ? { asUser: true } : {}) }))
+      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : submitMail(text))
       return null
     }
     if (action === 'startTask') return spawnTask(claude, input as TaskStartArgs)
@@ -946,7 +969,7 @@ export function serveConversations({
     if (turnId === undefined) throw new Error(`no turn is running in ${task === undefined ? `session ${session}` : `task ${task}`}.`)
     const asked = isObject(input) ? input['turn'] : undefined
     const open = task === undefined ? conversation.state.turn : conversation.state.taskTurns[task]
-    if (asked !== undefined && open?.prompt.id !== asked) throw new Error(`turn ${String(asked)} has ended, so there is nothing to abort.`)
+    if (asked !== undefined && open?.prompt.id !== asked) throw new Error(`turn ${String(asked)} has ended, so there is nothing to stop.`)
     await claude.turn.abort({ turnId })
     return null
   }
@@ -966,7 +989,7 @@ export function serveConversations({
   const startBackground = async (task: TaskStartArgs, forkedFrom?: string, at?: string): Promise<TaskData> => {
     if (task.title.trim() === '') throw new Error('a task needs a title.')
     if (task.name !== undefined) throw new Error('a background task takes no name.')
-    const fresh: Partial<TaskStartArgs> = forkedFrom === undefined ? task : {}
+    const fresh: Partial<TaskStartArgs> = task
     const asked: TaskData = { id: '', title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
     const answer = (await wants(TaskStart)) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined
     if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
@@ -1000,8 +1023,9 @@ export function serveConversations({
       ...(at === undefined ? [] : ['--at', at]),
       ...harnessFlags({ ...fresh, ...owner }),
       ...textArg('--model', owner.model ?? fresh.model),
+      ...textArg('--color', task.color),
       ...(harnessOf(task) === claudeCodeHarness ? [] : ['--harness', harnessOf(task)]),
-      ...Object.entries(task.labels ?? {}).flatMap(([key, value]) => ['--label', `${key}=${value}`]),
+      ...Object.entries(isObject(task.metadata) ? task.metadata : {}).flatMap(([name, value]) => ['--metadata', `${name}=${JSON.stringify(value)}`]),
       '--cwd',
       folder === undefined ? here : resolve(here, folder),
       '--json',
@@ -1087,7 +1111,7 @@ export function serveConversations({
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'labels']) })
+      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata']) })
       return found.map(asHeld)
     },
     async [conversationMethods.harnesses]() {
@@ -1097,7 +1121,7 @@ export function serveConversations({
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.search](request) {
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])
-      const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'labels', 'before', 'limit']), record }
+      const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'before', 'limit']), record }
       const pages = await Promise.all((await providers()).map((client) => client.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : []))))
       const found = fusedRanks(pages)
       return typeof request['limit'] === 'number' ? found.slice(0, request['limit']) : found
@@ -1178,8 +1202,9 @@ export function serveConversations({
     async [conversationMethods.act](request, caller) {
       if (caller === undefined) throw new Error('cmod hears no caller for this action.')
       const target = String(request['session'])
-      const action = String(request['action']) as Act
+      const action = String(request['action'])
       const task = typeof request['task'] === 'string' ? request['task'] : undefined
+      if (action === replacedLabel) throw new Error(`${caller}: cmod 10.0.0 replaced labels with metadata. Call session.update({ metadata }) instead.`)
       if (!isAct(action)) throw new Error(`cmod takes no action named ${action}.`)
       if (target === (await claude.session.id())) return perform(caller, action, request['input'], task)
       const input = action === 'send' && task === undefined ? await fromHere(request['input']) : request['input']
@@ -1259,7 +1284,9 @@ function textArg(flag: string, value: unknown): string[] {
   return typeof value === 'string' ? [flag, value] : []
 }
 
-const taskStartKeys: ReadonlySet<string> = new Set(['prompt', 'title', 'harness', 'model', 'cwd', 'device', 'labels', 'isBackground', 'name'])
+const replacedLabel = 'label'
+
+const taskStartKeys: ReadonlySet<string> = new Set(['prompt', 'title', 'harness', 'model', 'cwd', 'device', 'metadata', 'color', 'isBackground', 'name', 'at', 'source'])
 
 function harnessFlags(task: object): string[] {
   return Object.entries(task).flatMap(([key, value]) => (taskStartKeys.has(key) || value === undefined ? [] : [`--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`, String(value)]))

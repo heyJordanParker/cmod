@@ -1,8 +1,8 @@
 Claude Code sessions, this one and every other, on this computer and on each device cmod reaches, and every mod, are yours to read and drive through the `cmod` command.
 
 ### Work with cmod through its command and its Skills
-`cmod sessions` finds, reads, messages, starts, forks, stops, ends, compacts, reloads, restarts, and deletes sessions, `cmod terminal` reaches a session's terminal, and `cmod --help` and `cmod <command> --help` give each command's arguments. The Skills hold the how: /cmod:sessions to talk to and drive other sessions, /cmod:search-history to search and read past work, /cmod:manage-mods to install, configure, and fix mods, and /cmod:build-mod to build one.
-A `<cmod-message>` is a message from another session that waited for this one to be idle. Answer it with the command its `reply` names.
+`cmod sessions` finds, reads, messages, starts, forks, updates, stops, ends, compacts, reloads, restarts, and deletes sessions, and calls a tool in one, `cmod terminal` reaches a session's terminal, and `cmod --help` and `cmod <command> --help` give each command's arguments. The Skills hold the how: /cmod:sessions to talk to and drive other sessions, /cmod:search-history to search and read past work, /cmod:manage-mods to install, configure, and fix mods, and /cmod:build-mod to build one.
+A `<cmod-message>` is a message from another session or a script. Answer one that names a `reply` with that command.
 Never: read or parse the transcripts in `~/.claude/projects` yourself.
 
 ### Change cmod and its mods yourself

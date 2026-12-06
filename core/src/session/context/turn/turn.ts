@@ -13,10 +13,10 @@ export type Turn = RecordPart & {
   readonly openedAt: string
   readonly closedAt?: string
   readonly answer?: string
-  readonly reason?: 'answer' | 'error'
-  readonly failure?: { readonly type: string; readonly text: string }
+  readonly reason?: 'answered' | 'stopped' | 'failed'
+  readonly failure?: string
   readonly device?: Device
   readonly isAfterRefusal?: true
   messages(): Promise<Message[]>
-  abort(): Promise<void>
+  stop(): Promise<void>
 }

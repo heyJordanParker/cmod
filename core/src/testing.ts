@@ -220,7 +220,7 @@ export function testMod<State extends object, Declared extends Options = Options
     const held = conversations.color()
     if (held.color !== undefined) await tellColor(held)
     const metadata = conversations.metadata()
-    if (name !== cmodPluginName && (metadata.parent !== undefined || Object.keys(metadata.labels).length > 0)) await callMod(conversationMethods.sessionMetadata, metadata)
+    if (name !== cmodPluginName && (metadata.parent !== undefined || Object.keys(metadata.metadata).length > 0)) await callMod(conversationMethods.sessionMetadata, metadata)
   }
   let declaredViews: ReturnType<typeof viewsOf> = []
   let declaredPages: ReturnType<typeof pagesOf> = []
@@ -554,7 +554,9 @@ export function testMod<State extends object, Declared extends Options = Options
       await widgetsOf()
       await fake.settle()
     }
-    const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal), signal)
+    const origin = (input as { readonly origin?: { readonly kind?: string; readonly name?: string } }).origin
+    const isOwnRaise = event === 'prompt.submit' && origin?.kind === 'plugin' && origin.name === name
+    const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal)), signal)
     await fake.settle()
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)
     return answer
@@ -845,7 +847,7 @@ export function testMod<State extends object, Declared extends Options = Options
     },
     endTurn: async (ending, options) => {
       await start()
-      await settled(conversations.endTurn(ending === undefined ? undefined : { ...ending, ...(ending.failure === undefined ? {} : { reason: 'error' as const }) }, options?.task))
+      await settled(conversations.endTurn(ending === undefined ? undefined : { ...ending, ...(ending.failure === undefined ? {} : { reason: 'failed' as const }) }, options?.task))
     },
     compact: async () => {
       await start()

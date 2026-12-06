@@ -2,7 +2,7 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, type Stats } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
-import { dataFolder, isAtLeast, isObject, storeFolder, type SessionMetadata } from '@cmodjs/core/src/records.js'
+import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { Message, messagesOf, rowOfLine, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
@@ -14,7 +14,7 @@ import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-cal
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
 import { TaskEnd, TaskStart, type TaskStatus } from '@cmodjs/core/src/session/goal/task.js'
-import { UsageChange, type Labels, type Usage } from '@cmodjs/core/src/session/session.js'
+import { UsageChange, type Usage } from '@cmodjs/core/src/session/session.js'
 import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
 import type { IndexMethods } from './history-worker.js'
@@ -35,7 +35,7 @@ type Meta = { readonly task: string; readonly title: string; readonly agentType:
 
 type Step = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw; readonly changes: readonly SessionChange[] }
 
-export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly labels?: Labels; readonly held?: readonly string[] }
+export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[] }
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
@@ -56,7 +56,7 @@ create virtual table message_text using fts5 (said, note, call, other, tokenize 
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 16
+const indexVersion = 17
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
@@ -776,10 +776,22 @@ type SessionRow = { id: string; folder: string; project: string; cwd: string; mo
 const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, is_fork_checked, metadata,
   case when forked_from is null and is_fork_checked = 0 then exists (select 1 from messages where session = sessions.id and task = '') else 0 end as is_indexed`
 
+function metadataOfRow(metadata: string | null): SessionMetadata {
+  return (metadata === null ? undefined : sessionMetadataFrom(JSON.parse(metadata))) ?? metadataOf({})
+}
+
+function sessionsHolding(db: Database, wanted: Metadata): string[] {
+  return db
+    .query<{ id: string; metadata: string | null }, []>('select id, metadata from sessions where metadata is not null')
+    .all()
+    .filter((row) => holdsMetadata(metadataOfRow(row.metadata).metadata, wanted))
+    .map((row) => row.id)
+}
+
 function sessionDataOf(db: Database, row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
   const forkedFrom = row.forked_from ?? (row.is_fork_checked === 0 && row.is_indexed === 1 ? foundParent(db, row.id, row.started_at) : undefined)
-  const { harness, parent, isHeadless, labels } = row.metadata === null ? metadataOf({}) : (JSON.parse(row.metadata) as SessionMetadata)
-  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, labels, startedAt: row.started_at, lastAt: row.last_at, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  const { harness, parent, isHeadless, metadata } = metadataOfRow(row.metadata)
+  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(db: Database, scope: Scope): SessionData[] {
@@ -788,12 +800,11 @@ export function listSessions(db: Database, scope: Scope): SessionData[] {
   const unheld = new Set([...runningSessions()].filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
   const inFolder = scope.everyProject ? '' : 'folder = ? and'
-  const labels = Object.keys(scope.labels ?? {}).length === 0 ? [] : [JSON.stringify(scope.labels)]
-  const labelled = labels.length === 0 ? '' : "and (select count(*) from json_each(metadata, '$.labels') own join json_each(?) wanted on own.key = wanted.key and own.value = wanted.value) = (select count(*) from json_each(?))"
+  const wanted = scope.metadata ?? {}
   const rows = db
-    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) ${labelled} order by last_at desc`)
-    .all(...folders, scope.since ?? '', ...labels, ...labels)
-    .filter((row) => scope.running !== true || running.has(row.id))
+    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
+    .all(...folders, scope.since ?? '')
+    .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
   const lastTurns = answeredTurnsOf(db, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
   return rows.map((row) => sessionDataOf(db, row, running, lastTurns.get(row.id)))
 }
@@ -1069,8 +1080,9 @@ export function searchMessages(db: Database, text: string, scope: SearchScope): 
   const record = recordFilter(scope.record ?? {})
   const inFolder: Filter = scope.everyProject || session !== undefined ? { sql: '', params: {} } : { sql: 'and m.folder = (select id from folders where path = $folder)', params: { $folder: folderOf(scope.project) } }
   const running: Filter = scope.running === true ? { sql: 'and m.session in (select value from json_each($running))', params: { $running: JSON.stringify([...runningSessions()]) } } : { sql: '', params: {} }
-  const filters = `${inFolder.sql} ${running.sql} ${record.sql} and m.at >= $since`
-  const params = { ...inFolder.params, ...running.params, ...record.params, $since: scope.since ?? '' }
+  const holding: Filter = Object.keys(scope.metadata ?? {}).length === 0 ? { sql: '', params: {} } : { sql: 'and m.session in (select value from json_each($holding))', params: { $holding: JSON.stringify(sessionsHolding(db, scope.metadata ?? {})) } }
+  const filters = `${inFolder.sql} ${running.sql} ${holding.sql} ${record.sql} and m.at >= $since`
+  const params = { ...inFolder.params, ...running.params, ...holding.params, ...record.params, $since: scope.since ?? '' }
   const inScope = (match: string, window: number) => `(select rowid, rank as score from message_text where message_text match ${match} and rank match '${textRank}' order by rank limit ${window}) f join messages m on m.row = f.rowid`
   const matching = <Row>(sql: string, match: string, more: Readonly<Record<string, string | number>> = {}) => {
     try {

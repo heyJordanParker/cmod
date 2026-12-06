@@ -633,10 +633,10 @@ test('cmod list shows the cmod plugin ready when the cmod program is its version
 
   expect(ahead.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  0.0.1    ready\n`)
 
-  await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('9.9.9'))
+  await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('99.0.0'))
 
   const behind = await cmod(home, 'list')
 
-  expect(behind.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  9.9.9    the cmod program is ${cmodVersion}: start a Claude Code session to fetch 9.9.9\n`)
+  expect(behind.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  99.0.0   the cmod program is ${cmodVersion}: start a Claude Code session to fetch 99.0.0\n`)
   expect(existsSync(storeOf(home))).toBe(false)
 })

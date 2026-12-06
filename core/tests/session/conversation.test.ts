@@ -13,7 +13,7 @@ import { Skill } from '../../src/session/context/turn/message/skill.js'
 import { ToolCall } from '../../src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '../../src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '../../src/session/context/turn/turn.js'
-import { sessionMetadataText, type SessionMetadata } from '../../src/records.js'
+import { sessionMetadataOf, sessionMetadataText, type SessionMetadata } from '../../src/records.js'
 import { createConversation, emptyConversation, metadataOf, type SessionChange } from '../../src/session/conversation.js'
 import { GoalChange } from '../../src/session/goal/goal.js'
 import { TaskEnd, TaskStart } from '../../src/session/goal/task.js'
@@ -247,6 +247,26 @@ test("each mod's note in a hook's row is a Note from that mod, and another plugi
   expect(withTexts(row, new Map([[1, 'Read and write.']]))).toEqual(['<demo_mod>\nsrc/CLAUDE.md is held.\n</demo_mod>\n\n<other_mod>\nRead and write.\n</other_mod>', 'from another plugin'])
 })
 
+test("mail the cmod plugin appended beside its one-line prompt reads back as one Prompt, the whole message from cmod", () => {
+  const conversation = createConversation(emptyConversation('s1'))
+  const mail = '<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts third line.\n</cmod-message>'
+
+  const submitted = conversation.add(line({ type: 'user', origin: { kind: 'plugin', name: 'cmod' }, message: { role: 'user', content: 'The cmod plugin sent a message:\nMessage 8068 from Site worker (52e137af)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.' } }))
+  const note = conversation.add(line({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', content: [{ type: 'text', text: mail }] } }))
+
+  expect(submitted.filter((change) => change.type === Message)).toEqual([])
+  expect(note.flatMap((change) => (change.type === Message ? [change.message] : []))).toMatchObject([{ type: Prompt, text: mail, from: { type: 'mod', name: 'cmod' } }])
+})
+
+test("a plugin's appended note reads back as a Note from the mod its tag names", () => {
+  const conversation = createConversation(emptyConversation('s1'))
+  conversation.add(typed('Ship it'))
+
+  const noted = conversation.add(line({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'rulebook', content: [{ type: 'text', text: '<rulebook_mod>\n- Never write em dashes.\n</rulebook_mod>' }] } }))
+
+  expect(noted.flatMap((change) => (change.type === Message ? [change.message] : []))).toMatchObject([{ type: Note, text: '- Never write em dashes.', from: { type: 'mod', name: 'rulebook' } }])
+})
+
 test("a hook's row as the running session appends it gives the same Notes, and a note cleared to '' leaves no tag", () => {
   const conversation = createConversation(emptyConversation('s1'))
   conversation.add(typed('Read the docs'))
@@ -353,27 +373,31 @@ test("a task's device note leaves the session's device alone, so the main turns 
   expect(conversation.state.device).toEqual(linux)
 })
 
-test("a session's newest metadata row names its harness, parent, headless run, and labels, and no metadata row is a message", () => {
+test("a session's newest metadata row names its harness, parent, headless run, and metadata, and no metadata row is a message", () => {
   const conversation = createConversation(emptyConversation('s1'))
   const described = (metadata: SessionMetadata) => line({ type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] })
 
-  const first = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { nightly: 'yes' } }))
+  const first = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'high' } } }))
   conversation.add(line({ type: 'user', entrypoint: 'cli', message: { role: 'user', content: 'Upgrade the dependencies' } }))
-  const second = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { team: 'ops' } }))
+  const second = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }))
 
-  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: 'claude-code', parent: 'p1', isHeadless: true, labels: { team: 'ops' } })
+  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } })
   expect([...kinds(first), ...kinds(second)]).toEqual([ContextStart])
 })
 
-test('a session with no metadata row is a Claude Code session with no parent or labels, headless when Claude Code recorded a -p or SDK run', () => {
+test('a metadata row written before 10.0.0, which holds labels and no metadata, reads as no metadata', () => {
+  expect(sessionMetadataOf('<cmod_session_metadata>{"harness":"claude-code","isHeadless":false,"labels":{}}</cmod_session_metadata>')).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
+})
+
+test('a session with no metadata row is a Claude Code session with no parent or metadata, headless when Claude Code recorded a -p or SDK run', () => {
   const run = (entrypoint: string) => {
     const conversation = createConversation(emptyConversation('s1'))
     conversation.add(line({ type: 'user', entrypoint, message: { role: 'user', content: 'Summarize the logs' } }))
     return metadataOf(conversation.state)
   }
 
-  expect(run('cli')).toEqual({ harness: 'claude-code', isHeadless: false, labels: {} })
-  expect(run('sdk-cli')).toEqual({ harness: 'claude-code', isHeadless: true, labels: {} })
-  expect(run('sdk-ts')).toEqual({ harness: 'claude-code', isHeadless: true, labels: {} })
-  expect(metadataOf(emptyConversation('s1'))).toEqual({ harness: 'claude-code', isHeadless: false, labels: {} })
+  expect(run('cli')).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
+  expect(run('sdk-cli')).toEqual({ harness: 'claude-code', isHeadless: true, metadata: {} })
+  expect(run('sdk-ts')).toEqual({ harness: 'claude-code', isHeadless: true, metadata: {} })
+  expect(metadataOf(emptyConversation('s1'))).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
 })

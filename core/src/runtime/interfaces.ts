@@ -1,4 +1,4 @@
-import { claudeCodeHarness, instanceFolder, interfaceName, isObject } from '../records.js'
+import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
@@ -372,20 +372,8 @@ export type HoldingOf = (session: string) => HeldSession | undefined
 
 export type ToldAt = ReadonlyMap<string, number>
 
-export type Mail = {
-  readonly id: number
-  readonly session: string
-  readonly from?: string
-  readonly fromTitle?: string
-  readonly caller?: string
-  readonly type: typeof Prompt | typeof Note
-  readonly text: string
-  readonly replyTo?: number
-  readonly asUser: boolean
-  readonly sentAt: string
-  readonly deliveredAt?: string
-  readonly failure?: string
-}
+export type { Mail } from '../session/session.js'
+import type { Mail } from '../session/session.js'
 
 class Undelivered extends Error {}
 
@@ -424,7 +412,7 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'label'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update'] as const
 
 const harnessStarts: readonly string[] = ['startTask', 'startBackgroundTask']
 
@@ -590,6 +578,10 @@ export function routeSessions({
     await computer.failed(mail.id, failure)
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
+    if (mail.from === undefined) return
+    await computer.queue({ session: mail.from, type: Note, text: `Mail ${mail.id} to session ${mail.session} bounced: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
+    changed({ session: mail.from, part: 'mail' })
+    void deliver(mail.from).catch(report)
   }
 
   const messagedBySender = async (sender: Holder, mail: Mail): Promise<boolean> => {
@@ -945,11 +937,26 @@ function sentMail(input: unknown): Pick<Mail, 'type' | 'text' | 'from' | 'fromTi
 }
 
 function labelledText(mail: Mail): string {
-  if (mail.from === undefined) return mail.text
+  if (mail.from === undefined) return mail.asUser || mail.type !== Prompt || mail.text.startsWith(`<${mailTag} `) ? mail.text : `<${mailTag} id="${mail.id}">\n${mail.text}\n</${mailTag}>`
   const quoted = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const replyTo = mail.replyTo === undefined ? '' : ` reply-to="${mail.replyTo}"`
   const title = mail.fromTitle === undefined || mail.fromTitle === '' ? '' : ` title="${quoted(mail.fromTitle)}"`
-  return `<cmod-message from="${quoted(mail.from)}"${title} reply="cmod sessions send ${quoted(mail.from.slice(0, 8))} --reply-to ${mail.id}"${replyTo}>\n${mail.text}\n</cmod-message>`
+  return `<${mailTag} from="${quoted(mail.from)}"${title} reply="cmod sessions send ${quoted(mail.from.slice(0, 8))} --reply-to ${mail.id}"${replyTo}>\n${mail.text}\n</${mailTag}>`
+}
+
+export function mailLineOf(text: string): string | undefined {
+  const opening = new RegExp(`^<${mailTag} ([^>]*)>`).exec(text)?.[1]
+  if (opening === undefined) return undefined
+  const attribute = (name: string) => {
+    const value = new RegExp(`(?:^| )${name}="([^"]*)"`).exec(opening)?.[1]
+    return value?.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+  }
+  const from = attribute('from')
+  const id = attribute('id') ?? /--reply-to (\d+)$/.exec(attribute('reply') ?? '')?.[1]
+  if (id === undefined) return undefined
+  if (from === undefined) return `Message ${id}`
+  const title = attribute('title')
+  return `Message ${id} from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
 }
 
 export type ProgramReach = { readonly store: string; readonly files: InstanceFiles; readonly fetch: HttpFetch; readonly clock: RpcClock; hasExited(mod: string, program: string): Promise<boolean> }

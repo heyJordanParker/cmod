@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [10.0.0] - 2026-12-06
+
+### Fixed
+- Every message that reaches an idle session, or that waited for the turn to end, shows one line in the terminal, as a message during a turn already showed none since 8.15.4: `Message 8068 from Site worker (52e137af)` from another session, and `Message 8070` from a script or a shell outside any session. Claude reads the whole message beside it. The terminal drew the whole `<cmod-message>` as a `Prompt from the cmod plugin` row of 12 lines and more. A message sent as the person still enters whole as the person's own words, and `cmod sessions read messages` and `search` show and find the whole message.
+- `cmod sessions read messages`, `search`, and a mod's `messages()` show every note a plugin adds to a session, such as a rule a mod reminds Claude of or a `Note` sent to a session. They showed none, because Claude Code keeps such a note in a form the conversation index skipped. The index rebuilds once, on the first run of this cmod.
+
+### Changed
+- Session metadata replaces labels. Each session holds `metadata`, one JSON value per mod under the mod's name, saved in its transcript, so it moves with the session to a resume or another computer. A mod writes `session.update({ metadata })` in place of `session.label(changes)`, reads `session.metadata` in place of `session.labels`, passes `metadata` to `startTask`, `fork`, `sessions.list`, and `sessions.search` in place of `labels`, and `null` removes its entry. A session's metadata holds at most 262,144 bytes of JSON. The cmod program takes `cmod sessions update <session> --metadata <name>=<json>|null` in place of `cmod sessions label`, `--metadata <name>=<json>` on `start`, `fork`, and `cmod task start`, and `--metadata <name>.<key>=<json>` on `list` and `search`, and `cmod sessions read metadata` prints each entry. A mod on a 9.x core that calls `label` is refused with `cmod 10.0.0 replaced labels with metadata. Call session.update({ metadata }) instead.`, and a mod on this core needs cmod 10.0.0.
+- `session.update({ title, model, effort, color, metadata })` changes a session as Claude Code's `/rename`, `/model`, `/effort`, and `/color` do, and `cmod sessions update [<session>] --title --model --effort --color --metadata --goal` does it from a shell. A session that ended takes a new title and metadata. A change asked for during a turn waits for the turn to end, as `compact` does. `session.compact({ keep })` and `session.mail()` do what `cmod sessions compact` and `cmod sessions read mail` do, `startTask` and `fork` take `color`, and `fork` takes `agentType`, `model`, `effort`, and `compactAt`. `cmod sessions call-tool`, `visit`, and `read surfaces` do what `callTool`, `visit`, and `surfaces` do.
+- `Turn.abort()` is `Turn.stop()`, as `cmod sessions stop` names it, and a turn ends with `reason` `'answered'`, `'stopped'`, or `'failed'` and its `failure` as text, the words `Session.lastTurn` uses, in place of `'answer'`, `'error'`, and `failure: { type, text }`.
+- A mail that bounces sends its sender a note naming the mail, the session it went to, and why.
+
 ## [9.0.4] - 2026-12-06
 
 ### Fixed

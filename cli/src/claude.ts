@@ -3,10 +3,9 @@ import { existsSync, readlinkSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { isObject, labelProblem } from '@cmodjs/core/src/records.js'
+import { isObject, withMetadataEntry, type JsonValue, type Metadata } from '@cmodjs/core/src/records.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { TaskStatus } from '@cmodjs/core/src/session/goal/task.js'
-import type { Labels } from '@cmodjs/core/src/session/session.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
@@ -279,9 +278,9 @@ export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<
   return { known: kept, fields }
 }
 
-export async function startTask(session: string, { title, prompt, cwd, agentType, model, effort, compactAt, labels, fork }: ClaudeCodeControls & { readonly title: string; readonly prompt: string; readonly cwd: string; readonly labels?: Labels; readonly fork?: { readonly session: string; readonly from: string } }): Promise<TaskData> {
+export async function startTask(session: string, { title, prompt, cwd, agentType, model, effort, compactAt, metadata, color, fork }: ClaudeCodeControls & { readonly title: string; readonly prompt: string; readonly cwd: string; readonly metadata?: Metadata; readonly color?: string; readonly fork?: { readonly session: string; readonly from: string } }): Promise<TaskData> {
   const task = { title, ...(fork === undefined ? {} : { forkedFrom: fork.from }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
-  const owned = [...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), ...(effort === undefined ? [] : ['--effort', effort]), '--name', title, '--settings', taskSettings(session, task, labels, compactAt), '--', prompt]
+  const owned = [...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), ...(effort === undefined ? [] : ['--effort', effort]), '--name', title, '--settings', taskSettings(session, task, metadata, compactAt, color), '--', prompt]
   const parent = await terminalRunning(session)
   if (parent !== undefined || hasHerdrCore()) {
     const id = fork?.session ?? randomUUID()
@@ -292,29 +291,49 @@ export async function startTask(session: string, { title, prompt, cwd, agentType
   return { id, ...task }
 }
 
-export function labelChange(given: string, command: string, removes = false): readonly [string, string | null] {
+export function jsonOf(given: string): JsonValue {
+  try {
+    return JSON.parse(given) as JsonValue
+  } catch (error) {
+    if (error instanceof SyntaxError) return given
+    throw error
+  }
+}
+
+export function pairOf(given: string, command: string, flag: string, shape: string): readonly [string, string] {
   const split = given.indexOf('=')
-  const isRemoval = removes && split < 0 && given.endsWith('-')
-  if (split < 1 && !isRemoval) throw new Error(`${command} takes ${removes ? 'key=value or key-' : '--label key=value'}, not ${given}.`)
-  const [key, value] = isRemoval ? [given.slice(0, -1), null] : [given.slice(0, split), given.slice(split + 1)]
-  const problem = labelProblem(key, value)
-  if (problem !== undefined) throw new Error(`${command} takes no label ${given}, because ${problem}`)
-  return [key, value]
+  if (split < 1) throw new Error(`${command} takes ${flag} ${shape}, not ${given}.`)
+  return [given.slice(0, split), given.slice(split + 1)]
 }
 
-export function labelsOf(given: readonly string[] | undefined, command: string): Labels | undefined {
-  return given === undefined || given.length === 0 ? undefined : (Object.fromEntries(given.map((each) => labelChange(each, command))) as Labels)
+export function givenMetadataOf(given: readonly string[] | undefined, command: string): Metadata | undefined {
+  if (given === undefined || given.length === 0) return undefined
+  return given.reduce<Metadata>((metadata, each) => {
+    const [name, value] = pairOf(each, command, '--metadata', '<name>=<json>')
+    return withMetadataEntry(metadata, name, jsonOf(value))
+  }, {})
 }
 
-function taskSettings(parent: string, task: Omit<TaskData, 'id'>, labels: Labels | undefined, compactAt?: string): string {
-  return JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session: parent, ...task, ...(labels === undefined ? {} : { labels }) }), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })
+export function metadataFilterOf(given: readonly string[] | undefined, command: string): Metadata | undefined {
+  if (given === undefined || given.length === 0) return undefined
+  return given.reduce<Record<string, JsonValue>>((wanted, each) => {
+    const [path, value] = pairOf(each, command, '--metadata', '<name>.<key>=<json>')
+    const dot = path.indexOf('.')
+    if (dot < 0) return { ...wanted, [path]: jsonOf(value) }
+    const name = path.slice(0, dot)
+    const entry = wanted[name]
+    return { ...wanted, [name]: { ...(isObject(entry) ? entry : {}), [path.slice(dot + 1)]: jsonOf(value) } }
+  }, {})
 }
 
-export async function startFork(source: string, { title, prompt, cwd, at, labels }: { readonly title: string; readonly prompt: string; readonly cwd: string; readonly at?: string; readonly labels?: Labels }): Promise<{ readonly id: string; readonly title: string; readonly forkedFrom: string }> {
+function taskSettings(parent: string, task: Omit<TaskData, 'id'>, metadata: Metadata | undefined, compactAt?: string, color?: string): string {
+  return JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session: parent, ...task, ...(metadata === undefined ? {} : { metadata }), ...(color === undefined ? {} : { color }) }), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })
+}
+
+export async function startFork(source: string, { title, prompt, cwd, at, agentType, model, effort, compactAt, metadata, color }: ClaudeCodeControls & { readonly title: string; readonly prompt: string; readonly cwd: string; readonly at?: string; readonly metadata?: Metadata; readonly color?: string }): Promise<{ readonly id: string; readonly title: string; readonly forkedFrom: string }> {
   const fork = await writeFork(source, cwd, at)
-  const task = { title, forkedFrom: source, openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
-  const started = labels === undefined ? [] : ['--settings', taskSettings('', task, labels)]
-  const args = ['--resume', fork, '--name', title, ...started, '--', prompt]
+  const task = { title, forkedFrom: source, ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
+  const args = ['--resume', fork, ...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), ...(effort === undefined ? [] : ['--effort', effort]), '--name', title, ...(metadata === undefined && compactAt === undefined && color === undefined ? [] : ['--settings', taskSettings('', task, metadata, compactAt, color)]), '--', prompt]
   if (!hasHerdrCore()) return { id: await startBackground(args, cwd), title, forkedFrom: source }
   await runInTerminal([claudeCode(), ...args], cwd, undefined)
   return { id: fork, title, forkedFrom: source }

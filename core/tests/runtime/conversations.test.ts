@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import type { Args, Caught, Frozen } from 'claude-code'
 import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
-import { coreVersion, labelProblem, sessionMetadataOf } from '../../src/records.js'
+import { coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { Claude } from '../../src/runtime/claude.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
@@ -14,7 +14,7 @@ import { partMethods } from '../../src/runtime/ui.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import type { ConversationState, SessionData } from '../../src/session/conversation.js'
+import { createConversation, emptyConversation, type ConversationState, type SessionData } from '../../src/session/conversation.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -122,7 +122,7 @@ test('the cmod plugin aborts the engine turn that is running', async () => {
 
   expect(await abort('demo')).toEqual({ deny: 'no turn is running in session test-session.' })
   await claudeCodeOf(tested).fire('turn.start', { text: 'Deploy', turnId: 'turn-0' } as never)
-  expect(await abort('demo')).toEqual({ deny: 'turn p1 has ended, so there is nothing to abort.' })
+  expect(await abort('demo')).toEqual({ deny: 'turn p1 has ended, so there is nothing to stop.' })
   await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
   await claudeCodeOf(tested).fire('turn.start', { text: 'Deploy', turnId: 'turn-7' } as never)
   expect(await abort('demo')).toEqual({ value: null })
@@ -306,6 +306,104 @@ test("a message between sessions that reaches a session mid-turn is accepted at 
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
+const mail = `<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker, cmod successor" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts second line.\nIts third line.\n</cmod-message>`
+const mailLine = 'Message 8068 from Site worker, cmod successor (52e137af)'
+const mailSent = { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: mail } }, caller: 'demo' }
+const fromCmod = { kind: 'plugin', name: 'cmod' }
+
+const mailRecorded = (tested: ReturnType<typeof testMod>) => {
+  const prompts: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    const { change } = (input.input ?? {}) as { readonly change?: { readonly type: string; readonly turn?: { readonly prompt?: unknown } } }
+    if (input.method === conversationMethods.changed && change?.type === 'turnStart') prompts.push(change.turn?.prompt)
+    return undefined
+  }
+  return prompts
+}
+const subscribeToTurns = (tested: ReturnType<typeof testMod>) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'turnStart' }] }, caller: 'other' } as never)
+const appendedTexts = (tested: ReturnType<typeof testMod>) => tested.calls.filter((call) => call.call === 'session.append').map((call) => (call.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)
+
+test("an update during a turn changes the session's title and model once the turn ends, as compact does", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Port the parser', turnId: 'turn-1' } as never)
+
+  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'update', input: { title: 'Parser port', model: 'opus' } }, caller: 'demo' } as never)
+  const duringTurn = tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])
+  await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Ported it.' } as never)
+  await tested.settle()
+
+  expect(duringTurn).toEqual([])
+  expect(tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
+    { command: 'rename', args: 'Parser port' },
+    { command: 'model', args: 'opus' },
+  ])
+})
+
+test('mail that reaches an idle session enters as one visible line naming its sender and id, beside the whole message Claude reads, and the turn it starts holds the whole message', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const prompts = mailRecorded(tested)
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await subscribeToTurns(tested)
+
+  await code.fire('cmod.call', mailSent as never)
+  await tested.settle()
+
+  expect(appendedTexts(tested)).toContain(mail)
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: mailLine }])
+  expect(prompts).toMatchObject([{ type: 'prompt', text: mail, from: { type: 'mod', name: 'cmod' } }])
+})
+
+test("the cmod plugin's own prompt never reaches its own prompt.submit hook, as Claude Code skips a plugin's hook for an event its own code raised", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('cmod.call', mailSent as never)
+
+  expect(await code.fire('prompt.submit', { text: mailLine, origin: fromCmod, wait: false } as never)).toEqual({ text: mailLine, origin: fromCmod } as never)
+})
+
+test('mail that waits for the turn to end enters the same way: one visible line, the whole message beside it', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Sum it up', turnId: 'turn-1' } as never)
+  await code.fire('cmod.call', mailSent as never)
+  const beforeTurnEnd = appendedTexts(tested)
+
+  await code.fire('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never)
+  await tested.settle()
+
+  expect(beforeTurnEnd).not.toContain(mail)
+  expect(appendedTexts(tested)).toContain(mail)
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: mailLine }])
+})
+
+test('mail a script sent from outside any session enters as one visible line naming its id, beside the whole message', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  const scripted = '<cmod-message id="8070">\nThe report.\nIts second line.\n</cmod-message>'
+
+  await code.fire('cmod.call', { ...mailSent, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: scripted } } } as never)
+  await tested.settle()
+
+  expect(appendedTexts(tested)).toContain(scripted)
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Message 8070' }])
+})
+
+test("mail sent as the person enters whole as the person's own words, with no context", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+
+  await code.fire('cmod.call', { ...mailSent, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: mail, as: 'person' } } } as never)
+
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: mail, asUser: true }])
+})
+
 test('a row the test appends with no stored row given is kept as it arrived, as Claude Code keeps it', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
@@ -327,7 +425,7 @@ test('an abort of a turn that ended aborts nothing, while a later turn runs', as
   await prompt('p2', 'Deploy it')
   await claudeCodeOf(tested).fire('turn.start', { text: 'Deploy it', turnId: 'turn-2' } as never)
 
-  expect(await abort('p1')).toEqual({ deny: 'turn p1 has ended, so there is nothing to abort.' })
+  expect(await abort('p1')).toEqual({ deny: 'turn p1 has ended, so there is nothing to stop.' })
   expect(await abort('p2')).toEqual({ value: null })
   expect(tested.calls.filter((call) => call.call === 'turn.abort').map((call) => call.args[0])).toEqual([{ turnId: 'turn-2' }])
 })
@@ -358,8 +456,8 @@ test("a turn ends at Stop with Claude's answer, stays open while a mod refuses t
   await tested.settle()
 
   expect(ended).toMatchObject([
-    { prompt: { text: 'Rename the tree pane' }, reason: 'answer', answer: 'Renamed it, and the tests pass.' },
-    { prompt: { text: 'Deploy it' }, reason: 'error', failure: { type: 'server_error', text: 'API Error: 500' } },
+    { prompt: { text: 'Rename the tree pane' }, reason: 'answered', answer: 'Renamed it, and the tests pass.' },
+    { prompt: { text: 'Deploy it' }, reason: 'failed', failure: 'API Error: 500' },
   ])
 })
 
@@ -385,7 +483,7 @@ test('a message typed during a turn neither ends that turn nor starts one until 
 
   expect(changes.map((change) => [change.type, change.turn?.prompt?.text, change.turn?.reason])).toEqual([
     ['turnStart', 'Rename the tree pane', undefined],
-    ['turnEnd', 'Rename the tree pane', 'answer'],
+    ['turnEnd', 'Rename the tree pane', 'answered'],
     ['turnStart', 'Then deploy it', undefined],
   ])
 })
@@ -689,7 +787,7 @@ async function servedHere() {
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.process.spawn = () => printed('[]')
-  fake.fakes.serve.sessions = () => [{ id: 'here', title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }]
+  fake.fakes.serve.sessions = () => [{ id: 'here', title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }]
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'startup' } as never, async () => ({}))
   await fake.settle()
@@ -1179,7 +1277,7 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   expect((await call(conversationMethods.tasks, { session: 'test-session' }))?.value).toEqual([{ ...started, closedAt: '2026-10-23T10:05:00.000Z' }])
 })
 
-test('a clone runs cmod task start with --clone and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
+test('a clone runs cmod task start with --clone, the agent type it asks for, and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -1195,7 +1293,7 @@ test('a clone runs cmod task start with --clone and none of the owner a listener
   expect(await act('fork', { title: 'Write the tests', prompt: 'Write tests for it.', agentType: 'Explore' })).toMatchObject({ value: { id: 'agent-3', forkedFrom: 'test-session', model: 'opus' } })
   expect(await act('startBackgroundTask', { title: 'Upgrade', prompt: 'Upgrade.', name: 'upgrader' })).toEqual({ deny: 'a background task takes no name.' })
 
-  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
+  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--agent-type', 'Explore', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
   expect(spawned).toEqual([{ prompt: 'Write tests for it.', description: 'Write the tests', subagentType: 'fork' }])
 })
 
@@ -1215,7 +1313,7 @@ test('a fork of another session starts as a background task of this session, on 
 
 test('a lookup of one session asks cmod serve for that id and lists no session, because a list of every session on every device took seconds under load', async () => {
   let lists = 0
-  const worker = { id: 'worker', title: 'Worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true }
+  const worker = { id: 'worker', title: 'Worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
   const serve = fakeServe(() => ({ sessions: () => ((lists += 1), []), session: (id) => (id === 'worker' ? worker : undefined) }), { device: async () => testDevice })
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
@@ -1304,11 +1402,11 @@ test("every new session records at its first start whether it runs headless, fro
     return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
   }
 
-  expect(await startedRow(false)).toEqual([{ harness: 'claude-code', isHeadless: true, labels: {} }])
-  expect(await startedRow(true)).toEqual([{ harness: 'claude-code', isHeadless: false, labels: {} }])
+  expect(await startedRow(false)).toEqual([{ harness: 'claude-code', isHeadless: true, metadata: {} }])
+  expect(await startedRow(true)).toEqual([{ harness: 'claude-code', isHeadless: false, metadata: {} }])
 })
 
-test("a session Claude Code forks from another records its own start, so it never lists with the copied session's parent, labels, or headless run", async () => {
+test("a session Claude Code forks from another records its own start, so it never lists with the copied session's parent, metadata, or headless run", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -1321,7 +1419,7 @@ test("a session Claude Code forks from another records its own start, so it neve
   await fake.settle()
 
   const rows = fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
-  expect(rows).toEqual([{ harness: 'claude-code', isHeadless: true, labels: {} }])
+  expect(rows).toEqual([{ harness: 'claude-code', isHeadless: true, metadata: {} }])
 })
 
 test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this cmod knows, so it is never refused as unknown', async () => {
@@ -1340,7 +1438,7 @@ test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this c
 
 test("the cmod plugin tells each mod of its session the color the index holds at the session's start, and each color /color picks", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
-  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
   let color = 'green'
   tested.fakes.serve.sessions = () => [{ ...indexed, color }]
   const told: unknown[] = []
@@ -1369,7 +1467,7 @@ test("the cmod plugin tells each mod of its session the color the index holds at
 
 test("a mod still installing misses the session's color with no warning, and hears it when its start tells its parts", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
-  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true, color: 'green', device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, color: 'green', device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
   tested.fakes.serve.sessions = () => [indexed]
   let isInstalling = true
   const told: unknown[] = []
@@ -1498,7 +1596,7 @@ test("a mod's action on another running session reaches that session through cmo
 })
 
 test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {
-  const running = (id: string) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '', lastAt: '', isRunning: true })
+  const running = (id: string) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
   const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
   const sent: unknown[] = []
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
@@ -1744,7 +1842,7 @@ test('a background task whose devbox session stops running between the start and
 test('a background task started on this computer gets no listener on the devbox and no read there, even after the cmod plugin reconnects to cmod serve', async () => {
   const devbox = devboxProvider()
   const local = { id: 'bg-local', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true }
-  const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
+  const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
   const served = await servedThroughRestarts(devbox.serve([indexed]), (fake) => void (fake.fakes.process.spawn = () => printed(JSON.stringify(local))))
   const answer = await served.plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'startBackgroundTask', input: { title: local.title, prompt: 'Upgrade every dependency.' } }, caller: 'demo' })
   await settled(served.plugin)
@@ -2112,18 +2210,18 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   const demo = fakeClaude({ name: 'demo', root: '/plugins/demo' })
   demo.fakes.cmod.call = async (call) => calledAnswer('demo', (await served.answer({ ...call, caller: 'demo' })) ?? { deny: `cmod has no method ${call.method}.` })
   const client = createSessionsClient({ name: 'demo', claude: demo.claude, report: () => {} })
-  client.follow({ id: 'test-session', title: '', project: '/work/app', cwd: '/work/app', model: 'test-model', startedAt: '', harness: 'claude-code', isHeadless: false, labels: {} })
+  client.follow({ id: 'test-session', title: '', project: '/work/app', cwd: '/work/app', model: 'test-model', startedAt: '', harness: 'claude-code', isHeadless: false, metadata: {} })
   const rows = () => fake.calls.filter((call) => call.call === 'session.append').map((call) => sessionMetadataOf((call.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text ?? ''))
   return { fake, served, sessions: client.sessions, asked, rows, holder: () => holder, close: () => routes.close() }
 }
 
-async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: FakeClaude) => void = () => undefined) {
+async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: FakeClaude) => void = () => undefined, names: readonly string[] = ['first', 'second']) {
   const cmod = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   Object.assign(cmod.fakes.fs, fakeFiles({}))
   configure(cmod)
   const plugin = createLifecycle(defineMod({ name: 'cmod', setup() {} }), undefined, {}, true, serveCmodPlugin)
   const seen: Record<string, CurrentSession> = {}
-  const mods = new Map(['first', 'second'].map((name) => [name, { fake: fakeClaude({ name, root: `/plugins/${name}` }), lifecycle: createLifecycle(defineMod({ name, setup: () => void (seen[name] = sessions.current) })) }]))
+  const mods = new Map(names.map((name) => [name, { fake: fakeClaude({ name, root: `/plugins/${name}` }), lifecycle: createLifecycle(defineMod({ name, setup: () => void (seen[name] = sessions.current) })) }]))
   const askedBy =
     (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
     async ({ to, method, input }: { readonly to: string; readonly method: string; readonly input: unknown }) =>
@@ -2143,79 +2241,128 @@ async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: 
   return { sessionOf, settle }
 }
 
-test('a mod reads the labels another mod of its session just set', async () => {
-  const { sessionOf, settle } = await modsOfOneSession('startup')
+test("each mod sets only its own metadata entry, every mod of the session reads every entry, and null removes the caller's entry", async () => {
+  const { sessionOf, settle } = await modsOfOneSession('startup', undefined, ['anyhost', 'oneclaude'])
 
-  await sessionOf('first').label({ team: 'ops' })
+  await sessionOf('anyhost').update({ metadata: { effort: 'high', compactWindow: 200000 } })
+  await sessionOf('oneclaude').update({ metadata: { account: 'a@b.c' } })
+  await settle()
+  const both = [sessionOf('anyhost').metadata, sessionOf('oneclaude').metadata]
+  await sessionOf('oneclaude').update({ metadata: null })
   await settle()
 
-  expect(sessionOf('second').labels).toEqual({ team: 'ops' })
-  expect(sessionOf('second').id).toBe('test-session')
+  expect(both).toEqual([
+    { anyhost: { effort: 'high', compactWindow: 200000 }, oneclaude: { account: 'a@b.c' } },
+    { anyhost: { effort: 'high', compactWindow: 200000 }, oneclaude: { account: 'a@b.c' } },
+  ])
+  expect([sessionOf('anyhost').metadata, sessionOf('oneclaude').metadata]).toEqual([{ anyhost: { effort: 'high', compactWindow: 200000 } }, { anyhost: { effort: 'high', compactWindow: 200000 } }])
 })
 
-test('a session resumed with no CMOD_TASK reads the parent and labels its transcript holds', async () => {
-  const described = { harness: 'claude-code', parent: 'parent-session', isHeadless: false, labels: { team: 'ops' } }
+test('a session resumed with no CMOD_TASK reads the parent and metadata the newest row of its transcript holds', async () => {
+  const transcript = [
+    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: 'claude-code', parent: 'parent-session', isHeadless: false, metadata: { anyhost: { effort: 'high' } } }), uuid: 'r1', timestamp: '2026-10-23T10:00:00.000Z', sessionId: 'test-session' },
+    { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: 'claude-code', parent: 'parent-session', isHeadless: false, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }), uuid: 'r2', timestamp: '2026-10-23T10:01:00.000Z', sessionId: 'test-session' },
+  ]
+  const conversation = createConversation(emptyConversation('test-session'))
+  for (const row of transcript) conversation.add(row as never)
+  const described = conversation.state.metadata
   const { sessionOf } = await modsOfOneSession('resume', (cmod) => void (cmod.fakes.serve.read = (_session, part) => (part === 'state' ? { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata: described } : part === 'goal' ? { text: '' } : [])))
 
-  expect([sessionOf('first').parent, sessionOf('first').labels, sessionOf('second').parent, sessionOf('second').labels]).toEqual(['parent-session', { team: 'ops' }, 'parent-session', { team: 'ops' }])
+  expect([sessionOf('first').parent, sessionOf('first').metadata, sessionOf('second').metadata]).toEqual(['parent-session', { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } }, { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } }])
 })
 
-const startedAsTask = (labels: Readonly<Record<string, string>>) => (fake: FakeClaude) => void (fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true, labels }) } }))
+const startedAsTask = (metadata: Readonly<Record<string, unknown>>) => (fake: FakeClaude) => void (fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true, metadata }) } }))
 
-test("a mod changes its own session's labels: a value sets a label, null removes it, the cmod plugin writes one metadata row with the result, and a key Kubernetes refuses changes nothing", async () => {
-  const plugin = await heldByStub({}, startedAsTask({ nightly: 'yes' }))
+test("a mod sets its own session's metadata entry, the cmod plugin writes one metadata row with the result, and a value past 262144 bytes changes nothing", async () => {
+  const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
 
-  await plugin.sessions.current.label({ team: 'ops', nightly: null })
-  const refused = await plugin.sessions.current.label({ 'Bad Key!': 'x' }).catch((error: unknown) => messageOf(error))
+  await plugin.sessions.current.update({ metadata: { account: 'a@b.c' } })
+  const refused = await plugin.sessions.current.update({ metadata: 'x'.repeat(262_144) }).catch((error: unknown) => messageOf(error))
 
   expect(plugin.rows()).toEqual([
-    { harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { nightly: 'yes' } },
-    { harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { team: 'ops' } },
+    { harness: 'claude-code', parent: 'starter', isHeadless: false, metadata: { anyhost: { effort: 'high' } } },
+    { harness: 'claude-code', parent: 'starter', isHeadless: false, metadata: { anyhost: { effort: 'high' }, demo: { account: 'a@b.c' } } },
   ])
-  expect(plugin.sessions.current.labels).toEqual({ team: 'ops' })
-  expect(refused).toBe(`demo: ${labelProblem('Bad Key!', 'x')}`)
+  expect(plugin.sessions.current.metadata).toEqual({ anyhost: { effort: 'high' }, demo: { account: 'a@b.c' } })
+  expect(refused).toBe(`demo: a session's metadata holds at most 262144 bytes of JSON, and this change makes it 262183 bytes.`)
   plugin.close()
 })
 
-test("the cmod plugin answers cmod serve's label action for its own session with the same metadata row", async () => {
-  const plugin = await heldByStub({}, startedAsTask({ nightly: 'yes' }))
+test("the cmod plugin answers cmod serve's update action for its own session under the caller's name, and refuses one with no caller or past 262144 bytes", async () => {
+  const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
   const holder = plugin.holder()
   if (holder === undefined) throw new Error('The cmod plugin never held its session.')
 
-  await holder.request(sessionActs.act, { action: 'label', input: { changes: { team: 'ops', nightly: null } } })
-  const refused = await holder.request(sessionActs.act, { action: 'label', input: { changes: { 'Bad Key!': 'x' } } }).catch((error: unknown) => messageOf(error))
+  await holder.request(sessionActs.act, { action: 'update', input: { metadata: null }, caller: 'anyhost' })
+  await holder.request(sessionActs.act, { action: 'update', input: { metadata: { account: 'a@b.c' } }, caller: 'oneclaude' })
+  const callerless = await holder.request(sessionActs.act, { action: 'update', input: { metadata: 1 } }).catch((error: unknown) => messageOf(error))
+  const tooLarge = await holder.request(sessionActs.act, { action: 'update', input: { metadata: 'x'.repeat(262_144) }, caller: 'anyhost' }).catch((error: unknown) => messageOf(error))
 
-  expect(plugin.rows().at(-1)).toEqual({ harness: 'claude-code', parent: 'starter', isHeadless: false, labels: { team: 'ops' } })
-  expect(plugin.rows()).toHaveLength(2)
-  expect(refused).toBe(labelProblem('Bad Key!', 'x'))
+  expect(plugin.rows().at(-1)).toEqual({ harness: 'claude-code', parent: 'starter', isHeadless: false, metadata: { oneclaude: { account: 'a@b.c' } } })
+  expect(plugin.rows()).toHaveLength(3)
+  expect(callerless).toBe('update takes the calling mod as its caller, the name of the metadata entry it sets.')
+  expect(tooLarge).toBe(`a session's metadata holds at most 262144 bytes of JSON, and this change makes it 262190 bytes.`)
   plugin.close()
 })
 
-test("a mod lists the sessions carrying every label it names, and the harnesses the sessions providers run, through cmod serve's cmod/Sessions", async () => {
+test('session.update runs /rename, /model, /effort, and /color in that session, compact() runs /compact with what to keep, and mail() reads its mail', async () => {
+  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [] })
+  const session = plugin.sessions.current
+
+  await session.update({ title: 'Port the parser', model: 'opus', effort: 'low', color: 'blue' })
+  const compacted = await session.compact({ keep: 'the parser plan' })
+  await settled({ fake: plugin.fake })
+  const mail = await session.mail()
+  const empty = await session.update({}).catch((error: unknown) => messageOf(error))
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
+    { command: 'rename', args: 'Port the parser' },
+    { command: 'model', args: 'opus' },
+    { command: 'effort', args: 'low' },
+    { command: 'color', args: 'blue' },
+    { command: 'compact', args: 'the parser plan' },
+  ])
+  expect(compacted).toEqual({ runs: 'now' })
+  expect(mail).toEqual([])
+  expect(plugin.rows()).toHaveLength(1)
+  expect(empty).toBe('demo: update needs a change: title, model, effort, color, or metadata.')
+  plugin.close()
+})
+
+test("the cmod plugin refuses a 9.x core's label action by name, pointing to update", async () => {
+  const plugin = await heldByStub({})
+
+  const refused = await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'label', input: { changes: { team: 'ops' } } }, caller: 'anyhost' })
+
+  expect(refused).toEqual({ deny: 'anyhost: cmod 10.0.0 replaced labels with metadata. Call session.update({ metadata }) instead.' })
+  plugin.close()
+})
+
+test("a mod lists the sessions whose metadata holds what it names, and the harnesses the sessions providers run, through cmod serve's cmod/Sessions", async () => {
   const plugin = await heldByStub({ [`${sessionsInterface}.sessions`]: () => [], [`${sessionsInterface}.harnesses`]: () => ['claude-code'] })
 
-  await plugin.sessions.list({ labels: { team: 'ops' } })
+  await plugin.sessions.list({ metadata: { anyhost: { effort: 'xhigh' } } })
   const harnesses = await plugin.sessions.harnesses()
 
-  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.sessions`).map(({ params }) => params)).toEqual([[{ project: '/work/app', labels: { team: 'ops' } }]])
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.sessions`).map(({ params }) => params)).toEqual([[{ project: '/work/app', metadata: { anyhost: { effort: 'xhigh' } } }]])
   expect(harnesses).toEqual(['claude-code'])
   plugin.close()
 })
 
-test('a background task or fork starts with its labels, and a task of another harness starts in the background on the provider that runs that harness', async () => {
+test("a background task or fork starts with the starting mod's metadata entry, and a task of another harness starts in the background on the provider that runs that harness", async () => {
   const ran: string[][] = []
   const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
   const plugin = await heldByStub({}, (fake) => void (fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))))
-  const labelsOf = (argv: readonly string[]) => argv.flatMap((arg, index) => (argv[index - 1] === '--label' || argv[index - 1] === '--harness' ? [`${argv[index - 1]} ${arg}`] : []))
+  const metadataFlags = (argv: readonly string[]) => argv.flatMap((arg, index) => (argv[index - 1] === '--metadata' || argv[index - 1] === '--harness' ? [`${argv[index - 1]} ${arg}`] : []))
 
-  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, labels: { team: 'ops', nightly: 'yes' } })
-  await plugin.sessions.current.fork({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, labels: { team: 'ops' } })
-  const startUnlisted = plugin.sessions.current.startTask as (task: { readonly title: string; readonly prompt: string; readonly harness: string; readonly labels: Readonly<Record<string, string>> }) => Promise<unknown>
-  await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', labels: { team: 'ops' } })
-  const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', labels: { team: 'ops' } }).catch((error: unknown) => messageOf(error))
+  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, metadata: { effort: 'high' } })
+  await plugin.sessions.current.fork({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, metadata: 'nightly' })
+  const startUnlisted = plugin.sessions.current.startTask as (task: { readonly title: string; readonly prompt: string; readonly harness: string; readonly metadata: unknown }) => Promise<unknown>
+  await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', metadata: { effort: 'low' } })
+  const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', metadata: 1 }).catch((error: unknown) => messageOf(error))
 
-  expect(ran.filter((argv) => argv[1] === 'task').map(labelsOf)).toEqual([['--label team=ops', '--label nightly=yes'], ['--label team=ops'], ['--harness codex', '--label team=ops']])
-  expect(subagent).toBe('demo: labels belong to a session, so a task with labels runs as a background session. Add isBackground: true.')
+  expect(ran.filter((argv) => argv[1] === 'task').map(metadataFlags)).toEqual([['--metadata demo={"effort":"high"}'], ['--metadata demo="nightly"'], ['--harness codex', '--metadata demo={"effort":"low"}']])
+  expect(subagent).toBe('demo: metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
   plugin.close()
 })
 

@@ -1129,7 +1129,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   const isHeadlessIn = async (id: string) => (followed?.id === id ? followed.isHeadless : !(await claude.session.isInteractive()))
   const followCurrent = async (id: string, title: string | undefined) => {
     const [model, usage, { transcriptPath }, isHeadless] = await Promise.all([claude.session.model(), claude.session.usage(), claude.session.info(), isHeadlessIn(id)])
-    followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, harness: claudeCodeHarness, isHeadless, labels: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
+    followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
     client.follow(followed)
   }
   router.add('classic.SessionStart', async (e, next) => {
@@ -1205,7 +1205,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     if (told === undefined || to === cmodPluginName) return
     claude.clock.after(0, () =>
       void claude.cmod.call({ to, method: conversationMethods.sessionMetadata, input: told }).catch((error: unknown) => {
-        if (!isStillInstalling(to, error)) claude.ui.warn('metadata:tell', `cmod: ${to} did not hear the session's labels: ${messageOf(error)}`)
+        if (!isStillInstalling(to, error)) claude.ui.warn('metadata:tell', `cmod: ${to} did not hear the session's metadata: ${messageOf(error)}`)
       }),
     )
   }

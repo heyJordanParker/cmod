@@ -536,20 +536,20 @@ test("beforePermissionCheck's note reaches Claude with the result of the call it
   expect(other).toEqual({ result: 'a' })
 })
 
-test('abort stops a running turn, and throws on an ended one', async () => {
+test('stop stops a running turn, and throws on an ended one', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Deploy to prod' })
 
   const running = await sessions.current.turn()
-  await running!.abort()
+  await running!.stop()
   await tested.endTurn()
   const [ended] = await sessions.current.turns()
 
   expect(tested.calls.filter((call) => call.call === 'cmod.call').map((call) => call.args[0]).filter((args) => (args as { method: string }).method === 'cmod:act')).toMatchObject([{ input: { action: 'abort', input: { turn: running!.prompt.id } } }])
-  await expect(ended!.abort()).rejects.toThrow(/has ended, so there is nothing to abort/)
+  await expect(ended!.stop()).rejects.toThrow(/has ended, so there is nothing to stop/)
   await tested.add({ type: Prompt, text: 'Deploy to staging' })
-  await expect(running!.abort()).rejects.toThrow(/has ended, so there is nothing to abort/)
+  await expect(running!.stop()).rejects.toThrow(/has ended, so there is nothing to stop/)
 })
 
 test('onToolResult hears the files a call changed and read, with the tool and its input', async () => {

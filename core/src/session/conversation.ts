@@ -8,8 +8,8 @@ import { ToolResult } from './context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
-import { claudeCodeHarness, isObject, sessionMetadataOf, type SessionMetadata } from '../records.js'
-import type { Labels, Session, UsageChange, Usage } from './session.js'
+import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
+import type { Session, UsageChange, Usage } from './session.js'
 
 export type SessionData = {
   readonly id: string
@@ -22,7 +22,7 @@ export type SessionData = {
   readonly harness: string
   readonly parent?: string
   readonly isHeadless: boolean
-  readonly labels: Labels
+  readonly metadata: Metadata
   readonly startedAt: string
   readonly lastAt: string
   readonly forkedFrom?: string
@@ -109,14 +109,19 @@ export const taskVariable = 'CMOD_TASK'
 const headlessEntrypoint = /^sdk-/
 
 export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadless'>): SessionMetadata {
-  return state.metadata ?? { harness: claudeCodeHarness, isHeadless: state.isHeadless === true, labels: {} }
+  return state.metadata ?? { harness: claudeCodeHarness, isHeadless: state.isHeadless === true, metadata: {} }
 }
 
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
-  const { session, labels } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly labels?: unknown }
-  const given = isObject(labels) ? Object.fromEntries(Object.entries(labels).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {}
-  return { harness: claudeCodeHarness, ...(typeof session === 'string' && session !== '' ? { parent: session } : {}), isHeadless, labels: given }
+  const { session, metadata } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly metadata?: unknown }
+  return { harness: claudeCodeHarness, ...(typeof session === 'string' && session !== '' ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {} }
+}
+
+export function startedColor(env: unknown): string | undefined {
+  const asked = isObject(env) ? env[taskVariable] : undefined
+  const { color } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly color?: unknown }
+  return typeof color === 'string' && color !== '' ? color : undefined
 }
 
 export type MessagePlace = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>

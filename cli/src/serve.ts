@@ -3,13 +3,13 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
-import { dataFolder, devicePath, isObject, labelProblem, sessionMetadataText, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { routeSessions, sessionsInterface, storeInterface, wantsPart, type HoldingOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { Labels, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
 import { activeSessions, claudeCode, startTask, stopSession, withBackgroundStatus } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, runInTerminal, terminalRunning } from './herdr.js'
@@ -79,21 +79,23 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     return { session }
   }
 
-  const label = async (session: string, project: string, input: unknown) => {
-    const changes = labelChanges(session, input)
+  const update = async (session: string, project: string, input: unknown, caller: unknown) => {
+    const changes = updateOf(input)
+    const live = runningSettings.filter((setting) => changes[setting] !== undefined)
+    if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
+    if (changes.metadata !== undefined && typeof caller !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.update takes the calling mod as context.caller, the name of the metadata entry it sets.`)
     const found = await index.getSession({ session, project, held: [] })
     if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-    const labels: Record<string, string> = { ...found.labels }
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === null) delete labels[key]
-      else labels[key] = value
+    const path = found.transcriptPath
+    const rows: Record<string, unknown>[] = []
+    if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
+    if (changes.metadata !== undefined) {
+      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata) }
+      const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
+      const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
+      rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
     }
-    const rows = (await readFile(found.transcriptPath, 'utf8')).trimEnd().split('\n')
-    const last = rows.findLast((line) => line.includes('"uuid"'))
-    const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
-    const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, labels }
-    const row = { parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' }
-    await appendFile(found.transcriptPath, `${JSON.stringify(row)}\n`)
+    await appendFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
     return null
   }
 
@@ -123,7 +125,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   const startTaskOn = async (here: { readonly name: string }, session: string, task: TaskStartArgs, project: string) => {
     const cwd = task.cwd ?? project
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
-    return startTask(session, { title: task.title, prompt: task.prompt, cwd, ...(task.agentType === undefined ? {} : { agentType: task.agentType }), ...(task.model === undefined ? {} : { model: task.model }), ...(task.effort === undefined ? {} : { effort: task.effort }), ...(task.compactAt === undefined ? {} : { compactAt: String(task.compactAt) }), ...(task.labels === undefined ? {} : { labels: task.labels }) })
+    return startTask(session, { title: task.title, prompt: task.prompt, cwd, ...(task.agentType === undefined ? {} : { agentType: task.agentType }), ...(task.model === undefined ? {} : { model: task.model }), ...(task.effort === undefined ? {} : { effort: task.effort }), ...(task.compactAt === undefined ? {} : { compactAt: String(task.compactAt) }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}) })
   }
 
   const stopped = (session: string) =>
@@ -175,9 +177,9 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
         const records = new Map(runningEntries().map((entry) => [entry.session, entry]))
         const everyProject = scope['everyProject'] === true || project === undefined
         const since = typeof scope['since'] === 'string' ? scope['since'] : ''
-        const labels = labelsOf(scope['labels'])
-        const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(labels === undefined ? {} : { labels }) })
-        const isInScope = (session: SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && Object.entries(labels ?? {}).every(([key, value]) => session.labels[key] === value)
+        const metadata = metadataScopeOf(scope['metadata'])
+        const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
+        const isInScope = (session: SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
         const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
         return [...unindexed, ...listed].map((session) => sessionData(session, here, visits, records, told))
       },
@@ -197,6 +199,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
           everyProject: options['everyProject'] === true || project === undefined,
           since: typeof options['since'] === 'string' ? options['since'] : undefined,
           ...(typeof options['running'] === 'boolean' ? { running: options['running'] } : {}),
+          ...(isObject(options['metadata']) ? { metadata: options['metadata'] as Metadata } : {}),
           ...count('limit', options),
           ...(isObject(options['before']) ? { before: options['before'] as { session: string; id: string } } : {}),
           record: isObject(options['record']) ? options['record'] : {},
@@ -229,7 +232,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
         if (action === 'surfaces') return []
         if (action === 'end') return null
         if (action === 'send') return resume(session, project, input)
-        if (action === 'label') return label(session, project, input)
+        if (action === 'update') return update(session, project, input, context['caller'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },
       async visit(session, at, holding) {
@@ -467,20 +470,10 @@ function recordedSession(entry: RunningEntry): SessionData {
   return { id: entry.session, title: entry.name ?? '', project: entry.cwd, cwd: entry.cwd, model: '', ...metadataOf({}), startedAt, lastAt: startedAt, isRunning: true }
 }
 
-function labelChanges(session: string, input: unknown): Readonly<Record<string, string | null>> {
-  const changes = isObject(input) ? input['changes'] : undefined
-  if (!isObject(changes) || !Object.values(changes).every((value) => typeof value === 'string' || value === null)) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.label takes { changes }, each a label key and its new value, or null to remove it.`)
-  for (const [key, value] of Object.entries(changes)) {
-    const problem = labelProblem(key, value as string | null)
-    if (problem !== undefined) throw new RpcError(rpcCodes.invalidParams, `cmod takes no label change for session ${session}, because ${problem}`)
-  }
-  return changes as Readonly<Record<string, string | null>>
-}
-
-function labelsOf(given: unknown): Labels | undefined {
+function metadataScopeOf(given: unknown): Metadata | undefined {
   if (given === undefined) return undefined
-  if (!isObject(given) || !Object.values(given).every((value) => typeof value === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.sessions takes labels as { key: value }, each value a string.`)
-  return given as Labels
+  if (!isObject(given)) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.sessions takes metadata as { <name>: <json> }.`)
+  return given as Metadata
 }
 
 function recordedStatus(entry: RunningEntry | undefined): Pick<SessionData, 'status' | 'waitingFor'> {

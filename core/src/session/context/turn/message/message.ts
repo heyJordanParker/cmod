@@ -1,4 +1,4 @@
-import { isObject, sessionMetadataOf } from '../../../../records.js'
+import { cmodPluginName, isObject, mailLinePattern, mailTag, sessionMetadataOf } from '../../../../records.js'
 import { Task } from '../../../goal/task.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from './attached-file.js'
 import { InstructionFile, isRulePath } from './instruction-file.js'
@@ -6,12 +6,14 @@ import { modNote, modNoteBlock, modNotesIn, Note } from './note.js'
 import { Notice } from './notice.js'
 import { Prompt } from './prompt.js'
 import { Reply } from './reply.js'
-import { Mod, senderOf } from './sender.js'
+import { Mod, senderOf, type Sender } from './sender.js'
 import { Skill } from './skill.js'
 import { ToolCall, type CallFiles } from './tool-call.js'
 import { ToolResult } from './tool-result.js'
 
 export const Message = 'message'
+
+const pluginNote = 'plugin_note'
 
 export type MessageType = typeof Prompt | typeof Note | typeof Reply | typeof ToolCall | typeof ToolResult | typeof Skill | typeof InstructionFile | typeof AttachedFile | typeof Notice
 
@@ -69,6 +71,7 @@ export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefin
   const name = type === 'attachment' ? attachment['type'] : row['subtype']
   const content = type === 'attachment' ? attachedContentOf(attachment) : type === 'system' ? row['content'] : message['content']
   const path = attachment['path'] ?? attachment['filename']
+  const origin = row['origin'] ?? (name === pluginNote && typeof attachment['plugin'] === 'string' ? { kind: 'plugin', name: attachment['plugin'] } : undefined)
   return {
     id: uuid,
     at: timestamp,
@@ -77,7 +80,7 @@ export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefin
     isMeta: row['isMeta'] === true,
     isSummary: row['isCompactSummary'] === true,
     content: blocksOf(content),
-    ...(row['origin'] === undefined ? {} : { origin: row['origin'] }),
+    ...(origin === undefined ? {} : { origin }),
     ...(typeof row['cwd'] === 'string' ? { cwd: row['cwd'] } : {}),
     ...(typeof path === 'string' ? { path } : {}),
     ...(typeof message['model'] === 'string' ? { model: message['model'] } : {}),
@@ -123,7 +126,13 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   const text = textOf(row.content).trim()
   const notesFrom = (each: readonly { readonly mod: string; readonly text: string }[]): Unplaced[] => each.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } }))
   if (row.type === 'system') return row.name === 'turn_duration' || row.name === 'compact_boundary' || text === '' || sessionMetadataOf(text) !== undefined ? [] : [{ ...base, type: Notice, text }]
-  if (row.type === 'attachment' && row.name === 'hook_additional_context') return notesFrom(row.content.flatMap((entry) => modNotesIn(typeof entry === 'string' ? entry : textOf([entry]))))
+  if (row.type === 'attachment' && row.name === 'hook_additional_context') {
+    return row.content.flatMap((entry): Unplaced[] => {
+      const added = typeof entry === 'string' ? entry : textOf([entry])
+      return added.startsWith(`<${mailTag} `) ? [{ ...base, type: Prompt, text: added, from: { type: Mod, name: cmodPluginName } }] : notesFrom(modNotesIn(added))
+    })
+  }
+  if (row.type === 'attachment' && row.name === pluginNote) return text === '' ? [] : appendedOf(row, text, senderOf(row.origin, isInTask))
   if (row.type === 'attachment' && row.name === 'nested_memory') return [{ ...base, type: InstructionFile, path: row.path ?? '', text, isRule: isRulePath(row.path ?? '') }]
   if (row.type === 'attachment') {
     const attachmentType = attachmentTypeOf(row.name)
@@ -145,10 +154,18 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (text.startsWith('<task-notification')) return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Task } }]
   if (interruption.test(text)) return []
   const from = senderOf(row.origin, isInTask)
-  if (row.isMeta) return [{ ...base, type: Note, text, from }]
+  if (row.isMeta) return appendedOf(row, text, from)
   const prompt = promptText(text)
   const isPluginCommand = from.type === Mod && tagOf(text, 'command-name') !== undefined
-  return prompt === undefined || isPluginCommand ? [] : [{ ...base, type: Prompt, text: prompt, from }]
+  const isMailLine = from.type === Mod && from.name === cmodPluginName && mailLinePattern.test(text)
+  return prompt === undefined || isPluginCommand || isMailLine ? [] : [{ ...base, type: Prompt, text: prompt, from }]
+}
+
+function appendedOf(row: Row, text: string, from: Sender): Unplaced[] {
+  const base = { id: row.id, at: row.at }
+  if (from.type === Mod && from.name === cmodPluginName && text.startsWith(`<${mailTag} `)) return [{ ...base, type: Prompt, text, from }]
+  const notes = modNotesIn(text)
+  return notes.length > 0 && text.replace(modNoteBlock, '').trim() === '' ? notes.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } })) : [{ ...base, type: Note, text, from }]
 }
 
 function isModNotesRow(row: Row): boolean {

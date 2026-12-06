@@ -1,3 +1,4 @@
+import type { JsonValue } from 'claude-code'
 import { checkHotkeys, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { listed, messageOf } from './utils/text.js'
 
@@ -542,9 +543,9 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '9.0.4'
+export const coreVersion = '10.0.0'
 
-export const oldestCmodVersion = '8.0.0'
+export const oldestCmodVersion = '10.0.0'
 
 export function hotkeyCommand(mod: string, hotkey: string): string {
   return `${mod}--${hotkey}`
@@ -681,27 +682,64 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 
 export const claudeCodeHarness = 'claude-code'
 
+export type { JsonValue }
+
+export type Metadata = Readonly<Record<string, JsonValue>>
+
 export type SessionMetadata = {
   readonly harness: string
   readonly parent?: string
   readonly isHeadless: boolean
-  readonly labels: Readonly<Record<string, string>>
+  readonly metadata: Metadata
 }
 
 const metadataTag = 'cmod_session_metadata'
 
-const labelName = /^([A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?)$/
+export const modNamePattern = /^[a-z][a-z0-9-]*$/
 
-const labelPrefix = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+export const metadataLimit = 262_144
 
-export function labelProblem(key: string, value: string | null): string | undefined {
-  const slash = key.lastIndexOf('/')
-  const prefix = slash < 0 ? undefined : key.slice(0, slash)
-  const name = slash < 0 ? key : key.slice(slash + 1)
-  if (prefix !== undefined && (prefix.length > 253 || !labelPrefix.test(prefix))) return `the label key ${key} has a prefix that is no lowercase DNS name of at most 253 characters, as Kubernetes requires.`
-  if (!labelName.test(name)) return `the label key ${key} needs a name of 1 to 63 letters, digits, "-", "_", or ".", starting and ending with a letter or digit, as Kubernetes requires.`
-  if (value !== null && value !== '' && !labelName.test(value)) return `the label value ${value} of ${key} needs 0 to 63 letters, digits, "-", "_", or ".", starting and ending with a letter or digit, as Kubernetes requires.`
-  return undefined
+export const mailTag = 'cmod-message'
+
+export const mailLinePattern = /^Message \d+(?: from .+)?$/m
+
+export type SessionUpdate = { readonly title?: string; readonly model?: string; readonly effort?: string; readonly color?: string; readonly metadata?: JsonValue | null }
+
+export const settingCommands = { title: 'rename', model: 'model', effort: 'effort', color: 'color' } as const
+
+export const runningSettings = ['model', 'effort', 'color'] as const
+
+export function updateOf(input: unknown): SessionUpdate {
+  if (!isObject(input)) throw new Error('update takes { title, model, effort, color, metadata }.')
+  const named = [...Object.keys(settingCommands), 'metadata']
+  const unknown = Object.keys(input).filter((key) => !named.includes(key))
+  if (unknown.length > 0) throw new Error(`update takes title, model, effort, color, and metadata, not ${unknown.join(', ')}.`)
+  for (const key of Object.keys(settingCommands)) {
+    const value = input[key]
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
+  }
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, model, effort, color, or metadata.')
+  return input
+}
+
+export const cmodPluginName = 'cmod'
+
+export function withMetadataEntry(metadata: Metadata, name: string, value: unknown): Metadata {
+  if (!modNamePattern.test(name)) throw new Error(`"${name}" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.`)
+  if (value === undefined) throw new Error(`the metadata of ${name} takes a JSON value, or null to remove it.`)
+  const others = Object.fromEntries(Object.entries(metadata).filter(([key]) => key !== name))
+  const changed: Metadata = value === null ? others : { ...others, [name]: JSON.parse(JSON.stringify(value)) as JsonValue }
+  const bytes = new TextEncoder().encode(JSON.stringify(changed)).length
+  if (bytes > metadataLimit) throw new Error(`a session's metadata holds at most ${metadataLimit} bytes of JSON, and this change makes it ${bytes} bytes.`)
+  return changed
+}
+
+export function holdsMetadata(metadata: Metadata, wanted: Metadata): boolean {
+  return Object.entries(wanted).every(([name, given]) => {
+    const entry = metadata[name]
+    if (!isObject(given)) return JSON.stringify(entry) === JSON.stringify(given)
+    return isObject(entry) && Object.entries(given).every(([key, value]) => JSON.stringify(entry[key]) === JSON.stringify(value))
+  })
 }
 
 export function sessionMetadataText(metadata: SessionMetadata): string {
@@ -711,16 +749,18 @@ export function sessionMetadataText(metadata: SessionMetadata): string {
 export function sessionMetadataOf(text: string): SessionMetadata | undefined {
   const found = new RegExp(`<${metadataTag}>([\\s\\S]*)</${metadataTag}>`).exec(text)?.[1]
   if (found === undefined) return undefined
-  let value: unknown
   try {
-    value = JSON.parse(found)
+    return sessionMetadataFrom(JSON.parse(found))
   } catch (error) {
     if (error instanceof SyntaxError) return undefined
     throw error
   }
-  if (!isObject(value) || typeof value['harness'] !== 'string' || typeof value['isHeadless'] !== 'boolean' || !isObject(value['labels'])) return undefined
-  const labels = Object.fromEntries(Object.entries(value['labels']).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-  return { harness: value['harness'], ...(typeof value['parent'] === 'string' ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], labels }
+}
+
+export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
+  if (!isObject(value) || typeof value['harness'] !== 'string' || typeof value['isHeadless'] !== 'boolean') return undefined
+  const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
+  return { harness: value['harness'], ...(typeof value['parent'] === 'string' ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata }
 }
 
 function isTextList(value: unknown): value is string[] {

@@ -5,7 +5,7 @@ import type { Claude } from './claude.js'
 import { hookMs } from './deadline.js'
 import type { Router } from './router.js'
 
-export const cmodPluginName = 'cmod'
+export { cmodPluginName } from '../records.js'
 
 export const loadedMethod = 'cmod:isLoaded'
 

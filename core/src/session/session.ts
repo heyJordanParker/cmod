@@ -17,6 +17,9 @@ import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
+import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
+
+export type { JsonValue, SessionUpdate } from '../records.js'
 
 export const Session = 'session'
 
@@ -141,6 +144,21 @@ export type SessionSend = {
   readonly as?: typeof Person | typeof Session
 }
 
+export type Mail = {
+  readonly id: number
+  readonly session: string
+  readonly from?: string
+  readonly fromTitle?: string
+  readonly caller?: string
+  readonly type: typeof Prompt | typeof Note
+  readonly text: string
+  readonly replyTo?: number
+  readonly asUser: boolean
+  readonly sentAt: string
+  readonly deliveredAt?: string
+  readonly failure?: string
+}
+
 export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isHeld?: boolean }
 
 export interface Harnesses {
@@ -153,8 +171,6 @@ export interface Harnesses {
   }
 }
 
-export type Labels = Readonly<Record<string, string>>
-
 export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly prompt: string
   readonly title: string
@@ -162,7 +178,8 @@ export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly model?: string
   readonly cwd?: string
   readonly device?: string
-  readonly labels?: Labels
+  readonly metadata?: JsonValue
+  readonly color?: string
 } & Harnesses[H]
 
 export type ToolCallArgs = {
@@ -180,7 +197,7 @@ export type Session = Pick<RecordPart, 'search'> & {
   readonly model: string
   readonly parent?: string
   readonly isHeadless: boolean
-  readonly labels: Labels
+  readonly metadata: Metadata
   readonly cwd: string
   readonly transcriptPath?: string
   readonly isRunning: boolean
@@ -203,7 +220,9 @@ export type Session = Pick<RecordPart, 'search'> & {
   send(message: SessionSend): Promise<SendReceipt>
   startTask<H extends keyof Harnesses = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
   fork(task: ForkArgs): Promise<Task>
-  label(changes: Readonly<Record<string, string | null>>): Promise<void>
+  update(changes: SessionUpdate): Promise<void>
+  compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
+  mail(options?: { readonly last?: number }): Promise<Mail[]>
   callTool(call: ToolCallArgs): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
@@ -217,9 +236,9 @@ export type Session = Pick<RecordPart, 'search'> & {
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type ForkArgs = Pick<TaskStartArgs, 'prompt' | 'title' | 'isBackground' | 'labels'> & { readonly at?: string }
+export type ForkArgs = Omit<TaskStartArgs, 'cwd' | 'device' | 'harness'> & { readonly at?: string }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'label'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 
@@ -386,7 +405,7 @@ export type ListOptions = {
   readonly running?: boolean
   readonly since?: string
   readonly everyProject?: boolean
-  readonly labels?: Labels
+  readonly metadata?: Metadata
 }
 
 export type SearchOptions = ListOptions & { readonly before?: Pick<Message, 'session' | 'id'> }

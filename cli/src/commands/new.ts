@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version as coreVersion } from '@cmodjs/core/package.json'
-import { oldestCmodVersion } from '@cmodjs/core/src/records.js'
+import { modNamePattern, oldestCmodVersion } from '@cmodjs/core/src/records.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { writeAtomically } from '../files.js'
 import { installPackages, readPlugin } from '../plugin.js'
@@ -33,7 +33,7 @@ export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { project: { type: 'boolean', default: false } } })
   if (positionals.length !== 1) throw new Error(`cmod new takes one name.\n\n${help}`)
   const name = positionals[0] as string
-  if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error(`"${name}" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.`)
+  if (!modNamePattern.test(name)) throw new Error(`"${name}" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.`)
   if (values.project && !existsSync('.git')) throw new Error('cmod new --project runs in the root of the repository that uses the plugin, and this folder has no .git.')
   const root = resolve(values.project ? join('.claude', 'skills', name) : name)
   if (existsSync(root)) throw new Error(`${root} exists. Pick another name, or delete the folder.`)

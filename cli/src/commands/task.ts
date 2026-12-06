@@ -3,13 +3,13 @@ import { parseArgs } from 'node:util'
 import { claudeCodeHarness, dataFolder, storeFolder } from '@cmodjs/core/src/records.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
-import { claudeCodeControlsOf, harnessFieldsOf, labelsOf, startTask, stopSession, writeFork } from '../claude.js'
+import { claudeCodeControlsOf, harnessFieldsOf, givenMetadataOf, startTask, stopSession, writeFork } from '../claude.js'
 import { writeAtomically } from '../files.js'
 import { withScript } from '../script.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
-export const help = `Usage: cmod task start <prompt> --title <title> [--clone [--from <session>] [--at <message>]] [--agent <type>] [--model <model>] [--cwd <folder>] [--label <key>=<value>]... [--harness <id>] [--<field> <value>]... [--json]
+export const help = `Usage: cmod task start <prompt> --title <title> [--clone [--from <session>] [--at <message>]] [--agent <type>] [--model <model>] [--cwd <folder>] [--metadata <name>=<json>]... [--harness <id>] [--<field> <value>]... [--json]
        cmod task stop <session> [--json]
 
 Start a task in a new background Claude Code session, for a mod's startTask with
@@ -31,9 +31,9 @@ Claude Code names the new session with the title. It prints the task, as one
 line of JSON with --json, and the cmod plugin of the new session tells the
 starting session once it answered.
 
-The new session gets the starting session as its parent and each --label
-key=value as a label, through CMOD_TASK in its --settings env, which its cmod
-plugin writes into its transcript at its first start. --harness of another
+The new session gets the starting session as its parent and each --metadata
+<name>=<json> as its metadata entry <name>, through CMOD_TASK in its --settings
+env, which its cmod plugin writes into its transcript at its first start. --harness of another
 harness than claude-code hands the task to the sessions provider that runs that
 harness, through cmod serve, instead of starting Claude Code. Each flag start
 does not know goes to the harness as a field, camelCase from kebab-case. Claude
@@ -54,8 +54,9 @@ const options = {
   agent: { type: 'string' },
   model: { type: 'string' },
   cwd: { type: 'string' },
-  label: { type: 'string', multiple: true },
+  metadata: { type: 'string', multiple: true },
   harness: { type: 'string' },
+  color: { type: 'string' },
   json: { type: 'boolean', default: false },
 } as const
 
@@ -70,14 +71,13 @@ export async function run(argv: string[]): Promise<number> {
   const harness = values.harness ?? claudeCodeHarness
   const handed = { ...fields, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }) }
   const controls = harness === claudeCodeHarness ? claudeCodeControlsOf(handed, 'cmod task start') : undefined
-  if (values.clone && (controls?.agentType !== undefined || controls?.model !== undefined)) throw new Error('cmod task start --clone takes no --agent or --model, because a clone runs as the session it copies.')
   if (values.at !== undefined && !values.clone) throw new Error('cmod task start --at takes --clone, because it names the last message of the fork.')
   if (values.from !== undefined && !values.clone) throw new Error('cmod task start --from takes --clone, because it names the session the fork copies.')
   const session = process.env['CLAUDE_CODE_SESSION_ID']
   if (session === undefined || session === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
   const cwd = resolve(values.cwd ?? process.cwd())
-  const labels = labelsOf(values.label, 'cmod task start')
-  const asked = { title, prompt, cwd, ...(labels === undefined ? {} : { labels }) }
+  const metadata = givenMetadataOf(values.metadata, 'cmod task start')
+  const asked = { title, prompt, cwd, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }) }
   if (controls === undefined && values.clone) throw new Error(`cmod task start --clone runs Claude Code, so it takes no --harness ${harness}.`)
   const from = values.from ?? session
   const fork = values.clone ? { session: await writeFork(from, cwd, values.at), from } : undefined
