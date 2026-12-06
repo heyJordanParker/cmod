@@ -40,7 +40,7 @@ Each command acts on the session's own cmod plugin:
 - `cmod sessions end <session>` ends its Claude Code and the background work it runs, now between turns or once its turn ends, keeps its conversation, and prints `ended` only once the session is gone, or fails naming the dialog it still waits on
 - `cmod sessions compact [<session>] --keep "<what the summary keeps>"` compacts it once its turn ends, then prompts it to carry on
 - `cmod sessions reload-plugins [<session>]`, `reload-skills`, and `restart` run that Claude Code command in it, `restart` by typing it in the session's terminal, at once between turns or once its turn ends, and one asked during its turn prompts it to carry on after, so a session reloads its own plugin, skill, or settings change and goes on by itself
-- `cmod sessions update [<session>] --title <title> --model <model> --effort <level> --color <color>` runs `/rename`, `/model`, `/effort`, and `/color` in it, and `--goal <text>` replaces its goal; a session that ended takes only `--title` and `--metadata`
+- `cmod sessions update [<session>] --title <title> --color <color>` runs `/rename` and `/color` in it, a model or effort goes on `start` or `fork`, and `--goal <text>` replaces its goal; a session that ended takes only `--title` and `--metadata`
 - `cmod sessions delete <session>` deletes a session that ended
 
 ## 5. Answer a dialog in its terminal
