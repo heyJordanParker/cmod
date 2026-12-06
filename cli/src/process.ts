@@ -61,6 +61,16 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
   }
 }
 
+export const parentCheckMs = 5000
+
+export function whenParentEnds(end: () => void): () => void {
+  const parent = process.ppid
+  const check = setInterval(() => {
+    if (process.ppid !== parent) end()
+  }, parentCheckMs)
+  return () => clearInterval(check)
+}
+
 export async function readLines(stream: ReadableStream<Uint8Array> | number | undefined, onLine: (text: string) => void): Promise<void> {
   if (!(stream instanceof ReadableStream)) return
   const decoder = new TextDecoder()

@@ -19,6 +19,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
 import { harnessFieldsOf, labelChange, labelsOf, startFork } from '../claude.js'
+import { whenParentEnds } from '../process.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -466,10 +467,13 @@ async function readHere(command: string, rest: readonly string[], values: Values
         follower.step(told?.session)
       })
       process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
+      let stopParentCheck = () => undefined as void
       await new Promise((resolve) => {
         process.once('SIGINT', resolve)
         process.once('SIGTERM', resolve)
+        stopParentCheck = whenParentEnds(() => resolve(undefined))
       })
+      stopParentCheck()
       await serve.close()
       return 0
     }

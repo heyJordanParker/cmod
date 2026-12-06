@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [9.0.4] - 2026-12-06
+
+### Fixed
+- `cmod serve`, `cmod web serve`, and `cmod sessions follow` exit once the process that started them ends, as `cmod program` and `cmod watch` already did. A test run or an agent shell that died left them running for good: 32 copies of `cmod serve` held 1.9 GB on one Mac.
+
 ## [9.0.3] - 2026-12-06
 
 ### Fixed

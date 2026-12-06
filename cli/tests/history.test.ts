@@ -5,7 +5,7 @@ import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries } from '../src/history.js'
-import { cmodWith as cmodWithHere, deleteTemporaryHomes, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -376,6 +376,23 @@ test('follow prints a row Claude Code was still writing when follow started', as
   const { stdout } = await following.done
 
   expect(stdout).toContain('"Renamed."')
+})
+
+test('follow exits when its parent process dies, so an agent shell that ended leaves no follow behind', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await served(home, ['sessions'])
+  await writeFiles(home, { 'bin/cmod': cmodExecutable })
+  const parent = spawned(['sh', '-c', `cmod sessions follow s1 --project '${project}' & wait`], { cwd: home, env: environment(home), stdout: 'ignore', stderr: 'pipe' })
+  const output = parent.stderr.getReader()
+  const decoder = new TextDecoder()
+  let printed = ''
+  while (!printed.includes('Following s1')) printed += decoder.decode((await output.read()).value, { stream: true })
+
+  parent.kill('SIGKILL')
+  while (!(await output.read()).done);
+
+  expect((await output.read()).done).toBe(true)
 })
 
 test('follow prints each change saved after it started, and nothing saved before', async () => {

@@ -7,7 +7,7 @@ import { labelProblem, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, servedChanges, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -116,6 +116,22 @@ test.concurrent('a cmod serve older than the newest cmod installed exits 0 and t
 
   expect(exitCode).toBe(0)
   expect(stdout).toStartWith('unix:')
+  expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
+})
+
+test.concurrent('cmod serve exits and takes its socket away when its parent process dies, so a crashed test run or holder leaves no cmod serve behind', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/cmod': cmodExecutable })
+  const parent = spawned(['sh', '-c', 'cmod serve & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'ignore' })
+  const output = parent.stdout.getReader()
+  const decoder = new TextDecoder()
+  let printed = ''
+  while (!printed.includes('unix:')) printed += decoder.decode((await output.read()).value, { stream: true })
+  expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(true)
+
+  parent.kill('SIGKILL')
+  while (!(await output.read()).done);
+
   expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
 })
 

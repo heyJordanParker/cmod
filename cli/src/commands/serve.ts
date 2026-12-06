@@ -8,6 +8,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
 import { openIndex, runningEntries } from '../history.js'
+import { whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
 import { isNewerCmodInstalled, readSecret, storeSecret } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
@@ -172,6 +173,7 @@ export async function serve(): Promise<number> {
   await writeApps()
   const ending = new AbortController()
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort())
+  const stopParentCheck = whenParentEnds(() => ending.abort())
   let page: number | undefined
   let checking = Promise.resolve()
   const check = () =>
@@ -214,6 +216,7 @@ export async function serve(): Promise<number> {
     await checking
     return 0
   } finally {
+    stopParentCheck()
     sessions.interfaces.closed(own)
     await web.stop()
     if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))

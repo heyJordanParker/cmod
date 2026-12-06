@@ -10,7 +10,7 @@ import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/r
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, writeAtomically } from '../files.js'
 import { observe, type Observer } from '../observer.js'
-import { readLines, spawn } from '../process.js'
+import { readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { removeService, serviceNames, startService } from '../service.js'
 import { isHolding, isLockHeld, modLock, startTime, takeLock } from '../store.js'
@@ -170,10 +170,7 @@ export async function run(argv: string[]): Promise<number> {
     ending.abort()
     wake()
   }
-  const parent = process.ppid
-  const parentCheck = setInterval(() => {
-    if (process.ppid !== parent) end()
-  }, checkMs)
+  const stopParentCheck = whenParentEnds(end)
   for (const signal of signals) process.on(signal, end)
   let instance: Observer | undefined
   try {
@@ -214,7 +211,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   } finally {
     instance?.close()
-    clearInterval(parentCheck)
+    stopParentCheck()
     for (const signal of signals) process.off(signal, end)
   }
 }
