@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
-import { folderOf, followSessions, lastTurnsQuery, openHistory, readSession, runningEntries } from '../src/history.js'
+import { folderOf, followSessions, getSession, lastTurnsQuery, listSessions, openHistory, openIndex, readSession, runningEntries } from '../src/history.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -1048,4 +1048,47 @@ test('an index row an older cmod stored with labels and no metadata lists with m
   const listed = (await json(home, 'list', '--every-project')) as { id: string; metadata: Record<string, unknown> }[]
 
   expect(listed.find(({ id }) => id === 's0')?.metadata).toEqual({})
+})
+
+test("a session list reads each session's parent from the index alone, and reading a fork's session finds its parent", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await writeFiles(home, { [`${projectFolder(project)}/s2.jsonl`]: lines([{ ...conversation(project)[0], timestamp: at(20) }, { type: 'user', uuid: 'f1', timestamp: at(21), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Try the other pane' } }]) })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const db = openHistory({ isInMemory: true })
+    const transcript = (session: string) => ({ path: join(folderOf(project), `${session}.jsonl`), folder: folderOf(project), session, task: undefined })
+    readSession(db, [transcript('s1')])
+    readSession(db, [transcript('s2')])
+
+    const listed = listSessions(db, { project, everyProject: false, since: undefined }).find((session) => session.id === 's2')
+
+    expect(listed?.forkedFrom).toBeUndefined()
+    expect(getSession(db, { session: 's2', project, held: [] })?.forkedFrom).toBe('s1')
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+})
+
+test('closing the conversation index fails each call still waiting, so cmod serve stops at once while the index is busy', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const index = openIndex()
+    const listing = index.listSessions({ project, everyProject: true, since: undefined })
+
+    await index.close()
+
+    await expect(listing).rejects.toThrow('The conversation index closed.')
+  } finally {
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
 })

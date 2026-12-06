@@ -185,7 +185,13 @@ function startIndexWorker(): IndexWorker {
       waiting.set(last, { resolve, reject })
       worker.postMessage({ id: last, method, args } satisfies IndexCall)
     })
-  return { ask, close: async () => void (await ask('close', []).finally(() => worker.terminate())) }
+  const close = async () => {
+    failure = new Error('The conversation index closed.')
+    for (const asked of waiting.values()) asked.reject(failure)
+    waiting.clear()
+    worker.terminate()
+  }
+  return { ask, close }
 }
 
 export function openIndex(): HistoryIndex {
@@ -400,7 +406,7 @@ function readTranscripts(db: Database, folders: readonly string[], fully: boolea
   const changed = mains
     .sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs)
     .flatMap(({ main, stat }) => ((fully || offsets.has(main.path) || fullSessions.has(main.session) ? readSession(db, [main, ...taskTranscripts(main)], offsets) : summarize(db, main, stat.size)) ? [main.session] : []))
-  return fully && folders.length > 0 ? [...changed, ...checkForks(db, folders)] : changed
+  return folders.length > 0 ? [...changed, ...checkForks(db, folders)] : changed
 }
 
 function offsetsOf(db: Database): Map<string, number> {
@@ -771,10 +777,9 @@ export function indexedProjects(db: Database): string[] {
   }
 }
 
-type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; is_fork_checked: number; is_indexed: number; metadata: string | null }
+type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null }
 
-const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, is_fork_checked, metadata,
-  case when forked_from is null and is_fork_checked = 0 then exists (select 1 from messages where session = sessions.id and task = '') else 0 end as is_indexed`
+const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata`
 
 function metadataOfRow(metadata: string | null): SessionMetadata {
   return (metadata === null ? undefined : sessionMetadataFrom(JSON.parse(metadata))) ?? metadataOf({})
@@ -788,10 +793,9 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
     .map((row) => row.id)
 }
 
-function sessionDataOf(db: Database, row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
-  const forkedFrom = row.forked_from ?? (row.is_fork_checked === 0 && row.is_indexed === 1 ? foundParent(db, row.id, row.started_at) : undefined)
+function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
   const { harness, parent, isHeadless, metadata } = metadataOfRow(row.metadata)
-  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: row.forked_from }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(db: Database, scope: Scope): SessionData[] {
@@ -806,7 +810,7 @@ export function listSessions(db: Database, scope: Scope): SessionData[] {
     .all(...folders, scope.since ?? '')
     .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
   const lastTurns = answeredTurnsOf(db, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
-  return rows.map((row) => sessionDataOf(db, row, running, lastTurns.get(row.id)))
+  return rows.map((row) => sessionDataOf(row, running, lastTurns.get(row.id)))
 }
 
 export function getSession(db: Database, request: { readonly session: string; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
@@ -816,7 +820,7 @@ export function getSession(db: Database, request: { readonly session: string; re
   const running = new Set([...unheld, ...request.held])
   readFolders(db, [folder], false, unheld, new Set([request.session]))
   const row = db.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
-  return row === null ? undefined : sessionDataOf(db, row, running, answeredTurnsOf(db, unheld.has(row.id) ? [row.id] : []).get(row.id))
+  return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(db, unheld.has(row.id) ? [row.id] : []).get(row.id))
 }
 
 export function lastTurnsQuery(count: number): string {
@@ -841,12 +845,6 @@ function answeredTurnsOf(db: Database, sessions: readonly string[]): ReadonlyMap
       }),
     )
   })
-}
-
-function foundParent(db: Database, session: string, startedAt: string): string | undefined {
-  const parent = parentOf(db, session, startedAt)
-  if (parent !== undefined) db.query('update sessions set forked_from = ?, is_fork_checked = 1 where id = ?').run(parent, session)
-  return parent
 }
 
 function parentOf(db: Database, session: string, startedAt: string): string | undefined {

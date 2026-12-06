@@ -13,10 +13,6 @@ let db: Database | undefined
 const answer = (answered: IndexAnswer) => postMessage(answered)
 
 self.onmessage = ({ data: { id, method, args } }: MessageEvent<IndexCall>) => {
-  if (method === 'close') {
-    db?.close()
-    return answer({ id, value: null })
-  }
   try {
     if (!Object.hasOwn(methods, method)) throw new Error(`The conversation index has no ${method}.`)
     const run = methods[method as keyof IndexMethods] as (db: Database, ...args: readonly unknown[]) => unknown
