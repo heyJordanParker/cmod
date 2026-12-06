@@ -542,18 +542,22 @@ export function routeSessions({
     const holder = holderOf(session)
     if (holder !== undefined) return holder.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
-    if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${runner}, so this computer takes no ${action} for it.`)
+    if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
     return computer.unheld(session, action, input, context, holding)
   }
 
-  const runnerElsewhere = async (session: string): Promise<string | undefined> => {
-    for (const other of await providers.list(sessionsInterface)) {
-      const found = await findSession((method, args) => providers.call({ interface: sessionsInterface, method, args, ...other }), session, { running: true }).catch((error: unknown) => {
-        throw new Error(`cmod could not ask ${other.device?.name ?? other.mod} whether it runs session ${session}, so it starts no copy of it here: ${messageOf(error)}`)
-      })
-      if (found?.isRunning === true) return other.device?.name ?? other.mod
-    }
-    return undefined
+  const nameOf = (provider: ProviderIdentity) => provider.device?.name ?? provider.mod
+
+  const runnerElsewhere = async (session: string): Promise<ProviderIdentity | undefined> => {
+    const runners = await Promise.all(
+      (await providers.list(sessionsInterface)).map(async (other) => {
+        const found = await findSession((method, args) => providers.call({ interface: sessionsInterface, method, args, ...other }), session, { running: true }).catch((error: unknown) => {
+          throw new Error(`cmod could not ask ${nameOf(other)} whether it runs session ${session}, so it starts no copy of it here: ${messageOf(error)}`)
+        })
+        return found?.isRunning === true ? other : undefined
+      }),
+    )
+    return runners.find((runner) => runner !== undefined)
   }
 
   const chains = new Map<string, Promise<unknown>>()
@@ -634,28 +638,50 @@ export function routeSessions({
     return undefined
   }
 
-  const deliver = (session: string, ended?: SessionData) =>
+  type Unheld = { readonly to: 'wait' } | { readonly to: 'provider'; readonly provider: ProviderIdentity } | { readonly to: 'wake'; readonly ended: SessionData }
+
+  const unansweredLookups = new Set<string>()
+
+  const unheldRoute = async (session: string): Promise<Unheld> => {
+    const found = await computer.session(session, holding, toldAt())
+    if (found?.isRunning !== false) return { to: 'wait' }
+    try {
+      const runner = await runnerElsewhere(session)
+      unansweredLookups.delete(session)
+      if (runner !== undefined) return { to: 'provider', provider: runner }
+    } catch (error) {
+      if (!unansweredLookups.has(session)) report(error)
+      unansweredLookups.add(session)
+      return { to: 'wait' }
+    }
+    const owner = await ownerHere(session)
+    return owner === undefined ? { to: 'wake', ended: found } : { to: 'provider', provider: owner }
+  }
+
+  const deliver = (session: string) =>
     inOrder(session, async () => {
       const done: number[] = []
-      const resumes = ended !== undefined
-      const owner = resumes && holderOf(session) === undefined ? await ownerHere(session) : undefined
+      let unheld: Unheld | undefined
       for (const mail of await computer.queued(session)) {
         if (now() - Date.parse(mail.sentAt) > mailTtlMs) {
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
           continue
         }
         const holder = holderOf(session)
-        if (holder === undefined && owner === undefined && ended?.isHeadless === true) {
+        const route: Unheld | { readonly to: 'holder'; readonly holder: Holder } = holder === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'holder', holder }
+        if (route.to === 'wait') break
+        if (route.to === 'wake' && route.ended.isHeadless) {
           await bounce(mail, `Session ${session} ran headless, with no terminal, and has ended, so cmod wakes no copy of it. Start a new session for it with cmod sessions start.`)
           continue
         }
-        if (holder === undefined && owner === undefined && (!resumes || done.length > 0)) break
+        if (route.to === 'wake' && done.length > 0) break
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
-        const sender = holder === undefined ? undefined : senderOf(mail)
+        const sender = route.to === 'holder' ? senderOf(mail) : undefined
         try {
-          if (holder === undefined) await (owner === undefined ? computer.unheld(session, 'send', sent, context, holding) : providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...owner }))
-          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(holder, sessionActs.act, { action: 'send', input: sent, ...context })
+          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, holding)
+          else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
+          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.holder, sessionActs.act, { action: 'send', input: sent, ...context })
         } catch (error) {
           if (error instanceof Undelivered) {
             await bounce(mail, error.message)
@@ -681,22 +707,15 @@ export function routeSessions({
   }
   after(0, sweepQueued)
 
-  const unheldSession = async (session: string) => {
-    const runner = await runnerElsewhere(session)
-    if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${runner}, so this computer takes no send for it.`)
-    const found = await computer.session(session, holding, toldAt())
-    if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-    return found
-  }
-
   const send = async (session: string, input: unknown, context: SessionContext): Promise<SendReceipt> => {
     const sent = sentMail(input)
-    const found = holderOf(session) === undefined ? await unheldSession(session) : undefined
+    const isHeld = holderOf(session) !== undefined
+    if (!isHeld && (await computer.session(session, holding, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
     changed({ session, part: 'mail' })
-    void deliver(session, found?.isRunning === false ? found : undefined).catch(report)
-    return { id, state: 'queued', isHeld: found === undefined }
+    void deliver(session).catch(report)
+    return { id, state: 'queued', isHeld }
   }
 
   const readMail = async (session: string, options: Readonly<Record<string, unknown>>) => {

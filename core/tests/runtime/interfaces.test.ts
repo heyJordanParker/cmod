@@ -76,7 +76,12 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     read: async (path: string) => instances[path],
   }
   const reported: string[] = []
-  const report = (error: unknown) => void reported.push(String(error))
+  const waiting: { readonly count: number; readonly resolve: () => void }[] = []
+  const report = (error: unknown) => {
+    reported.push(String(error))
+    for (const each of waiting.filter((wait) => reported.length >= wait.count)) each.resolve()
+  }
+  const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
   const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }) })
@@ -114,7 +119,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     }
     return { client, listeners, served: answering, mod: join(name), join }
   }
-  return { serve, connect, reported, fetch, clock, computer }
+  return { serve, connect, reported, reportedTimes, fetch, clock, computer }
 }
 
 test("a mod's session code provides an interface, and providers names the mod and answers its methods", async () => {
@@ -1062,12 +1067,17 @@ test("a session reaches a program on another device over the message channel a c
 
 test("a session lists another device's sessions over the message channel, and a message to one of them reaches that device", async () => {
   const started: unknown[] = []
+  let woke = () => undefined as void
+  const isWoken = new Promise<void>((resolve) => (woke = resolve))
   const ended = { id: 'devbox-1', title: 'Upgrade the dependencies', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, labels: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning: false, device: devboxDevice }
   const devices = linkedDevices({
     ...noSessions,
     sessions: () => [ended],
     session: (id) => (id === ended.id ? ended : undefined),
-    unheld: async (session, action, input) => void started.push([session, action, input]),
+    unheld: async (session, action, input) => {
+      started.push([session, action, input])
+      woke()
+    },
   })
   const session = devices.connect(devices.mac, 'boat')
   await devices.linked()
@@ -1076,6 +1086,7 @@ test("a session lists another device's sessions over the message channel, and a 
   const onDevbox = found.find((each) => each.device?.id === devboxDevice.id)
   const listed = await onDevbox?.sessions({ everyProject: true })
   await onDevbox?.send('devbox-1', { type: 'prompt', text: 'Run it again' })
+  await isWoken
 
   expect(found.map((each) => each.device?.id)).toEqual([devboxDevice.id])
   expect(listed?.map((each) => [each.id, each.device])).toEqual([['devbox-1', devboxDevice]])
@@ -1096,7 +1107,7 @@ test('cmod serve acts on no session it does not hold while another device runs i
   const ended = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, {}])
   await watched.deliveredTimes(1)
 
-  expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'Session shared runs on devbox, so this computer takes no send for it.'])
+  expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session shared on this computer.'])
   expect(await devices.mac.computer.mail('shared', {})).toEqual([])
   expect(ended).toEqual({ id: 1, state: 'queued', isHeld: false })
   expect(resumed).toEqual([['ended', 'send']])
@@ -1614,6 +1625,117 @@ test('a send to a session that ended resumes it with the labelled text, marks th
   expect([(gone as RpcError).code, (gone as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session gone on this computer.'])
   expect(await computer.mail('gone', {})).toEqual([])
   await app.close()
+  serve.close()
+})
+
+test("a send to an ended session answers queued while another device's cmod/Sessions provider has not answered whether it runs the session", async () => {
+  const devices = linkedDevices({ ...noSessions, session: () => new Promise<undefined>(() => undefined) }, { ...noSessions, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined) })
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+
+  const sent = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, {}])
+
+  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect((await devices.mac.computer.queued('ended')).map((mail) => mail.id)).toEqual([1])
+  await devices.close()
+})
+
+test("an ended session's mail goes to the device whose cmod/Sessions provider says it runs the session, and turns delivered here, with no copy woken here", async () => {
+  const watched = watchedMail()
+  const resumed: unknown[] = []
+  const devices = linkedDevices({ ...noSessions, session: (id) => (id === 'moved' ? sessionNamed('moved', true) : undefined) }, { ...noSessions, ...watched.mailbox, session: (id) => (id === 'moved' ? sessionNamed('moved', false) : undefined), unheld: async (session, action) => void resumed.push([session, action]) })
+  const moved = heldBy(devices.devbox.fetch, 'moved')
+  await moved.hold()
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+
+  const sent = await session.client.request('cmod/Sessions.send', ['moved', { type: 'prompt', text: 'Go on', from: planner }, {}])
+  await moved.actedTimes(1)
+  await watched.deliveredTimes(1)
+
+  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(moved.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Go on') }]])
+  expect(resumed).toEqual([])
+  expect((await devices.mac.computer.mail('moved', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  await moved.plugin.close()
+  await devices.close()
+})
+
+test('mail to an ended session stays queued while a cmod/Sessions provider does not answer whether it runs the session, the next pass after it answers wakes the session, and mail it never answers for bounces after mailTtlMs', async () => {
+  const watched = watchedMail()
+  const resumed: unknown[] = []
+  const { serve, connect, fetch, computer, clock, reported, reportedTimes } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'ended' || id === 'lost' ? sessionNamed(id, false) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
+  const asked: string[] = []
+  let heard: { readonly count: number; readonly resolve: () => void } | undefined
+  let answers = false
+  const relay = connect('anyhost', { mod: 'anyhost', program: 'relay' })
+  relay.served.provide('cmod/Sessions', {
+    session: (id: string) => {
+      asked.push(id)
+      if (heard !== undefined && asked.length >= heard.count) heard.resolve()
+      if (id === 'ended' && answers) throw new RpcError(rpcCodes.notHeld, `No session ${id} on the devbox.`)
+      throw new Error('The devbox did not answer within 30 s.')
+    },
+  })
+  await relay.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const askedTimes = (count: number) => new Promise<void>((resolve) => (asked.length >= count ? resolve() : (heard = { count, resolve })))
+  const { app, send } = appOn(fetch)
+
+  await send('ended', { type: 'prompt', text: 'Run it again' })
+  await reportedTimes(1)
+  const keptWhileSilent = (await computer.queued('ended')).map((mail) => mail.id)
+  clock.pass(mailTtlMs / 10)
+  await askedTimes(2)
+  answers = true
+  clock.pass(mailTtlMs / 10)
+  await watched.deliveredTimes(1)
+  await send('lost', { type: 'prompt', text: 'Run it again' })
+  await reportedTimes(2)
+  clock.pass(mailTtlMs + 1)
+  await watched.bounces
+
+  const silent = (session: string) => `Error: cmod could not ask mac whether it runs session ${session}, so it starts no copy of it here: The devbox did not answer within 30 s.`
+  expect(keptWhileSilent).toEqual([1])
+  expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: 'Run it again' }]])
+  expect((await computer.mail('ended', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
+  expect((await computer.mail('lost', {})).map((mail) => [mail.deliveredAt === undefined, mail.failure])).toEqual([[true, 'No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.']])
+  expect(reported).toEqual([silent('ended'), silent('lost'), 'Error: Mail 2 to session lost failed: No session took it within 10 min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.'])
+  await app.close()
+  await relay.client.close()
+  serve.close()
+})
+
+test('cmod serve asks every cmod/Sessions provider at once whether it runs a session it does not hold, before it acts on that session', async () => {
+  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, unheld: async (session, action) => ({ session, action }) } })
+  const asked: string[] = []
+  let bothAsked = () => undefined as void
+  const isBothAsked = new Promise<void>((resolve) => (bothAsked = resolve))
+  let release = () => undefined as void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  const programs = []
+  for (const mod of ['anyhost', 'fleet']) {
+    const program = connect(mod, { mod, program: 'sessions' })
+    program.served.provide('cmod/Sessions', {
+      session: async (id: string) => {
+        asked.push(mod)
+        if (asked.length === 2) bothAsked()
+        await released
+        throw new RpcError(rpcCodes.notHeld, `No session ${id} in ${mod}.`)
+      },
+    })
+    await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+    programs.push(program)
+  }
+  const { app } = appOn(fetch)
+
+  const labelled = app.request('cmod/Sessions.label', ['ended', { changes: { team: 'core' } }])
+  await isBothAsked
+  release()
+
+  expect(await labelled).toEqual({ session: 'ended', action: 'label' })
+  expect(asked.toSorted()).toEqual(['anyhost', 'fleet'])
+  await app.close()
+  for (const program of programs) await program.client.close()
   serve.close()
 })
 
