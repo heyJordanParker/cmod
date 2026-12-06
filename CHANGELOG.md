@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.0.2] - 2026-12-06
+
+### Fixed
+
+- `cmod serve` no longer holds a CPU core for hours. Every list of every project looked up the parent of each session that had none, about 3.5 seconds of index reads on a computer with 1,400 sessions, and the web app, Herdr, and anyhost list again after each change. A session's parent is now found once, when cmod indexes it.
+- `cmod serve` stops at once when it is told to, even while the conversation index is busy. It used to close its socket and then wait for the index, so every session lost `cmod serve` until the process was killed.
+
 ## [11.0.1] - 2026-12-06
 
 ### Fixed
