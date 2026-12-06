@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [9.0.3] - 2026-12-06
+
+### Fixed
+- `cmod sessions send` to a session that ended, or that no cmod plugin holds, answers `queued` at once. It asked every device whether it ran the session, one after another, before it stored the message, so one slow device stalled the send by up to 30 s. cmod serve now asks every device at once while it delivers, forwards the message to the device that runs the session, keeps it queued while a device does not answer, and wakes the session here only once none runs it.
+
 ## [9.0.2] - 2026-12-05
 
 ### Fixed
