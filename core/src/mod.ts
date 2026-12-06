@@ -153,6 +153,15 @@ declare module 'claude-code' {
       }
       events: { Change: { readonly device: string }; Message: { readonly device: string; readonly message: unknown } }
     }
+    'cmod/Repository': {
+      methods: {
+        list(prefix: string): { name: string; size: number; etag: string }[]
+        read(name: string, into: { path: string; range?: { position: number; length: number } }): void
+        write(name: string, from: { path: string; ifAbsent?: boolean }): void
+        delete(names: string[]): void
+      }
+      events: {}
+    }
     'cmod/Terminal': {
       methods: {
         screen(session: string): string

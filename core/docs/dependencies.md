@@ -98,12 +98,13 @@ isLoaded(name: string): Promise<boolean>
 
 A provider is a mod, or a mod's program, that implements a feature an interface defines. It follows VS Code's providers: an extension registers a `HoverProvider` with `registerHoverProvider`, and VS Code asks every registered `HoverProvider` for its hover. A caller asks `providers(name)` for every provider that runs and calls each one, where a dependency is one mod your mod calls by name. So a terminal app, a remote device, or a Markdown styler can each come from any mod.
 
-An interface is named `<mod>/<Name>`, after the mod that defines it, such as `demo/Platform`, and cmod defines eight:
+An interface is named `<mod>/<Name>`, after the mod that defines it, such as `demo/Platform`, and cmod defines nine:
 
 - `cmod/Sessions` lists, searches, finds one by its id with `session`, and reads sessions, acts on them, and tells a `Change` for each session that starts or stops running, is visited or deleted, or changes its tasks, goal, or status, and for each session whose messages changed when the listener's matcher names `part: 'messages'`, as one VS Code `FileSystemProvider` reads, writes, and reports changes for its scheme. `cmod serve` provides it for this computer, the `cmod serve` of each device a `cmod/Devices` provider names provides it for that device, and a mod whose program serves another device's sessions provides it for that device ([session.md](session.md#sessions-providers)).
 - `cmod/Store` tells a `Change { part }` each time a cmod command or session writes a file of the cmod store a session reads, where `part` is `plugins`, `widgets`, `buildFailures`, `preferences`, or `links`, and when Claude Code's `installed_plugins.json` changes. Its `changed(part)` is how a writer tells it. `cmod serve` provides it, so a reader reads the file again on each `Change` and each time it connects, and watches no file.
 - `cmod/Programs` tells a `Change { mod, program }` each time the holder of a `singleInstance` or `isService` program writes or deletes `instances/<mod>/<program>.json`, so a session reads that file again at once. `cmod serve` provides it.
 - `cmod/Devices` says where the `cmod serve` of each of your other devices listens, or carries its messages, so `cmod serve` reaches the providers there ([cmod/Devices](#cmod-devices-providers-on-your-other-devices)).
+- `cmod/Repository` keeps whole files in storage off this computer, so cmod moves weeks of its conversation index there and reads them back when a search reaches them, as an Elasticsearch snapshot repository does ([cmod/Repository](#cmod-repository-files-kept-off-this-computer)).
 - `cmod/UI` lists, draws, and presses each session's widgets, views, and pages, and tells a `Change` when a mod adds or removes one and a `Redraw` when one may draw new data, so an app such as the browser app draws every mod's UI. Each session's cmod plugin answers it for its own session, and `cmod serve` sends each call to the plugin that holds the session the call names ([ui.md](ui.md#every-app-reaches-them-through-cmod-ui)).
 - `cmod/Terminal` reads a session's screen, types keys into it, and shows it in a pane. `cmod serve` provides it, first in the list, for each session that runs in a terminal of herdr-core, the terminals the Herdr app shows, and answers not held for any other, so a mod whose program hosts other terminals provides it for those. Its provider tells `Shown { session, place }` after each `show` and `Pressed { session }` after each `press`, so a program that keeps track of which sessions are in use hears an agent's use of one.
 - `cmod/Providers` tells a `Change { interface, device }` each time a provider of an interface starts or stops: a program on this computer or on a device `cmod serve` reaches, or a mod's session code in your own session, and once for each interface you listen for when a device is reached or lost, as VS Code's `extensions.onDidChange` fires when the set of extensions changes. `cmod serve` of this computer provides it, so a caller that waits for a provider listens and calls `providers(name)` again on each `Change`:
@@ -286,6 +287,27 @@ relay.onPeersChange((device) => devices.tell('Change', { device }))
 - A call whose message `send` fails rejects with `<mod>'s <program> program carried no message to <device>: <its error>`.
 - `cmod serve` carries each call and listener on another device's provider to that device's `cmod serve`. Each `cmod serve` offers another device only its own computer's providers, never ones it carries, so a call takes one hop even when two devices list each other.
 - A session's own providers stay in that session, as a VS Code window's do.
+
+### cmod/Repository: files kept off this computer
+
+A mod that keeps files in storage off this computer, such as cloud object storage, provides `cmod/Repository` from its program, as an Elasticsearch repository plugin gives its `BlobContainer`:
+
+```ts
+'cmod/Repository': {
+  methods: {
+    list(prefix: string): { name: string; size: number; etag: string }[]
+    read(name: string, into: { path: string; range?: { position: number; length: number } }): void
+    write(name: string, from: { path: string; ifAbsent?: boolean }): void
+    delete(names: string[]): void
+  }
+  events: {}
+}
+```
+
+- A name is a path such as `cmod/history/<device>/2026-W49.sqlite`, and `list(prefix)` answers every whole file whose name starts with `prefix`.
+- `read` writes the file, or `length` bytes of it from `position`, to `path` on this computer, and `write` stores the file at `path` under `name`. The bytes go through the file, because a provider answers over JSON-RPC, which carries no binary data.
+- `write` with `ifAbsent` fails when a file of that name exists, as Elasticsearch's `failIfAlreadyExists` does.
+- The provider keeps a large file whole: `list`, `read`, and `delete` never see the parts it stores it in.
 
 ## When a call fails
 
