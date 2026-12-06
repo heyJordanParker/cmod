@@ -266,6 +266,22 @@ test("the starting session's tasks list a background task, with the status claud
   expect(JSON.parse(listed.stdout)).toEqual([{ id: sessionId, title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, status: 'running' }])
 })
 
+test("the starting session's tasks leave out a task file that names no start, as cmod 9 wrote, and list the rest", async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home }),
+    '.local/share/cmod/data/cmod/tasks/starter/d26e7633.json': JSON.stringify({ title: 'live probe', labels: { team: 'ops' }, id: 'd26e7633', closedAt: '2026-12-05T17:29:42.486Z' }),
+  })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--json', 'Upgrade every dependency.')
+
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'sessions', 'read', 'tasks', '--json')
+
+  expect(listed.stderr).toBe('')
+  expect((JSON.parse(listed.stdout) as { title: string }[]).map((task) => task.title)).toEqual(['Upgrade'])
+})
+
 test("cmod task stop on a computer without herdr-core stops a session Claude Code records as a background session with claude stop and its job id, and stops no other session", async () => {
   const home = await backgroundHome()
   const started = await startOf(process.pid)

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.1.1] - 2026-12-06
+
+### Fixed
+
+- `cmod sessions read tasks` no longer fails with `undefined is not an object` for a session that started a background task under cmod 9. A task record cmod 9 left without its start time is left out of the list.
+
 ## [11.1.0] - 2026-12-06
 
 ### Added

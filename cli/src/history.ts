@@ -964,7 +964,14 @@ export function backgroundTasks(session: string): TaskData[] {
   if (!existsSync(folder)) return []
   return readdirSync(folder)
     .filter((name) => name.endsWith('.json'))
-    .map((name) => JSON.parse(readFileSync(join(folder, name), 'utf8')) as TaskData)
+    .flatMap((name) => {
+      const task: unknown = JSON.parse(readFileSync(join(folder, name), 'utf8'))
+      return isTaskData(task) ? [task] : []
+    })
+}
+
+function isTaskData(value: unknown): value is TaskData {
+  return isObject(value) && ['id', 'title', 'openedBy', 'openedAt'].every((key) => typeof value[key] === 'string')
 }
 
 export function readState(db: Database, request: { readonly session: string; readonly project: string }): ConversationState {
