@@ -89,6 +89,7 @@ async function placeOnceFree(path: string, cancel: AbortSignal | undefined): Pro
   await mkdir(dirname(path), { recursive: true })
   const started = await (ownStartTime ??= startTime(process.pid))
   let noticeAt = Date.now() + lockNoticeMs
+  const waiting = cancel?.aborted === true ? undefined : cancel
   while (!(await placeLock(path, started))) {
     const holders = await readdir(path).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return []
@@ -98,7 +99,7 @@ async function placeOnceFree(path: string, cancel: AbortSignal | undefined): Pro
     for (const holder of holders) {
       const started = await readText(join(path, holder))
       if (started === undefined) continue
-      if (await isHolding(Number(holder), started)) live.push(holder)
+      if (await isHolding(Number(holder), started, waiting)) live.push(holder)
       else await rm(join(path, holder), { force: true })
     }
     if (live.length === 0) continue
@@ -110,6 +111,7 @@ async function placeOnceFree(path: string, cancel: AbortSignal | undefined): Pro
       resumeProgress()
     }
     await Bun.sleep(lockPollMs)
+    if (cancel?.aborted) return false
   }
   return true
 }
@@ -128,10 +130,10 @@ async function placeLock(path: string, started: string): Promise<boolean> {
   )
 }
 
-export async function isHolding(processId: number, started: string | undefined): Promise<boolean> {
+export async function isHolding(processId: number, started: string | undefined, cancel?: AbortSignal): Promise<boolean> {
   if (started === undefined || processId === process.pid || !isRunning(processId)) return false
   if (started === '') return true
-  const current = await startTime(processId)
+  const current = await startTime(processId, cancel)
   return current === '' || current === started
 }
 
@@ -149,9 +151,9 @@ function isRunning(processId: number): boolean {
   }
 }
 
-export async function startTime(processId: number): Promise<string> {
+export async function startTime(processId: number, cancel?: AbortSignal): Promise<string> {
   if (!existsSync('/bin/ps')) return ''
-  const { stdout } = await capture(['/bin/ps', '-o', 'lstart=', '-p', String(processId)], { cwd: '/', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } })
+  const { stdout } = await capture(['/bin/ps', '-o', 'lstart=', '-p', String(processId)], { cwd: '/', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' }, ...(cancel === undefined ? {} : { signal: cancel }) })
   return stdout.trim()
 }
 
