@@ -233,6 +233,25 @@ test("each mod's note in a hook row is indexed as a Note from that mod", async (
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual([firstTurn(), { id: 'h1', type: 'note', at: at(2), session: 's1', context: 1, turn: 'u1', text: 'src/CLAUDE.md is held.', from: { type: 'mod', name: 'demo' } }])
 })
 
+test("a plugin's appended note is indexed, so read and search show the mail the cmod plugin appended as its Prompt and another mod's note as a Note", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const mail = '<cmod-message id="7" from="planner">\nRerun the deploy\n</cmod-message>'
+  const mailRow = { type: 'attachment', uuid: 'n1', timestamp: at(2), attachment: { type: 'plugin_note', plugin: 'cmod', content: [{ type: 'text', text: mail }] } }
+  const noteRow = { type: 'attachment', uuid: 'n2', timestamp: at(3), attachment: { type: 'plugin_note', plugin: 'rulebook', content: [{ type: 'text', text: '<rulebook_mod>\nNever write em dashes.\n</rulebook_mod>' }] } }
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([conversation(project)[0] as object, mailRow, noteRow]) })
+
+  const read = (await json(home, 'read', 'messages', 's1', '--project', project)) as readonly { readonly id: string; readonly type: string; readonly text: string; readonly from: unknown }[]
+  const found = await cmod(home, 'sessions', 'search', 'deploy', '--project', project)
+
+  expect(read.map(({ id, type, text, from }) => ({ id, type, text, from }))).toEqual([
+    { id: 'u1', type: 'prompt', text: 'Rename the tree pane', from: { type: 'person' } },
+    { id: 'n1', type: 'prompt', text: mail, from: { type: 'mod', name: 'cmod' } },
+    { id: 'n2', type: 'note', text: 'Never write em dashes.', from: { type: 'mod', name: 'rulebook' } },
+  ])
+  expect(found.stdout).toContain('n1')
+})
+
 test("each turn ran on the device the cmod plugin's last note before it names, and a transcript without such a note has turns without a device", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -715,7 +734,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(17)
+  expect(version).toBe(18)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -729,12 +748,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
 
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
-  newer.exec('pragma user_version = 18')
+  newer.exec('pragma user_version = 19')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 18, and this cmod reads version 17. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 19, and this cmod reads version 18. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {

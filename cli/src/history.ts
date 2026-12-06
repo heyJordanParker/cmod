@@ -56,7 +56,7 @@ create virtual table message_text using fts5 (said, note, call, other, tokenize 
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 17
+const indexVersion = 18
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
@@ -82,7 +82,7 @@ const checkpointWaitMs = 1_000
 
 const walLimitBytes = 16_777_216
 
-const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"forkedFrom"']
+const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"forkedFrom"']
 
 export function openHistory({ isInMemory = false }: { readonly isInMemory?: boolean } = {}): Database {
   const path = isInMemory ? ':memory:' : storePath(indexFile)

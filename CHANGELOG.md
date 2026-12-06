@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.0.1] - 2026-12-06
+
+### Fixed
+
+- `cmod sessions read messages` and `cmod sessions search` show a message another session sent to an idle session, and every other note a mod appends. 10.0.0 and 11.0.0 wrote them into the transcript but left them out of the conversation index, so read showed only the reply. The index rebuilds once.
+
 ## [11.0.0] - 2026-12-06
 
 ### Removed
