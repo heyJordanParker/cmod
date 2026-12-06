@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.1.0] - 2026-12-06
+
+### Added
+
+- The `cmod/Repository` interface, which a mod's program provides to keep whole files in storage off this computer: `list`, `read` into a path, `write` from a path, and `delete`. cmod's conversation index will move its older weeks there. See "cmod/Repository" in the dependencies docs.
+
 ## [11.0.2] - 2026-12-06
 
 ### Fixed
