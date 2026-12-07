@@ -860,9 +860,9 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.stop) {
-        const registration = registrations.get(connection)
-        if (registration === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session this connection registered, and it registered none.`)
-        return { result: { isStopped: await computer.stop(registration.session) } }
+        const named = isObject(params) && typeof params['session'] === 'string' ? params['session'] : registrations.get(connection)?.session
+        if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
+        return { result: { isStopped: await computer.stop(named) } }
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)

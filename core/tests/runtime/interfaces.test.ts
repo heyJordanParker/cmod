@@ -1520,6 +1520,24 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
   serve.close()
 })
 
+test("a stop request names the session it stops, so a plugin instance whose registration a newer instance of its session took still stops its session", async () => {
+  const stopped: string[] = []
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, stop: async (session) => (stopped.push(session), true) } })
+  const older = heldBy(fetch, 'worker')
+  await older.hold()
+  const newer = heldBy(fetch, 'worker')
+  await newer.hold()
+
+  const answer = await older.plugin.request('$/stop', { session: 'worker' })
+
+  expect(answer).toEqual({ isStopped: true })
+  expect(stopped).toEqual(['worker'])
+  expect(reported).toEqual([])
+  await older.plugin.close()
+  await newer.plugin.close()
+  serve.close()
+})
+
 test("an end through cmod serve drops the ended session from the running ones, and the session's own stop request still gets its answer", async () => {
   let finishStop = () => undefined as void
   const listed = (holding: RegisteredSessionOf) => (holding('worker') === undefined ? [] : [sessionNamed('worker', true)])
