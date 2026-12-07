@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -125,7 +125,7 @@ esac
   expect(started.stderr).toBe('')
   expect(task).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
   expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', join(home, 'work'), '--'])
-  expect(args.slice(claudeAt + 1, claudeAt + 7)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
+  expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 6)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
   expect(args.slice(-2)).toEqual(['--', 'Upgrade every dependency.'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -147,8 +147,32 @@ esac
 
   expect(started.stderr).toBe('')
   expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--cwd', join(home, 'work'), '--'])
-  expect(args.slice(claudeAt + 1, claudeAt + 5)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
+  expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 4)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
+})
+
+test("a task cmod starts in a herdr-core terminal runs with the environment the person's login shell sets, though herdr-core runs it in its own", async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" > "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    '.zshenv': 'export CMOD_LOGIN_PROBE=from-login-shell\n',
+    '.profile': 'export CMOD_LOGIN_PROBE=from-login-shell\n',
+    '.bash_profile': 'export CMOD_LOGIN_PROBE=from-login-shell\n',
+  })
+
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const args = await lines(home, 'hc-args')
+  await writeFiles(home, { 'bin/claude': '#!/bin/sh\nprintf %s "$CMOD_LOGIN_PROBE" > "$HOME/probe"\n' })
+  const ran = await captured(args.slice(args.indexOf('--') + 1), { cwd: join(home, 'work'), env: { HOME: home, PATH: `${join(home, 'bin')}:/usr/bin:/bin` } })
+
+  expect([ran.exitCode, ran.stderr]).toEqual([0, ''])
+  expect(await readFile(join(home, 'probe'), 'utf8')).toBe('from-login-shell')
 })
 
 const row = (uuid: string, parentUuid: string | null, type: string, text: string) => ({ uuid, parentUuid, type, sessionId: 'starter', isSidechain: false, timestamp: '2026-11-19T10:00:00.000Z', message: { role: type, content: text } })

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.3] - 2026-12-07
+
+### Fixed
+
+- A session cmod starts or wakes runs with the environment the person's login shell sets, on every computer. A start on another device runs from that device's `cmod serve` service, whose environment holds no profile, and herdr-core runs a terminal's program in its own environment. So on a server where the shell profile sets `IS_SANDBOX=1` for root, Claude Code refused to start in bypass mode and the task never ran.
+
 ## [13.0.2] - 2026-12-07
 
 ### Fixed

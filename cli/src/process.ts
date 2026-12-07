@@ -65,6 +65,23 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
   }
 }
 
+let accountShell: Promise<string> | undefined
+
+export async function inLoginShell(argv: readonly string[]): Promise<string[]> {
+  accountShell ??= readAccountShell()
+  const shell = await accountShell
+  return shell.endsWith('/fish') ? [shell, '-l', '-c', 'exec $argv', ...argv] : [shell, '-l', '-c', 'exec "$@"', 'cmod', ...argv]
+}
+
+const loginShells = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'yash', 'fish'])
+
+async function readAccountShell(): Promise<string> {
+  const entry = process.platform === 'darwin' ? ['/usr/bin/id', '-P'] : ['getent', 'passwd', String(process.getuid?.() ?? '')]
+  const found = Bun.which(entry[0] as string) === null ? undefined : await capture(entry)
+  const shell = found?.exitCode === 0 ? found.stdout.trim().split(':').at(-1) : undefined
+  return shell !== undefined && loginShells.has(shell.split('/').at(-1) ?? '') && Bun.which(shell) !== null ? shell : '/bin/sh'
+}
+
 export const parentCheckMs = 5000
 
 const startedUnder = process.ppid

@@ -40,7 +40,7 @@ const olderRecord = (home: string, status: object = {}) => JSON.stringify({ pid:
 const woken = (home: string) => {
   const args = readFileSync(join(home, 'hc-args'), 'utf8').trimEnd().split('\n')
   const claudeAt = args.indexOf('--') + 1
-  return { placed: args.slice(0, claudeAt), claude: args.slice(claudeAt + 1) }
+  return { placed: args.slice(0, claudeAt), claude: args.slice(args.indexOf('--resume')) }
 }
 
 const projectFolder = (home: string) => `.claude/projects/${project(home).replace(/[^A-Za-z0-9]/g, '-')}`

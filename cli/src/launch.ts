@@ -4,7 +4,7 @@ import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
-import { capture } from './process.js'
+import { capture, inLoginShell } from './process.js'
 
 export type Harness = {
   capabilities(): Promise<HarnessCapabilities>
@@ -73,14 +73,14 @@ async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: 
 
 async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<string> {
   if (spec.isDetached === true) {
-    const { exitCode, stdout, stderr } = await capture([spec.program, ...spec.args], { cwd: spec.cwd, env: { ...process.env, ...spec.env } })
+    const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...process.env, ...spec.env } })
     const id = stdout.trim().split('\n').at(-1)?.trim()
     if (exitCode !== 0 || id === undefined || id === '') throw new Error(`${spec.program} exited ${exitCode} and printed no session id: ${(stderr || stdout).trim().split('\n').slice(-5).join('\n')}`)
     return id
   }
   if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
-  await runInTerminal([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args], spec.cwd, parentTerminal)
+  await runInTerminal(await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args]), spec.cwd, parentTerminal)
   return intent.session
 }
 
