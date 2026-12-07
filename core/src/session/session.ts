@@ -159,7 +159,7 @@ export type Mail = {
   readonly failure?: string
 }
 
-export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isHeld?: boolean }
+export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }
 
 export interface Harnesses {
   'claude-code': {
@@ -174,13 +174,11 @@ export interface Harnesses {
 export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly prompt: string
   readonly title: string
-  readonly harness?: H
   readonly model?: string
-  readonly cwd?: string
-  readonly device?: string
   readonly metadata?: JsonValue
   readonly color?: string
-} & Harnesses[H]
+} & Harnesses[H] &
+  ({ readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly fork?: never } | { readonly fork: true | { readonly at: string }; readonly harness?: never; readonly cwd?: never; readonly device?: never })
 
 export type ToolCallArgs = {
   readonly name: string
@@ -221,7 +219,6 @@ export type Session = Pick<RecordPart, 'search'> & {
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
   startTask<H extends keyof Harnesses = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
-  fork(task: ForkArgs): Promise<Task>
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
   mail(options?: { readonly last?: number }): Promise<Mail[]>
@@ -238,9 +235,7 @@ export type Session = Pick<RecordPart, 'search'> & {
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type ForkArgs = Omit<TaskStartArgs, 'cwd' | 'device' | 'harness'> & { readonly at?: string }
-
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'fork' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

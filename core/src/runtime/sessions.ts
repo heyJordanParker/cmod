@@ -10,7 +10,7 @@ import { TurnEnd, TurnStart, type Turn } from '../session/context/turn/turn.js'
 import { forkAgentType, searchLimit, type ContextData, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '../session/conversation.js'
 import { GoalChange, type Goal } from '../session/goal/goal.js'
 import { TaskEnd, TaskStart, type Task } from '../session/goal/task.js'
-import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type ForkArgs, type Mail, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
+import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type Mail, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata, type SessionUpdate } from '../records.js'
@@ -465,7 +465,16 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     const started = (starting: Promise<TaskData>): Promise<Task> => startedBy(id(), starting)
     const named = <Given extends { readonly metadata?: JsonValue }>(task: Given): Given => (task.metadata === undefined ? task : { ...task, metadata: withMetadataEntry({}, name, task.metadata) })
     return Object.assign(session, {
-      startTask: (task: TaskStartArgs): Promise<Task> => started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act<TaskData>(id(), 'startBackgroundTask', named(task)) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task)),
+      startTask: (task: TaskStartArgs): Promise<Task> => {
+        if (task.fork !== undefined) {
+          const { fork, ...rest } = task
+          const forked = fork === true ? rest : { ...rest, at: fork.at }
+          if (isHere() && task.isBackground !== true && fork === true) return started(spawnTask(claude, rest, current.id))
+          if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...named(forked), source: id() }))
+          return started(act<TaskData>(id(), 'fork', named(forked)))
+        }
+        return started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act<TaskData>(id(), 'startBackgroundTask', named(task)) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task))
+      },
       update: async (changes: SessionUpdate): Promise<void> => {
         try {
           updateOf(changes)
@@ -477,11 +486,6 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
         if (told === null) return
         if (told.session === current.id) redescribe(told)
         else relist(told)
-      },
-      fork: (task: ForkArgs): Promise<Task> => {
-        if (isHere() && task.isBackground !== true && task.at === undefined) return started(spawnTask(claude, task, current.id))
-        if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...named(task), source: id() }))
-        return started(act<TaskData>(id(), 'fork', named(task)))
       },
       delete: async () => {
         await act(id(), 'delete', null)

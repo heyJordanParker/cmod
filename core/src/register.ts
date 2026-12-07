@@ -64,6 +64,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
     process: {
       run: (argv, init) => $.process.run(argv, init),
       spawn: (request) => $.process.spawn(request),
+      hookEnv: () => $.process.hookEnv(),
     },
     fs: {
       read: (path) => $.fs.read(path),

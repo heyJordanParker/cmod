@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type HeldStatus, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type HeldSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionStatus, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { runCmod } from './programs.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
@@ -134,10 +134,10 @@ export function serveConversations({
     await claude.command.run({ command: devCommands.reloadPlugins })
   }
   let isWorking = false
-  let waitingFor: HeldStatus['waitingFor']
+  let waitingFor: SessionStatus['waitingFor']
   let waitingOn: string | undefined
   let contextPercent: number | undefined
-  let endedTurn: HeldStatus['lastTurn']
+  let endedTurn: SessionStatus['lastTurn']
   let failedWith: string | undefined
   let repliedWith: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
@@ -155,7 +155,7 @@ export function serveConversations({
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }) } satisfies HeldStatus & { readonly session: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }) } satisfies SessionStatus & { readonly session: string })
   }
   const waitFor = (callId: string) => {
     const call = openCalls.get(callId)
@@ -354,9 +354,30 @@ export function serveConversations({
     throw new RpcError(rpcCodes.methodNotFound, `The cmod plugin of session ${session} answers no ${method}.`)
   }
 
-  const holdHere = async (client: RpcClient) => {
+  let ownPid: Promise<number | undefined> | undefined
+  const processId = () =>
+    (ownPid ??= claude.process.hookEnv().then((env) => {
+      const pid = Number(env['CLAUDE_PID'])
+      return Number.isInteger(pid) && pid > 0 ? pid : undefined
+    }))
+  const branching = new Set<string>()
+  const branchAway = (id: string, olderProcess: number) => {
+    if (branching.has(id)) return
+    branching.add(id)
+    claude.clock.after(0, () =>
+      void (async () => {
+        await claude.command.run({ command: 'branch' })
+        const fork = await claude.session.id()
+        claude.ui.toast(`Session ${id} already runs in Claude Code process ${olderProcess}, so this process continues as its fork ${fork}.`)
+      })().catch((error: unknown) => report('branch', `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)),
+    )
+  }
+  const registerSession = async (client: RpcClient) => {
     if (session === '') return
-    await client.request(sessionActs.hold, { session, project: project(), cwd: await claude.session.cwd(), acceptsMail: true } satisfies HeldSession)
+    const id = session
+    const pid = await processId()
+    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
   }
 
   let serveChanges: Registered | undefined
@@ -369,7 +390,7 @@ export function serveConversations({
       handle,
       onConnect: async (client) => {
         isUnreached = false
-        await holdHere(client)
+        await registerSession(client)
         tellStatus()
         await served.replay()
         await held.replay(client)
@@ -672,15 +693,15 @@ export function serveConversations({
     const restored = restoreListeners().catch((error: unknown) => report('listeners', "Could not read back the mods' listeners of this session", error))
     starting = Promise.all([starting, restored]).then(() => undefined)
     hasHeardListeners = false
-    const holding = holdHere(local.client).then(
+    const registering = registerSession(local.client).then(
       () => {
         if (session !== id) return
         hasHeardListeners = true
         tellStatus()
       },
-      (error: unknown) => claude.ui.warn('serve:hold', `cmod: other sessions reach session ${id} once cmod serve answers: ${messageOf(error)}`),
+      (error: unknown) => claude.ui.warn('serve:register', `cmod: other sessions reach session ${id} once cmod serve answers: ${messageOf(error)}`),
     )
-    listening = Promise.all([restored, holding]).then(() => undefined)
+    listening = Promise.all([restored, registering]).then(() => undefined)
     listenToServe()
     void starting.then(() => reconcileTasks())
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
@@ -817,7 +838,7 @@ export function serveConversations({
     if (id === '') return
     const isRunning = await claude.fs.exists((await claude.session.info()).transcriptPath)
     if (session === '' && isRunning) start(id, 'resume', undefined)
-  })().catch((error: unknown) => claude.ui.warn('serve:hold', `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`))
+  })().catch((error: unknown) => claude.ui.warn('serve:register', `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`))
   router.add('classic.SessionEnd', async (e, next) => {
     if (subscribed.size > 0 || watched.size > 0 || served.listened().length > 0) await saveListeners(true).catch((error: unknown) => report('follow', 'Left its listeners registered', error))
     return next(e)
@@ -1250,7 +1271,7 @@ export function serveConversations({
       onMetadata = listener
     },
     moved() {
-      void holdHere(local.client).catch((error: unknown) => report('hold', 'Other sessions see this session in its old project until cmod serve answers', error))
+      void registerSession(local.client).catch((error: unknown) => report('register', 'Other sessions see this session in its old project until cmod serve answers', error))
     },
     serveUi(methods) {
       ui = methods
@@ -1277,7 +1298,7 @@ export function serveConversations({
 
 function taskStartArgsOf(sent: unknown): TaskStartArgs {
   const { machine, ...task } = sent as TaskStartArgs & { readonly machine?: string }
-  return machine === undefined || task.device !== undefined ? task : { ...task, device: machine }
+  return machine === undefined || task.device !== undefined ? task : ({ ...task, device: machine } as TaskStartArgs)
 }
 
 function textArg(flag: string, value: unknown): string[] {

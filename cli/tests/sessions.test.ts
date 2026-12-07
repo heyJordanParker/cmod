@@ -49,7 +49,7 @@ async function servedSessions(held: Readonly<Record<string, Answers>>) {
     })
     clients.push(plugin)
     plugins.push(plugin)
-    await plugin.request('$/hold', { session, project: home, cwd: home })
+    await plugin.request('$/registerSession', { session, project: home, cwd: home })
   }
   const actedTimes = (session: string, count: number) => new Promise<void>((resolve) => (actedOn(session) >= count ? resolve() : waiting.push({ session, count, resolve })))
   return { home, acted, callers, actedTimes, plugins, servePid: serving.child.pid, stop: () => serving.child.kill() }
@@ -137,13 +137,13 @@ test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach 
   ])
 })
 
-test.concurrent('cmod sessions start starts a background task of this session, and fork one of this session on a copy of the session it names, and refuse an outside fork of a session this computer holds no conversation of', async () => {
+test.concurrent('cmod sessions start starts a background task of this session, and with --fork one of this session on a copy of the session it names, and refuse an outside fork of a session this computer holds no conversation of', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: task('bg-1'), forkSession: task('bg-2') }, worker: {} })
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'sonnet', '--device', 'devbox')
-  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--at', 'm3')
-  const outsideFork = await cmodWith(home, outside, 'sessions', 'fork', 'Try SQL.', '--title', 'SQL', '--session', 'worker')
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Try the other parser.', '--title', 'Other parser', '--fork', 'worker', '--at', 'm3')
+  const outsideFork = await cmodWith(home, outside, 'sessions', 'start', 'Try SQL.', '--title', 'SQL', '--fork', 'worker')
   const outsideStart = await cmodWith(home, outside, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade')
   const untitled = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.')
   stop()
@@ -152,7 +152,7 @@ test.concurrent('cmod sessions start starts a background task of this session, a
     { exitCode: 0, stdout: 'bg-1  Upgrade\n', stderr: '' },
     { exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' },
   ])
-  expect(outsideFork).toEqual({ exitCode: 1, stdout: '', stderr: "cmod sessions: session worker has no conversation on this computer to fork, so run cmod sessions fork on the computer that holds it. cmod sessions list names each session's device.\n" })
+  expect(outsideFork).toEqual({ exitCode: 1, stdout: '', stderr: "cmod sessions: session worker has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.\n" })
   expect([outsideStart.exitCode, outsideStart.stderr]).toEqual([1, 'cmod sessions: cmod sessions start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.\n'])
   expect([untitled.exitCode, untitled.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --title <title>, a few words that name the task.\n'])
   expect(acted).toEqual([
@@ -210,7 +210,7 @@ test.concurrent('cmod sessions update sets and removes a metadata entry as that 
   const model = await cmodWith(home, outside, 'sessions', 'update', 'worker', '--model', 'opus')
   const called = await cmodWith(home, outside, 'sessions', 'call-tool', 'worker', 'Read', '{"file_path":"/work/app/a.ts"}')
   const surfaces = await cmodWith(home, outside, 'sessions', 'read', 'surfaces', 'worker')
-  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'fork', 'Try the other parser.', '--title', 'Other parser', '--session', 'worker', '--model', 'opus', '--effort', 'low', '--metadata', 'anyhost={"effort":"low"}')
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Try the other parser.', '--title', 'Other parser', '--fork', 'worker', '--model', 'opus', '--effort', 'low', '--metadata', 'anyhost={"effort":"low"}')
   stop()
 
   expect(set).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
@@ -335,7 +335,7 @@ test.concurrent('a send names the title, project, and device of the session it r
     { exitCode: 0, stdout: `Sent message 4 to ${reached('asking')}. It waits for the person to answer permission prompt, so the message waits in its mail until then. cmod sessions read mail asking shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within 10 minutes. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
   ])
-  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isHeld: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
+  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isConnected: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
 })
 
 test.concurrent('a running session lists its process and when its status last changed, from Claude Code\'s record or from what its cmod plugin told', async () => {
@@ -444,6 +444,19 @@ esac
   expect((JSON.parse(running.stdout) as readonly { readonly id: string }[]).map(({ id }) => id)).toEqual(['plain'])
   expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly method: string; readonly params: unknown }).params)).toEqual([{ terminal: 't4' }])
   expect(waiting).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session plain has not ended, because it waits for the person to answer dialog open. cmod terminal screen plain shows it.\n' })
+})
+
+test.concurrent('cmod serve tells a cmod plugin whose Claude Code process started after another live process of its session which process runs it, and tells the older process nothing', async () => {
+  const { home, plugins: [plugin], servePid, stop } = await servedSessions({ planner: {} })
+  const record = (pid: number, startedAt: number) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt })
+  const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
+  await writeFiles(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z')), '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z')) })
+
+  const newer = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: servePid })
+  const older = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: process.pid })
+  stop()
+
+  expect([newer, older]).toEqual([{ olderProcess: process.pid }, {}])
 })
 
 test.concurrent("cmod terminal reads, types into, and shows a session's terminal through the program that provides cmod/Terminal", async () => {

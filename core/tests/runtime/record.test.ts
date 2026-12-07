@@ -916,7 +916,7 @@ test("a fork's owner is a subagent forked from this session, without an agent ty
   await tested.start()
   await tested.add({ type: Prompt, text: 'Build the parser' })
 
-  const fork = await sessions.current.fork({ title: 'Write the tests', prompt: 'Write tests for what we just built.' })
+  const fork = await sessions.current.startTask({ title: 'Write the tests', prompt: 'Write tests for what we just built.', fork: true })
   expect(await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_1', prompt: 'Write tests.', description: 'Write the tests', subagentType: 'fork', parentModel: 'opus' } as never)).toEqual({ agentId: 'agent-1', model: 'opus' } as never)
   const id = await tested.startTask({ title: 'Write the tests', forkedFrom: 'test-session', openedBy: 'toolu_1' })
   await tested.add({ type: ToolResult, callId: 'toolu_1', output: 'Wrote them.', isError: false })
@@ -972,8 +972,8 @@ test("a background fork is a background task whose owner is forked from this ses
   await tested.add({ type: Prompt, text: 'Store the notes' })
   await tested.settle()
 
-  await expect(sessions.current.fork({ title: 'Try SQL', prompt: 'Rebuild this on SQL.', isBackground: true })).rejects.toThrow('demo: a beforeTaskStart listener refused the task: SQL is out.')
-  const clone = await sessions.current.fork({ title: 'Try files', prompt: 'Rebuild this on plain files.', isBackground: true })
+  await expect(sessions.current.startTask({ title: 'Try SQL', prompt: 'Rebuild this on SQL.', isBackground: true, fork: true })).rejects.toThrow('demo: a beforeTaskStart listener refused the task: SQL is out.')
+  const clone = await sessions.current.startTask({ title: 'Try files', prompt: 'Rebuild this on plain files.', isBackground: true, fork: true })
   await tested.endTurn({ answer: 'Rebuilt.' }, { task: clone.id })
 
   expect(seenOf(clone)).toEqual({ id: clone.id, isBackground: true, owner: { id: clone.id, agentType: undefined, model: '', forkedFrom: 'test-session' } })

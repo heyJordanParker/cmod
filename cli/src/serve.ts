@@ -6,7 +6,7 @@ import { dirname, join, sep } from 'node:path'
 import { dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { routeSessions, sessionsInterface, storeInterface, wantsPart, type HoldingOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { routeSessions, sessionsInterface, storeInterface, wantsPart, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
@@ -65,7 +65,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     await writes
   }
 
-  const projectOf = (session: string, context: SessionContext, holding: HoldingOf) => holding(session)?.project ?? (typeof context['project'] === 'string' ? context['project'] : '')
+  const projectOf = (session: string, context: SessionContext, registeredSession: RegisteredSessionOf) => registeredSession(session)?.project ?? (typeof context['project'] === 'string' ? context['project'] : '')
 
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'))
 
@@ -113,10 +113,10 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     ...statusOf(records.get(session.id), told, session.id),
   })
 
-  const diedAt = async (session: string, project: string, holding: HoldingOf): Promise<string | undefined> => {
+  const diedAt = async (session: string, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
     const record = runningEntries().find((entry) => entry.session === session)
     if (record !== undefined) return record.startedAt === undefined ? undefined : new Date(record.startedAt).toISOString()
-    if (holding(session) !== undefined) return undefined
+    if (registeredSession(session) !== undefined) return undefined
     return (await index.getSession({ session, project, held: [] }))?.lastAt
   }
 
@@ -184,9 +184,9 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
         const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
         return [...unindexed, ...listed].map((session) => sessionData(session, here, visits, records, told))
       },
-      async session(session, holding, told) {
+      async session(session, registeredSession, told) {
         const [visits, here] = await Promise.all([readVisits(), device])
-        const held = holding(session)
+        const held = registeredSession(session)
         const records = new Map(runningEntries().map((entry) => [entry.session, entry]))
         const record = records.get(session)
         const found = (await index.getSession({ session, project: held?.project ?? '', held: [...told.keys()] })) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })
@@ -206,28 +206,28 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
           record: isObject(options['record']) ? options['record'] : {},
         })
       },
-      async read(session, part, options, holding) {
-        const project = typeof options['project'] === 'string' ? options['project'] : (holding(session)?.project ?? '')
+      async read(session, part, options, registeredSession) {
+        const project = typeof options['project'] === 'string' ? options['project'] : (registeredSession(session)?.project ?? '')
         const task = taskOf(options)
         if (!hasTranscript(session, project)) {
-          if (holding(session) === undefined && !runningEntries().some((entry) => entry.session === session)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+          if (registeredSession(session) === undefined && !runningEntries().some((entry) => entry.session === session)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           return part === 'tasks' ? withBackgroundStatus(backgroundTasks(session), (error) => report('lists the background tasks with no status', error)) : emptyPart(part)
         }
         if (part === 'messages') return index.readMessages({ session, project, ...task, ...text('turn', options), ...text('after', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
         if (part === 'turns') return index.readTurns({ session, project, ...task, ...count('context', options), ...count('last', options) })
         if (part === 'contexts') return index.readContexts({ session, project, ...task })
-        if (part === 'tasks') return withDeadTasks(await withBackgroundStatus(await index.readTasks({ session, project, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), (error) => report('lists the background tasks with no status', error)), await diedAt(session, project, holding))
+        if (part === 'tasks') return withDeadTasks(await withBackgroundStatus(await index.readTasks({ session, project, ...task, ...(options['all'] === true ? { isNested: true } : {}) }), (error) => report('lists the background tasks with no status', error)), await diedAt(session, project, registeredSession))
         if (part === 'goal') return index.readGoal({ session, project, ...task })
         if (part === 'usage') return readUsage({ session, project, ...task })
         if (part === 'state') return index.readState({ session, project })
         throw new RpcError(rpcCodes.invalidParams, `A session has no part ${part}. Read messages, turns, contexts, tasks, goal, usage, state, or mail.`)
       },
-      async unheld(session, action, input, context, holding) {
+      async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
-        if (named !== undefined) return startTaskOn(named, session, input as TaskStartArgs, projectOf(session, context, holding))
+        if (named !== undefined) return startTaskOn(named, session, input as TaskStartArgs, projectOf(session, context, registeredSession))
         if (action === 'end' && (await stopped(session))) return { ends: 'now' }
         if (runningEntries().some((entry) => entry.session === session)) throw runsUnreached(session, action)
-        const project = projectOf(session, context, holding)
+        const project = projectOf(session, context, registeredSession)
         if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
         if (action === 'surfaces') return []
@@ -236,17 +236,23 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
         if (action === 'update') return update(session, project, input, context['caller'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },
-      async visit(session, at, holding) {
-        if (holding(session) === undefined && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      async visit(session, at, registeredSession) {
+        if (registeredSession(session) === undefined && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         await writeVisits((visits) => {
           visits[session] = at
         })
       },
       stop: stopped,
+      olderProcess(session, pid) {
+        const records = runningEntries().filter((entry) => entry.session === session)
+        const own = records.find((entry) => entry.pid === pid)
+        if (own?.startedAt === undefined) return undefined
+        return records.find((entry) => entry.pid !== pid && entry.startedAt !== undefined && entry.startedAt < (own.startedAt ?? 0))?.pid
+      },
       ended,
-      async remove(session, context, holding) {
+      async remove(session, context, registeredSession) {
         if (runningEntries().some((entry) => entry.session === session)) throw new Error(`session ${session} runs, so it stays. End it first.`)
-        if (!hasTranscript(session, projectOf(session, context, holding))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        if (!hasTranscript(session, projectOf(session, context, registeredSession))) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         const cmod = dataFolder(storeFolder(process.env), 'cmod')
         for (const folder of foldersIn({ project: '', everyProject: true }).filter((each) => existsSync(join(each, `${session}.jsonl`)))) {
           await rm(join(folder, `${session}.jsonl`), { force: true })
@@ -285,7 +291,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     const listened = routing.interfaces.listeners(sessionsInterface, 'Change').filter((listening) => wantsPart(listening, 'messages'))
     transcripts.clear()
     if (listened.length === 0) return []
-    const running = new Map([...runningEntries().map((entry) => [entry.session, entry.cwd] as const), ...routing.heldSessions().map((held) => [held.session, held.project] as const)])
+    const running = new Map([...runningEntries().map((entry) => [entry.session, entry.cwd] as const), ...routing.registeredSessions().map((held) => [held.session, held.project] as const)])
     const named = listened.flatMap(({ args }) => (typeof args?.[0] === 'string' && args[0] !== '*' ? [args[0]] : []))
     const isEvery = named.length < listened.length
     for (const session of new Set([...named, ...(isEvery ? running.keys() : [])])) for (const path of transcriptPaths(session, running.get(session) ?? '')) transcripts.set(path, session)

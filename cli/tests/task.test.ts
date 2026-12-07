@@ -220,14 +220,14 @@ test('cmod task start --clone --from forks another session into a task of the se
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter'))).toBe(false)
 })
 
-test('cmod sessions fork outside Claude Code starts a top-level session on a copy of the session it names, with the model and effort it gives, which no session owns', async () => {
+test('cmod sessions start --fork outside Claude Code starts a top-level session on a copy of the session it names, with the model and effort it gives, which no session owns', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
   const serving = startCmod(home, 'serve')
   await serving.firstLine()
 
-  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'fork', 'Rebuild this on SQL.', '--title', 'Try SQL', '--session', 'starter', '--model', 'opus', '--effort', 'low', '--json')
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--model', 'opus', '--effort', 'low', '--json')
   const args = await lines(home, 'bg-args')
   serving.child.kill()
 
@@ -237,14 +237,14 @@ test('cmod sessions fork outside Claude Code starts a top-level session on a cop
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
-test('cmod sessions fork --metadata outside Claude Code hands the entries to the fork in CMOD_TASK, with no parent', async () => {
+test('cmod sessions start --fork --metadata outside Claude Code hands the entries to the fork in CMOD_TASK, with no parent', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
   const serving = startCmod(home, 'serve')
   await serving.firstLine()
 
-  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'fork', 'Rebuild this on SQL.', '--title', 'Try SQL', '--session', 'starter', '--metadata', 'anyhost={"effort":"low"}', '--json')
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'anyhost={"effort":"low"}', '--json')
   const args = await lines(home, 'bg-args')
   serving.child.kill()
 

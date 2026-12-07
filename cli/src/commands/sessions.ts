@@ -42,8 +42,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start <prompt> --title <title> [--harness <id>] [--metadata <name>=<json>]... [--agent-type <type>] [--model <model>] [--color <color>] [--cwd <folder>] [--device <name>] [--<field> <value>]... [--json]
-       cmod sessions fork <prompt> --title <title> [--session <id>] [--at <message>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>]... [--json]
+       cmod sessions start <prompt> --title <title> [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>]
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
@@ -92,7 +91,7 @@ keeps the main agent's messages, or with --task that task's own, without the
 tasks it started.
 
 read messages prints one conversation's messages in order, each with its id,
-which --after, --around, fork --at, and search --before take. --task reads a
+which --after, --around, start --at, and search --before take. --task reads a
 task's messages instead, --turn keeps one turn's, --after starts after a message
 id, --last keeps that many from the end, and --around keeps one message and the
 3 before and after it, or -C <n>. read turns prints the turns, each
@@ -127,19 +126,20 @@ its hooks worker crashes, gets it once the session is resumed, even after a
 restart. A session that ended resumes on the prompt, unless it ran headless, as
 claude -p runs one, whose mail bounces to the Log as a warning.
 
-start starts a background session on a task, and fork starts one on a copy of
-a conversation, this session's or --session's, whole or through the message
---at names. Each prints the task, as one line of JSON with --json. A start
-and a fork belong to this session, which hears when the task ends, and the
-session a fork copies is only its source. Outside Claude Code, a fork is a
-session of its own that no session owns, as claude --resume --fork-session
-starts one, on the computer that holds the conversation it copies.
+start starts a background session on a task, and prints the task, as one line
+of JSON with --json. With --fork <session> it starts on a copy of that
+session's conversation, whole or through the message --at names, as claude
+--resume --fork-session does, in the folder, harness, and device of the
+session it copies. A start belongs to this session, which hears when the task
+ends, and the session a fork copies is only its source. Outside Claude Code, a
+start with --fork is a session of its own that no session owns, on the
+computer that holds the conversation it copies.
 
 start runs Claude Code, or with --harness the harness a sessions provider
 runs, which cmod sessions harnesses lists. Each flag start does not know goes
 to the harness as a field, camelCase from kebab-case, as --reasoning-effort low
 goes as reasoningEffort, and the harness refuses a field it does not take. A
-start or fork from inside Claude Code makes this session its parent. Each
+start from inside Claude Code makes this session its parent. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
 string. metadata sets the entry <name> of a session to the JSON value, and null
@@ -210,6 +210,7 @@ const options = {
   'reply-to': { type: 'string' },
   keep: { type: 'string' },
   title: { type: 'string' },
+  fork: { type: 'string' },
   at: { type: 'string' },
   model: { type: 'string' },
   cwd: { type: 'string' },
@@ -252,7 +253,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   const forkHere = async (source: string, { prompt, title, at, ...controls }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly metadata?: Metadata; readonly model?: unknown; readonly effort?: unknown; readonly agentType?: unknown; readonly color?: unknown }) => {
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
-    if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions fork on the computer that holds it. cmod sessions list names each session's device.`)
+    if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
     return startFork(source, { title, prompt, cwd: reached.project, ...(typeof at === 'string' ? { at } : {}), ...(Object.fromEntries(Object.entries(controls).filter(([, value]) => value !== undefined)) as Omit<Parameters<typeof startFork>[1], 'title' | 'prompt' | 'cwd'>) })
   }
   const givenMetadata = (verb: string) => {
@@ -361,15 +362,25 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const from = own === undefined ? {} : { from: { session: own, title: (await ask<SessionData>(conversationMethods.session, { session: own })).title } }
     const type = values['note'] === true ? Note : Prompt
     const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo })) as SendReceipt | null
-    const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isHeld)
+    const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isConnected)
     const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}${reached === undefined ? '' : ` in ${reached.project}`}${reached?.device === undefined ? '' : ` on ${reached.device.name}`}`
     const message = receipt?.id === undefined ? 'the message' : `message ${receipt.id}`
     const receiver = reached === undefined ? {} : { session: { id: reached.id, title: reached.title, project: reached.project, isRunning: reached.isRunning, ...(reached.device === undefined ? {} : { device: reached.device }), ...(reached.status === undefined ? {} : { status: reached.status }), ...(reached.waitingFor === undefined ? {} : { waitingFor: reached.waitingFor }) } }
-    print({ ...receipt, ...receiver, ...(arrival?.startsTurn === undefined ? {} : { startsTurn: arrival.startsTurn }) }, () => `Sent ${message} to ${named}. ${arrival?.words ?? 'It arrives as soon as the session can take it.'} cmod sessions read mail ${session.slice(0, 8)} shows when it arrives.\n`)
+    print({ ...(receipt === null ? {} : { ...(receipt.id === undefined ? {} : { id: receipt.id }), state: receipt.state, ...(receipt.isConnected === undefined ? {} : { isConnected: receipt.isConnected }) }), ...receiver, ...(arrival?.startsTurn === undefined ? {} : { startsTurn: arrival.startsTurn }) }, () => `Sent ${message} to ${named}. ${arrival?.words ?? 'It arrives as soon as the session can take it.'} cmod sessions read mail ${session.slice(0, 8)} shows when it arrives.\n`)
+    return 0
+  }
+  if (command === 'start' && rest.length === 1 && typeof values['fork'] === 'string') {
+    const elsewhere = ['harness', 'cwd', 'device'].filter((key) => values[key] !== undefined)
+    if (elsewhere.length > 0) throw new Error(`cmod sessions start --fork runs the copy in the folder, harness, and device of the session it copies, so it takes no --${elsewhere.join(', --')}.`)
+    const source = await resolved(values['fork'])
+    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color']), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...givenMetadata('start') }
+    const forked = own === undefined ? await forkHere(source, fork) : ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData)
+    print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
   if (command === 'start' && rest.length === 1) {
-    const started = (await act(ownOrRefuse('start'), 'startBackgroundTask', { ...fields, prompt: rest[0], title: titleOf(values, 'start'), isBackground: true, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'device', 'harness', 'color']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...givenMetadata('start') })) as TaskData
+    if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
+    const started = (await act(ownOrRefuse('start'), 'startBackgroundTask', { ...fields, prompt: rest[0], title: titleOf(values, 'start'), isBackground: true, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...givenMetadata('start') })) as TaskData
     print(started, () => `${started.id}  ${started.title}\n`)
     return 0
   }
@@ -412,13 +423,6 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Updated session ${session}.\n`)
     return 0
   }
-  if (command === 'fork' && rest.length === 1) {
-    const source = typeof values['session'] === 'string' ? await resolved(values['session']) : ownOrRefuse('fork')
-    const fork = { prompt: rest[0] as string, title: titleOf(values, 'fork'), isBackground: true, ...flags(['at', 'model', 'effort', 'color']), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...givenMetadata('fork') }
-    const forked = own === undefined ? await forkHere(source, fork) : ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData)
-    print(forked, () => `${forked.id}  ${forked.title}\n`)
-    return 0
-  }
   if (command === 'stop') {
     const session = await named('stop')
     await act(session, 'abort', {})
@@ -451,7 +455,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, fork <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {
@@ -583,9 +587,9 @@ function sessionLine(session: SessionData): string {
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
 }
 
-function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isHeld: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
+function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isConnected: boolean | undefined): { readonly startsTurn?: boolean; readonly words: string } {
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
-  if (isHeld === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
+  if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
   if (session.status === 'busy' || session.status === 'shell') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
   if (session.status === 'idle') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }

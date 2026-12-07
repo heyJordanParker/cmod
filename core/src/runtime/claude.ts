@@ -69,6 +69,7 @@ export type Claude = {
   readonly process: {
     run(argv: readonly string[], init?: ProcessRunInit): Promise<ProcessRunResult>
     spawn(request: ProcessSpawnRequest): HookStream<ProcessSpawnChunk, ProcessSpawnResult>
+    hookEnv(): Promise<Readonly<Record<string, string>>>
   }
   readonly fs: {
     read(path: string): Promise<string>

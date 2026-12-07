@@ -28,7 +28,7 @@ Example: `cmod sessions send 4b1e… "The parser tests fail on main since a3f2c1
 
 ## 3. Start work in a background session
 
-`cmod sessions start "<prompt>" --title "<a few words>"` starts a background session on a task, owned by this session, which hears when it ends. `--agent-type`, `--model`, `--cwd`, and `--device` pick its agent, model, folder, and device. `cmod sessions fork "<prompt>" --title "<title>"` starts one on a copy of this conversation instead, or of `--session <id>`'s, whole or through the message `--at <id>` names. A fork belongs to the session it copies.
+`cmod sessions start "<prompt>" --title "<a few words>"` starts a background session on a task, owned by this session, which hears when it ends. `--agent-type`, `--model`, `--effort`, `--cwd`, and `--device` pick its agent, model, effort, folder, and device. `--fork <session>` starts it on a copy of that session's conversation instead, `$CLAUDE_CODE_SESSION_ID` for this one, whole or through the message `--at <id>` names.
 
 ### Give a fresh session the whole task in its prompt
 A started session knows nothing of this conversation. A fork knows the conversation it copies, so its prompt names only the new task.
@@ -40,7 +40,7 @@ Each command acts on the session's own cmod plugin:
 - `cmod sessions end <session>` ends its Claude Code and the background work it runs, now between turns or once its turn ends, keeps its conversation, and prints `ended` only once the session is gone, or fails naming the dialog it still waits on
 - `cmod sessions compact [<session>] --keep "<what the summary keeps>"` compacts it once its turn ends, then prompts it to carry on
 - `cmod sessions reload-plugins [<session>]`, `reload-skills`, and `restart` run that Claude Code command in it, `restart` by typing it in the session's terminal, at once between turns or once its turn ends, and one asked during its turn prompts it to carry on after, so a session reloads its own plugin, skill, or settings change and goes on by itself
-- `cmod sessions update [<session>] --title <title> --color <color>` runs `/rename` and `/color` in it, a model or effort goes on `start` or `fork`, and `--goal <text>` replaces its goal; a session that ended takes only `--title` and `--metadata`
+- `cmod sessions update [<session>] --title <title> --color <color>` runs `/rename` and `/color` in it, a model or effort goes on `start`, and `--goal <text>` replaces its goal; a session that ended takes only `--title` and `--metadata`
 - `cmod sessions delete <session>` deletes a session that ended
 
 ## 5. Answer a dialog in its terminal

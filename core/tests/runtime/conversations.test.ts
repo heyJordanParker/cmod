@@ -184,6 +184,35 @@ test("a session asked to restart during its turn types /restart into its own ter
   expect(prompted(again.fake)).toEqual([])
 })
 
+test('a Claude Code process that resumed a session another live process already runs moves itself to a fork with /branch and says so', async () => {
+  const serve = fakeServe(() => ({ olderProcess: (session, pid) => (session === 'test-session' && pid === 202 ? 101 : undefined) }), { device: async () => testDevice })
+  let id = 'test-session'
+  const plugin = await connected(serve, 'test-session', {
+    configure: (fake) => {
+      fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '202' })
+      fake.fakes.command.run = async ({ command }) => {
+        if (command === 'branch') id = 'forked-session'
+        return {}
+      }
+      Object.assign(fake.claude.session, { id: async () => id })
+    },
+  })
+  await settled(plugin)
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'command.run' || call.call === 'ui.toast').map((call) => [call.call, call.args[0]])).toEqual([
+    ['command.run', { command: 'branch' }],
+    ['ui.toast', 'Session test-session already runs in Claude Code process 101, so this process continues as its fork forked-session.'],
+  ])
+})
+
+test('the older Claude Code process of a session never forks', async () => {
+  const serve = fakeServe(() => ({ olderProcess: (session, pid) => (session === 'test-session' && pid === 202 ? 101 : undefined) }), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session', { configure: (fake) => void (fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '101' })) })
+  await settled(plugin)
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'command.run')).toEqual([])
+})
+
 test("a restart no terminal can type fails into the Log and leaves no carry-on, because Claude Code restarts a session only for a typed /restart", async () => {
   const kept = new Map<string, unknown>()
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
@@ -251,8 +280,8 @@ test("a mod's as: Session send to another session goes through cmod serve, which
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const send = (to: string, input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: to, action: 'send', input }, caller: 'demo' } as never)
 
-  expect(await send('deployer', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ value: { id: 1, state: 'queued', isHeld: false } })
-  expect(await send('deployer', { type: 'prompt', text: 'Tag it', from: { session: 'cli-session', title: 'From the CLI' } })).toEqual({ value: { id: 2, state: 'queued', isHeld: false } })
+  expect(await send('deployer', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ value: { id: 1, state: 'queued', isConnected: false, isHeld: false } })
+  expect(await send('deployer', { type: 'prompt', text: 'Tag it', from: { session: 'cli-session', title: 'From the CLI' } })).toEqual({ value: { id: 2, state: 'queued', isConnected: false, isHeld: false } })
   expect(await send('test-session', { type: 'prompt', text: 'Rerun the deploy', as: 'session' })).toEqual({ deny: 'session test-session cannot send as itself to itself.' })
   expect((await mailbox.mail('deployer', {})).map(({ from, fromTitle, caller }) => ({ from, fromTitle, caller }))).toEqual([
     { from: 'test-session', fromTitle: 'Release', caller: 'demo' },
@@ -709,7 +738,7 @@ test("a session whose saved listeners do not read is still reached through cmod 
   await router.dispatch('classic.SessionStart', { session_id: 'next', source: 'clear' } as never, async () => ({}))
   await fake.settle()
 
-  expect({ held: fake.serve.routing.heldSessions().map(({ session }) => session), reported }).toEqual({ held: ['next'], reported: ["Could not read back the mods' listeners of this session"] })
+  expect({ held: fake.serve.routing.registeredSessions().map(({ session }) => session), reported }).toEqual({ held: ['next'], reported: ["Could not read back the mods' listeners of this session"] })
 })
 
 test('a cmod plugin started into a running session, as /reload-plugins starts it, holds that session at once, with no prompt and no SessionStart', async () => {
@@ -719,7 +748,7 @@ test('a cmod plugin started into a running session, as /reload-plugins starts it
   serveConversations({ claude: fake.claude, router: createRouter(), store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await fake.settle()
 
-  expect(fake.serve.routing.heldSessions().map(({ session }) => session)).toEqual(['test-session'])
+  expect(fake.serve.routing.registeredSessions().map(({ session }) => session)).toEqual(['test-session'])
 })
 
 test("the cmod plugin reads the cmod store again when its connection to cmod serve opens and on each cmod/Store Change another writer tells", async () => {
@@ -744,12 +773,12 @@ test('a cmod plugin started with a new session, which has no transcript yet, wai
   const router = createRouter()
   serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await fake.settle()
-  const before = fake.serve.routing.heldSessions().length
+  const before = fake.serve.routing.registeredSessions().length
 
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
   await fake.settle()
 
-  expect([before, fake.serve.routing.heldSessions().map(({ session }) => session)]).toEqual([0, ['test-session']])
+  expect([before, fake.serve.routing.registeredSessions().map(({ session }) => session)]).toEqual([0, ['test-session']])
 })
 
 test('a failure to tell a mod about a change clears once cmod reaches that mod again', async () => {
@@ -1602,7 +1631,7 @@ test("a mod's prompt to another running session reaches it as Claude Code's own 
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
   const other = await connected(serve, 'other')
 
-  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued', isHeld: true } })
+  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued', isConnected: true, isHeld: true } })
   await settled(here, other)
 
   expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])
@@ -2189,7 +2218,7 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   const routes = rpcRoutes({
     handle: (connection) => async (method, params) => {
       asked.push({ method, params })
-      if (method === sessionActs.hold) holder = connection
+      if (method === sessionActs.register) holder = connection
       if (method === providerActs.providers) return []
       return answers[method]?.(params) ?? null
     },
@@ -2356,7 +2385,7 @@ test("a background task or fork starts with the starting mod's metadata entry, a
   const metadataFlags = (argv: readonly string[]) => argv.flatMap((arg, index) => (argv[index - 1] === '--metadata' || argv[index - 1] === '--harness' ? [`${argv[index - 1]} ${arg}`] : []))
 
   await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, metadata: { effort: 'high' } })
-  await plugin.sessions.current.fork({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, metadata: 'nightly' })
+  await plugin.sessions.current.startTask({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, metadata: 'nightly', fork: true })
   const startUnlisted = plugin.sessions.current.startTask as (task: { readonly title: string; readonly prompt: string; readonly harness: string; readonly metadata: unknown }) => Promise<unknown>
   await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', metadata: { effort: 'low' } })
   const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', metadata: 1 }).catch((error: unknown) => messageOf(error))

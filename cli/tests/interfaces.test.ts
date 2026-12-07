@@ -604,7 +604,7 @@ test("a session lists another device's sessions with that device, and a message 
   await nextMailChange()
 
   expect(listed.map((each) => [each.id, each.device])).toEqual([['devbox-1', devbox.device]])
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(sent).toMatchObject({ id: 1, state: 'queued', isConnected: false })
   expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-6)).toEqual(['--resume', 'devbox-1', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
 
@@ -632,7 +632,7 @@ test('a message to an ended session that a program on this computer owns goes to
   await nextMailChange()
   await nextMailChange()
 
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(sent).toMatchObject({ id: 1, state: 'queued', isConnected: false })
   expect(readFileSync(join(mac.home, 'owner-sent'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['devbox-1', '<cmod-message id="1">\nRun it again\n</cmod-message>']])
   expect(existsSync(join(mac.home, 'hc-args'))).toBe(false)
 })

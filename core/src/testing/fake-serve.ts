@@ -77,6 +77,7 @@ export function memoryMail(): Mailbox {
 }
 
 const unfaked: Omit<SessionComputer, keyof Mailbox> = {
+  olderProcess: () => undefined,
   sessions: () => [],
   session: () => undefined,
   search: () => [],
@@ -118,11 +119,12 @@ export function fakeServe(
       throw error
     },
     computer: {
+      olderProcess: (...args) => answer('olderProcess')(...args),
       sessions: (...args) => answer('sessions')(...args),
-      session: async (session, holding, told) => {
+      session: async (session, registeredSession, told) => {
         const own = fakes().session
-        if (own !== undefined) return own(session, holding, told)
-        return (await answer('sessions')({ everyProject: true }, holding, told)).find((each) => each.id === session)
+        if (own !== undefined) return own(session, registeredSession, told)
+        return (await answer('sessions')({ everyProject: true }, registeredSession, told)).find((each) => each.id === session)
       },
       search: (...args) => answer('search')(...args),
       read: (...args) => answer('read')(...args),

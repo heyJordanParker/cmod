@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type HoldingOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { testMod } from '../../src/testing.js'
@@ -22,6 +22,7 @@ type Rules = { readonly mod: string; beforeCheck(listener: (check: { readonly to
 type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const noSessions: Computer = {
+  olderProcess: () => undefined,
   sessions: () => [],
   session: () => undefined,
   search: () => [],
@@ -492,7 +493,7 @@ test("cmod serve that stops while it tells a session's cmod plugin the parts its
     handle: (method) => (method === '$/ui' ? new Promise(() => isTold()) : null),
     clock: retriesAtOnce,
   })
-  await plugin.request('$/hold', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   await app.request(methodName(uiInterface, 'show'), ['s1', 'browser:1', [{ mod: 'demo', id: 'runs' }]])
   await told
@@ -888,7 +889,7 @@ test("cmod serve tells a session's cmod plugin the parts its apps show, tells no
     },
     clock: retriesAtOnce,
   })
-  await plugin.request('$/hold', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const ui = { show: (...args: unknown[]) => app.request(methodName(uiInterface, 'show'), args) }
 
@@ -928,7 +929,7 @@ test("cmod serve tells a session's cmod plugin it is hosted while one app's show
     },
     clock: retriesAtOnce,
   })
-  await plugin.request('$/hold', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const ui = { show: (...args: unknown[]) => app.request(methodName(uiInterface, 'show'), args) }
 
@@ -953,7 +954,7 @@ test("cmod serve tells a session's cmod plugin it is hosted while one app's show
 test("an app that asks for the views of a session whose cmod plugin predates cmod/UI hears that the session runs an older cmod plugin and to reload it", async () => {
   const { serve, fetch } = servedComputer()
   const plugin = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `The cmod plugin of session s1 answers no ${method}.`)), clock: retriesAtOnce })
-  await plugin.request('$/hold', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
   const asked = app.request(methodName(uiInterface, 'views'), ['s1'])
@@ -1109,7 +1110,7 @@ test('cmod serve acts on no session it does not hold while another device runs i
 
   expect([(shared as RpcError).code, (shared as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session shared on this computer.'])
   expect(await devices.mac.computer.mail('shared', {})).toEqual([])
-  expect(ended).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(ended).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(resumed).toEqual([['ended', 'send']])
   await devices.close()
 })
@@ -1149,7 +1150,8 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown) => unkn
     messaged,
     callers,
     plugin,
-    hold: (acceptsMail = false) => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}) }),
+    hold: (acceptsMail = false, pid?: number) => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}), ...(pid === undefined ? {} : { pid }) }),
+    holdAsBefore12: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
     actedTimes: (count: number) => new Promise<void>((resolve) => (acted.length >= count ? resolve() : (heard = { count, resolve }))),
   }
 }
@@ -1199,9 +1201,9 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   await watched.deliveredTimes(3)
 
   expect([sent, answered, bare]).toEqual([
-    { id: 1, state: 'queued', isHeld: true },
-    { id: 2, state: 'queued', isHeld: true },
-    { id: 3, state: 'queued', isHeld: true },
+    { id: 1, state: 'queued', isConnected: true, isHeld: true },
+    { id: 2, state: 'queued', isConnected: true, isHeld: true },
+    { id: 3, state: 'queued', isConnected: true, isHeld: true },
   ])
   expect(worker.acted).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
@@ -1233,8 +1235,8 @@ test("a prompt from a session a cmod plugin holds to another held session goes t
   await watched.deliveredTimes(2)
 
   expect([sent, noted]).toEqual([
-    { id: 1, state: 'queued', isHeld: true },
-    { id: 2, state: 'queued', isHeld: true },
+    { id: 1, state: 'queued', isConnected: true, isHeld: true },
+    { id: 2, state: 'queued', isConnected: true, isHeld: true },
   ])
   expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
   expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
@@ -1307,20 +1309,38 @@ test("a delivery whose holder's connection closes before it answers bounces as f
   serve.close()
 })
 
-test('a $/hold of a session another live cmod plugin holds takes the session and warns once per pair of connections, however often the two take turns', async () => {
-  const { serve, fetch, reported } = servedComputer()
-  const first = heldBy(fetch, 'worker')
-  const second = heldBy(fetch, 'worker')
+test('a session registered by a process that started after another live process of it is told that older process, and its mail stays with the older one', async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, olderProcess: (session, pid) => (session === 'worker' && pid === 202 ? 101 : undefined) } })
+  const older = heldBy(fetch, 'worker')
+  const newer = heldBy(fetch, 'worker')
+  const { app, send } = appOn(fetch)
 
-  await first.hold()
-  await first.hold()
-  await second.hold()
-  await first.hold()
-  await second.hold()
+  expect(await older.hold(false, 101)).toEqual({})
+  expect(await newer.hold(false, 202)).toEqual({ olderProcess: 101 })
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
 
-  expect(reported).toEqual(['Error: Session worker is held by two live cmod plugins at once, so its mail now goes to the one that held it last. Claude Code may run this session in two processes: end the one you do not use.'])
-  await first.plugin.close()
-  await second.plugin.close()
+  expect([older.acted.length, newer.acted.length]).toEqual([1, 0])
+  await app.close()
+  await older.plugin.close()
+  await newer.plugin.close()
+  serve.close()
+})
+
+test('a cmod plugin from before 12.0.0 registers its session with $/hold', async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const released = heldBy(fetch, 'worker')
+  const { app, send } = appOn(fetch)
+
+  await released.holdAsBefore12()
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
+
+  expect(released.acted).toEqual([['send', { type: 'prompt', text: unsigned(1, 'Ship it.') }]])
+  await app.close()
+  await released.plugin.close()
   serve.close()
 })
 
@@ -1491,7 +1511,7 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
   endTurn()
   await watched.deliveredTimes(1)
 
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: true })
+  expect(sent).toEqual({ id: 1, state: 'queued', isConnected: true, isHeld: true })
   expect(duringTurn).toEqual([true])
   expect((await watched.mailbox.mail('worker', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect(reported).toEqual([])
@@ -1502,7 +1522,7 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
 
 test("an end through cmod serve drops the ended session from the running ones, and the session's own stop request still gets its answer", async () => {
   let finishStop = () => undefined as void
-  const listed = (holding: HoldingOf) => (holding('worker') === undefined ? [] : [sessionNamed('worker', true)])
+  const listed = (holding: RegisteredSessionOf) => (holding('worker') === undefined ? [] : [sessionNamed('worker', true)])
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, sessions: (_scope, holding) => listed(holding), stop: () => new Promise<boolean>((resolve) => (finishStop = () => resolve(true))) } })
   const asked: { stopping?: Promise<unknown> } = {}
   const worker = heldBy(fetch, 'worker', () => {
@@ -1569,9 +1589,9 @@ test("a send to a session that runs with no cmod plugin holding it stays queued,
   await watched.deliveredTimes(3)
 
   expect([...queued, after]).toEqual([
-    { id: 1, state: 'queued', isHeld: false },
-    { id: 2, state: 'queued', isHeld: false },
-    { id: 3, state: 'queued', isHeld: true },
+    { id: 1, state: 'queued', isConnected: false, isHeld: false },
+    { id: 2, state: 'queued', isConnected: false, isHeld: false },
+    { id: 3, state: 'queued', isConnected: true, isHeld: true },
   ])
   expect(worker.acted).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
@@ -1608,9 +1628,9 @@ test("a mail whose holder's act fails stays queued, holds back the session's lat
   await watched.deliveredTimes(3)
 
   expect([sent, held, after]).toEqual([
-    { id: 1, state: 'queued', isHeld: true },
-    { id: 2, state: 'queued', isHeld: true },
-    { id: 3, state: 'queued', isHeld: true },
+    { id: 1, state: 'queued', isConnected: true, isHeld: true },
+    { id: 2, state: 'queued', isConnected: true, isHeld: true },
+    { id: 3, state: 'queued', isConnected: true, isHeld: true },
   ])
   expect(kept).toEqual([1, 2])
   expect(reported).toEqual(['Error: Claude Code dropped the prompt: the session is closing'])
@@ -1635,7 +1655,7 @@ test('a note queued before a cmod serve restart reaches the holder with the mod 
   await worker.hold()
   await worker.actedTimes(1)
 
-  expect(queued).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(queued).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect((await mailbox.mail('worker', {})).map((mail) => mail.caller)).toEqual(['demo'])
   expect(worker.acted).toEqual([['send', { type: 'note', text: 'The deploy key rotated.' }]])
   expect(worker.callers).toEqual(['demo'])
@@ -1653,7 +1673,7 @@ test('a send to a session that ended resumes it with the labelled text, marks th
   const gone = await send('gone', { type: 'prompt', text: 'Run it again' }).catch((error: unknown) => error as RpcError)
   await watched.deliveredTimes(1)
 
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(sent).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(resumed).toEqual([['ended', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]])
   expect((await computer.mail('ended', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect([(gone as RpcError).code, (gone as RpcError).message]).toEqual([rpcCodes.notHeld, 'No session gone on this computer.'])
@@ -1669,7 +1689,7 @@ test("a send to an ended session answers queued while another device's cmod/Sess
 
   const sent = await session.client.request('cmod/Sessions.send', ['ended', { type: 'prompt', text: 'Go on' }, {}])
 
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(sent).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect((await devices.mac.computer.queued('ended')).map((mail) => mail.id)).toEqual([1])
   await devices.close()
 })
@@ -1687,7 +1707,7 @@ test("an ended session's mail goes to the device whose cmod/Sessions provider sa
   await moved.actedTimes(1)
   await watched.deliveredTimes(1)
 
-  expect(sent).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(sent).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(moved.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Go on') }]])
   expect(resumed).toEqual([])
   expect((await devices.mac.computer.mail('moved', {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])

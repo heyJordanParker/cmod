@@ -111,6 +111,7 @@ export function locatingPrograms(claude: Claude): Programs {
           const spawn = () => claude.process.spawn({ ...request, argv: located(request.argv) })
           return ready === undefined ? spawn() : spawnedAfter(ready, spawn)
         },
+        hookEnv: () => claude.process.hookEnv(),
       },
     },
     waitFor(download) {

@@ -16,7 +16,7 @@ export type TestCall = {
 }
 
 export type Fakes = {
-  process: { run?: Claude['process']['run']; spawn?: Claude['process']['spawn'] }
+  process: { run?: Claude['process']['run']; spawn?: Claude['process']['spawn']; hookEnv?: Claude['process']['hookEnv'] }
   fs: { read?: Claude['fs']['read']; write?: Claude['fs']['write']; list?: Claude['fs']['list']; exists?: Claude['fs']['exists']; stat?: Claude['fs']['stat'] }
   http: { fetch?: Claude['http']['fetch'] }
   settings: { read?: Claude['settings']['read'] }
@@ -184,6 +184,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     process: {
       run: rejected('process.run', () => fakes.process.run),
       spawn: (request) => (isServeHolder(request.argv) ? servedHolder(request.argv[0] ?? '') : spawnFake(request)),
+      hookEnv: rejected('process.hookEnv', () => fakes.process.hookEnv ?? (async () => ({}))),
     },
     fs: {
       read: rejected('fs.read', () => fakes.fs.read ?? emptyDisk.read),

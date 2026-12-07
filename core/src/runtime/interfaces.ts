@@ -39,7 +39,7 @@ export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close']
 export const uiParts = ['widgets', 'views', 'pages'] as const
 
 export const sessionActs = {
-  hold: '$/hold',
+  register: '$/registerSession',
   stop: '$/stop',
   act: '$/act',
   changed: '$/changed',
@@ -70,9 +70,13 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type HeldSession = { readonly session: string; readonly project: string; readonly cwd: string; readonly acceptsMail?: true }
+export type RegisteredSession = { readonly session: string; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly pid?: number }
 
-export type HeldStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
+export type SessionRegistered = { readonly olderProcess?: number }
+
+const registerBefore12 = '$/hold'
+
+export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
 
 export type VisitedAt = Readonly<Record<string, string>>
 
@@ -368,7 +372,7 @@ export function providerClient(name: string, identity: ProviderIdentity, call: (
 
 export type SessionContext = Readonly<Record<string, unknown>>
 
-export type HoldingOf = (session: string) => HeldSession | undefined
+export type RegisteredSessionOf = (session: string) => RegisteredSession | undefined
 
 export type ToldAt = ReadonlyMap<string, number>
 
@@ -384,14 +388,15 @@ export const mailTtlMs = longestMs
 const sweepMs = mailTtlMs / 10
 
 export type SessionComputer = {
-  sessions(scope: Readonly<Record<string, unknown>>, holding: HoldingOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
-  session(session: string, holding: HoldingOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
+  sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
+  session(session: string, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
-  read(session: string, part: string, options: Readonly<Record<string, unknown>>, holding: HoldingOf): unknown
-  unheld(session: string, action: string, input: unknown, context: SessionContext, holding: HoldingOf): Promise<unknown>
-  visit(session: string, at: string, holding: HoldingOf): Promise<void>
-  remove(session: string, context: SessionContext, holding: HoldingOf): Promise<void>
+  read(session: string, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
+  unheld(session: string, action: string, input: unknown, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<unknown>
+  visit(session: string, at: string, registeredSession: RegisteredSessionOf): Promise<void>
+  remove(session: string, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: string): Promise<boolean>
+  olderProcess(session: string, pid: number): number | undefined
   ended(session: string, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<number>
   queued(session: string): Promise<readonly Mail[]>
@@ -405,8 +410,8 @@ export type SessionRouting = {
   readonly routes: RpcRoutes
   readonly interfaces: InterfaceServer
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
-  holding: HoldingOf
-  heldSessions(): readonly HeldSession[]
+  registeredSession: RegisteredSessionOf
+  registeredSessions(): readonly RegisteredSession[]
   call<Result>(session: string, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
   close(): void
@@ -450,32 +455,22 @@ export function routeSessions({
   readonly terminals?: SessionTerminals
   readonly onListen?: (listening: Listening) => void
 }): SessionRouting {
-  type Holder = HeldSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: HeldStatus; readonly toldAt: number }
-  const holders = new Map<Pick<Peer, 'request' | 'notify'>, Holder>()
-  const connectionNumbers = new WeakMap<object, number>()
-  let connectionsSeen = 0
-  const connectionNumber = (connection: object) => {
-    const known = connectionNumbers.get(connection)
-    if (known !== undefined) return known
-    connectionsSeen += 1
-    connectionNumbers.set(connection, connectionsSeen)
-    return connectionsSeen
-  }
-  const warnedPairs = new Set<string>()
-  const holderOf = (session: string) => [...holders.values()].find((holder) => holder.session === session)
-  const toldAt = (): ToldAt => new Map([...holders.values()].map((holder) => [holder.session, holder.toldAt]))
-  const holding: HoldingOf = (session) => {
-    const holder = holderOf(session)
-    return holder === undefined ? undefined : { session: holder.session, project: holder.project, cwd: holder.cwd }
+  type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
+  const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
+  const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
+  const toldAt = (): ToldAt => new Map([...registrations.values()].map((registration) => [registration.session, registration.toldAt]))
+  const registeredSession: RegisteredSessionOf = (session) => {
+    const registration = registrationOf(session)
+    return registration === undefined ? undefined : { session: registration.session, project: registration.project, cwd: registration.cwd }
   }
   const forget = (connection: Pick<Peer, 'request' | 'notify'>) => {
-    const holder = holders.get(connection)
-    if (holder === undefined) return
-    holders.delete(connection)
-    toldShown.delete(holder.session)
-    if (holderOf(holder.session) === undefined) relisted(holder.session)
-    changed({ session: holder.session, part: 'running' })
-    if (Object.keys(holder.told).length > 0) changed({ session: holder.session, part: 'status' })
+    const registration = registrations.get(connection)
+    if (registration === undefined) return
+    registrations.delete(connection)
+    toldShown.delete(registration.session)
+    if (registrationOf(registration.session) === undefined) relisted(registration.session)
+    changed({ session: registration.session, part: 'running' })
+    if (Object.keys(registration.told).length > 0) changed({ session: registration.session, part: 'status' })
   }
   const names = [sessionsInterface, ...aliases]
 
@@ -505,33 +500,37 @@ export function routeSessions({
   const call = async (session: string, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
-      await computer.visit(session, typeof input === 'string' ? input : new Date(now()).toISOString(), holding)
+      await computer.visit(session, typeof input === 'string' ? input : new Date(now()).toISOString(), registeredSession)
       changed({ session, part: 'visit' })
       return null
     }
     if (action === 'delete') {
-      if (holderOf(session) !== undefined) throw new Error(`session ${session} runs, so it stays. End it first.`)
-      await computer.remove(session, context, holding)
+      if (registrationOf(session) !== undefined) throw new Error(`session ${session} runs, so it stays. End it first.`)
+      await computer.remove(session, context, registeredSession)
       changed({ session, part: 'deleted' })
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
+    if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
+      const { fork, ...task } = input
+      return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
+    }
     const harness = isObject(input) && typeof input['harness'] === 'string' ? input['harness'] : claudeCodeHarness
     if (harness !== claudeCodeHarness && harnessStarts.includes(action)) return providers.call({ interface: sessionsInterface, method: 'startTask', args: [session, input, context], ...(await runnerOf(harness)) })
     const askedAt = now()
     const answer = await acted(session, action, input, context)
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
     const ending = await computer.ended(session, askedAt)
-    if (ending.isRunning === false) for (const [connection, holder] of holders) if (holder.session === session) forget(connection)
+    if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
     return { ...answer, ...ending }
   }
 
   const acted = async (session: string, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
-    const holder = holderOf(session)
-    if (holder !== undefined) return holder.connection.request(sessionActs.act, { action, input, ...context })
+    const registration = registrationOf(session)
+    if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
     if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
-    return computer.unheld(session, action, input, context, holding)
+    return computer.unheld(session, action, input, context, registeredSession)
   }
 
   const nameOf = (provider: ProviderIdentity) => provider.device?.name ?? provider.mod
@@ -558,9 +557,9 @@ export function routeSessions({
     return run
   }
 
-  const senderOf = (mail: Mail) => (mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : holderOf(mail.from))
+  const senderOf = (mail: Mail) => (mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : registrationOf(mail.from))
 
-  const accepted = async (by: Holder, method: string, params: object): Promise<unknown> => {
+  const accepted = async (by: Registration, method: string, params: object): Promise<unknown> => {
     const passed = new AbortController()
     if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new Undelivered(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s, so cmod stopped delivering it. Send it again.`)))
     try {
@@ -584,7 +583,7 @@ export function routeSessions({
     void deliver(mail.from).catch(report)
   }
 
-  const messagedBySender = async (sender: Holder, mail: Mail): Promise<boolean> => {
+  const messagedBySender = async (sender: Registration, mail: Mail): Promise<boolean> => {
     try {
       await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
       return true
@@ -635,7 +634,7 @@ export function routeSessions({
   const unansweredLookups = new Set<string>()
 
   const unheldRoute = async (session: string): Promise<Unheld> => {
-    const found = await computer.session(session, holding, toldAt())
+    const found = await computer.session(session, registeredSession, toldAt())
     if (found?.isRunning !== false) return { to: 'wait' }
     try {
       const runner = await runnerElsewhere(session)
@@ -659,8 +658,8 @@ export function routeSessions({
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
           continue
         }
-        const holder = holderOf(session)
-        const route: Unheld | { readonly to: 'holder'; readonly holder: Holder } = holder === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'holder', holder }
+        const registration = registrationOf(session)
+        const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
         if (route.to === 'wait') break
         if (route.to === 'wake' && route.ended.isHeadless) {
           await bounce(mail, `Session ${session} ran headless, with no terminal, and has ended, so cmod wakes no copy of it. Start a new session for it with cmod sessions start.`)
@@ -669,11 +668,11 @@ export function routeSessions({
         if (route.to === 'wake' && done.length > 0) break
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
-        const sender = route.to === 'holder' ? senderOf(mail) : undefined
+        const sender = route.to === 'registration' ? senderOf(mail) : undefined
         try {
-          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, holding)
+          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
-          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.holder, sessionActs.act, { action: 'send', input: sent, ...context })
+          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
         } catch (error) {
           if (error instanceof Undelivered) {
             await bounce(mail, error.message)
@@ -699,26 +698,26 @@ export function routeSessions({
   }
   after(0, sweepQueued)
 
-  const send = async (session: string, input: unknown, context: SessionContext): Promise<SendReceipt> => {
+  const send = async (session: string, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
     const sent = sentMail(input)
-    const isHeld = holderOf(session) !== undefined
-    if (!isHeld && (await computer.session(session, holding, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    const isConnected = registrationOf(session) !== undefined
+    if (!isConnected && (await computer.session(session, registeredSession, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
-    return { id, state: 'queued', isHeld }
+    return { id, state: 'queued', isConnected, isHeld: isConnected }
   }
 
   const readMail = async (session: string, options: Readonly<Record<string, unknown>>) => {
     const kept = await computer.mail(session, typeof options['last'] === 'number' ? { last: options['last'] } : {})
-    if (kept.length > 0 || holderOf(session) !== undefined || (await computer.session(session, holding, toldAt())) !== undefined) return kept
+    if (kept.length > 0 || registrationOf(session) !== undefined || (await computer.session(session, registeredSession, toldAt())) !== undefined) return kept
     throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
   }
 
-  const withStatus = (listed: SessionData, holder: Pick<Holder, 'told' | 'toldAt'> | undefined): SessionData => {
-    if (holder === undefined) return listed
-    const { told, toldAt: statusAt } = holder
+  const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
+    if (registration === undefined) return listed
+    const { told, toldAt: statusAt } = registration
     const status = listed.status ?? told.status
     const statusSince = listed.status !== undefined || told.status === undefined || statusAt === 0 ? listed.statusSince : new Date(statusAt).toISOString()
     const recorded = listed.waitingFor
@@ -727,20 +726,20 @@ export function routeSessions({
   }
 
   const implementation: Implementation = {
-    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => (await computer.sessions(scope, holding, toldAt())).map((listed) => withStatus(listed, holderOf(listed.id))),
+    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => (await computer.sessions(scope, registeredSession, toldAt())).map((listed) => withStatus(listed, registrationOf(listed.id))),
     session: async (session: string) => {
-      const found = await computer.session(session, holding, toldAt())
+      const found = await computer.session(session, registeredSession, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-      return withStatus(found, holderOf(session))
+      return withStatus(found, registrationOf(session))
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     harnesses,
     read: async (session: string, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
-      const saved = await computer.read(session, part, options, holding)
-      const holder = holderOf(session)
-      if (part !== 'tasks' || holder === undefined) return saved
-      return holder.connection.request(sessionActs.tasks, { saved, options }).catch((error: unknown) => {
+      const saved = await computer.read(session, part, options, registeredSession)
+      const registration = registrationOf(session)
+      if (part !== 'tasks' || registration === undefined) return saved
+      return registration.connection.request(sessionActs.tasks, { saved, options }).catch((error: unknown) => {
         if (error instanceof RpcError && error.code === rpcCodes.methodNotFound) return saved
         throw error
       })
@@ -749,9 +748,9 @@ export function routeSessions({
   }
 
   const showing = async (session: string) => {
-    const holder = holderOf(session)
-    if (holder !== undefined) return holder.connection
-    const isRunning = (await computer.sessions({ running: true }, holding, new Map())).some((listed) => listed.id === session)
+    const registration = registrationOf(session)
+    if (registration !== undefined) return registration.connection
+    const isRunning = (await computer.sessions({ running: true }, registeredSession, new Map())).some((listed) => listed.id === session)
     throw new RpcError(rpcCodes.notHeld, isRunning ? `Session ${session} runs here, but no cmod plugin of 7.0.0 or later in it reaches cmod serve, so its views show only in Claude Code. Run /reload-plugins in it to show them here.` : `No session ${session} runs on this computer, so it shows no UI.`)
   }
 
@@ -776,11 +775,11 @@ export function routeSessions({
     if (sets.size === 0) shownSets.delete(session)
     const union = [...new Map([...sets.values()].flatMap(({ parts }) => parts).map(({ mod, id }) => [`${mod}/${id}`, { mod, id }])).values()].sort((first, second) => `${first.mod}/${first.id}`.localeCompare(`${second.mod}/${second.id}`))
     const isHosted = [...sets.values()].some((set) => set.isHost)
-    const holder = holderOf(session)
+    const registration = registrationOf(session)
     const told = JSON.stringify({ union, isHosted })
-    if (holder === undefined || (toldShown.get(session) ?? toldNothing) === told) return
+    if (registration === undefined || (toldShown.get(session) ?? toldNothing) === told) return
     toldShown.set(session, told)
-    void holder.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted] }).catch((error: unknown) => {
+    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted] }).catch((error: unknown) => {
       if (!isConnectionGone(error)) report(error)
     })
   }
@@ -841,23 +840,18 @@ export function routeSessions({
     },
     extraMethod: async (connection, method, params) => {
       if (method === sessionActs.uiEvent) {
-        const holder = holders.get(connection)
+        const registration = registrations.get(connection)
         const { event, payload } = (isObject(params) ? params : {}) as { readonly event?: unknown; readonly payload?: unknown }
-        if (holder !== undefined && typeof event === 'string' && uiEvents.includes(event)) interfaces.emit(uiInterface, event, { ...(isObject(payload) ? payload : {}), session: holder.session }, [holder.session])
+        if (registration !== undefined && typeof event === 'string' && uiEvents.includes(event)) interfaces.emit(uiInterface, event, { ...(isObject(payload) ? payload : {}), session: registration.session }, [registration.session])
         return { result: null }
       }
-      if (method === sessionActs.hold) {
-        const { session, project, cwd, acceptsMail } = params as HeldSession
-        const known = holders.get(connection)
-        for (const [each, holder] of holders) {
-          if (holder.session !== session || each === connection) continue
-          holders.delete(each)
-          const pair = `${session} ${[connectionNumber(each), connectionNumber(connection)].sort((a, b) => a - b).join(' ')}`
-          if (warnedPairs.has(pair)) continue
-          warnedPairs.add(pair)
-          report(new Error(`Session ${session} is held by two live cmod plugins at once, so its mail now goes to the one that held it last. Claude Code may run this session in two processes: end the one you do not use.`))
-        }
-        holders.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+      if (method === sessionActs.register || method === registerBefore12) {
+        const { session, project, cwd, acceptsMail, pid } = params as RegisteredSession
+        const olderProcess = pid === undefined ? undefined : computer.olderProcess(session, pid)
+        if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
+        const known = registrations.get(connection)
+        for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         changed({ session, part: 'running' })
         relisted(session)
         toldShown.delete(session)
@@ -870,17 +864,17 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.stop) {
-        const holder = holders.get(connection)
-        if (holder === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session this connection holds, and it holds none.`)
-        return { result: { isStopped: await computer.stop(holder.session) } }
+        const registration = registrations.get(connection)
+        if (registration === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session this connection registered, and it registered none.`)
+        return { result: { isStopped: await computer.stop(registration.session) } }
       }
       if (method === sessionActs.status) {
-        const holder = holders.get(connection)
-        const { session, ...told } = (isObject(params) ? params : {}) as HeldStatus & { readonly session?: unknown }
-        if (holder === undefined || holder.session !== session || JSON.stringify(told) === JSON.stringify(holder.told)) return { result: null }
-        const isMoved = told.status !== holder.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(holder.told.waitingFor)
-        holders.set(connection, { ...holder, told, toldAt: isMoved ? now() : holder.toldAt })
-        changed({ session: holder.session, part: 'status' })
+        const registration = registrations.get(connection)
+        const { session, ...told } = (isObject(params) ? params : {}) as SessionStatus & { readonly session?: unknown }
+        if (registration === undefined || registration.session !== session || JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
+        const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
+        registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
+        changed({ session: registration.session, part: 'status' })
         return { result: null }
       }
       return undefined
@@ -918,8 +912,8 @@ export function routeSessions({
     routes,
     interfaces,
     providers,
-    holding,
-    heldSessions: () => [...holders.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
+    registeredSession,
+    registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
     close: () => {

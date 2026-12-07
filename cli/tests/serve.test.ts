@@ -235,7 +235,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   await act('delete', 'ended')
   stop()
 
-  expect(resumed).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(resumed).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
@@ -275,7 +275,7 @@ test.concurrent('cmod serve starts no copy of a session Claude Code still runs, 
   await waitForOutput('Session alive runs')
   const { stderr } = await stopped()
 
-  expect(queued).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(queued).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(stderr).toContain('Session alive runs, but no cmod plugin in it reaches cmod serve, so it takes no send, and cmod starts no copy of it. Run /reload-plugins in it.')
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -318,8 +318,8 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
   stop()
 
   expect([queued, after]).toEqual([
-    { id: 1, state: 'queued', isHeld: false },
-    { id: 2, state: 'queued', isHeld: true },
+    { id: 1, state: 'queued', isConnected: false, isHeld: false },
+    { id: 2, state: 'queued', isConnected: true, isHeld: true },
   ])
   expect(heardAll.map((each) => [(each as { readonly input: unknown }).input, (each as { readonly caller?: unknown }).caller])).toEqual([
     [{ type: 'prompt', text: '<cmod-message from="4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57" title="Plan" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nGo on\n</cmod-message>' }, 'demo'],
@@ -495,7 +495,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   stop()
 
   expect(unknown).toBe('No session gone on this computer.')
-  expect(older).toEqual({ id: 1, state: 'queued', isHeld: false })
+  expect(older).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(running).toBe('session older runs, so it stays. End it first.')
   expect(ended).toBe('session ended has ended, so it takes no abort. Message it to resume it.')
   expect(elsewhere).toBe('No session gone on this computer.')

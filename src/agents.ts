@@ -16,7 +16,7 @@ export function routeAgents(mod: Mod<object>): void {
     const prompt = typeof input['prompt'] === 'string' ? input['prompt'] : ''
     const type = typeof input['subagent_type'] === 'string' ? input['subagent_type'] : undefined
     const model = typeof input['model'] === 'string' ? { model: input['model'] } : {}
-    const task = type === forkType ? await sessions.current.fork({ title, prompt, isBackground: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...(type === undefined || type === builtInType ? {} : { agentType: type }), ...model })
+    const task = type === forkType ? await sessions.current.startTask({ title, prompt, isBackground: true, fork: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...(type === undefined || type === builtInType ? {} : { agentType: type }), ...model })
     const short = task.id.slice(0, 8)
     return {
       result: { status: 'async_launched', agentId: task.id, description: title, prompt, outputFile: join(dirname(transcriptPath), `${task.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },

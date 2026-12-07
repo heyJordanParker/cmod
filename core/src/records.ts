@@ -543,7 +543,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '11.2.0'
+export const coreVersion = '12.0.0'
 
 export const oldestCmodVersion = '10.0.0'
 
