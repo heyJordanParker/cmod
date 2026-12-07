@@ -1,4 +1,4 @@
-import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
+import { AbovePrompt, BelowPrompt, clipboard, Dashboard, fs, longestMs, messageOf, process, SessionId, TurnEnd, Working, type Area, type ConfigRow, type Mod, type Pane, type Surface } from '../node_modules/@cmodjs/core/mod.js'
 import { countedLog, finishStepsMethod,hotkeyCommand, isLogEntry, isLogMidWrite, isObject, logEntriesOf, logFolder, loggedFailures, logReport, marketplaceOf, newestLog, parseLog, parsePreferences, parseTailnetRecord, pendingStepsMethod, preferencesPath, readRecord, readSteps, serviceFolder, storeChangedPath, tailnetFolder, versionsLine, type LogEntry, type LogLevel, type LogVersions, type Preferences } from '../node_modules/@cmodjs/core/records.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { isNotInstalled, isStillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
@@ -154,7 +154,7 @@ export function failureLog<State extends SettingsState>(mod: Mod<State>): (failu
     if (!isLogEntry(failure) || !isText(failure.root) || typeof failure.isCritical !== 'boolean') throw new Error(`${failedMethod} takes the failure's mod, id, message, details, at, and root as text, and isCritical as true or false.`)
     const { mod: name, id, message, details, at, contact } = failure
     const level: LogLevel = failure.level === 'warning' ? 'warning' : 'error'
-    const [session, versions] = await Promise.all([claude.session.id(), versionsOf(failure)])
+    const [session, versions] = await Promise.all([claude.session.id().then(SessionId.parse), versionsOf(failure)])
     const added = writing.then(() => add({ mod: name, id, level, message, details, at, session, versions, ...(contact === undefined ? {} : { contact }) }))
     writing = Promise.allSettled([added])
     await added
