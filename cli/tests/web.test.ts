@@ -277,7 +277,7 @@ test('a session whose status Change says it waits on a dialog moves to Needs you
   try {
     await listener(listenMethod, { id: 'test', interface: 'cmod/Sessions', event: 'Change', kind: 'on' }, AbortSignal.timeout(5000))
     const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
-    const working = await browser.showing('claude-opus-5-5', 'Working 1')
+    const working = await browser.showing('Working 1', 'Running it.')
     await writeFiles(home, { 'tmp/1.json': registryEntry(home, 's1', { ...running, status: 'waiting', waitingFor: 'permission prompt' }) })
     await rename(join(home, 'tmp/1.json'), join(home, '.claude/sessions/1.json'))
     sessions.changed({ session: SessionId.parse('s1'), part: 'status' })
