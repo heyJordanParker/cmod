@@ -101,7 +101,8 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
 
   const statusOf = (entry: RunningEntry | undefined, told: ToldAt, session: string) => {
     const toldAt = told.get(session)
-    return toldAt !== undefined && toldAt > (entry?.statusAt ?? 0) ? {} : recordedStatus(entry)
+    const process = entry?.startedAt === undefined ? {} : { process: { pid: entry.pid, startedAt: new Date(entry.startedAt).toISOString() } }
+    return { ...process, ...(toldAt !== undefined && toldAt > (entry?.statusAt ?? 0) ? {} : recordedStatus(entry)) }
   }
 
   const sessionData = (session: SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, RunningEntry>, told: ToldAt): SessionData => ({
@@ -262,7 +263,7 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     },
   })
 
-  const statuses = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify(recordedStatus(entry)), name: entry.name }]))
+  const statuses = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor]), name: entry.name }]))
   let told = statuses()
   const tellStatuses = () => {
     const read = statuses()
@@ -476,9 +477,13 @@ function metadataScopeOf(given: unknown): Metadata | undefined {
   return given as Metadata
 }
 
-function recordedStatus(entry: RunningEntry | undefined): Pick<SessionData, 'status' | 'waitingFor'> {
+function recordedStatus(entry: RunningEntry | undefined): Pick<SessionData, 'status' | 'statusSince' | 'waitingFor'> {
   if (entry?.status === undefined) return {}
-  return { status: entry.status, ...(entry.status === 'waiting' && entry.waitingFor !== undefined ? { waitingFor: { dialog: entry.waitingFor } } : {}) }
+  return {
+    status: entry.status,
+    ...(entry.statusAt === undefined ? {} : { statusSince: new Date(entry.statusAt).toISOString() }),
+    ...(entry.status === 'waiting' && entry.waitingFor !== undefined ? { waitingFor: { dialog: entry.waitingFor } } : {}),
+  }
 }
 
 export type AppServer = ServeApps & { stop(): Promise<void> }

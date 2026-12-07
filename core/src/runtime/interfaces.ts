@@ -716,20 +716,22 @@ export function routeSessions({
     throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
   }
 
-  const withStatus = (listed: SessionData, told: HeldStatus | undefined): SessionData => {
-    if (told === undefined) return listed
+  const withStatus = (listed: SessionData, holder: Pick<Holder, 'told' | 'toldAt'> | undefined): SessionData => {
+    if (holder === undefined) return listed
+    const { told, toldAt: statusAt } = holder
     const status = listed.status ?? told.status
+    const statusSince = listed.status !== undefined || told.status === undefined || statusAt === 0 ? listed.statusSince : new Date(statusAt).toISOString()
     const recorded = listed.waitingFor
     const waitingFor = status !== 'waiting' || told.waitingFor === undefined ? recorded : { ...told.waitingFor, ...(recorded === undefined ? {} : { dialog: recorded.dialog }) }
-    return { ...listed, ...(status === undefined ? {} : { status }), ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || status === 'idle' ? {} : { openCall: told.openCall }) }
+    return { ...listed, ...(status === undefined ? {} : { status }), ...(statusSince === undefined ? {} : { statusSince }), ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || status === 'idle' ? {} : { openCall: told.openCall }) }
   }
 
   const implementation: Implementation = {
-    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => (await computer.sessions(scope, holding, toldAt())).map((listed) => withStatus(listed, holderOf(listed.id)?.told)),
+    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => (await computer.sessions(scope, holding, toldAt())).map((listed) => withStatus(listed, holderOf(listed.id))),
     session: async (session: string) => {
       const found = await computer.session(session, holding, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-      return withStatus(found, holderOf(session)?.told)
+      return withStatus(found, holderOf(session))
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     harnesses,

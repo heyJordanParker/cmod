@@ -87,6 +87,8 @@ type Session = {
   readonly visitedAt?: string
   readonly device?: { id: string; name: string }
   readonly status?: 'busy' | 'shell' | 'idle' | 'waiting'
+  readonly statusSince?: string
+  readonly process?: { pid: number; startedAt: string }
   readonly waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }
   readonly contextPercent?: number
   readonly lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }
@@ -133,6 +135,8 @@ type Session = {
 - `isRunning` is true while the session is open in a Claude Code window, and for a task's owner while its task runs.
 - `device` is the computer the session runs on, its `id` and `name` as `device.read()` answers them ([mod.md](mod.md#device-the-computer-the-session-runs-on)). A listed session's is the one its sessions provider names ([Sessions providers](#sessions-providers)). A session of a computer without a machine id has none, and so does a task's `owner`. `sessions.get(task.id)` reads a background task's session with the device its store names.
 - `status` is what a running session does now, as Claude Code records it: `busy` while a turn runs, `waiting` while a dialog waits on the person, `shell` while a command a stopped turn left runs in its terminal, and `idle` between turns. A session whose Claude Code records none has the one its cmod plugin hears: `busy` from a turn's start to its end, `waiting` while a permission prompt or a question is open, else `idle`. An ended session, a task's `owner`, and `sessions.current` have none.
+- `statusSince` is when the session's `status` last changed, as an ISO time, from the same source as `status`.
+- `process` is the running Claude Code's process: its `pid` and when it started, as an ISO time. An ended session, a session whose Claude Code records no start, and a task's `owner` have none. A sessions provider may leave out `statusSince` and `process`.
 - `waitingFor` is what a `waiting` session waits on. `dialog` is Claude Code's name for it, such as `permission prompt`, `input needed`, or `dialog open`. A permission prompt for a tool call adds the call's `tool` and `input`, and an `AskUserQuestion` call adds its first `question`.
 - `contextPercent` is how full the session's context window is, in percent, from its `usage()` after each turn. A session before its first answer has none.
 - `lastTurn` is how the session's last main turn ended, as its cmod plugin hears it: `answered`, `stopped` when the person stopped it with Esc or an app's `abort`, or `failed` with the `failure` text Claude Code gave, and `at`, the ISO time it ended. An `answered` turn adds `reply`, the first line of Claude's last answer in it. A running session no cmod plugin holds takes it from its transcript: `answered`, with `reply`, once its last main turn ended. A turn stopped with Esc has no ending in its transcript until the next prompt, so only the cmod plugin's hooks hear it. A running turn and an ended session have none.

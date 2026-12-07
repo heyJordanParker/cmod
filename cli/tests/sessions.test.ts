@@ -338,6 +338,29 @@ test.concurrent('a send names the title, project, and device of the session it r
   expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isHeld: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
 })
 
+test.concurrent('a running session lists its process and when its status last changed, from Claude Code\'s record or from what its cmod plugin told', async () => {
+  const { home, plugins, stop } = await servedSessions({ told: {} })
+  const procStart = await startOf(process.pid)
+  const record = (session: string, extra: Readonly<Record<string, unknown>>) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, startedAt: Date.parse('2026-12-07T09:00:00.000Z'), ...extra })
+  await writeFiles(home, {
+    '.claude/sessions/1.json': record('recorded', { status: 'busy', statusUpdatedAt: Date.parse('2026-12-07T09:30:00.000Z') }),
+    '.claude/sessions/2.json': record('told', {}),
+  })
+  const toldFrom = Date.now()
+  await plugins[0]?.request('$/status', { session: 'told', status: 'waiting', waitingFor: { dialog: 'permission prompt' } })
+  const toldTo = Date.now()
+
+  const listed = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
+  stop()
+
+  const rows = JSON.parse(listed.stdout) as { readonly id: string; readonly status?: string; readonly statusSince?: string; readonly process?: unknown }[]
+  const told = rows.find((row) => row.id === 'told')
+  expect(rows.find((row) => row.id === 'recorded')).toMatchObject({ status: 'busy', statusSince: '2026-12-07T09:30:00.000Z', process: { pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
+  expect(told).toMatchObject({ status: 'waiting', process: { pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
+  expect(Date.parse(told?.statusSince ?? '')).toBeGreaterThanOrEqual(toldFrom)
+  expect(Date.parse(told?.statusSince ?? '')).toBeLessThanOrEqual(toldTo)
+})
+
 test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, from its own process and outside the session's, and stops no other", async () => {
   const background = '515854d9-0c1a-4f2e-9d3b-6a7e8f901234'
   const { home, plugins: [stopping, staying], servePid, stop } = await servedSessions({ [background]: {}, worker: {} })

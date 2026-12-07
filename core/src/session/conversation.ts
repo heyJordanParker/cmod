@@ -31,6 +31,8 @@ export type SessionData = {
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly status?: Session['status']
+  readonly statusSince?: string
+  readonly process?: Session['process']
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number
   readonly lastTurn?: Session['lastTurn']

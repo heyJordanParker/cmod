@@ -207,6 +207,8 @@ export type Session = Pick<RecordPart, 'search'> & {
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'>
   readonly status?: 'busy' | 'shell' | 'idle' | 'waiting'
+  readonly statusSince?: string
+  readonly process?: { readonly pid: number; readonly startedAt: string }
   readonly waitingFor?: { readonly dialog: string; readonly tool?: string; readonly input?: Readonly<Record<string, unknown>>; readonly question?: string }
   readonly contextPercent?: number
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [11.2.0] - 2026-12-07
+
+### Added
+
+- A running session tells when its status last changed, as `statusSince`, and which process runs it, as `process` with its `pid` and start time. `sessions.list()`, `cmod sessions list --json`, and every `cmod/Sessions` answer carry both, so an app shows how long a session has waited or worked and acts on its process without reading Claude Code's own files. A sessions provider may leave both out.
+
 ## [11.1.1] - 2026-12-06
 
 ### Fixed
