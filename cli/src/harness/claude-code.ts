@@ -426,9 +426,32 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
   const projects = projectsFolder()
   mkdirSync(projects, { recursive: true })
   mkdirSync(runningFolder(), { recursive: true })
+  const transcriptNames = (folder: string) => new Set(existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.jsonl')) : [])
+  const listed = new Map<string, ReadonlySet<string>>()
+  let isBaseline = true
+  const folders = observe({
+    folders: () => [],
+    isRecursive: false,
+    list: async () => {
+      const found = readdirSync(projects, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [join(projects, entry.name)] : []))
+      if (isBaseline) for (const folder of found) listed.set(folder, transcriptNames(folder))
+      isBaseline = false
+      return found
+    },
+    onChange: (changed) => {
+      for (const folder of changed.keys()) {
+        const now = transcriptNames(folder)
+        const before = listed.get(folder) ?? new Set()
+        for (const name of now) if (!before.has(name)) told(name.slice(0, -'.jsonl'.length), 'messages')
+        listed.set(folder, now)
+      }
+    },
+    report,
+  })
   const watcher = watchedFolder(
     projects,
     (name) => {
+      void folders.look()
       const [, file] = name === null ? [] : name.split(sep)
       const session = file?.endsWith('.jsonl') === true ? file.slice(0, -'.jsonl'.length) : file
       if (session !== undefined && session !== '') told(session, 'messages')
@@ -440,6 +463,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       watcher?.close()
       records.close()
       transcripts.close()
+      folders.close()
       clearTimeout(flush)
     },
   }
@@ -454,7 +478,7 @@ function watchedFolder(folder: string, onChange: (name: string | null) => void, 
     return watcher
   } catch (error) {
     if (!watchLimits.includes((error as NodeJS.ErrnoException).code)) throw error
-    report(new Error(`cmod cannot watch ${folder}, so a new message reaches a list or search within 5 minutes instead of 5 seconds: ${(error as Error).message}`))
+    report(new Error(`cmod cannot watch ${folder}, so a new session reaches a list or search within 30 seconds instead of 5: ${(error as Error).message}`))
     return undefined
   }
 }

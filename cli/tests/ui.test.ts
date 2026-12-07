@@ -41,7 +41,7 @@ async function servedSession(answers: Answers) {
     clock: stoppedClock,
   })
   clients.push(session)
-  await session.request('$/hold', { session: 'worker', project: home, cwd: home })
+  await session.request('$/registerSession', { session: 'worker', project: home, cwd: home })
   return {
     home,
     asked,
@@ -229,7 +229,7 @@ test.concurrent("an app hears Change for a session's widgets, views, and pages w
   clients.push(reloaded)
 
   const told = app.nextChange()
-  await reloaded.request('$/hold', { session: 'worker', project: home, cwd: home })
+  await reloaded.request('$/registerSession', { session: 'worker', project: home, cwd: home })
   await told
   while (app.heard.length < 3) await app.nextChange()
   app.socket.close()

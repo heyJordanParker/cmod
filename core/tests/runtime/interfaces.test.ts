@@ -1458,6 +1458,28 @@ test("a prompt from a held session whose cmod plugin answers no $/message, as on
   serve.close()
 })
 
+test("a prompt from a held session whose Claude Code has no route to the receiver, as one whose agent type has no SendMessage tool, reaches the receiver's act and logs nothing", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => {
+    throw new RpcError(rpcCodes.notHeld, 'Claude Code delivered nothing to session worker: this session has no SendMessage tool (messaging between sessions and agents is not on here)')
+  })
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }]])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
 test('a session resumed after it took its mail gets none of that mail again at its new hold', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

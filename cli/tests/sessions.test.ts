@@ -225,7 +225,6 @@ test.concurrent('cmod sessions update sets and removes a metadata entry as that 
 
 test.concurrent('cmod sessions list names the device each session runs on and whether it runs, and read messages starts each line with the message id', async () => {
   const { home, stop } = await servedSessions({ worker: {} })
-  const project = join(home, 'work/app')
   const transcript = (session: string, title: string, at: string) =>
     [
       { type: 'user', uuid: `${session}-u1`, sessionId: session, timestamp: at, cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } },
@@ -244,7 +243,6 @@ test.concurrent('cmod sessions list names the device each session runs on and wh
   const read = await cmodWith(home, { ...outside, TZ: 'UTC' }, 'sessions', 'read', 'messages', 'worker')
   stop()
 
-  expect(project).toStartWith(home)
   expect(listed).toEqual({ exitCode: 0, stdout: `2026-11-25 10:00  worker  Tree pane rename  running  on ${device.name}\n`, stderr: '' })
   expect(read).toEqual({ exitCode: 0, stdout: '10:00  u1  person   Rename the tree pane\n', stderr: '' })
 })

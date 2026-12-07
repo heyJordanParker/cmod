@@ -1126,6 +1126,7 @@ export type SessionsFollower = { look(): void; step(session?: string): void }
 export function followSessions(db: Database, { sessions, isEveryRunning }: { readonly sessions: readonly string[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: string, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
   const own = process.env['CLAUDE_CODE_SESSION_ID']
   const began = Date.now()
+  const runningAtStart = new Set(isEveryRunning ? runningIn(project).map((entry) => entry.session) : [])
   const followed = new Map<string, () => void>()
   const add = (session: string, since?: number) => {
     if (followed.has(session) || session === own) return
@@ -1137,7 +1138,7 @@ export function followSessions(db: Database, { sessions, isEveryRunning }: { rea
   for (const session of sessions) add(session)
   return {
     look() {
-      if (isEveryRunning) for (const { session, startedAt } of runningIn(project)) add(session, startedAt !== undefined && startedAt > began ? startedAt : undefined)
+      if (isEveryRunning) for (const { session, startedAt } of runningIn(project)) add(session, runningAtStart.has(session) ? undefined : (startedAt ?? began))
     },
     step(session) {
       for (const [each, step] of followed) if (session === undefined || session === each) step()

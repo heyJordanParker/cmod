@@ -94,7 +94,7 @@ async function served(home: string, { env = {}, args = ['serve'], isOther }: { r
       clock: stoppedClock,
     })
     clients.push(plugin)
-    await plugin.request('$/hold', { session: id, project: join(home, project), cwd: join(home, project) })
+    await plugin.request('$/registerSession', { session: id, project: join(home, project), cwd: join(home, project) })
     return { tell: (status: object) => plugin.notify('$/status', { session: id, ...status }), uiEvent: (event: string, payload: object) => plugin.request('$/uiEvent', { event, payload }) }
   }
   const replied = async (id: string, project: string, reply: string) => (await hold(id, project)).tell({ status: 'idle', lastTurn: { reason: 'answered', at: at(3), reply } })

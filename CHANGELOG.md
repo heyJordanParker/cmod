@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.1.1] - 2026-12-07
+
+### Fixed
+
+- A new session's transcript reaches `cmod sessions list` and `search` even when macOS drops the file event for its new project folder. `cmod serve` now also checks the projects folder for new transcripts, every 400 ms in the minute after a change and every 30 s after, as it already checked each running session's transcript.
+- `cmod sessions follow --running` prints every row of a session that was not running when it started. A session that started in the same millisecond as `follow` counted as already running, so `follow` printed nothing of it.
+- A message from a session whose Claude Code cannot send it, such as one running an agent type without the SendMessage tool, no longer logs a warning for each message. cmod hands it to the receiving session itself, as before.
+
 ## [13.1.0] - 2026-12-07
 
 ### Added

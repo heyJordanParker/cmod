@@ -500,6 +500,27 @@ test('follow reads a session again only when told to, as cmod serve tells it eac
   }
 })
 
+test('follow --running prints every row a session added since it started when it was not running as follow started, even one that started in the same millisecond', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const heard: string[] = []
+  try {
+    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [], isEveryRunning: true }, project, (session, change) => void heard.push(`${session} ${change.type}`))
+    const startedAt = Date.now() - 1000
+    await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: project, startedAt }) })
+    appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: new Date(startedAt + 500).toISOString(), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
+
+    follower.look()
+
+    expect(heard).toEqual(['s1 turnEnd', 's1 turnStart', 's1 message'])
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+})
+
 test('cmod serve indexes a transcript written while it runs, so list and search show it once cmod serve tells its Change, and a deleted one leaves them', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')

@@ -322,7 +322,7 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
 
   const { home, client, act, mailChanges, heardAll, stop } = await servedHome({}, first.home)
   const nextMailChange = await mailChanges('older')
-  const hold = () => client.request('$/hold', { session: 'older', project: project(home), cwd: project(home) })
+  const hold = () => client.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home) })
   await hold()
   await nextMailChange()
   await hold()
@@ -386,7 +386,7 @@ test.concurrent("cmod serve lists a running session no cmod plugin holds with th
 test.concurrent('cmod serve lists the last turn a holding cmod plugin tells over the one its index holds', async () => {
   const { home, folder, client, stop } = await servedHome()
   await writeFiles(home, { [`${folder}/older.jsonl`]: answeredTranscript('older', project(home)) })
-  await client.request('$/hold', { session: 'older', project: project(home), cwd: project(home) })
+  await client.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home) })
   await client.request('$/status', { session: 'older', status: 'idle', lastTurn: { reason: 'stopped', at: '2026-11-19T10:05:00.000Z' } })
 
   const [listed] = await client.request<readonly { readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
@@ -401,7 +401,7 @@ test.concurrent('cmod serve lists a running session a cmod plugin holds with no 
   await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
   await writeFiles(home, { [`${folder}/held.jsonl`]: answeredTranscript('held', project(home)) })
   const told = new Set([await indexed(), await indexed()])
-  await client.request('$/hold', { session: 'held', project: project(home), cwd: project(home) })
+  await client.request('$/registerSession', { session: 'held', project: project(home), cwd: project(home) })
   await client.request('$/status', { session: 'held', status: 'idle' })
 
   const listed = await client.request<readonly { readonly id: string; readonly lastTurn?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
@@ -608,7 +608,7 @@ test.concurrent('the claude-code adapter keeps its connection under a burst of c
 
 test.concurrent("update on a session a cmod plugin holds reaches that plugin as the $/act action update with its changes and the caller's name", async () => {
   const { home, client, act, heardAll, stop } = await servedHome()
-  await client.request('$/hold', { session: 'older', project: project(home), cwd: project(home) })
+  await client.request('$/registerSession', { session: 'older', project: project(home), cwd: project(home) })
 
   await act('update', 'older', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
   stop()
