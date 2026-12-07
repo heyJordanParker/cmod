@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
+import { NativeId, sessionOfNative, type SessionId } from '@cmodjs/core/src/ids.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
@@ -30,8 +30,8 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...settingsOf(intent, compactAt, now),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
-  if (intent.isBackground === true) return { program: cmodArgv()[0] as string, args: [...cmodArgv().slice(1), 'harness', claudeCodeHarness, 'detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.session] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
-  return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.session, ...owned], env: {}, cwd: intent.cwd }
+  if (intent.isBackground === true) return { program: cmodArgv()[0] as string, args: [...cmodArgv().slice(1), 'harness', claudeCodeHarness, 'detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
+  return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: {}, cwd: intent.cwd }
 }
 
 function settingsOf(intent: LaunchIntent, compactAt: string | undefined, now: Date): string[] {
@@ -67,8 +67,12 @@ const messageTypes = new Set(['user', 'assistant', 'attachment', 'system', 'prog
 
 const carriedTypes = new Set(['content-replacement', 'memory-mode', 'relocated'])
 
-export async function fork(source: SessionId, { at }: { readonly at?: string } = {}): Promise<SessionId> {
-  const [main] = sessionTranscripts(source, '')
+function indexedAs(native: NativeId): SessionId {
+  return sessionOfNative({ harness: claudeCodeHarness, id: native })
+}
+
+export async function fork(source: NativeId, { at }: { readonly at?: string } = {}): Promise<NativeId> {
+  const [main] = sessionTranscripts(indexedAs(source), '')
   if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
   const rows = (await readFile(main.path, 'utf8')).split('\n').flatMap((line): Row[] => {
     const row = leadingJson(line)
@@ -83,7 +87,7 @@ export async function fork(source: SessionId, { at }: { readonly at?: string } =
     if (row === undefined) break
     chain.unshift(row)
   }
-  const forked = SessionId.parse(randomUUID())
+  const forked = NativeId.parse(randomUUID())
   let parentUuid: unknown = null
   const lines: unknown[] = []
   for (const row of chain) {
@@ -97,18 +101,18 @@ export async function fork(source: SessionId, { at }: { readonly at?: string } =
 
 export type Snapshot = { readonly session: SessionData; readonly messages: readonly unknown[]; readonly turns: readonly unknown[]; readonly tasks: readonly unknown[]; readonly goal: string; readonly usage: unknown }
 
-export function snapshot(of: { readonly session: SessionId } | { readonly exports: readonly string[] }): Snapshot {
-  if ('session' in of) return snapshotHere(of.session, false)
+export function snapshot(of: { readonly native: NativeId } | { readonly exports: readonly string[] }): Snapshot {
+  if ('native' in of) return snapshotHere(indexedAs(of.native), false)
   const [first] = of.exports
   if (first === undefined) throw new Error('snapshot takes at least one export file.')
   const folder = mkdtempSync(join(tmpdir(), 'cmod-snapshot-'))
   const before = process.env['CLAUDE_CONFIG_DIR']
   try {
     const roots: Roots = { claude: join(folder, 'claude'), cmod: join(folder, 'cmod'), home: homedir() }
-    let { session } = importSession({ path: first }, roots)
-    for (const path of of.exports.slice(1)) session = importSession({ path }, roots).session
+    let { native } = importSession({ path: first }, roots)
+    for (const path of of.exports.slice(1)) native = importSession({ path }, roots).native
     process.env['CLAUDE_CONFIG_DIR'] = roots.claude
-    return snapshotHere(session, true)
+    return snapshotHere(indexedAs(native), true)
   } finally {
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = before
@@ -153,7 +157,7 @@ export function rootsHere(): Roots {
   return { claude: configRoot(), cmod: dataFolder(storeFolder(process.env), 'cmod'), home: homedir() }
 }
 
-export function exportSession(session: SessionId, to: { readonly path: string; readonly since?: string }, roots: Roots = rootsHere()): { readonly cursor: string } {
+export function exportSession(session: NativeId, to: { readonly path: string; readonly since?: string }, roots: Roots = rootsHere()): { readonly cursor: string } {
   const files = sessionFiles(session, roots)
   const main = files[0]
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(roots.claude, 'projects')}.`)
@@ -183,7 +187,7 @@ export function exportSession(session: SessionId, to: { readonly path: string; r
   return { cursor: Buffer.from(JSON.stringify(marks)).toString('base64url') }
 }
 
-export function importSession(from: { readonly path: string }, roots: Roots = rootsHere()): { readonly session: SessionId } {
+export function importSession(from: { readonly path: string }, roots: Roots = rootsHere()): { readonly native: NativeId } {
   const input = openSync(from.path, 'r')
   try {
     const reader = lineReader(input)
@@ -209,7 +213,7 @@ export function importSession(from: { readonly path: string }, roots: Roots = ro
     mkdirSync(dirname(recordPath), { recursive: true })
     writeFileSync(`${recordPath}.next`, JSON.stringify(held))
     renameSync(`${recordPath}.next`, recordPath)
-    return { session: SessionId.parse(header.session) }
+    return { native: NativeId.parse(header.session) }
   } finally {
     closeSync(input)
   }
@@ -378,17 +382,16 @@ function marksOf(cursor: string): Marks {
 const tellMs = 200
 
 export function followClaudeCode(tell: (change: HarnessChange) => void, report: (error: unknown) => void): { close(): void } {
-  const pending = new Map<SessionId, Set<HarnessChange['part']>>()
+  const pending = new Map<NativeId, Set<HarnessChange['part']>>()
   let flush: ReturnType<typeof setTimeout> | undefined
   const told = (given: string, part: HarnessChange['part']) => {
-    if (!SessionId.is(given)) return
-    const session = given
-    pending.set(session, (pending.get(session) ?? new Set()).add(part))
+    if (!NativeId.is(given)) return
+    pending.set(given, (pending.get(given) ?? new Set()).add(part))
     flush ??= setTimeout(() => {
       flush = undefined
       const changes = [...pending]
       pending.clear()
-      for (const [each, parts] of changes) for (const changed of parts) tell({ session: each, part: changed })
+      for (const [each, parts] of changes) for (const changed of parts) tell({ native: each, part: changed })
     }, tellMs)
   }
   const recordsOf = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor, entry.name]), cwd: entry.cwd }]))

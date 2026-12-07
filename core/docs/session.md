@@ -39,6 +39,7 @@ const session = await sessions.get(SessionId.parse(given))
 
 - `SessionId` names a session, `MessageId` a message, and `TaskId` a task, which is a `SessionId` for a task that runs as its own session or an `AgentId` for a subagent.
 - `DeviceId` names a computer, `HarnessId` the program a session runs in, and `MailId` a message between sessions.
+- `NativeId` is a harness's own id for a session, and a session's `native` pairs it with its harness as a `HarnessRef`. cmod hands each session it starts its `SessionId` as the native id, and a session a harness started on its own keeps the harness's id as its `SessionId`, so the two are equal today. Pass `native.id` only to the harness itself, and every cmod call the `SessionId`.
 - An id that comes from cmod, such as `message.session`, already has its type. Parse only what comes from outside, such as a command's argument.
 
 ## sessions
@@ -87,15 +88,16 @@ type Harness = {
   capabilities(): { harness: string; canFork: boolean; canResume: boolean }
   launch(intent: LaunchIntent): LaunchSpec
   fork(source: string, options?: { at?: string }): string
-  exportSession(session: string, to: { path: string; since?: string }): { cursor: string }
-  importSession(from: { path: string }): { session: string }
-  snapshot(of: { session: string } | { exports: string[] }): Snapshot
-  events: { Change: { session: string; part: 'discovered' | 'messages' | 'status' | 'ended' } }
+  exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
+  importSession(from: { path: string }): { native: string }
+  snapshot(of: { native: string } | { exports: string[] }): Snapshot
+  events: { Change: { native: string; part: 'discovered' | 'messages' | 'status' | 'ended' } }
 }
-type LaunchIntent = { kind: 'start' | 'resume'; session: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
+type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
 ```
 
+- A harness names every session by its own id, the `native` of each method and `Change`, and `cmod serve` turns it into the session's `SessionId`. `parent` and `forkedFrom` in a launch intent are `SessionId`s, which the harness hands to the new session's cmod plugin.
 - `launch` answers the command that starts or resumes the session the intent names, and `cmod serve` runs it: in a herdr-core terminal, under the starting session's terminal when it runs in one, or, with `isDetached`, as a program that exits once its session runs and prints that session's id as its last line. `isBackground` asks for a detached command, on a computer without herdr-core.
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`.
@@ -109,7 +111,7 @@ type Session = {
   readonly title: string
   readonly color?: string
   readonly project: string
-  readonly harness: HarnessId
+  readonly native: HarnessRef
   readonly agentType?: string
   readonly model: string
   readonly parent?: SessionId
@@ -161,7 +163,7 @@ type Session = {
 - `project` is the project the session works in, and `cwd` is its working folder. For the current session both follow `/cd`, and `cwd` follows a `cd` in a Bash or PowerShell call.
 - `agentType` is the agent definition the session runs, such as `Explore` for a task's owner, or the agent a session started with `claude --agent` runs. A plain session has none.
 - `model` is the model the session runs on. `startedAt` and `lastAt` are ISO times.
-- `harness` is the program the session runs in, `claude-code` for every Claude Code session. A sessions provider names the harness of each session it lists.
+- `native` names the session to its harness: `native.harness` is the program the session runs in, `claude-code` for every Claude Code session, and `native.id` the harness's own id for it ([Ids](#ids)). A sessions provider names the harness of each session it lists.
 - `parent` names the session that started this one, through `startTask` with `isBackground: true` or `cmod task start`, or by running `claude` from its own shell, such as a `claude -p` an agent runs to test something. A session the person started from a terminal has none.
 - `isHeadless` is true for a session Claude Code started with no person at its prompt, a `claude -p` run or the Claude Agent SDK, as Claude Code's `isInteractive` says at the session's start. Such a session takes no mail that wakes it, and the cmod plugin leaves its background Agent calls to Claude Code.
 - `metadata` holds one JSON value per mod, under the mod's name, as VS Code's `NotebookDocument.metadata` holds one entry per tool. A mod sets only its own entry, with `update({ metadata })`, and reads every mod's. A session has none until a mod sets one. `harness`, `parent`, `isHeadless`, and `metadata` come from the newest metadata row of the session's transcript, which the cmod plugin writes at every session's first start, a fork's included, so a resumed session, or one moved to another computer, reads them as it left them.

@@ -5,9 +5,9 @@ import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
-import { MailId, MessageId, noDevice, SessionId, TaskId } from '@cmodjs/core/src/ids.js'
+import { HarnessId, MailId, MessageId, NativeId, noDevice, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -281,11 +281,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
   })
 
-  const localHarnesses = async (): Promise<Harness[]> => {
+  const localProviders = async () => {
     const here = (await device).device?.id
-    const local = (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
-    return local.map((provider) => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider })))
+    return (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
   }
+  const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }))
+  const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
   const statuses = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor]), name: entry.name }]))
   let told = statuses()
   const tellStatuses = () => {
@@ -309,9 +310,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     report: (error) => report('kept the conversation index as it was', error),
   })
-  const harnessChanged = (payload: unknown) => {
-    if (!isObject(payload) || !SessionId.is(payload['session'])) return
-    const { session, part } = payload as HarnessChange
+  const harnessChanged = (harness: HarnessId) => (payload: unknown) => {
+    if (!isObject(payload) || !NativeId.is(payload['native'])) return
+    const { native, part } = payload as HarnessChange
+    const session = sessionOfNative({ harness, id: native })
     if (part !== 'messages') return tellStatuses()
     routing.changed({ session, part: 'messages' })
     indexing.mark(session)
@@ -325,10 +327,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const hearHarnesses = () =>
     (hearing = hearing
       .then(async () => {
-        const here = (await device).device?.id
-        const local = (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
+        const local = await localProviders()
         const replaced = heard
-        heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
+        heard = await Promise.all(local.map(async (provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged(HarnessId.parse((await harnessOf(provider).capabilities()).harness)))))
         for (const each of replaced) each.remove()
         if (local.length >= adapters.length) started()
         indexing.sweep()

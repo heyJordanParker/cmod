@@ -1,4 +1,4 @@
-import { AgentId, noSession, SessionId, unsavedMessage, unsavedTask, type MessageId, type TaskId } from '../ids.js'
+import { AgentId, nativeOf, noSession, SessionId, unsavedMessage, unsavedTask, type HarnessRef, type MessageId, type TaskId } from '../ids.js'
 import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
@@ -61,7 +61,7 @@ export function subagentTranscript(sessionTranscript: string | undefined, task: 
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
-const sessionFields: Readonly<Record<keyof SessionData, true>> = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, harness: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, statusSince: true, process: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, statusSince: true, process: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true }
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
@@ -428,7 +428,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     const where = () => (owned === undefined ? { session: id() } : { session: owned.session, task: owned.task })
     const turnsOf = async (options: { readonly last?: number } = {}): Promise<Turn[]> => (await call<TurnData[]>(conversationMethods.turns, { ...where(), ...options })).map((turn) => turnOf(where(), turn))
     const contextsOf = async (): Promise<Context[]> => (await call<ContextData[]>(conversationMethods.contexts, where())).map((context) => contextOf(where(), context))
-    const data = Object.defineProperties({}, Object.fromEntries(Object.keys(sessionFields).map((key) => [key, { get: () => read()[key as keyof SessionData], enumerable: true, configurable: true }]))) as Readonly<SessionData>
+    const data = Object.defineProperties({}, { ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, { get: () => read()[key as keyof SessionData], enumerable: true, configurable: true }])), native: { get: () => nativeOf(read().harness, read().id), enumerable: true, configurable: true } }) as Readonly<Omit<SessionData, 'harness'> & { readonly native: HarnessRef }>
     const session = Object.assign(data, {
       search: (text: string, matcher?: Matcher<Message>) => recordPart(scope()).search(text, matcher),
       ...(hears ? eventMethods(scope, true) : {}),
