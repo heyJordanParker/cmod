@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.5] - 2026-12-07
+
+### Fixed
+
+- A person who turned Claude Code's agent list off with `disableAgentView` no longer gets a Log error each time a session's tasks are listed. A background task then lists without the status that list gave.
+
 ## [13.0.4] - 2026-12-07
 
 ### Fixed
