@@ -458,7 +458,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "12.0.0";
+var coreVersion = "13.0.0";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -963,7 +963,7 @@ var loadedMethod = "cmod:isLoaded";
 async function answerCall(name, api, e) {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined;
   if (method === undefined)
-    return { deny: `${name} has no method ${e.method}.` };
+    return { deny: noMethod(name, e.method) };
   try {
     return { value: await method(e.input) };
   } catch (error) {
@@ -987,12 +987,18 @@ function answeringOwnCalls(claude, router) {
   const call = async (input) => {
     if (input.to !== name)
       return claude.cmod.call(input);
-    const answer = await router.dispatch("cmod.call", { ...input, caller: name }, async () => ({ deny: `${name} has no method ${input.method}.` }));
+    const answer = await router.dispatch("cmod.call", { ...input, caller: name }, async () => ({ deny: noMethod(name, input.method) }));
     if (answer.deny !== undefined)
       throw new Error(answer.deny);
     return answer.value;
   };
   return { ...claude, cmod: { call } };
+}
+function noMethod(name, method) {
+  return `${name} has no method ${method}.`;
+}
+function isNoMethod(name, method, error) {
+  return messageOf(error).endsWith(noMethod(name, method));
 }
 function notInstalled(name) {
   return `${name} is not installed. ${installFix}`;
@@ -7744,10 +7750,7 @@ ${target}`;
       const found = await listAll({ project: project(), ...fields(request, ["since", "everyProject", "running", "metadata"]) });
       return found.map(asHeld);
     },
-    async[conversationMethods.harnesses]() {
-      const lists = await Promise.all((await providers()).map((client) => client.request(`${sessionsInterface}.harnesses`, []).catch((error) => client === local.client ? Promise.reject(error) : (report("store", "Lists no harnesses of another sessions provider", error), []))));
-      return [...new Set(lists.flat())];
-    },
+    [conversationMethods.harnesses]: () => local.client.request(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.session]: (request) => sessionNamed(String(request["session"])),
     async[conversationMethods.search](request) {
       const record = fields(request, ["session", "task", "turn", "context", "isAgent"]);
@@ -11313,7 +11316,7 @@ function createLifecycle(definition, permissionRoutes = () => {
     heldListens.clear();
     for (const call of held) {
       const failed = (error) => void toastFailure({ id: `listens:${String(call.caller)}`, message: `${String(call.caller)} hears nothing from this session`, error });
-      activeRouter.dispatch("cmod.call", call, async () => ({ deny: `${definition.name} has no method ${call.method}.` })).then((answer) => ("deny" in answer) ? failed(new Error(answer.deny)) : undefined, failed);
+      activeRouter.dispatch("cmod.call", call, async () => ({ deny: noMethod(definition.name, call.method) })).then((answer) => ("deny" in answer) ? failed(new Error(answer.deny)) : undefined, failed);
     }
     runtime.claude.ui.invalidate("ui.render");
     runSteps(active.mod).catch((error) => toastFailure({ id: "cmod:steps", message: "Its installer stopped", error, isCritical: true }));
@@ -12056,7 +12059,7 @@ async function createMod(definition, runtime) {
     if (told.session === "" || to === cmodPluginName)
       return;
     claude.clock.after(0, () => void claude.cmod.call({ to, method: conversationMethods.sessionColor, input: told }).catch((error) => {
-      if (!isStillInstalling(to, error))
+      if (!isStillInstalling(to, error) && !isNoMethod(to, conversationMethods.sessionColor, error))
         claude.ui.warn("color:tell", `cmod: ${to} did not hear the session's color: ${messageOf(error)}`);
     }));
   };
@@ -12069,7 +12072,7 @@ async function createMod(definition, runtime) {
     if (told === undefined || to === cmodPluginName)
       return;
     claude.clock.after(0, () => void claude.cmod.call({ to, method: conversationMethods.sessionMetadata, input: told }).catch((error) => {
-      if (!isStillInstalling(to, error))
+      if (!isStillInstalling(to, error) && !isNoMethod(to, conversationMethods.sessionMetadata, error))
         claude.ui.warn("metadata:tell", `cmod: ${to} did not hear the session's metadata: ${messageOf(error)}`);
     }));
   };
@@ -12704,7 +12707,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13137,7 +13140,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17095,7 +17098,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17228,7 +17231,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17360,7 +17363,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17476,7 +17479,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17553,7 +17556,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17743,7 +17746,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18029,7 +18032,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18059,7 +18062,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18581,7 +18584,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-BNzi0Z/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
