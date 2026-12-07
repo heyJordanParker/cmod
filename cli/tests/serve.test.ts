@@ -138,7 +138,7 @@ test.concurrent('cmod serve exits and takes its socket away when its parent proc
 test.concurrent('cmod harness claude-code exits when cmod serve, its parent, dies before the adapter ever connects, so no adapter outlives its cmod serve', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/cmod': cmodExecutable })
-  const parent = spawned(['sh', '-c', 'cmod harness claude-code & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'pipe' })
+  const parent = spawned(['sh', '-c', 'CMOD_MOD=cmod CMOD_PROGRAM=harness-claude-code cmod harness claude-code & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'pipe' })
   const errors = parent.stderr.getReader()
   const decoder = new TextDecoder()
   let printed = ''
@@ -592,6 +592,18 @@ test.concurrent("cmod/Sessions.harnesses answers the harness of cmod serve's own
   stop()
 
   expect(harnesses).toEqual(['claude-code', 'codex'])
+})
+
+test.concurrent('the claude-code adapter keeps its connection under a burst of calls on a computer where cmod serve runs as a cmod program, whose instances/cmod folder holds no instance of the adapter', async () => {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { '.local/share/cmod/instances/cmod/.keep': '' })
+  const { client, stop } = await servedHome({}, home)
+
+  const answers = await Promise.all(Array.from({ length: 30 }, () => client.request('cmod/Sessions.harnesses', [])))
+  const after = await client.request('cmod/Sessions.harnesses', [])
+  stop()
+
+  expect([...new Set(answers.map((each) => JSON.stringify(each))), JSON.stringify(after)]).toEqual(['["claude-code"]', '["claude-code"]'])
 })
 
 test.concurrent("update on a session a cmod plugin holds reaches that plugin as the $/act action update with its changes and the caller's name", async () => {

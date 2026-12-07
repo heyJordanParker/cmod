@@ -9,7 +9,7 @@ import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
 import { openIndex, runningEntries } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
-import { answered, answeredOlderPlugin, keepRunning, newServeToken, serveApps, serveSessions } from '../serve.js'
+import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
 import { isNewerCmodInstalled, readSecret, storeSecret } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 import { webApp } from '../web.js'
@@ -155,7 +155,7 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
-  const sessions = serveSessions({ index, ownHarnesses: 1, report })
+  const sessions = serveSessions({ index, adapters: [{ program: `harness-${claudeCodeHarness}`, argv: [...cmodArgv(), 'harness', claudeCodeHarness] }], report })
   const web = webApp({ sessions })
   await mkdir(dirname(socket), { recursive: true })
   await rm(socket, { force: true })
@@ -166,7 +166,7 @@ export async function serve(): Promise<number> {
     },
   })
   await chmod(socket, 0o600)
-  const adapter = keepRunning([...cmodArgv(), 'harness', claudeCodeHarness], (error) => report(`restarts cmod harness ${claudeCodeHarness}`, error))
+  sessions.startAdapters()
   const apps = serveApps(sessions.routes, await serveToken(), report)
   let api: string | undefined
   const served = { isApiOn: false }
@@ -223,7 +223,6 @@ export async function serve(): Promise<number> {
     await web.stop()
     if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
-    adapter.close()
     sessions.close()
     await server.stop(true)
     await apps.stop()

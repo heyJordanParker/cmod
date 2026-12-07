@@ -7,6 +7,7 @@ import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, run
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessChange, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
@@ -21,7 +22,9 @@ import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runn
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void> }
+export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void }
+
+export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
@@ -31,7 +34,7 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, ownHarnesses, report }: { readonly index: HistoryIndex; readonly ownHarnesses: number; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ index, adapters, report }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   const visitsPath = join(storeFolder(process.env), 'visited.json')
   let visited: Promise<VisitedAt> | undefined
   let writes = Promise.resolve()
@@ -98,6 +101,7 @@ export function serveSessions({ index, ownHarnesses, report }: { readonly index:
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
     }
     await appendFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+    indexing.mark(session)
     return null
   }
 
@@ -156,6 +160,7 @@ export function serveSessions({ index, ownHarnesses, report }: { readonly index:
     })
 
   let isClosed = false
+  const running = new Map<string, Supervised>()
   const routing = routeSessions({
     onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : undefined),
     device: async () => (await device).device ?? { id: '', name: '' },
@@ -172,7 +177,10 @@ export function serveSessions({ index, ownHarnesses, report }: { readonly index:
       },
       fetch: bunFetch,
       clock: bunClock(true),
-      hasExited,
+      hasExited: async (mod, program) => {
+        const adapter = mod === cmodPluginName && adapters.some((each) => each.program === program)
+        return adapter ? running.get(program)?.isRunning() !== true : hasExited(mod, program)
+      },
     },
     computer: {
       async sessions(scope, _holding, told) {
@@ -321,12 +329,12 @@ export function serveSessions({ index, ownHarnesses, report }: { readonly index:
         const replaced = heard
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()
-        if (local.length >= ownHarnesses) started()
+        if (local.length >= adapters.length) started()
         indexing.sweep()
         tellStatuses()
       })
       .catch((error: unknown) => report('missed the sessions a harness started or ended', error)))
-  if (ownHarnesses === 0) {
+  if (adapters.length === 0) {
     started()
     indexing.sweep()
   }
@@ -346,8 +354,12 @@ export function serveSessions({ index, ownHarnesses, report }: { readonly index:
     ...routing,
     visits: readVisits,
     harnessesStarted,
+    startAdapters: () => {
+      for (const adapter of adapters) running.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
+    },
     close: () => {
       isClosed = true
+      for (const each of running.values()) each.close()
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
@@ -401,19 +413,25 @@ function indexTranscripts({ index, indexed, report }: { readonly index: HistoryI
 
 const restartMs = 1_000
 
-export function keepRunning(argv: readonly string[], report: (error: unknown) => void): { close(): void } {
+type Supervised = { isRunning(): boolean; close(): void }
+
+function keepRunning({ program, argv }: Adapter, report: (error: unknown) => void): Supervised {
   let isClosed = false
+  let isRunning = false
   let child: ReturnType<typeof spawn> | undefined
   const start = () => {
-    child = spawn([...argv], { stdout: 'ignore', stderr: 'inherit' })
+    child = spawn([...argv], { stdout: 'ignore', stderr: 'inherit', env: { ...process.env, CMOD_MOD: cmodPluginName, CMOD_PROGRAM: program } })
+    isRunning = true
     void child.exited.then((code) => {
+      isRunning = false
       if (isClosed) return
-      report(new Error(`${argv.slice(-2).join(' ')} exited ${code}, so it starts again in ${restartMs / 1000} second.`))
+      report(new Error(`it exited ${code}, so it starts again in ${restartMs / 1000} second.`))
       setTimeout(start, restartMs).unref()
     })
   }
   start()
   return {
+    isRunning: () => isRunning,
     close: () => {
       isClosed = true
       child?.kill()

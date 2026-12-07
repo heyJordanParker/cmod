@@ -27,8 +27,6 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   if (verb !== undefined) throw new Error(`cmod harness ${claudeCodeHarness} takes detach or nothing, not ${verb}.\n\n${help}`)
-  process.env['CMOD_MOD'] = 'cmod'
-  process.env['CMOD_PROGRAM'] = `harness-${claudeCodeHarness}`
   const report = (error: unknown) => void process.stderr.write(`cmod harness ${claudeCodeHarness}: ${messageOf(error)}\n`)
   whenParentEnds(() => process.exit(0))
   await connect()

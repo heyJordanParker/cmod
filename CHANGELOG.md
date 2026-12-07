@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.1] - 2026-12-07
+
+### Fixed
+
+- `cmod sessions start`, `--fork`, and `cmod sessions harnesses` reach Claude Code again on a computer where `cmod serve` runs as a service. 13.0.0 closed the claude-code adapter's connection whenever a call reached it between two of its polls, so it listed no harness and started nothing.
+
 ## [13.0.0] - 2026-12-07
 
 ### Added

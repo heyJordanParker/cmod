@@ -269,7 +269,7 @@ test.concurrent('a session whose status Change says it waits on a dialog moves t
   Object.assign(process.env, { CLAUDE_CONFIG_DIR: join(home, '.claude'), XDG_DATA_HOME: join(home, '.local/share') })
   const index = openIndex()
   const reported: string[] = []
-  const sessions = serveSessions({ index, ownHarnesses: 0, report: (doing) => void reported.push(doing) })
+  const sessions = serveSessions({ index, adapters: [], report: (doing) => void reported.push(doing) })
   const web = webApp({ sessions })
   const heard: SessionsChange[] = []
   const listener = sessions.interfaces.handler({ request: () => Promise.reject(new Error('The test answers no request.')), notify: (_method, params) => void heard.push((params as Heard).payload as SessionsChange) })
