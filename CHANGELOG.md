@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.1.0] - 2026-12-07
+
+### Added
+
+- A session started by running `claude` from another session's shell, such as a `claude -p` an agent runs to test something, names that session as its `parent`. So an app lists it under the agent that ran it, not among the person's own sessions. A `claude` the person runs in a terminal still has no parent.
+
 ## [13.0.5] - 2026-12-07
 
 ### Fixed
