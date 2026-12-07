@@ -1683,6 +1683,19 @@ test("a mod's prompt to another running session reaches it as Claude Code's own 
   expect(other.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
+test("a prompt to a running session that Claude Code's session.send refuses as ended reaches it through cmod, and cmod logs nothing, because Claude Code reaches only some running sessions", async () => {
+  const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
+  const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
+  const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async () => Promise.reject(new Error('cmod: $.session.send: session other has ended'))) })
+  const other = await connected(serve, 'other')
+
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
+  await settled(here, other)
+
+  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here)'])
+  expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
+})
+
 test("a mod hears only the session it runs in: its listener on another session hears nothing, and a released mod's listener on every session hears its own", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const told: string[] = []

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [14.0.1] - 2026-12-07
+
+### Fixed
+
+- A prompt to a running session that Claude Code's own messaging refuses as ended reaches it through cmod with no warning in the Log. Each such prompt logged `cmod serve missed a message between sessions, programs, and devices`, hundreds a day.
+
 ## [14.0.0] - 2026-12-07
 
 ### Changed

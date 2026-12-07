@@ -333,7 +333,7 @@ export function serveConversations({
     if (method === sessionActs.message) {
       const { to, text } = (isObject(params) ? params : {}) as { readonly to?: unknown; readonly text?: unknown }
       if (typeof to !== 'string' || typeof text !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.message} takes the session to message and the text.`)
-      const sent = await claude.session.send({ to: { sessionId: to }, text })
+      const sent = await claude.session.send({ to: { sessionId: to }, text }).catch((error: unknown) => ({ isDelivered: false, reason: messageOf(error) }))
       if (sent.isDelivered !== true) throw new RpcError(rpcCodes.notHeld, `Claude Code delivered nothing to session ${to}: ${sent.reason}`)
       return null
     }
