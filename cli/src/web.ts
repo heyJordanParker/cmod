@@ -93,7 +93,7 @@ class Refusal extends Error {
   }
 }
 
-const listChanges = { part: ['status', 'running', 'title'] }
+const listChanges = { part: ['status', 'running', 'title', 'indexed'] }
 
 const feedChanges = { part: 'messages' }
 

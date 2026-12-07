@@ -88,6 +88,10 @@ jobs:
           mkdir node_modules/@cmodjs/core
           tar -xzf "$RUNNER_TEMP/cmodjs-core-${{ needs.version.outputs.version }}.tgz" -C node_modules/@cmodjs/core --strip-components=1
 
+      - name: Check the release before npm gets any of it
+        if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'
+        run: bun cli/src/main.ts publish --dry-run
+
       - name: Publish @cmodjs/core to npm
         if: needs.version.outputs.core != 'done' && steps.main.outputs.changed != 'true'
         working-directory: core

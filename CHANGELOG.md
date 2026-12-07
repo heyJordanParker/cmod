@@ -13,6 +13,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `session.update({ release })` keeps a release policy for one session as milliseconds, and `null` removes it. `session.releasePolicy` is the global policy with that session's own fields over it. `cmod sessions update --release '{"idleAfterMs":"never"}'` sets it, and `cmod sessions list --json` shows it as `release`.
 - `session.process` gains `id`, a `ProcessId` of `<pid>@<startedAt>`, `runner`, which says whether the process runs in a terminal or detached, and `isOwned`, true for a process cmod opened. `ReleasePolicy`, `ProcessRunner`, and `ProcessId` come from `mod.js`. A `cmod/Sessions` provider's `SessionData` gains `process.id`, `process.runner`, `process.isOwned`, and `release`, and the provider takes the `open` and `release` actions.
 
+### Fixed
+
+- The browser app moves a session to Replied once its turn ends, even when no cmod plugin holds the session and its open conversation read the reply first. Before, its row kept No reply yet until something else about the session changed.
+
 ## [16.0.0] - 2026-12-07
 
 ### Changed

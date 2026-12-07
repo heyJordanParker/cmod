@@ -368,13 +368,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     for (const look of endings) look()
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
   }
-  const indexing = indexTranscripts({
-    index,
-    indexed: (sessions) => {
-      for (const session of new Set(sessions)) routing.changed({ session, part: 'indexed' })
-    },
-    report: (error) => report('kept the conversation index as it was', error),
+  const stopHearingIndex = index.onIndexed((sessions) => {
+    for (const session of sessions) routing.changed({ session, part: 'indexed' })
   })
+  const indexing = indexTranscripts({ index, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
     const { harness, native, part } = payload as HarnessChange
@@ -489,6 +486,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     close: () => {
       isClosed = true
       clearInterval(releasing)
+      stopHearingIndex()
       for (const each of running.values()) each.close()
       for (const observer of observers) observer.close()
       routing.close()
@@ -562,7 +560,7 @@ const indexLatestMs = 5_000
 
 const indexSweepMs = 300_000
 
-function indexTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly SessionId[]) => void; readonly report: (error: unknown) => void }): { mark(session: SessionId): void; sweep(): void; close(): void } {
+function indexTranscripts({ index, report }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void }): { mark(session: SessionId): void; sweep(): void; close(): void } {
   const changed = new Set<SessionId>()
   let isSweep = true
   let isClosed = false
@@ -576,7 +574,7 @@ function indexTranscripts({ index, indexed, report }: { readonly index: HistoryI
     const sessions = isSweep ? undefined : [...changed]
     isSweep = false
     changed.clear()
-    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions))).then(indexed, (error: unknown) => (isClosed ? undefined : report(error)))
+    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions))).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
   }
   const sweep = () => {
     isSweep = true

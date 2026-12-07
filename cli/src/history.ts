@@ -145,7 +145,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; close(): Promise<void> }
+export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -190,7 +190,16 @@ export function openIndex(): HistoryIndex {
   const scans = startIndexWorker()
   const writes = startIndexWorker()
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
-  const refresh = written('refreshSession')
+  const listeners = new Set<(sessions: readonly SessionId[]) => void>()
+  const told = (sessions: readonly SessionId[]): SessionId[] => {
+    const changed = [...new Set(sessions)]
+    if (changed.length > 0) for (const listener of listeners) listener(changed)
+    return changed
+  }
+  const indexed = async (sessions: readonly SessionId[]) => told(await written('indexSessions')(sessions))
+  const refresh = async (session: SessionId, project: string) => {
+    if (await written('refreshSession')(session, project)) told([session])
+  }
   const sweep = written('sweepSessions')
   const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: SessionId; readonly project: string }): Promise<Value> => {
     if (refreshed !== undefined) await refresh(refreshed.session, refreshed.project)
@@ -212,18 +221,22 @@ export function openIndex(): HistoryIndex {
   const readGetSession = read('getSession', reads)
   return {
     async indexSessions(sessions) {
-      if (sessions !== undefined) return written('indexSessions')(sessions)
+      if (sessions !== undefined) return indexed(sessions)
       const changed: SessionId[] = []
       for (let step = await sweep(sweepStepMs); ; step = await sweep(sweepStepMs)) {
         changed.push(...step.changed)
-        if (step.isDone) return [...new Set(changed)]
+        if (step.isDone) return told(changed)
       }
+    },
+    onIndexed(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
     },
     listSessions,
     async getSession(request) {
       const found = await readGetSession(request)
       if (found !== undefined || !hasTranscript(request.session, request.project)) return found
-      await written('indexSessions')([request.session])
+      await indexed([request.session])
       return readGetSession(request)
     },
     searchMessages: read('searchMessages', scans, (...[, scope]) => (scope.record?.session === undefined ? undefined : { session: scope.record.session, project: scope.project })),

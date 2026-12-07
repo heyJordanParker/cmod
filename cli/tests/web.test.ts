@@ -225,6 +225,21 @@ test.concurrent('a running session no cmod plugin holds shows as Replied with th
   expect(screen.html).toContain('The login test passes now.</span>')
 })
 
+test.concurrent("a running session no cmod plugin holds moves to Replied once its transcript ends the turn, while the page shows it", async () => {
+  const running = { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.', name: 'app-1', isTurnOpen: true }
+  const home = await homeWith({ s1: running })
+  const { base, serving } = await served(home)
+  const browser = await browsed(base, serving.printed)
+  const before = await browser.showing('app-1', 'No reply yet')
+  await writeFiles(home, { [`${projectFolder(join(home, running.project))}/s1.jsonl`]: answered('s1', join(home, running.project), running.prompt, running.reply, false) })
+  const after = await browser.showing('Replied 1', 'The login test passes now.</span>')
+  browser.close()
+  serving.child.kill()
+
+  expect(before.html).not.toContain('Replied')
+  expect(after.html).toContain('Replied 1')
+})
+
 test.concurrent("a session's row and header carry the name Claude Code gives it, never its first prompt", async () => {
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.', name: 'app-3f' } })
   const { base, serving, replied } = await served(home)
