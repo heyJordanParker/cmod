@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto'
+import type { JsonValue } from '@cmodjs/core/src/records.js'
+import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
+import type { HarnessCapabilities, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
+import { capture } from './process.js'
+
+export type Harness = {
+  capabilities(): Promise<HarnessCapabilities>
+  launch(intent: LaunchIntent): Promise<LaunchSpec>
+  fork(source: string, options: { readonly at?: string }): Promise<string>
+}
+
+export type SessionStart = {
+  readonly harness: string
+  readonly title: string
+  readonly prompt: string
+  readonly cwd: string
+  readonly fields?: Readonly<Record<string, string>>
+  readonly metadata?: JsonValue
+  readonly color?: string
+  readonly parent?: string
+  readonly fork?: { readonly source: string; readonly at?: string }
+}
+
+const intentFields = ['model', 'effort', 'agentType'] as const
+
+export function harnessThrough(call: (method: string, args: readonly unknown[]) => Promise<unknown>): Harness {
+  return {
+    capabilities: () => call('capabilities', []) as Promise<HarnessCapabilities>,
+    launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
+    fork: (source, options) => call('fork', [source, options]) as Promise<string>,
+  }
+}
+
+export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart): Promise<TaskData> {
+  const harness = await harnessNamed(harnesses, start.harness)
+  const fields = start.fields ?? {}
+  const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
+  const forked = start.fork === undefined ? undefined : await harness.fork(start.fork.source, start.fork.at === undefined ? {} : { at: start.fork.at })
+  const parentTerminal = start.parent === undefined ? undefined : await terminalRunning(start.parent)
+  const intent: LaunchIntent = {
+    kind: forked === undefined ? 'start' : 'resume',
+    session: forked ?? randomUUID(),
+    cwd: start.cwd,
+    prompt: start.prompt,
+    title: start.title,
+    ...Object.fromEntries(intentFields.flatMap((field) => (fields[field] === undefined ? [] : [[field, fields[field]]]))),
+    ...(Object.keys(options).length === 0 ? {} : { options }),
+    ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
+    ...(start.color === undefined ? {} : { color: start.color }),
+    ...(start.parent === undefined ? {} : { parent: start.parent }),
+    ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }),
+    isBackground: parentTerminal === undefined && !hasHerdrCore(),
+  }
+  const id = await run(start.harness, await harness.launch(intent), intent, parentTerminal)
+  return { id, title: start.title, ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+}
+
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: string; readonly cwd: string; readonly prompt: string; readonly owner?: string }): Promise<void> {
+  const harness = await harnessNamed(harnesses, resumed.harness)
+  const intent: LaunchIntent = { kind: 'resume', session: resumed.session, cwd: resumed.cwd, prompt: resumed.prompt }
+  await run(resumed.harness, await harness.launch(intent), intent, resumed.owner === undefined ? undefined : await terminalRunning(resumed.owner))
+}
+
+async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {
+  const named = await Promise.all((await harnesses()).map(async (harness) => ({ harness, name: (await harness.capabilities()).harness })))
+  const found = named.find((each) => each.name === name)
+  if (found === undefined) throw new Error(`No ${harnessInterface} provider on this computer runs the harness ${name}. It runs ${named.map((each) => each.name).join(', ') || 'none'}.`)
+  return found.harness
+}
+
+async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<string> {
+  if (spec.isDetached === true) {
+    const { exitCode, stdout, stderr } = await capture([spec.program, ...spec.args], { cwd: spec.cwd, env: { ...process.env, ...spec.env } })
+    const id = stdout.trim().split('\n').at(-1)?.trim()
+    if (exitCode !== 0 || id === undefined || id === '') throw new Error(`${spec.program} exited ${exitCode} and printed no session id: ${(stderr || stdout).trim().split('\n').slice(-5).join('\n')}`)
+    return id
+  }
+  if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
+  const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
+  await runInTerminal([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args], spec.cwd, parentTerminal)
+  return intent.session
+}
+
+export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {
+  if (argv.find((arg) => !arg.startsWith('-')) !== 'start') return { known: [...argv], fields: {} }
+  const kept: string[] = []
+  const fields: Record<string, string> = {}
+  for (let at = 0; at < argv.length; at += 1) {
+    const arg = argv[at] as string
+    if (arg === '--') {
+      kept.push(...argv.slice(at))
+      break
+    }
+    const [, name, inline] = /^--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:=([\s\S]*))?$/.exec(arg) ?? []
+    if (name === undefined || name in known) {
+      kept.push(arg)
+      continue
+    }
+    const value = inline ?? argv[at + 1]
+    if (value === undefined) throw new Error(`${command} takes --${name} <value>, a field it hands to the harness.`)
+    if (inline === undefined) at += 1
+    fields[name.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())] = value
+  }
+  return { known: kept, fields }
+}

@@ -2,14 +2,14 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { countedLog, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, countedLog, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
 import { openIndex, runningEntries } from '../history.js'
-import { whenParentEnds } from '../process.js'
-import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
+import { cmodArgv, whenParentEnds } from '../process.js'
+import { answered, answeredOlderPlugin, keepRunning, newServeToken, serveApps, serveSessions } from '../serve.js'
 import { isNewerCmodInstalled, readSecret, storeSecret } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 import { webApp } from '../web.js'
@@ -155,7 +155,7 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
-  const sessions = serveSessions({ index, report })
+  const sessions = serveSessions({ index, ownHarnesses: 1, report })
   const web = webApp({ sessions })
   await mkdir(dirname(socket), { recursive: true })
   await rm(socket, { force: true })
@@ -166,6 +166,7 @@ export async function serve(): Promise<number> {
     },
   })
   await chmod(socket, 0o600)
+  const adapter = keepRunning([...cmodArgv(), 'harness', claudeCodeHarness], (error) => report(`restarts cmod harness ${claudeCodeHarness}`, error))
   const apps = serveApps(sessions.routes, await serveToken(), report)
   let api: string | undefined
   const served = { isApiOn: false }
@@ -210,9 +211,10 @@ export async function serve(): Promise<number> {
   const own = { request: () => Promise.reject(new Error('cmod serve hears its own cmod/Store and answers no request.')), notify: check }
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()
+  await waitForHarnesses(sessions.harnessesStarted, report)
   process.stdout.write(`unix:${socket}\n`)
   try {
-    await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
+    if (!ending.signal.aborted) await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
     await checking
     return 0
   } finally {
@@ -221,6 +223,7 @@ export async function serve(): Promise<number> {
     await web.stop()
     if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
+    adapter.close()
     sessions.close()
     await server.stop(true)
     await apps.stop()
@@ -228,6 +231,17 @@ export async function serve(): Promise<number> {
     await rm(serveAppsPath(store), { force: true })
     await index.close()
   }
+}
+
+const harnessWaitMs = 15_000
+
+async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void): Promise<void> {
+  let timer: Timer | undefined
+  const late = new Promise<'late'>((resolve) => {
+    timer = setTimeout(() => resolve('late'), harnessWaitMs)
+  })
+  if ((await Promise.race([started, late])) === 'late') report(`starts sessions only once cmod harness ${claudeCodeHarness} provides cmod/Harness`, new Error(`it did not within ${harnessWaitMs / 1000} seconds`))
+  clearTimeout(timer)
 }
 
 async function openPage(web: ReturnType<typeof webApp>, store: string, report: (doing: string, error: unknown) => void): Promise<number> {

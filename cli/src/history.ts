@@ -200,7 +200,7 @@ export function openIndex(): HistoryIndex {
   const writes = startIndexWorker()
   const read = <Method extends keyof IndexMethods>(method: Method, worker = reads) => ((...args: readonly unknown[]) => worker.ask(method, args)) as IndexReads[Method]
   return {
-    indexPaths: read('indexPaths', writes),
+    indexSessions: read('indexSessions', writes),
     listSessions: read('listSessions'),
     getSession: read('getSession'),
     searchMessages: read('searchMessages', scans),
@@ -384,8 +384,13 @@ export function readFolders(db: Database, folders: readonly string[], fully: boo
   return [...(only === undefined ? forgetDeleted(db) : []), ...readTranscripts(db, folders, fully, fullSessions, only)]
 }
 
-export function indexPaths(db: Database, paths?: readonly string[]): string[] {
-  if (paths === undefined) return [...new Set(readFolders(db, foldersIn({ project: '', everyProject: true }), true))]
+export function indexSessions(db: Database, sessions?: readonly string[]): string[] {
+  if (sessions === undefined) return [...new Set(readFolders(db, foldersIn({ project: '', everyProject: true }), true))]
+  const indexed = db.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
+  return indexPaths(db, [...new Set([...indexed.map((file) => file.path), ...sessions.flatMap((session) => transcriptPaths(session, ''))])])
+}
+
+export function indexPaths(db: Database, paths: readonly string[]): string[] {
   const wholeFolders = new Set<string>()
   const sessions = new Map<string, Set<string>>()
   for (const path of paths) {

@@ -41,6 +41,10 @@ export async function runAttached(argv: string[], options: RunOptions = {}): Pro
   return spawn(argv, { ...options, stdout: 'inherit', stderr: 'inherit', stdin: 'inherit' }).exited
 }
 
+export function cmodArgv(): string[] {
+  return Bun.main.startsWith('/$bunfs/') ? [process.execPath] : [process.execPath, Bun.main]
+}
+
 export function bunArgv(...args: string[]): { argv: string[]; env: Record<string, string | undefined> } {
   return { argv: [process.execPath, ...args], env: { ...process.env, BUN_BE_BUN: '1' } }
 }

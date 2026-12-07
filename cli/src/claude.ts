@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync, readlinkSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isObject, withMetadataEntry, type JsonValue, type Metadata } from '@cmodjs/core/src/records.js'
@@ -10,8 +9,8 @@ import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
-import { hasHerdrCore, runInTerminal, stopTerminal, terminalRunning } from './herdr.js'
-import { runningEntries, sessionTranscripts } from './history.js'
+import { stopTerminal } from './herdr.js'
+import { runningEntries } from './history.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
@@ -232,65 +231,6 @@ export function startSession(args: readonly string[], pluginDirs: readonly strin
   return runAttached([claudeCode(), ...pluginDirArguments(pluginDirs), ...args])
 }
 
-export async function startBackground(args: readonly string[], cwd: string): Promise<string> {
-  const { exitCode, stdout, stderr } = await capture([claudeCode(), '--bg', ...args], { cwd, env: { ...process.env, CLAUDE_CODE_SESSION_ID: undefined } })
-  const printed = `${stdout}${stderr}`.trim()
-  if (exitCode !== 0) throw new Error(`claude --bg exited ${exitCode}${printed === '' ? '' : `:\n${printed.split('\n').slice(-5).join('\n')}`}`)
-  const short = /backgrounded · (\S+)/.exec(printed)?.[1]
-  if (short === undefined) throw new Error(`claude --bg printed no session id:\n${printed}`)
-  const found = (await backgroundAgents()).find((agent) => agent.id === short || agent.sessionId.startsWith(short))
-  if (found === undefined) throw new Error(`claude agents --json --all lists no background session ${short}.`)
-  return found.sessionId
-}
-
-export const claudeCodeFields = ['effort', 'compactAt', 'agentType', 'model'] as const
-
-export type ClaudeCodeControls = { readonly [Field in (typeof claudeCodeFields)[number]]?: string }
-
-export function claudeCodeControlsOf(fields: Readonly<Record<string, string>>, command: string): ClaudeCodeControls {
-  const refused = Object.keys(fields).find((field) => !(claudeCodeFields as readonly string[]).includes(field))
-  if (refused !== undefined) throw new Error(`${command} runs Claude Code, which takes no field ${refused}. It takes ${claudeCodeFields.slice(0, -1).join(', ')}, and ${claudeCodeFields.at(-1)}.`)
-  const compactAt = fields['compactAt']
-  if (compactAt !== undefined && !/^[1-9]\d*$/.test(compactAt)) throw new Error(`${command} takes --compact-at <tokens>, a whole number of tokens, not ${compactAt}.`)
-  return fields
-}
-
-export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {
-  if (argv.find((arg) => !arg.startsWith('-')) !== 'start') return { known: [...argv], fields: {} }
-  const kept: string[] = []
-  const fields: Record<string, string> = {}
-  for (let at = 0; at < argv.length; at += 1) {
-    const arg = argv[at] as string
-    if (arg === '--') {
-      kept.push(...argv.slice(at))
-      break
-    }
-    const [, name, inline] = /^--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:=([\s\S]*))?$/.exec(arg) ?? []
-    if (name === undefined || name in known) {
-      kept.push(arg)
-      continue
-    }
-    const value = inline ?? argv[at + 1]
-    if (value === undefined) throw new Error(`${command} takes --${name} <value>, a field it hands to the harness.`)
-    if (inline === undefined) at += 1
-    fields[name.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase())] = value
-  }
-  return { known: kept, fields }
-}
-
-export async function startTask(session: string, { title, prompt, cwd, agentType, model, effort, compactAt, metadata, color, fork }: ClaudeCodeControls & { readonly title: string; readonly prompt: string; readonly cwd: string; readonly metadata?: Metadata; readonly color?: string; readonly fork?: { readonly session: string; readonly from: string } }): Promise<TaskData> {
-  const task = { title, ...(fork === undefined ? {} : { forkedFrom: fork.from }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
-  const owned = [...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), ...(effort === undefined ? [] : ['--effort', effort]), '--name', title, '--settings', taskSettings(session, task, metadata, compactAt, color), '--', prompt]
-  const parent = await terminalRunning(session)
-  if (parent !== undefined || hasHerdrCore()) {
-    const id = fork?.session ?? randomUUID()
-    await runInTerminal([claudeCode(), ...(fork === undefined ? ['--session-id', id] : ['--resume', fork.session]), ...owned], cwd, parent)
-    return { id, ...task }
-  }
-  const id = await startBackground([...(fork === undefined ? [] : ['--resume', fork.session]), ...owned], cwd)
-  return { id, ...task }
-}
-
 export function jsonOf(given: string): JsonValue {
   try {
     return JSON.parse(given) as JsonValue
@@ -324,19 +264,6 @@ export function metadataFilterOf(given: readonly string[] | undefined, command: 
     const entry = wanted[name]
     return { ...wanted, [name]: { ...(isObject(entry) ? entry : {}), [path.slice(dot + 1)]: jsonOf(value) } }
   }, {})
-}
-
-function taskSettings(parent: string, task: Omit<TaskData, 'id'>, metadata: Metadata | undefined, compactAt?: string, color?: string): string {
-  return JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session: parent, ...task, ...(metadata === undefined ? {} : { metadata }), ...(color === undefined ? {} : { color }) }), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })
-}
-
-export async function startFork(source: string, { title, prompt, cwd, at, agentType, model, effort, compactAt, metadata, color }: ClaudeCodeControls & { readonly title: string; readonly prompt: string; readonly cwd: string; readonly at?: string; readonly metadata?: Metadata; readonly color?: string }): Promise<{ readonly id: string; readonly title: string; readonly forkedFrom: string }> {
-  const fork = await writeFork(source, cwd, at)
-  const task = { title, forkedFrom: source, ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true as const }
-  const args = ['--resume', fork, ...(agentType === undefined ? [] : ['--agent', agentType]), ...(model === undefined ? [] : ['--model', model]), ...(effort === undefined ? [] : ['--effort', effort]), '--name', title, ...(metadata === undefined && compactAt === undefined && color === undefined ? [] : ['--settings', taskSettings('', task, metadata, compactAt, color)]), '--', prompt]
-  if (!hasHerdrCore()) return { id: await startBackground(args, cwd), title, forkedFrom: source }
-  await runInTerminal([claudeCode(), ...args], cwd, undefined)
-  return { id: fork, title, forkedFrom: source }
 }
 
 export async function stopSession(session: string): Promise<boolean> {
@@ -397,43 +324,4 @@ function parse(text: string, command: string): unknown {
   } catch (error) {
     throw new Error(`${command} printed text that is not JSON:\n${text.trim().split('\n').slice(0, 5).join('\n')}`, { cause: error })
   }
-}
-
-type Row = Readonly<Record<string, unknown>> & { readonly type?: unknown; readonly uuid?: unknown; readonly parentUuid?: unknown; readonly isSidechain?: unknown }
-
-const messageTypes = new Set(['user', 'assistant', 'attachment', 'system', 'progress'])
-
-const carriedTypes = new Set(['content-replacement', 'memory-mode', 'relocated'])
-
-export async function writeFork(source: string, project: string, at: string | undefined): Promise<string> {
-  const [main] = sessionTranscripts(source, project)
-  if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
-  const rows = (await readFile(main.path, 'utf8')).split('\n').flatMap((line): Row[] => {
-    try {
-      const row = JSON.parse(line) as unknown
-      return typeof row === 'object' && row !== null && !Array.isArray(row) ? [row as Row] : []
-    } catch (error) {
-      if (error instanceof SyntaxError) return []
-      throw error
-    }
-  })
-  const messages = new Map(rows.flatMap((row) => (typeof row.uuid === 'string' && messageTypes.has(String(row.type)) && row.isSidechain !== true ? [[row.uuid, row] as const] : [])))
-  const last = at ?? rows.findLast((row) => (row.type === 'user' || row.type === 'assistant') && typeof row.uuid === 'string' && messages.has(row.uuid))?.uuid
-  if (typeof last !== 'string' || !messages.has(last)) throw new Error(at === undefined ? `session ${source} holds no message to fork.` : `session ${source} holds no message ${at} to fork from. Its read lists each message's id.`)
-  const chain: Row[] = []
-  for (let uuid: unknown = last; typeof uuid === 'string' && !chain.some((row) => row.uuid === uuid); uuid = messages.get(uuid)?.parentUuid) {
-    const row = messages.get(uuid)
-    if (row === undefined) break
-    chain.unshift(row)
-  }
-  const fork = randomUUID()
-  let parentUuid: unknown = null
-  const lines: unknown[] = []
-  for (const row of chain) {
-    lines.push({ ...row, sessionId: fork, parentUuid, isSidechain: false, forkedFrom: { sessionId: source, messageUuid: row.uuid } })
-    if (row.type !== 'progress') parentUuid = row.uuid
-  }
-  for (const row of rows) if (carriedTypes.has(String(row.type)) && row['sessionId'] === source) lines.push({ ...row, sessionId: fork })
-  await writeFile(join(main.folder, `${fork}.jsonl`), lines.map((line) => `${JSON.stringify(line)}\n`).join(''), { flag: 'wx' })
-  return fork
 }

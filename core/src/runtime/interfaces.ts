@@ -1,4 +1,4 @@
-import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
+import { instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
@@ -25,6 +25,8 @@ export const onMethod = '$/on'
 export const beforeMethod = '$/before'
 
 export const sessionsInterface = 'cmod/Sessions'
+
+export const harnessInterface = 'cmod/Harness'
 
 export const devicesInterface = 'cmod/Devices'
 
@@ -419,8 +421,6 @@ export type SessionRouting = {
 
 export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update'] as const
 
-const harnessStarts: readonly string[] = ['startTask', 'startBackgroundTask']
-
 export const showLeaseMs = 16_000
 
 export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: ListOptions = {}): Promise<SessionData | undefined> {
@@ -443,7 +443,7 @@ export function routeSessions({
   aliases = [],
   programs,
   terminals,
-  onListen = () => undefined,
+  onProvidersChange = () => undefined,
 }: {
   readonly computer: SessionComputer
   readonly device: () => Promise<Pick<Device, 'id' | 'name'>>
@@ -453,7 +453,7 @@ export function routeSessions({
   readonly aliases?: readonly string[]
   readonly programs?: ProgramReach
   readonly terminals?: SessionTerminals
-  readonly onListen?: (listening: Listening) => void
+  readonly onProvidersChange?: (name: string) => void
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
@@ -515,8 +515,6 @@ export function routeSessions({
       const { fork, ...task } = input
       return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
     }
-    const harness = isObject(input) && typeof input['harness'] === 'string' ? input['harness'] : claudeCodeHarness
-    if (harness !== claudeCodeHarness && harnessStarts.includes(action)) return providers.call({ interface: sessionsInterface, method: 'startTask', args: [session, input, context], ...(await runnerOf(harness)) })
     const askedAt = now()
     const answer = await acted(session, action, input, context)
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
@@ -599,22 +597,21 @@ export function routeSessions({
     return (await providers.list(sessionsInterface)).filter((other) => other.mod !== cmodPluginName && (other.device === undefined || other.device.id === here.id))
   }
 
-  const harnessesOf = async (provider: ProviderIdentity): Promise<readonly string[]> => {
+  const harnessOf = async (provider: ProviderIdentity): Promise<readonly string[]> => {
     try {
-      const listed = await providers.call({ interface: sessionsInterface, method: 'harnesses', args: [], ...provider })
-      if (Array.isArray(listed) && listed.every((each) => typeof each === 'string')) return listed
-      throw new Error(`it answered ${JSON.stringify(listed)}, where cmod takes a list of harness names`)
+      const told = await providers.call({ interface: harnessInterface, method: 'capabilities', args: [], ...provider })
+      if (isObject(told) && typeof told['harness'] === 'string') return [told['harness']]
+      throw new Error(`its capabilities answered ${JSON.stringify(told)}, which names no harness`)
     } catch (error) {
-      if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(new Error(`cmod could not ask ${provider.mod} which harnesses it runs, so it lists none of them: ${messageOf(error)}`))
+      report(new Error(`cmod could not ask ${provider.mod} which harness it runs, so it lists none: ${messageOf(error)}`))
       return []
     }
   }
 
-  const harnesses = async () => [...new Set([claudeCodeHarness, ...(await Promise.all((await providersHere()).map(harnessesOf))).flat()])]
-
-  const runnerOf = async (harness: string): Promise<ProviderIdentity> => {
-    for (const provider of await providersHere()) if ((await harnessesOf(provider)).includes(harness)) return provider
-    throw new RpcError(rpcCodes.invalidParams, `No ${sessionsInterface} provider runs the harness ${harness}. This computer runs ${(await harnesses()).join(', ')}.`)
+  const harnesses = async () => {
+    const here = await device()
+    const local = (await providers.list(harnessInterface)).filter((other) => other.device === undefined || other.device.id === here.id)
+    return [...new Set((await Promise.all(local.map(harnessOf))).flat())].sort()
   }
 
   const ownerHere = async (session: string): Promise<ProviderIdentity | undefined> => {
@@ -836,7 +833,6 @@ export function routeSessions({
         return
       }
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
-      after(0, () => onListen(listening))
     },
     extraMethod: async (connection, method, params) => {
       if (method === sessionActs.uiEvent) {
@@ -889,6 +885,7 @@ export function routeSessions({
       for (const each of name === undefined ? new Set([...toldNames, ...listened.filter((named): named is string => typeof named === 'string')]) : [name]) {
         toldNames.add(each)
         interfaces.emit(providersInterface, 'Change', { interface: each, device: at } satisfies ProvidersChange)
+        onProvidersChange(each)
       }
     })().catch(report)
 

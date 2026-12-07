@@ -1,9 +1,9 @@
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { claudeCodeHarness, dataFolder, storeFolder } from '@cmodjs/core/src/records.js'
-import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
-import { claudeCodeControlsOf, harnessFieldsOf, givenMetadataOf, startTask, stopSession, writeFork } from '../claude.js'
+import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { givenMetadataOf, stopSession } from '../claude.js'
+import { harnessFieldsOf, startSession } from '../launch.js'
 import { writeAtomically } from '../files.js'
 import { withScript } from '../script.js'
 
@@ -68,20 +68,16 @@ export async function run(argv: string[]): Promise<number> {
   if (command !== 'start' || prompt === undefined || prompt.trim() === '' || rest.length > 0) throw new Error(`cmod task takes start <prompt> or stop <session>.\n\n${help}`)
   const title = values.title?.trim() ?? ''
   if (title === '') throw new Error('cmod task start takes --title <title>, the title the task shows.')
-  const harness = values.harness ?? claudeCodeHarness
   const handed = { ...fields, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }) }
-  const controls = harness === claudeCodeHarness ? claudeCodeControlsOf(handed, 'cmod task start') : undefined
   if (values.at !== undefined && !values.clone) throw new Error('cmod task start --at takes --clone, because it names the last message of the fork.')
   if (values.from !== undefined && !values.clone) throw new Error('cmod task start --from takes --clone, because it names the session the fork copies.')
   const session = process.env['CLAUDE_CODE_SESSION_ID']
   if (session === undefined || session === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
   const cwd = resolve(values.cwd ?? process.cwd())
   const metadata = givenMetadataOf(values.metadata, 'cmod task start')
-  const asked = { title, prompt, cwd, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }) }
-  if (controls === undefined && values.clone) throw new Error(`cmod task start --clone runs Claude Code, so it takes no --harness ${harness}.`)
-  const from = values.from ?? session
-  const fork = values.clone ? { session: await writeFork(from, cwd, values.at), from } : undefined
-  const started = controls !== undefined ? await startTask(session, { ...controls, ...asked, ...(fork === undefined ? {} : { fork }) }) : await withScript('task', cwd, async (script) => (await script.answer(conversationMethods.act, { session, action: 'startTask', input: { ...handed, ...asked, harness, isBackground: true } })) as TaskData)
+  const fork = values.clone ? { source: values.from ?? session, ...(values.at === undefined ? {} : { at: values.at }) } : undefined
+  const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, fields: handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
+  const started = await withScript('task', cwd, (script) => startSession(() => script.providers(harnessInterface), asked))
   await writeAtomically(join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session, `${started.id}.json`), JSON.stringify(started))
   process.stdout.write(values.json ? `${JSON.stringify(started)}\n` : `${started.id}  ${started.title}\n`)
   return 0

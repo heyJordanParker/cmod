@@ -13,7 +13,7 @@ import { observe, type Observer } from '../observer.js'
 import { readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { removeService, serviceNames, startService } from '../service.js'
-import { isHolding, isLockHeld, modLock, startTime, takeLock } from '../store.js'
+import { isHolding, lockHolder, modLock, startTime, takeLock } from '../store.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
 export const summary = "Run one copy of a mod's program for every session."
@@ -308,12 +308,20 @@ function followInstance(file: string, hinted: readonly string[], changed: () => 
 }
 
 async function isStartedWithin(file: string, ms: number): Promise<boolean> {
+  const lock = `${file}.lock`
   const deadline = AbortSignal.timeout(ms)
   let isDue = true
   let wake = () => undefined as void
-  const instance = followInstance(file, [], () => {
-    isDue = true
-    wake()
+  let firstHolder: string | undefined
+  const instance = observe({
+    folders: () => [],
+    isRecursive: false,
+    list: async () => [file, ...(await readdir(lock).catch(ifMissing([] as string[]))).map((holder) => join(lock, holder))],
+    onChange: () => {
+      isDue = true
+      wake()
+    },
+    report: (error) => void process.stderr.write(`cmod program: missed a change of ${file}: ${messageOf(error)}\n`),
   })
   await instance.look()
   const isRecorded = async () => {
@@ -328,8 +336,9 @@ async function isStartedWithin(file: string, ms: number): Promise<boolean> {
       })
       isDue = false
       if (await isRecorded()) return true
+      firstHolder ??= await lockHolder(lock)
     }
-    return (await isRecorded()) || (await isLockHeld(`${file}.lock`))
+    return (await isRecorded()) || (firstHolder !== undefined && (await lockHolder(lock)) === firstHolder)
   } finally {
     instance.close()
   }

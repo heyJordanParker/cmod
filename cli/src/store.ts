@@ -138,8 +138,15 @@ export async function isHolding(processId: number, started: string | undefined, 
 }
 
 export async function isLockHeld(path: string): Promise<boolean> {
-  for (const holder of await readdir(path).catch(ifMissing([]))) if (await isHolding(Number(holder), await readText(join(path, holder)))) return true
-  return false
+  return (await lockHolder(path)) !== undefined
+}
+
+export async function lockHolder(path: string): Promise<string | undefined> {
+  for (const holder of await readdir(path).catch(ifMissing([]))) {
+    const started = await readText(join(path, holder))
+    if (await isHolding(Number(holder), started)) return `${holder} ${started}`
+  }
+  return undefined
 }
 
 function isRunning(processId: number): boolean {

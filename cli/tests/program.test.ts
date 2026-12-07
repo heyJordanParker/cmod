@@ -586,6 +586,17 @@ test.concurrent.skipIf(!isMac)("cmod program --service on macOS whose program ex
   expect(new Set(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n'))).toEqual(new Set(['boom']))
 })
 
+test.concurrent.skipIf(!isMac)('cmod program --service on macOS fails for a program that exits after 8 seconds at every restart, though a restarted holder holds the lock when the 15 seconds end', async () => {
+  const home = await serviceHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\nsleep 8\necho boom >&2\nexit 1\n' })
+
+  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+
+  expect(exitCode).toBe(1)
+  expect(stderr).toContain(`the ${label('demo')} service did not start fake-server within 15 seconds, so cmod removed it.`)
+  expect(existsSync(unitOf(home, 'demo'))).toBe(false)
+})
+
 test.concurrent("a holder whose service's log grew past 1 MiB keeps only the last whole lines of its last 512 KiB before it starts the program, so a program that fails at every restart never fills the disk", async () => {
   const home = await serverHome()
   const log = join(home, '.local/share/cmod/services/demo/crash-server.log')

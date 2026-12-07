@@ -11,7 +11,7 @@ import { beforeDeadline, callDeadline, hookMs, settledAfterAbort } from './deadl
 import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations } from './conversations.js'
-import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isStillInstalling, loadedMethod, overranHook, stillInstalling, withBareRefusals } from './dependencies.js'
+import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
@@ -473,7 +473,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     heldListens.clear()
     for (const call of held) {
       const failed = (error: unknown) => void toastFailure({ id: `listens:${String(call.caller)}`, message: `${String(call.caller)} hears nothing from this session`, error })
-      void activeRouter.dispatch('cmod.call', call, async () => ({ deny: `${definition.name} has no method ${call.method}.` })).then((answer) => ('deny' in answer ? failed(new Error(answer.deny)) : undefined), failed)
+      void activeRouter.dispatch('cmod.call', call, async () => ({ deny: noMethod(definition.name, call.method) })).then((answer) => ('deny' in answer ? failed(new Error(answer.deny)) : undefined), failed)
     }
     runtime.claude.ui.invalidate('ui.render')
     void runSteps(active.mod).catch((error: unknown) => toastFailure({ id: 'cmod:steps', message: 'Its installer stopped', error, isCritical: true }))
@@ -1193,7 +1193,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     if (told.session === '' || to === cmodPluginName) return
     claude.clock.after(0, () =>
       void claude.cmod.call({ to, method: conversationMethods.sessionColor, input: told }).catch((error: unknown) => {
-        if (!isStillInstalling(to, error)) claude.ui.warn('color:tell', `cmod: ${to} did not hear the session's color: ${messageOf(error)}`)
+        if (!isStillInstalling(to, error) && !isNoMethod(to, conversationMethods.sessionColor, error)) claude.ui.warn('color:tell', `cmod: ${to} did not hear the session's color: ${messageOf(error)}`)
       }),
     )
   }
@@ -1205,7 +1205,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     if (told === undefined || to === cmodPluginName) return
     claude.clock.after(0, () =>
       void claude.cmod.call({ to, method: conversationMethods.sessionMetadata, input: told }).catch((error: unknown) => {
-        if (!isStillInstalling(to, error)) claude.ui.warn('metadata:tell', `cmod: ${to} did not hear the session's metadata: ${messageOf(error)}`)
+        if (!isStillInstalling(to, error) && !isNoMethod(to, conversationMethods.sessionMetadata, error)) claude.ui.warn('metadata:tell', `cmod: ${to} did not hear the session's metadata: ${messageOf(error)}`)
       }),
     )
   }

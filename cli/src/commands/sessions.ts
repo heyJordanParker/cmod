@@ -15,11 +15,12 @@ import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from
 import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
-import { givenMetadataOf, harnessFieldsOf, jsonOf, metadataFilterOf, pairOf, startFork } from '../claude.js'
+import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
+import { harnessFieldsOf, startSession } from '../launch.js'
 import { whenParentEnds } from '../process.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
@@ -251,10 +252,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
-  const forkHere = async (source: string, { prompt, title, at, ...controls }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly metadata?: Metadata; readonly model?: unknown; readonly effort?: unknown; readonly agentType?: unknown; readonly color?: unknown }) => {
+  const forkHere = async (source: string, { prompt, title, at, metadata, color, ...given }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly metadata?: Metadata; readonly color?: unknown; readonly [field: string]: unknown }) => {
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
     if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
-    return startFork(source, { title, prompt, cwd: reached.project, ...(typeof at === 'string' ? { at } : {}), ...(Object.fromEntries(Object.entries(controls).filter(([, value]) => value !== undefined)) as Omit<Parameters<typeof startFork>[1], 'title' | 'prompt' | 'cwd'>) })
+    const fields = Object.fromEntries(Object.entries(given).filter((entry): entry is [string, string] => entry[0] !== 'isBackground' && typeof entry[1] === 'string'))
+    return startSession(() => script.providers(harnessInterface), { harness: reached.harness, title, prompt, cwd: reached.project, fields, ...(metadata === undefined ? {} : { metadata }), ...(typeof color === 'string' ? { color } : {}), fork: { source, ...(typeof at === 'string' ? { at } : {}) } })
   }
   const givenMetadata = (verb: string) => {
     const metadata = givenMetadataOf(values['metadata'] as readonly string[] | undefined, `cmod sessions ${verb}`)

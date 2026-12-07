@@ -1,25 +1,27 @@
 import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
-import { dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { routeSessions, sessionsInterface, storeInterface, wantsPart, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { TaskStartArgs } from '@cmodjs/core/src/session/session.js'
-import { activeSessions, claudeCode, startTask, stopSession, withBackgroundStatus } from './claude.js'
+import type { HarnessChange, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
+import { activeSessions, stopSession, withBackgroundStatus } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, runInTerminal, terminalRunning } from './herdr.js'
-import { capture } from './process.js'
+import { herdrTerminals } from './herdr.js'
+import { harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
+import { capture, spawn } from './process.js'
 import { hasExited } from './program.js'
-import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, projectsFolder, readUsage, runningEntries, runningFolder, transcriptPaths, type HistoryIndex, type RunningEntry } from './history.js'
+import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, type HistoryIndex, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt> }
+export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void> }
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
@@ -29,7 +31,7 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, report }: { readonly index: HistoryIndex; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ index, ownHarnesses, report }: { readonly index: HistoryIndex; readonly ownHarnesses: number; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   const visitsPath = join(storeFolder(process.env), 'visited.json')
   let visited: Promise<VisitedAt> | undefined
   let writes = Promise.resolve()
@@ -73,9 +75,9 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     const { text } = isObject(input) && typeof input['text'] === 'string' ? (input as { readonly text: string }) : { text: '' }
     if (text.trim() === '') throw new Error('send needs text.')
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
-    const cwd = (await index.getSession({ session, project, held: [] }))?.cwd ?? project
+    const found = await index.getSession({ session, project, held: [] })
     const owner = ownerOfTask(session)
-    await runInTerminal([claudeCode(), '--resume', session, '--', text], cwd || process.cwd(), owner === undefined ? undefined : await terminalRunning(owner))
+    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), prompt: text, ...(owner === undefined ? {} : { owner }) })
     return { session }
   }
 
@@ -126,7 +128,8 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   const startTaskOn = async (here: { readonly name: string }, session: string, task: TaskStartArgs, project: string) => {
     const cwd = task.cwd ?? project
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
-    return startTask(session, { title: task.title, prompt: task.prompt, cwd, ...(task.agentType === undefined ? {} : { agentType: task.agentType }), ...(task.model === undefined ? {} : { model: task.model }), ...(task.effort === undefined ? {} : { effort: task.effort }), ...(task.compactAt === undefined ? {} : { compactAt: String(task.compactAt) }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}) })
+    const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
+    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, title: task.title, prompt: task.prompt, cwd, fields, parent: session, ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
   }
 
   const stopped = (session: string) =>
@@ -152,13 +155,13 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
       look(false)
     })
 
-  let lookAtTranscripts = () => undefined as void
+  let isClosed = false
   const routing = routeSessions({
-    onListen: (listening) => (listening.interface === sessionsInterface && wantsPart(listening, 'messages') ? lookAtTranscripts() : undefined),
+    onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : undefined),
     device: async () => (await device).device ?? { id: '', name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
-    report: (error) => report('missed a message between sessions, programs, and devices', error, 'warning'),
+    report: (error) => (isClosed ? undefined : report('missed a message between sessions, programs, and devices', error, 'warning')),
     aliases: olderPluginNames,
     terminals: herdrTerminals,
     programs: {
@@ -269,6 +272,11 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     },
   })
 
+  const localHarnesses = async (): Promise<Harness[]> => {
+    const here = (await device).device?.id
+    const local = (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
+    return local.map((provider) => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider })))
+  }
   const statuses = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor]), name: entry.name }]))
   let told = statuses()
   const tellStatuses = () => {
@@ -277,7 +285,6 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
       const [before, after] = [told.get(session), read.get(session)]
       if (before === undefined || after === undefined) {
         routing.changed({ session, part: 'running' })
-        lookAtTranscripts()
         continue
       }
       if (before.status !== after.status) routing.changed({ session, part: 'status' })
@@ -286,46 +293,46 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
     told = read
     for (const look of endings) look()
   }
-  const transcripts = new Map<string, string>()
-  const listenedTranscripts = () => {
-    const listened = routing.interfaces.listeners(sessionsInterface, 'Change').filter((listening) => wantsPart(listening, 'messages'))
-    transcripts.clear()
-    if (listened.length === 0) return []
-    const running = new Map([...runningEntries().map((entry) => [entry.session, entry.cwd] as const), ...routing.registeredSessions().map((held) => [held.session, held.project] as const)])
-    const named = listened.flatMap(({ args }) => (typeof args?.[0] === 'string' && args[0] !== '*' ? [args[0]] : []))
-    const isEvery = named.length < listened.length
-    for (const session of new Set([...named, ...(isEvery ? running.keys() : [])])) for (const path of transcriptPaths(session, running.get(session) ?? '')) transcripts.set(path, session)
-    return [...transcripts.keys()]
-  }
-  const pluginsFile = join(configRoot(), 'plugins', 'installed_plugins.json')
-  mkdirSync(runningFolder(), { recursive: true })
-  const messages = observe({
-    folders: () => [...new Set([...transcripts.keys()].map(dirname))],
-    isRecursive: false,
-    list: async () => listenedTranscripts(),
-    onChange: (changed) => {
-      for (const session of new Set([...changed.keys()].flatMap((path) => transcripts.get(path) ?? []))) routing.changed({ session, part: 'messages' })
-    },
-    report: (error) => report("missed a change of a session's messages", error),
-  })
-  lookAtTranscripts = () => void messages.look()
-  const indexing = followTranscripts({
+  const indexing = indexTranscripts({
     index,
     indexed: (sessions) => {
       for (const session of new Set(sessions)) routing.changed({ session, part: 'indexed' })
     },
     report: (error) => report('kept the conversation index as it was', error),
   })
+  const harnessChanged = (payload: unknown) => {
+    if (!isObject(payload) || typeof payload['session'] !== 'string') return
+    const { session, part } = payload as HarnessChange
+    if (part !== 'messages') return tellStatuses()
+    routing.changed({ session, part: 'messages' })
+    indexing.mark(session)
+  }
+  let heard: readonly Subscription[] = []
+  let started = () => undefined as void
+  const harnessesStarted = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  let hearing = Promise.resolve()
+  const hearHarnesses = () =>
+    (hearing = hearing
+      .then(async () => {
+        const here = (await device).device?.id
+        const local = (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
+        const replaced = heard
+        heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
+        for (const each of replaced) each.remove()
+        if (local.length >= ownHarnesses) started()
+        indexing.sweep()
+        tellStatuses()
+      })
+      .catch((error: unknown) => report('missed the sessions a harness started or ended', error)))
+  if (ownHarnesses === 0) {
+    started()
+    indexing.sweep()
+  }
+  const pluginsFile = join(configRoot(), 'plugins', 'installed_plugins.json')
   const observers = [
     indexing,
-    messages,
-    observe({
-      folders: () => [runningFolder()],
-      isRecursive: false,
-      list: async () => (await readdir(runningFolder()).catch(ifMissing([]))).filter((name) => name.endsWith('.json')).map((name) => join(runningFolder(), name)),
-      onChange: tellStatuses,
-      report: (error) => report('kept the statuses of the sessions it read last', error),
-    }),
     observe({
       folders: () => [dirname(pluginsFile)],
       isRecursive: false,
@@ -338,7 +345,9 @@ export function serveSessions({ index, report }: { readonly index: HistoryIndex;
   return {
     ...routing,
     visits: readVisits,
+    harnessesStarted,
     close: () => {
+      isClosed = true
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
@@ -352,10 +361,10 @@ const indexLatestMs = 5_000
 
 const indexSweepMs = 300_000
 
-function followTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly string[]) => void; readonly report: (error: unknown) => void }): { close(): void } {
-  const projects = projectsFolder()
+function indexTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly string[]) => void; readonly report: (error: unknown) => void }): { mark(session: string): void; sweep(): void; close(): void } {
   const changed = new Set<string>()
   let isSweep = true
+  let isClosed = false
   let quiet: Timer | undefined
   let latest: Timer | undefined
   let passes = Promise.resolve()
@@ -363,31 +372,26 @@ function followTranscripts({ index, indexed, report }: { readonly index: History
     clearTimeout(quiet)
     clearTimeout(latest)
     quiet = latest = undefined
-    const paths = isSweep ? undefined : [...changed]
+    const sessions = isSweep ? undefined : [...changed]
     isSweep = false
     changed.clear()
-    passes = passes.then(() => index.indexPaths(paths)).then(indexed, report)
+    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions))).then(indexed, (error: unknown) => (isClosed ? undefined : report(error)))
   }
-  mkdirSync(projects, { recursive: true })
-  const watcher = watchedFolder(
-    projects,
-    (name) => {
-      if (name === null) isSweep = true
-      else changed.add(join(projects, name))
+  const sweep = () => {
+    isSweep = true
+    pass()
+  }
+  const sweeps = setInterval(sweep, indexSweepMs)
+  return {
+    sweep,
+    mark: (session) => {
+      changed.add(session)
       clearTimeout(quiet)
       quiet = setTimeout(pass, indexQuietMs)
       latest ??= setTimeout(pass, indexLatestMs)
     },
-    report,
-  )
-  const sweeps = setInterval(() => {
-    isSweep = true
-    pass()
-  }, indexSweepMs)
-  pass()
-  return {
     close: () => {
-      watcher?.close()
+      isClosed = true
       clearInterval(sweeps)
       clearTimeout(quiet)
       clearTimeout(latest)
@@ -395,17 +399,25 @@ function followTranscripts({ index, indexed, report }: { readonly index: History
   }
 }
 
-const watchLimits: readonly unknown[] = ['ENOSPC', 'EMFILE', 'ENFILE']
+const restartMs = 1_000
 
-function watchedFolder(folder: string, onChange: (name: string | null) => void, report: (error: unknown) => void): FSWatcher | undefined {
-  try {
-    const watcher = watch(folder, { recursive: true }, (_event, name) => onChange(name))
-    watcher.on('error', report)
-    return watcher
-  } catch (error) {
-    if (!watchLimits.includes((error as NodeJS.ErrnoException).code)) throw error
-    report(new Error(`cmod serve cannot watch ${folder}, so a new message reaches a list or search within ${indexSweepMs / 60_000} minutes instead of 5 seconds: ${(error as Error).message}`))
-    return undefined
+export function keepRunning(argv: readonly string[], report: (error: unknown) => void): { close(): void } {
+  let isClosed = false
+  let child: ReturnType<typeof spawn> | undefined
+  const start = () => {
+    child = spawn([...argv], { stdout: 'ignore', stderr: 'inherit' })
+    void child.exited.then((code) => {
+      if (isClosed) return
+      report(new Error(`${argv.slice(-2).join(' ')} exited ${code}, so it starts again in ${restartMs / 1000} second.`))
+      setTimeout(start, restartMs).unref()
+    })
+  }
+  start()
+  return {
+    close: () => {
+      isClosed = true
+      child?.kill()
+    },
   }
 }
 

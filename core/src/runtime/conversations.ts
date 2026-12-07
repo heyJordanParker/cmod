@@ -1135,10 +1135,7 @@ export function serveConversations({
       const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata']) })
       return found.map(asHeld)
     },
-    async [conversationMethods.harnesses]() {
-      const lists = await Promise.all((await providers()).map((client) => client.request<string[]>(`${sessionsInterface}.harnesses`, []).catch((error: unknown) => (client === local.client ? Promise.reject(error) : (report('store', 'Lists no harnesses of another sessions provider', error), [])))))
-      return [...new Set(lists.flat())]
-    },
+    [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.search](request) {
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])

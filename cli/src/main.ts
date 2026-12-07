@@ -38,6 +38,10 @@ const commands: Record<string, () => Promise<Command>> = {
   download: () => import('./commands/download.js'),
 }
 
+const hiddenCommands: Record<string, () => Promise<Command>> = {
+  harness: () => import('./harness/command.js'),
+}
+
 const renamedCommands: Readonly<Record<string, readonly string[]>> = { option: ['options', 'set'], secret: ['secrets'], history: ['sessions'], hotkey: ['hotkeys', 'set'] }
 
 const changesRules: readonly string[] = ['install', 'update', 'remove', 'enable', 'disable', 'link', 'unlink', 'setup', 'teardown']
@@ -69,11 +73,11 @@ if (name === '--version' || name === '-v') {
   process.stdout.write(`${version}\n`)
 } else if (name === undefined || name === '--help' || name === '-h' || name === 'help') {
   process.stdout.write(`${await overview()}\n`)
-} else if (!Object.hasOwn(commands, name)) {
+} else if (!Object.hasOwn(commands, name) && !Object.hasOwn(hiddenCommands, name)) {
   process.stderr.write(`cmod: "${name}" is not a command.\n\n${await overview()}\n`)
   process.exitCode = 1
 } else {
-  const command = await (commands[name] as () => Promise<Command>)()
+  const command = await ((commands[name] ?? hiddenCommands[name]) as () => Promise<Command>)()
   if (ownArguments.includes('--help') || ownArguments.includes('-h')) {
     process.stdout.write(`${command.help}\n`)
   } else {

@@ -24,7 +24,7 @@ import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from '.
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, readSteps, type Steps } from './records.js'
 import { heldInput, type Claude } from './runtime/claude.js'
-import { answerCall, cmodPluginName, loadedMethod, notInstalled } from './runtime/dependencies.js'
+import { answerCall, cmodPluginName, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
@@ -963,7 +963,7 @@ function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<
     const answered = provided(call)
     if (answered !== undefined) return calledAnswer(caller, await answered.then((value): EventResult<'cmod.call'> => ({ value }), (error: unknown) => ({ deny: messageOf(error) })))
     const api = apis[call.to]
-    return calledAnswer(caller, api === undefined ? { deny: sessionMods.has(call.to) ? `${call.to} has no method ${call.method}.` : notInstalled(call.to) } : await answerCall(call.to, api, call))
+    return calledAnswer(caller, api === undefined ? { deny: sessionMods.has(call.to) ? noMethod(call.to, call.method) : notInstalled(call.to) } : await answerCall(call.to, api, call))
   }
 }
 

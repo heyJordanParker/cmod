@@ -4,6 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.0] - 2026-12-07
+
+### Added
+
+- A harness is a program of its own that provides the `cmod/Harness` interface: `capabilities`, `launch`, `fork`, `exportSession`, `importSession`, `snapshot`, and a `Change` for each session it discovers, writes, changes status, or ends. `cmod serve` runs `cmod harness claude-code` for Claude Code, and starts, forks, and wakes every session of every harness through it. See "Harnesses" in the sessions docs.
+- Every harness takes `model`, `effort`, and `agentType` when a session starts, so an app that starts agents through `cmod sessions start` or `startTask` picks the model of each one.
+
+### Changed
+
+- A program that runs sessions of another harness, such as Codex, provides `cmod/Harness` instead of answering `cmod/Sessions` `startTask` and `harnesses`. `cmod/Sessions` no longer has `harnesses`, and `sessions.harnesses()` and `cmod sessions harnesses` list the harness of each `cmod/Harness` provider on this computer.
+- A fork answers the same task a start does, with `forkedFrom`, `model`, and `agentType`.
+
+### Fixed
+
+- `cmod program --service` fails for a program that exits after a few seconds at every restart, where it could count a restarted copy as started.
+- `cmod serve` takes a transcript that was deleted out of `cmod sessions list` and `search` within seconds, where it waited for the next 5-minute sweep.
+
 ## [12.0.0] - 2026-12-07
 
 ### Changed

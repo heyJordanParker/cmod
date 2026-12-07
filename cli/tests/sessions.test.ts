@@ -163,25 +163,17 @@ test.concurrent('cmod sessions start starts a background task of this session, a
 
 const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
 
-const codexProgram = `import { appendFileSync } from 'node:fs'
-import { connect, NotHeld } from '${coreSource}/rpc.ts'
+const codexProgram = `import { connect } from '${coreSource}/rpc.ts'
 import { provide } from '${coreSource}/mod.ts'
 await connect()
-provide('cmod/Sessions', {
-  sessions: () => [],
-  session: (session) => {
-    throw new NotHeld(session)
-  },
-  harnesses: () => ['codex'],
-  startTask: (session, task) => {
-    appendFileSync(\`\${process.env.HOME}/codex-started\`, \`\${JSON.stringify([session, task])}\\n\`)
-    return { id: 'codex-1', title: task.title, openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }
-  },
+provide('cmod/Harness', {
+  capabilities: () => ({ harness: 'codex', canFork: false, canResume: true }),
+  launch: (intent) => ({ program: '/bin/sh', args: ['-c', 'echo codex-1'], env: {}, cwd: intent.cwd, isDetached: true }),
 })
 `
 
-test.concurrent('cmod sessions start hands --harness, each --metadata entry, and every flag start does not know, in camelCase, to the provider of that harness with this session as the parent, harnesses lists every harness, and an entry name no mod could have starts nothing', async () => {
-  const { home, acted, stop } = await servedSessions({ planner: {} })
+test.concurrent('cmod sessions start hands --harness, each --metadata entry, and every flag start does not know, in camelCase, to this session\'s background task, harnesses lists the harness of every cmod/Harness provider, and an entry name no mod could have starts nothing', async () => {
+  const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: () => ({ id: 'codex-1', title: 'Upgrade', openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }) } })
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
   expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
 
@@ -192,11 +184,10 @@ test.concurrent('cmod sessions start hands --harness, each --metadata entry, and
   stop()
 
   expect(started).toEqual({ exitCode: 0, stdout: 'codex-1  Upgrade\n', stderr: '' })
-  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['planner', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', metadata: { anyhost: { effort: 'high' }, oneclaude: 'a@b.c' }, reasoningEffort: 'low' }]])
   expect(harnesses).toEqual({ exitCode: 0, stdout: 'claude-code\ncodex\n', stderr: '' })
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: "Any Host" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.\n'])
   expect([unvalued.exitCode, unvalued.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --metadata <name>=<json>, not anyhost.\n'])
-  expect(acted).toEqual([])
+  expect(acted).toEqual([['planner', 'startBackgroundTask', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, harness: 'codex', metadata: { anyhost: { effort: 'high' }, oneclaude: 'a@b.c' }, reasoningEffort: 'low' }]])
 })
 
 test.concurrent('cmod sessions update sets and removes a metadata entry as that mod and changes the title and color through the cmod plugin that holds the session, refuses a name no mod could have and a model or effort, which only a start or fork takes, and fork hands its model, effort, and metadata to the fork', async () => {

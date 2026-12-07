@@ -135,6 +135,21 @@ test.concurrent('cmod serve exits and takes its socket away when its parent proc
   expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
 })
 
+test.concurrent('cmod harness claude-code exits when cmod serve, its parent, dies before the adapter ever connects, so no adapter outlives its cmod serve', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/cmod': cmodExecutable })
+  const parent = spawned(['sh', '-c', 'cmod harness claude-code & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'pipe' })
+  const errors = parent.stderr.getReader()
+  const decoder = new TextDecoder()
+  let printed = ''
+  while (!printed.includes('waits for cmod serve')) printed += decoder.decode((await errors.read()).value, { stream: true })
+
+  parent.kill('SIGKILL')
+  while (!(await errors.read()).done);
+
+  expect(printed).toContain('waits for cmod serve')
+})
+
 test.concurrent("cmod serve lists each of this computer's sessions with the name and id of the device cmod device reads", async () => {
   const { home, client, stop } = await servedHome()
 
@@ -558,39 +573,25 @@ test.concurrent('a cmod command that changes the set of mods tells every listene
 
 const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
 
-const codexProgram = `import { appendFileSync } from 'node:fs'
-import { connect, NotHeld } from '${coreSource}/rpc.ts'
+const codexProgram = `import { connect } from '${coreSource}/rpc.ts'
 import { provide } from '${coreSource}/mod.ts'
 await connect()
-provide('cmod/Sessions', {
-  sessions: () => [],
-  session: (session) => {
-    throw new NotHeld(session)
-  },
-  harnesses: () => ['codex', 'claude-code'],
-  startTask: (session, task, context) => {
-    appendFileSync(\`\${process.env.HOME}/codex-started\`, \`\${JSON.stringify([session, task, context])}\\n\`)
-    return { id: 'codex-1', title: task.title }
-  },
+provide('cmod/Harness', {
+  capabilities: () => ({ harness: 'codex', canFork: false, canResume: true }),
+  launch: (intent) => ({ program: '/bin/sh', args: ['-c', 'echo codex-1'], env: {}, cwd: intent.cwd, isDetached: true }),
 })
 `
 
-test.concurrent("cmod/Sessions.harnesses answers claude-code and each other provider's harnesses, and a startTask on one of them goes to that provider with the whole task and the calling session", async () => {
+test.concurrent("cmod/Sessions.harnesses answers the harness of cmod serve's own claude-code adapter and of every other cmod/Harness provider", async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })
-  const { client, act, stop } = await servedHome({}, home)
+  const { client, stop } = await servedHome({}, home)
   expect(await startCmod(home, 'program', 'codex', '--no-wait', '--', 'codex-provider').firstLine()).toBe('provided')
-  const task = { prompt: 'Upgrade every dependency.', title: 'Upgrade', harness: 'codex', metadata: { anyhost: { effort: 'low' } }, reasoningEffort: 'low' }
 
   const harnesses = await client.request('cmod/Sessions.harnesses', [])
-  const started = await act('startTask', 'older', task, { caller: 'demo' })
-  const unknown = await act('startTask', 'older', { ...task, harness: 'gemini' }).catch((error: unknown) => (error as Error).message)
   stop()
 
   expect(harnesses).toEqual(['claude-code', 'codex'])
-  expect(started).toEqual({ id: 'codex-1', title: 'Upgrade' })
-  expect(readFileSync(join(home, 'codex-started'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['older', task, { project: project(home), caller: 'demo' }]])
-  expect(unknown).toBe('No cmod/Sessions provider runs the harness gemini. This computer runs claude-code, codex.')
 })
 
 test.concurrent("update on a session a cmod plugin holds reaches that plugin as the $/act action update with its changes and the caller's name", async () => {

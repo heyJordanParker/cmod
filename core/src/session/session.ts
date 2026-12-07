@@ -171,6 +171,29 @@ export interface Harnesses {
   }
 }
 
+export type HarnessCapabilities = { readonly harness: string; readonly canFork: boolean; readonly canResume: boolean }
+
+export type LaunchIntent = {
+  readonly kind: 'start' | 'resume'
+  readonly session: string
+  readonly cwd: string
+  readonly prompt?: string
+  readonly title?: string
+  readonly model?: string
+  readonly effort?: string
+  readonly agentType?: string
+  readonly parent?: string
+  readonly forkedFrom?: string
+  readonly metadata?: JsonValue
+  readonly color?: string
+  readonly options?: Readonly<Record<string, string>>
+  readonly isBackground?: boolean
+}
+
+export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
+
+export type HarnessChange = { readonly session: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
+
 export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly prompt: string
   readonly title: string

@@ -1,5 +1,4 @@
-import { afterAll, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import * as fs from 'node:fs'
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -7,7 +6,7 @@ import { interfaceServer, listenMethod, unlistenMethod, type Heard, type Session
 import { connectRpc, rpcRoutes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { ifMissing } from '../src/files.js'
-import { openIndex, runningFolder } from '../src/history.js'
+import { openIndex } from '../src/history.js'
 import { answered as answeredRpc, serveSessions, type SessionServer } from '../src/serve.js'
 import { webApp } from '../src/web.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
@@ -263,15 +262,14 @@ test.concurrent('a session moves to Needs you once Claude Code records it waits 
   expect(both.html).toContain('Wants permission to run a tool</span>')
 })
 
-test.concurrent("cmod serve follows Claude Code's session records with one watcher, and a record that changes to waiting reaches the browser as a cmod/Sessions Change", async () => {
+test.concurrent('a session whose status Change says it waits on a dialog moves to Needs you in the browser', async () => {
   const running = { project: 'work/app', prompt: 'Run the suite', reply: 'Running it.', isTurnOpen: true }
   const home = await homeWith({ s1: { ...running, status: 'busy' } })
   const before = { CLAUDE_CONFIG_DIR: process.env['CLAUDE_CONFIG_DIR'], XDG_DATA_HOME: process.env['XDG_DATA_HOME'] }
   Object.assign(process.env, { CLAUDE_CONFIG_DIR: join(home, '.claude'), XDG_DATA_HOME: join(home, '.local/share') })
-  const watching = spyOn(fs, 'watch')
   const index = openIndex()
   const reported: string[] = []
-  const sessions = serveSessions({ index, report: (doing) => void reported.push(doing) })
+  const sessions = serveSessions({ index, ownHarnesses: 0, report: (doing) => void reported.push(doing) })
   const web = webApp({ sessions })
   const heard: SessionsChange[] = []
   const listener = sessions.interfaces.handler({ request: () => Promise.reject(new Error('The test answers no request.')), notify: (_method, params) => void heard.push((params as Heard).payload as SessionsChange) })
@@ -281,6 +279,7 @@ test.concurrent("cmod serve follows Claude Code's session records with one watch
     const working = await browser.showing('claude-opus-5-5', 'Working 1')
     await writeFiles(home, { 'tmp/1.json': registryEntry(home, 's1', { ...running, status: 'waiting', waitingFor: 'permission prompt' }) })
     await rename(join(home, 'tmp/1.json'), join(home, '.claude/sessions/1.json'))
+    sessions.changed({ session: 's1', part: 'status' })
     const waiting = await browser.showing('Needs you 1', 'Wants permission to run a tool</span>')
     browser.close()
 
@@ -288,13 +287,11 @@ test.concurrent("cmod serve follows Claude Code's session records with one watch
     expect(working.html).not.toContain('Needs you')
     expect(waiting.html).toContain('Wants permission to run a tool</span>')
     expect(heard).toContainEqual({ session: 's1', part: 'status' })
-    expect(watching.mock.calls.filter(([path]) => path === runningFolder())).toHaveLength(1)
     expect(reported).toEqual([])
   } finally {
     await web.stop()
     sessions.close()
     await index.close()
-    watching.mockRestore()
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value

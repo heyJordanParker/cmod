@@ -14,7 +14,7 @@
 - A mod author can run one copy of the mod's program for every session, or as a service of the computer (`cmod program`).
 - An agent can list, search, and read the sessions, messages, turns, contexts, tasks, goal, usage, and mail of this computer and of every device a `cmod/Sessions` provider serves, through `cmod serve` (`cmod sessions list`, `cmod sessions search`, `cmod sessions read`).
 - An agent can send a prompt or a note to a session on any device cmod reaches, and a session that ended resumes on the prompt (`cmod sessions send`).
-- An agent can start a background session on a task, on another device with `--device`, or fork one from a conversation (`cmod sessions start`, with `--fork`).
+- An agent can start a background session on a task with its model, effort, and agent type, in any harness a `cmod/Harness` provider runs, on another device with `--device`, or fork one from a conversation (`cmod sessions start`, with `--fork`).
 - An agent can stop a session's turn, end its Claude Code, compact it, reload its plugins or skills, restart its Claude Code, or delete one that ended (`cmod sessions stop`, `cmod sessions end`, `cmod sessions compact`, `cmod sessions reload-plugins`, `cmod sessions reload-skills`, `cmod sessions restart`, `cmod sessions delete`).
 - An agent can follow every message, turn, context, task, and goal change of this computer's sessions live (`cmod sessions follow`).
 - An agent can read a session's screen, press keys in it, and show its terminal, through the app that runs it (`cmod terminal`).

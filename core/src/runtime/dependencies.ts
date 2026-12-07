@@ -11,7 +11,7 @@ export const loadedMethod = 'cmod:isLoaded'
 
 export async function answerCall(name: string, api: { readonly [method: string]: (input: never) => unknown }, e: Frozen<Args<'cmod.call'>>): Promise<EventResult<'cmod.call'>> {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined
-  if (method === undefined) return { deny: `${name} has no method ${e.method}.` }
+  if (method === undefined) return { deny: noMethod(name, e.method) }
   try {
     return { value: await method(e.input as never) }
   } catch (error) {
@@ -42,11 +42,19 @@ export function answeringOwnCalls(claude: Claude, router: Router): Claude {
   const name = claude.plugin.name
   const call: Claude['cmod']['call'] = async (input) => {
     if (input.to !== name) return claude.cmod.call(input)
-    const answer = await router.dispatch('cmod.call', { ...input, caller: name } as Frozen<Args<'cmod.call'>>, async () => ({ deny: `${name} has no method ${input.method}.` }))
+    const answer = await router.dispatch('cmod.call', { ...input, caller: name } as Frozen<Args<'cmod.call'>>, async () => ({ deny: noMethod(name, input.method) }))
     if (answer.deny !== undefined) throw new Error(answer.deny)
     return answer.value
   }
   return { ...claude, cmod: { call } }
+}
+
+export function noMethod(name: string, method: string): string {
+  return `${name} has no method ${method}.`
+}
+
+export function isNoMethod(name: string, method: string, error: unknown): boolean {
+  return messageOf(error).endsWith(noMethod(name, method))
 }
 
 export function notInstalled(name: string): string {

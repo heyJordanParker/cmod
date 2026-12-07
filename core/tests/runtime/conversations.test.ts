@@ -1520,6 +1520,26 @@ test("a mod still installing misses the session's color with no warning, and hea
   expect(tested.shown.debug.filter((line) => line.includes("did not hear the session's color"))).toEqual([])
 })
 
+test("a mod on a core that has no method for the session's color or metadata misses them with no warning, as a JSON-RPC notification gets no error", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const indexed = { id: 'test-session', title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: 'claude-code', isHeadless: false, metadata: { board: { lane: 'review' } }, startedAt: '', lastAt: '', isRunning: true, color: 'green', device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  tested.fakes.serve.sessions = () => [indexed]
+  const refused: string[] = []
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method !== conversationMethods.sessionColor && call.method !== conversationMethods.sessionMetadata) return null
+    refused.push(call.method)
+    throw new Error(`older has no method ${call.method}.`)
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })
+  await tested.settle()
+
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'older' } as never)
+  await tested.settle()
+
+  expect(refused.toSorted()).toEqual([conversationMethods.sessionColor, conversationMethods.sessionMetadata])
+  expect(tested.shown.debug.filter((line) => line.includes('did not hear the session'))).toEqual([])
+})
+
 
 async function connected(serve: FakeServe, session: string, { project = '/work/app', configure = () => undefined }: { readonly project?: string; readonly configure?: (fake: FakeClaude) => void } = {}) {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })

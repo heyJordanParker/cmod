@@ -25,11 +25,11 @@ test('cmod --help lists every command with its summary', async () => {
   for (const { name, summary } of await commands()) expect(stdout).toContain(`\n  ${name.padEnd(12)}${summary}\n`)
 })
 
-test('cmod --help leaves out option, secret, history, and hotkey, which released sessions still run as options set, secrets, sessions, and hotkeys set', async () => {
+test('cmod --help leaves out option, secret, history, and hotkey, which released sessions still run as options set, secrets, sessions, and hotkeys set, and harness, which only cmod serve runs', async () => {
   const { stdout } = await cmod(await temporaryHome(), '--help')
 
   for (const name of ['options', 'secrets', 'sessions', 'hotkeys', 'settings', 'rules']) expect(stdout).toContain(`\n  ${name.padEnd(12)}`)
-  for (const name of ['option', 'secret', 'history', 'hotkey']) expect(stdout).not.toContain(`\n  ${name} `)
+  for (const name of ['option', 'secret', 'history', 'hotkey', 'harness']) expect(stdout).not.toContain(`\n  ${name} `)
 })
 
 test('cmod with a name that is no command fails and lists the commands', async () => {
