@@ -4,6 +4,7 @@ import { defineMod, device, fs, longestMs, messageOf, process, sessions, setting
 import { buildFailuresPath, hasLinkedMods, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { processStatusOf } from '../node_modules/@cmodjs/core/runtime/claude-code-process.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
+import { option } from '../node_modules/@cmodjs/core/options.js'
 import { loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
@@ -103,6 +104,23 @@ async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
 export const cmodPlugin = defineMod({
   name: 'cmod',
   state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory } },
+  options: {
+    releaseIdleAfter: option.text({
+      title: 'Release idle sessions after',
+      description: 'How long a session cmod started waits with no turn before cmod ends its Claude Code process, such as 30s, 2m, or 1h. It starts again the moment someone opens or messages the session. never keeps every process running.',
+      default: '2m',
+    }),
+    releaseHoldWhileShown: option.text({
+      title: 'Keep a shown session running for',
+      description: 'How long after an app last shows a session cmod keeps its process running, such as 90s. off keeps nothing for a shown session.',
+      default: '90s',
+    }),
+    releaseMaxBackgroundHold: option.text({
+      title: 'Keep background work running for',
+      description: "The longest cmod keeps an idle session's process running for a background task it still runs, such as 4h or 24h.",
+      default: '4h',
+    }),
+  },
   hotkeys: {
     sidebar: { title: 'Show or hide the Sidebar', default: 'meta+0' },
     settings: { title: 'Show or hide Settings', default: 'meta+m' },
