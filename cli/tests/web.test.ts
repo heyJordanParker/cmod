@@ -102,7 +102,9 @@ async function served(home: string, { env = {}, args = ['serve'], isOther }: { r
   return { serving, port, base, session, hold, replied }
 }
 
-async function browsed(base: string) {
+const showingLimitMs = 45_000
+
+async function browsed(base: string, printed: () => string = () => '') {
   const screens: { readonly draw: number; readonly html: string }[] = []
   const shown = new Set<() => void>()
   const browsing = new AbortController()
@@ -124,10 +126,15 @@ async function browsed(base: string) {
     if (!(error instanceof Error && error.name === 'AbortError')) throw error
   })
   const showing = (...texts: readonly string[]) =>
-    new Promise<(typeof screens)[number]>((resolve) => {
+    new Promise<(typeof screens)[number]>((resolve, reject) => {
+      const late = setTimeout(() => {
+        shown.delete(check)
+        reject(new Error(`The browser never showed ${JSON.stringify(texts)}. Its last screen:\n${screens.at(-1)?.html ?? 'none'}\ncmod serve printed:\n${printed()}`))
+      }, showingLimitMs)
       const check = () => {
         const last = screens.at(-1)
         if (last === undefined || !texts.every((text) => last.html.includes(text))) return
+        clearTimeout(late)
         shown.delete(check)
         resolve(last)
       }
@@ -192,7 +199,7 @@ test.concurrent('the browser app lists a running session of every project, with 
   const { base, serving, replied } = await served(home)
   await replied('s1', 'work/app', 'The login test passes now.')
   await replied('s2', 'work/site', 'Renamed it to publish.')
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('site-2', 'Replied 2', 'app-1', '>app  </span>', '>site  </span>', 'Renamed it to publish.')
   browser.close()
   serving.child.kill()
@@ -209,7 +216,7 @@ test.concurrent('the browser app lists a running session of every project, with 
 test.concurrent('a running session no cmod plugin holds shows as Replied with the reply line the conversation index read from its transcript', async () => {
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.', name: 'app-1' } })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('Replied 1', 'app-1', 'The login test passes now.</span>')
   browser.close()
   serving.child.kill()
@@ -222,7 +229,7 @@ test.concurrent("a session's row and header carry the name Claude Code gives it,
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.', name: 'app-3f' } })
   const { base, serving, replied } = await served(home)
   await replied('s1', 'work/app', 'The login test passes now.')
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('Replied 1', '<span class="t" style="font-weight:700">app-3f</span>', '<span class="t size-heading">app-3f</span>', 'placeholder="Reply to app-3f"')
   browser.close()
   serving.child.kill()
@@ -238,7 +245,7 @@ test.concurrent("a permission wait the session's cmod plugin tells cmod serve pu
   const { base, serving, hold } = await served(home)
   const plugin = await hold('s1', 'work/app')
   plugin.tell({ status: 'waiting', waitingFor: { dialog: 'permission prompt', tool: 'Bash', input: { command: 'bun test' } }, openCall: { tool: 'Bash', summary: 'bun test' } })
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('Needs you 1', 'Wants to run Bash: bun test</span>', 'Wants to run Bash: bun test. Answer it in the session&#39;s terminal.', 'data-key="stop"')
   browser.close()
   serving.child.kill()
@@ -252,7 +259,7 @@ test.concurrent('a session moves to Needs you once Claude Code records it waits 
   const running = { project: 'work/app', prompt: 'Run the suite', reply: 'Running it.' }
   const home = await homeWith({ s1: running, s2: { project: 'work/site', prompt: 'Pick a color', reply: 'Asking.', status: 'waiting', waitingFor: 'input needed' } })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const asked = await browser.showing('Needs you 1', 'Asks you a question</span>')
   await writeFiles(home, { '.claude/sessions/1.json': registryEntry(home, 's1', { ...running, status: 'waiting', waitingFor: 'permission prompt' }) })
   const both = await browser.showing('Needs you 2', 'Wants permission to run a tool</span>')
@@ -305,7 +312,7 @@ test.concurrent("a turn stopped while its command keeps running says so on its r
   const { base, serving, hold } = await served(home)
   const plugin = await hold('s1', 'work/app')
   plugin.tell({ status: 'idle', lastTurn: { reason: 'stopped', at: at(9) } })
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('Needs you 1', 'Stopped, and a command still runs in its terminal</span>', 'app · claude-opus-5-5 · Stopped, and a command still runs in its terminal</span>')
   browser.close()
   serving.child.kill()
@@ -324,7 +331,7 @@ test.concurrent("a prompt typed in a session's prompt box reaches that session's
     acted.push({ action, input })
     reached.shift()?.()
   })
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const opened = await browser.showing('data-key="prompt:s1:0"')
   const prompted = next()
   const typed = await browser.press(opened, 'prompt:s1:0', 'data-submit', { kind: 'submit', value: 'Now run the whole suite' })
@@ -351,7 +358,7 @@ test.concurrent("a page a mod opens in a session while no browser page is open s
   const plugin = await hold('s1', 'work/app', undefined, { views: [], pages: [{ mod: 'demo', id: 'runs', title: 'Runs' }] })
   await plugin.uiEvent('Open', { mod: 'demo', id: 'runs' })
 
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const screen = await browser.showing('Runs')
   browser.close()
   serving.child.kill()
@@ -461,7 +468,7 @@ test.concurrent("a new reply in another provider's session reaches the browser o
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1', 'Deployed it on build box r1.')
 
   other.reply('r1', 'Rolled it back on the build box.')
@@ -478,7 +485,7 @@ test.concurrent('with no page open, the browser app sends another sessions provi
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
   const beforeAnyPage = [...other.received]
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await other.when(() => other.count(listenMethod) > 0)
   browser.close()
   await other.when(() => other.listening() === 0)
@@ -493,7 +500,7 @@ test.concurrent("with the list open, a status Change of another provider's sessi
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1')
   await other.when(() => other.listening('r1') === 1 && other.count('cmod/Sessions.read') === 1)
   const from = other.received.length
@@ -512,7 +519,7 @@ test.concurrent("a status Change of a session on a device whose cmod is older th
   const other = anotherStore(home, ['r1'], { answersSession: false })
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1')
   await other.when(() => other.listening('r1') === 1 && other.count('cmod/Sessions.read') === 1)
 
@@ -529,7 +536,7 @@ test.concurrent("a burst of status Changes of another provider's session reads t
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1')
   await other.when(() => other.listening('r1') === 1 && other.count('cmod/Sessions.read') === 1)
   const before = other.count('cmod/Sessions.session')
@@ -548,7 +555,7 @@ test.concurrent("a running Change of another provider's session the list holds r
   const other = anotherStore(home, ['r1', 'r2'])
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1', 'Replied 1', 'Idle 1')
   await other.when(() => other.count('cmod/Sessions.read') === 1)
   const from = other.received.length
@@ -567,7 +574,7 @@ test.concurrent("a page showing another provider's session reads only the messag
   const other = anotherStore(home, ['r1', 'r2'])
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1', 'Idle 1', 'Deployed it on build box r1.')
   await other.when(() => other.listening('r1') === 1 && other.count('cmod/Sessions.read') === 1)
   const from = other.received.length
@@ -587,7 +594,7 @@ test.concurrent("a page opened again on another provider's session reads its las
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const first = await browsed(base)
+  const first = await browsed(base, serving.printed)
   await first.showing('build-box-1', 'Deployed it on build box r1.')
   await other.when(() => other.count('cmod/Sessions.read') === 1)
   first.close()
@@ -595,7 +602,7 @@ test.concurrent("a page opened again on another provider's session reads its las
   other.reply('r1', 'Rolled it back on build box r1.')
   const from = other.received.length
 
-  const again = await browsed(base)
+  const again = await browsed(base, serving.printed)
   const reopened = await again.showing('Rolled it back on build box r1.')
   again.close()
   serving.child.kill()
@@ -609,13 +616,13 @@ test.concurrent("a page opened again lists no session of another provider that e
   const other = anotherStore(home, ['r1', 'r2'])
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const first = await browsed(base)
+  const first = await browsed(base, serving.printed)
   await first.showing('build-box-1', 'Replied 1', 'Idle 1')
   first.close()
   await other.when(() => other.listening() === 0)
   other.end('r1')
 
-  const again = await browsed(base)
+  const again = await browsed(base, serving.printed)
   const listed = await again.showing('build-box-2')
   again.close()
   serving.child.kill()
@@ -629,7 +636,7 @@ test.concurrent('closing the last page removes every listener the browser app ho
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   await browser.showing('build-box-1')
   await other.when(() => other.listening() === 2)
 
@@ -645,7 +652,7 @@ test.concurrent("the browser app lists the running sessions of every other sessi
   const other = anotherStore(home)
   await writeFiles(home, { [otherInstance]: other.instance })
   const { base, serving } = await served(home)
-  const browser = await browsed(base)
+  const browser = await browsed(base, serving.printed)
   const listed = await browser.showing('app-1', 'build-box-1', 'Deployed it on build box r1.')
   await browser.press(listed, 'row:r1', 'data-press', { kind: 'press' })
   const opened = await browser.showing('data-key="prompt:r1:0"')

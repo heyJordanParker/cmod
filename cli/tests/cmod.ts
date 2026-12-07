@@ -309,7 +309,7 @@ function watchOutput(child: Started & { stdout: ReadableStream<Uint8Array>; stde
       await Bun.sleep(10)
     }
   }
-  return { done, waitForOutput, firstLine }
+  return { done, waitForOutput, firstLine, printed: () => `${output.stdout}${output.stderr}` }
 }
 
 export function environment(home: string): Record<string, string | undefined> {
