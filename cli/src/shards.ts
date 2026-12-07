@@ -32,15 +32,15 @@ export type Shards = {
   close(): void
 }
 
-export function openShards(folder: string | undefined): Shards {
+export function openShards(folder: string | undefined, isReadOnly = false): Shards {
   const open = new Map<string, Database>()
   const pathOf = (week: string) => (folder === undefined ? ':memory:' : join(folder, `${week}.sqlite`))
   const opened = (week: string) => {
     const found = open.get(week)
     if (found !== undefined) return found
     if (folder !== undefined) mkdirSync(folder, { recursive: true })
-    const db = openShard(pathOf(week))
-    open.set(week, db)
+    const db = openShard(pathOf(week), isReadOnly)
+    if (db !== undefined) open.set(week, db)
     return db
   }
   return {
@@ -48,7 +48,11 @@ export function openShards(folder: string | undefined): Shards {
       const onDisk = folder === undefined || !existsSync(folder) ? [] : readdirSync(folder).flatMap((name) => weekFile.exec(name)?.[1] ?? [])
       return [...new Set([...onDisk, ...open.keys()])].toSorted()
     },
-    shard: opened,
+    shard(week) {
+      const db = opened(week)
+      if (db === undefined) throw new Error(`The conversation index opened ${pathOf(week)} to read, and only its writer adds a week.`)
+      return db
+    },
     existing(week) {
       return open.has(week) || (folder !== undefined && existsSync(pathOf(week))) ? opened(week) : undefined
     },
@@ -59,20 +63,29 @@ export function openShards(folder: string | undefined): Shards {
   }
 }
 
-function openShard(path: string): Database {
+function openShard(path: string, isReadOnly: boolean): Database | undefined {
   const db = new Database(path)
   try {
     db.exec(`pragma busy_timeout = ${busyTimeoutMs}`)
     switchToWal(db)
     db.exec('pragma synchronous = normal')
     db.exec(`pragma journal_size_limit = ${walLimitBytes}`)
-    db.transaction(() => {
-      const built = db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
-      if (built > shardVersion) throw new Error(`A newer cmod wrote ${path} at version ${built}, and this cmod reads version ${shardVersion}. Run cmod update cmod.`)
-      if (built === shardVersion) return
-      db.exec(shardSchema)
-      db.exec(`pragma user_version = ${shardVersion}`)
-    }).immediate()
+    const built = () => {
+      const version = db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
+      if (version > shardVersion) throw new Error(`A newer cmod wrote ${path} at version ${version}, and this cmod reads version ${shardVersion}. Run cmod update cmod.`)
+      return version === shardVersion
+    }
+    if (isReadOnly && !built()) {
+      db.close()
+      return undefined
+    }
+    if (isReadOnly) db.exec('pragma query_only = 1')
+    else if (!built())
+      db.transaction(() => {
+        if (built()) return
+        db.exec(shardSchema)
+        db.exec(`pragma user_version = ${shardVersion}`)
+      }).immediate()
     return db
   } catch (error) {
     db.close()

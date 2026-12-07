@@ -18,7 +18,7 @@ import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, type Scope } from '../history.js'
+import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, startSession } from '../launch.js'
 import { whenParentEnds } from '../process.js'
@@ -469,6 +469,7 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
   const session = named[0] as string
   const history = openHistory({ isInMemory: true })
   try {
+    refreshSession(history, session, project)
     const task = typeof values['task'] === 'string' ? { task: values['task'] } : {}
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     if (part === 'messages') {

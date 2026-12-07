@@ -7,7 +7,7 @@ import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/co
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
-import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, runningEntries, runningFolder, sessionTranscripts, transcriptPaths } from '../history.js'
+import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, refreshSession, runningEntries, runningFolder, sessionTranscripts, transcriptPaths } from '../history.js'
 import { observe } from '../observer.js'
 import { capture, cmodArgv } from '../process.js'
 import { configRoot } from '../settings.js'
@@ -122,6 +122,7 @@ function snapshotHere(session: string, isImported: boolean): Snapshot {
   const history = openHistory({ isInMemory: isImported })
   try {
     if (isImported) indexPaths(history, sessionTranscripts(session, project).map((transcript) => transcript.path))
+    refreshSession(history, session, project)
     const request = { session, project }
     const found = getSession(history, { ...request, held: [] })
     if (found === undefined) throw new Error(`The index holds no session ${session}.`)

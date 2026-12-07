@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
-import { folderOf, followSessions, getSession, listSessions, openHistory, openIndex, readSession, runningEntries, type History } from '../src/history.js'
+import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, runningEntries, type History } from '../src/history.js'
 import { openShards, weekOf } from '../src/shards.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -903,6 +903,36 @@ test('reading an unchanged transcript takes no write lock on the index', async (
   expect([listed.exitCode, read.exitCode, Date.now() - startedAt < 5000]).toEqual([0, 0, true])
 })
 
+test('a list answers at once while a read waits for the index writer to save new lines, and the read then shows them', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex()
+  try {
+    await index.readMessages({ session: 's1', project })
+    await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'user', uuid: 'u9', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Now the file pane' } }]))
+    const holder = writeLockOn(home)
+
+    const waiting = index.readMessages({ session: 's1', project, last: 1 })
+    const startedAt = Date.now()
+    const listed = await index.listSessions({ project, everyProject: false, since: undefined })
+    const listedMs = Date.now() - startedAt
+    holder.catalog.exec('rollback')
+    holder.close()
+
+    expect([listed.map((session) => session.id), listedMs < 5000]).toEqual([['s1'], true])
+    expect(ids(await waiting)).toEqual(['u9'])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test("sessions read state reads the lines the index has not yet saved while another cmod holds the index's write lock", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
@@ -1093,7 +1123,7 @@ test('an index row an older cmod stored with labels and no metadata lists with m
   expect(listed.find(({ id }) => id === 's0')?.metadata).toEqual({})
 })
 
-test("a session list reads each session's parent from the index alone, and reading a fork's session finds its parent", async () => {
+test("a session list reads each session's parent from the index alone, and indexing a fork's session finds its parent", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await writeFiles(home, { [`${projectFolder(project)}/s2.jsonl`]: lines([{ ...conversation(project)[0], timestamp: at(20) }, { type: 'user', uuid: 'f1', timestamp: at(21), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Try the other pane' } }]) })
@@ -1108,6 +1138,7 @@ test("a session list reads each session's parent from the index alone, and readi
     const listed = listSessions(db, { project, everyProject: false, since: undefined }).find((session) => session.id === 's2')
 
     expect(listed?.forkedFrom).toBeUndefined()
+    indexSessions(db, ['s2'])
     expect(getSession(db, { session: 's2', project, held: [] })?.forkedFrom).toBe('s1')
   } finally {
     if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']

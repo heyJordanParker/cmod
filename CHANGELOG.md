@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.2.1] - 2026-12-07
+
+### Fixed
+
+- `cmod sessions list` answers at once while `cmod serve` indexes. After the update to 13.2.0, the index rebuild held every list, read, and `cmod sessions send` for minutes, because the worker that answers them also wrote to the index and waited on the rebuild's lock. Lists, reads, and searches now only read, every write goes through the indexing worker, and a full index pass runs in short steps, so a read waits at most for one session's indexing.
+
 ## [13.2.0] - 2026-12-07
 
 ### Changed
