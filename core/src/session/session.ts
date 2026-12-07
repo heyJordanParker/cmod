@@ -18,7 +18,7 @@ import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
-import type { HarnessId, MailId, SessionId, TaskId } from '../ids.js'
+import type { HarnessId, HarnessRef, MailId, NativeId, SessionId, TaskId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
 
@@ -176,7 +176,7 @@ export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFor
 
 export type LaunchIntent = {
   readonly kind: 'start' | 'resume'
-  readonly session: SessionId
+  readonly native: NativeId
   readonly cwd: string
   readonly prompt?: string
   readonly title?: string
@@ -193,7 +193,7 @@ export type LaunchIntent = {
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
 
-export type HarnessChange = { readonly session: SessionId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
+export type HarnessChange = { readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
 
 export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly prompt: string
@@ -214,7 +214,7 @@ export type Session = Pick<RecordPart, 'search'> & {
   readonly title: string
   readonly color?: string
   readonly project: string
-  readonly harness: HarnessId
+  readonly native: HarnessRef
   readonly agentType?: string
   readonly model: string
   readonly parent?: SessionId

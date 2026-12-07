@@ -99,7 +99,7 @@ test('cmod task start --harness of another provider launches the task as that ha
   const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--harness', 'codex', '--metadata', 'anyhost={"effort":"low"}', '--model', 'gpt-6', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
 
   expect([started.stderr, JSON.parse(started.stdout)]).toEqual(['', { id: 'codex-1', title: 'Upgrade', model: 'gpt-6', openedBy: '', openedAt: expect.any(String), isBackground: true }])
-  expect(JSON.parse((await lines(home, 'codex-started'))[0] ?? '')).toEqual({ kind: 'start', session: expect.stringMatching(/^[0-9a-f-]{36}$/), cwd: join(home, 'work'), prompt: 'Upgrade every dependency.', title: 'Upgrade', model: 'gpt-6', metadata: { anyhost: { effort: 'low' } }, parent: 'starter', isBackground: true })
+  expect(JSON.parse((await lines(home, 'codex-started'))[0] ?? '')).toEqual({ kind: 'start', native: expect.stringMatching(/^[0-9a-f-]{36}$/), cwd: join(home, 'work'), prompt: 'Upgrade every dependency.', title: 'Upgrade', model: 'gpt-6', metadata: { anyhost: { effort: 'low' } }, parent: 'starter', isBackground: true })
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks/starter/codex-1.json'))).toBe(true)
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })

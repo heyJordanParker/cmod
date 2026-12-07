@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { AttachedFile, defineMod, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
+import { AttachedFile, defineMod, HarnessId, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
 import { createSessionsClient } from '../../src/runtime/sessions.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
@@ -751,6 +751,15 @@ test('a before listener removed after /clear stops answering in the new session'
   await tested.settle()
 
   expect(await claudeCodeOf(tested).fire('prompt.submit', { text: 'Continue', origin: { kind: 'composer' }, wait: false })).toEqual({ text: 'Continue', origin: { kind: 'composer' } })
+})
+
+test('a session names its harness and the harness\'s own id for it, which a Claude Code session shares with its session id', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'other' }] })
+  await tested.start()
+
+  const other = await sessions.get(SessionId.parse('other'))
+
+  expect({ native: other.native, hasHarness: 'harness' in other }).toEqual({ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('other') }, hasHarness: false })
 })
 
 test("a listener on another session's record throws, because a mod hears only the session it runs in, and its task's end still reaches this session", async () => {

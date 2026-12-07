@@ -4,14 +4,14 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
 import type { HarnessChange } from '@cmodjs/core/src/session/session.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
+import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
 import { deleteTemporaryHomes, spawningTestLimitMs, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
-const session = SessionId.parse('7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19')
+const session = NativeId.parse('7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19')
 
 const row = (uuid: string, cwd: string, text: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: session, cwd, message: { role: 'user', content: text } })}\n`
 
@@ -55,7 +55,7 @@ test("a session exports whole, then only what changed after the cursor, and impo
 })
 
 test('a launch starts Claude Code on the id it names, with the model, effort, agent, title, and settings the start asked for', () => {
-  const spec = launch({ kind: 'start', session, cwd: '/work/shop', prompt: 'Fix the cart', title: 'Cart fix', model: 'sonnet', effort: 'low', agentType: 'reviewer', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000'), options: { compactAt: '120000' } }, new Date('2026-12-07T10:00:00.000Z'))
+  const spec = launch({ kind: 'start', native: session, cwd: '/work/shop', prompt: 'Fix the cart', title: 'Cart fix', model: 'sonnet', effort: 'low', agentType: 'reviewer', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000'), options: { compactAt: '120000' } }, new Date('2026-12-07T10:00:00.000Z'))
 
   expect(spec).toEqual({
     program: claudeCode(),
@@ -70,13 +70,13 @@ test('a launch starts Claude Code on the id it names, with the model, effort, ag
 })
 
 test('a background launch resumes through cmod harness claude-code detach, which prints the id Claude Code picked', () => {
-  const spec = launch({ kind: 'resume', session, cwd: '/work/shop', prompt: 'Go on', isBackground: true })
+  const spec = launch({ kind: 'resume', native: session, cwd: '/work/shop', prompt: 'Go on', isBackground: true })
 
   expect([spec.isDetached, spec.args.slice(-7)]).toEqual([true, ['harness', 'claude-code', 'detach', '--', '--resume', session, '--', 'Go on'].slice(-7)])
 })
 
 test('a launch refuses a field Claude Code does not take, naming the ones it takes', () => {
-  expect(() => launch({ kind: 'start', session, cwd: '/work/shop', options: { temperature: '0.2' } })).toThrow('Claude Code takes no field temperature. It takes model, effort, agentType, and compactAt.')
+  expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { temperature: '0.2' } })).toThrow('Claude Code takes no field temperature. It takes model, effort, agentType, and compactAt.')
 })
 
 test('the claude-code adapter tells when a session starts, when its status changes, when its transcript grows, and when it ends', async () => {
@@ -108,7 +108,7 @@ test('the claude-code adapter tells when a session starts, when its status chang
     await rm(join(home, '.claude/sessions/1.json'))
     await heard('ended')
 
-    expect([...new Set(told.map((change) => `${change.session} ${change.part}`))]).toEqual([`${session} discovered`, `${session} status`, `${session} messages`, `${session} ended`])
+    expect([...new Set(told.map((change) => `${change.native} ${change.part}`))]).toEqual([`${session} discovered`, `${session} status`, `${session} messages`, `${session} ended`])
   } finally {
     following.close()
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']

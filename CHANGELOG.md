@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [15.0.0] - 2026-12-07
+
+### Changed
+
+- A session names its harness through `native`, a `HarnessRef` of `{ harness, id }`, in place of `harness`: read `session.native.harness` for `session.harness`. `native.id` is the harness's own id for the session, a `NativeId` that `mod.js` exports, equal to the session's `id` for every Claude Code session.
+- A `cmod/Harness` provider names each session by its own id: `Change` carries `native`, a launch intent names `native`, and `exportSession`, `importSession`, and `snapshot` take and answer `native`. `cmod serve` turns each into the session's id, so a harness that picks its own ids, such as one started detached, keeps them.
+
 ## [14.0.1] - 2026-12-07
 
 ### Fixed

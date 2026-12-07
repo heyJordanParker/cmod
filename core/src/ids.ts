@@ -57,6 +57,19 @@ export const DeviceId = idOf('DeviceId')
 export type HarnessId = Id<'HarnessId'>
 export const HarnessId = idOf('HarnessId')
 
+export type NativeId = Id<'NativeId'>
+export const NativeId = idOf('NativeId')
+
+export type HarnessRef = { readonly harness: HarnessId; readonly id: NativeId }
+
+export function nativeOf(harness: HarnessId, session: SessionId): HarnessRef {
+  return { harness, id: NativeId.parse(session) }
+}
+
+export function sessionOfNative(native: HarnessRef): SessionId {
+  return SessionId.parse(native.id)
+}
+
 export type MailId = Serial<'MailId'>
 export const MailId = serialOf('MailId')
 

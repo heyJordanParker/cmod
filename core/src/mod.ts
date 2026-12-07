@@ -141,11 +141,11 @@ declare module 'claude-code' {
         capabilities(): { harness: string; canFork: boolean; canResume: boolean }
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string }): string
-        exportSession(session: string, to: { path: string; since?: string }): { cursor: string }
-        importSession(from: { path: string }): { session: string }
-        snapshot(of: { session: string } | { exports: string[] }): { session: { id: string; title: string; color?: string; project: string; cwd: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; transcriptPath?: string; visitedAt?: string; device?: { id: string; name: string }; status?: 'busy' | 'shell' | 'idle' | 'waiting'; statusSince?: string; process?: { pid: number; startedAt: string }; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string } }; messages: unknown[]; turns: unknown[]; tasks: unknown[]; goal: string; usage: { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } } }
+        exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
+        importSession(from: { path: string }): { native: string }
+        snapshot(of: { native: string } | { exports: string[] }): { session: { id: string; title: string; color?: string; project: string; cwd: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; transcriptPath?: string; visitedAt?: string; device?: { id: string; name: string }; status?: 'busy' | 'shell' | 'idle' | 'waiting'; statusSince?: string; process?: { pid: number; startedAt: string }; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string } }; messages: unknown[]; turns: unknown[]; tasks: unknown[]; goal: string; usage: { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } } }
       }
-      events: { Change: { readonly session: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' } }
+      events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' } }
     }
     'cmod/Store': {
       methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links'): void }
@@ -431,7 +431,7 @@ export type { Step } from './installer.js'
 export type { SlashCommand } from './jobs/slash-command.js'
 export type { Tool } from './jobs/tool.js'
 export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type Harnesses, type HarnessCapabilities, type HarnessChange, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer } from './session/session.js'
-export { AgentId, DeviceId, HarnessId, MailId, MessageId, SessionId, TaskId } from './ids.js'
+export { AgentId, DeviceId, HarnessId, MailId, MessageId, NativeId, SessionId, TaskId, type HarnessRef } from './ids.js'
 export type { Context } from './session/context/context.js'
 export type { Turn } from './session/context/turn/turn.js'
 export type { Device } from './session/context/turn/device.js'
