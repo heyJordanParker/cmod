@@ -18,6 +18,7 @@ import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
+import type { HarnessId, MailId, SessionId, TaskId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
 
@@ -145,21 +146,21 @@ export type SessionSend = {
 }
 
 export type Mail = {
-  readonly id: number
-  readonly session: string
-  readonly from?: string
+  readonly id: MailId
+  readonly session: SessionId
+  readonly from?: SessionId
   readonly fromTitle?: string
   readonly caller?: string
   readonly type: typeof Prompt | typeof Note
   readonly text: string
-  readonly replyTo?: number
+  readonly replyTo?: MailId
   readonly asUser: boolean
   readonly sentAt: string
   readonly deliveredAt?: string
   readonly failure?: string
 }
 
-export type SendReceipt = { readonly id?: number; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }
+export type SendReceipt = { readonly id?: MailId; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }
 
 export interface Harnesses {
   'claude-code': {
@@ -171,19 +172,19 @@ export interface Harnesses {
   }
 }
 
-export type HarnessCapabilities = { readonly harness: string; readonly canFork: boolean; readonly canResume: boolean }
+export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean }
 
 export type LaunchIntent = {
   readonly kind: 'start' | 'resume'
-  readonly session: string
+  readonly session: SessionId
   readonly cwd: string
   readonly prompt?: string
   readonly title?: string
   readonly model?: string
   readonly effort?: string
   readonly agentType?: string
-  readonly parent?: string
-  readonly forkedFrom?: string
+  readonly parent?: SessionId
+  readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue
   readonly color?: string
   readonly options?: Readonly<Record<string, string>>
@@ -192,7 +193,7 @@ export type LaunchIntent = {
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
 
-export type HarnessChange = { readonly session: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
+export type HarnessChange = { readonly session: SessionId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
 
 export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
   readonly prompt: string
@@ -209,14 +210,14 @@ export type ToolCallArgs = {
 }
 
 export type Session = Pick<RecordPart, 'search'> & {
-  readonly id: string
+  readonly id: SessionId
   readonly title: string
   readonly color?: string
   readonly project: string
-  readonly harness: string
+  readonly harness: HarnessId
   readonly agentType?: string
   readonly model: string
-  readonly parent?: string
+  readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly cwd: string
@@ -224,7 +225,7 @@ export type Session = Pick<RecordPart, 'search'> & {
   readonly isRunning: boolean
   readonly startedAt: string
   readonly lastAt: string
-  readonly forkedFrom?: string
+  readonly forkedFrom?: SessionId
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'>
   readonly status?: 'busy' | 'shell' | 'idle' | 'waiting'
@@ -284,8 +285,8 @@ export const processEvents = {
 } as const satisfies Readonly<Record<string, ProcessEvent>>
 
 export type Placement = {
-  readonly session: string
-  readonly task?: string
+  readonly session: SessionId
+  readonly task?: TaskId
   readonly agentType?: string
   readonly cwd: string
   readonly permissionMode?: string
@@ -434,6 +435,6 @@ export type Sessions = {
   readonly current: CurrentSession
   list(options?: ListOptions): Promise<Session[]>
   harnesses(): Promise<string[]>
-  get(id: string): Promise<Session>
+  get(id: SessionId): Promise<Session>
   search(text: string, matcher?: Matcher<Message>, options?: SearchOptions): AsyncIterable<Message>
 }

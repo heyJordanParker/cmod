@@ -10,22 +10,23 @@ import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
 import type { Session, UsageChange, Usage } from './session.js'
+import { SessionId, type HarnessId, type TaskId } from '../ids.js'
 
 export type SessionData = {
-  readonly id: string
+  readonly id: SessionId
   readonly title: string
   readonly color?: string
   readonly project: string
   readonly cwd: string
   readonly transcriptPath?: string
   readonly model: string
-  readonly harness: string
-  readonly parent?: string
+  readonly harness: HarnessId
+  readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly startedAt: string
   readonly lastAt: string
-  readonly forkedFrom?: string
+  readonly forkedFrom?: SessionId
   readonly isRunning: boolean
   readonly agentType?: string
   readonly visitedAt?: string
@@ -45,11 +46,11 @@ export type TurnData = Pick<Turn, 'prompt' | 'context' | 'openedAt' | 'closedAt'
 
 export type TurnEnding = Pick<Turn, 'answer' | 'reason' | 'failure'>
 
-export type TaskData = Pick<Task, 'id' | 'title' | 'openedBy' | 'openedAt' | 'closedAt' | 'status' | 'name' | 'spawnedBy' | 'isBackground'> & { readonly agentType?: string; readonly model?: string; readonly parent?: string; readonly forkedFrom?: string }
+export type TaskData = Pick<Task, 'id' | 'title' | 'openedBy' | 'openedAt' | 'closedAt' | 'status' | 'name' | 'spawnedBy' | 'isBackground'> & { readonly agentType?: string; readonly model?: string; readonly parent?: TaskId; readonly forkedFrom?: SessionId }
 
 export const forkAgentType = 'fork'
 
-export function ownerOfSpawn(agentType: string | undefined, session: string): Pick<TaskData, 'agentType' | 'forkedFrom'> {
+export function ownerOfSpawn(agentType: string | undefined, session: SessionId): Pick<TaskData, 'agentType' | 'forkedFrom'> {
   return agentType === forkAgentType ? { forkedFrom: session } : { agentType: agentType ?? 'general-purpose' }
 }
 
@@ -65,7 +66,7 @@ export function tasksWithAgents(tasks: readonly TaskData[], agents: readonly Age
 
 export type RunningTask = TaskData & { readonly context: number; readonly contextOpenedAt?: string; readonly device?: Device }
 
-export type GoalData = { readonly text: string; readonly task?: string }
+export type GoalData = { readonly text: string; readonly task?: TaskId }
 
 export type SessionChange =
   | { readonly type: typeof Message; readonly message: Message }
@@ -76,7 +77,7 @@ export type SessionChange =
   | { readonly type: typeof UsageChange; readonly usage: Usage }
 
 export type ConversationState = {
-  readonly session: string
+  readonly session: SessionId
   readonly agentType?: string
   readonly context: number
   readonly contextOpenedAt: string
@@ -95,11 +96,11 @@ export type ConversationState = {
 type OpenCall = Pick<ToolCall, 'name' | 'input' | 'cwd'>
 
 export type Conversation = {
-  add(row: Row, task?: string): SessionChange[]
+  add(row: Row, task?: TaskId): SessionChange[]
   startTask(task: TaskData): SessionChange[]
   endTask(task: TaskData, at: string): SessionChange[]
   startContext(at: string): SessionChange[]
-  endTurn(at: string, ending: TurnEnding, task?: string): SessionChange[]
+  endTurn(at: string, ending: TurnEnding, task?: TaskId): SessionChange[]
   changeGoal(text: string): SessionChange[]
   changeAgentType(agentType: string): void
   changeMetadata(metadata: SessionMetadata): void
@@ -117,7 +118,7 @@ export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadle
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
   const { session, metadata } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly metadata?: unknown }
-  return { harness: claudeCodeHarness, ...(typeof session === 'string' && session !== '' ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {} }
+  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {} }
 }
 
 export function startedColor(env: unknown): string | undefined {
@@ -128,7 +129,7 @@ export function startedColor(env: unknown): string | undefined {
 
 export type MessagePlace = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
 
-export function placedMessage(where: MessagePlace, unplaced: Unplaced, task: string | undefined, isInTurn = true, agentType = task === undefined ? where.agentType : where.tasks[task]?.agentType): Message {
+export function placedMessage(where: MessagePlace, unplaced: Unplaced, task: TaskId | undefined, isInTurn = true, agentType = task === undefined ? where.agentType : where.tasks[task]?.agentType): Message {
   const turn = isInTurn ? (task === undefined ? where.turn : where.taskTurns[task]) : undefined
   const context = task === undefined ? where.context : (where.tasks[task]?.context ?? where.context)
   const call = unplaced.type === ToolResult ? where.openCalls?.[unplaced.callId] : undefined
@@ -150,7 +151,7 @@ function endedStatusOf(told: string): EndedStatus | undefined {
   return told === 'stopped' ? 'killed' : undefined
 }
 
-export function emptyConversation(session: string): ConversationState {
+export function emptyConversation(session: SessionId): ConversationState {
   return { session, context: 0, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {} }
 }
 
@@ -162,7 +163,7 @@ export function createConversation(start: ConversationState): Conversation {
   const taskTurns = new Map(Object.entries(start.taskTurns))
   const openCalls = new Map(Object.entries(start.openCalls ?? {}))
 
-  const endTaskTurn = (task: string, at: string, ending: TurnEnding = {}): SessionChange[] => {
+  const endTaskTurn = (task: TaskId, at: string, ending: TurnEnding = {}): SessionChange[] => {
     const open = taskTurns.get(task)
     if (open === undefined) return []
     taskTurns.delete(task)
@@ -177,7 +178,7 @@ export function createConversation(start: ConversationState): Conversation {
 
   const endContext = (at: string): SessionChange[] => (context === 0 ? [] : [{ type: ContextEnd, context: { number: context, openedAt: contextOpenedAt, closedAt: at } }])
 
-  const compactTask = (task: string, at: string): SessionChange[] => {
+  const compactTask = (task: TaskId, at: string): SessionChange[] => {
     const owner = tasks.get(task)
     if (owner === undefined) return []
     const next = { ...owner, context: owner.context + 1, contextOpenedAt: at }

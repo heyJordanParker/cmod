@@ -9,7 +9,7 @@ import { drawnParts } from '../../src/runtime/parts.js'
 import { createRouter } from '../../src/runtime/router.js'
 import { partMethods, type DrawnPart, type PartsUpdate } from '../../src/runtime/ui.js'
 import { serveWidgets } from '../../src/runtime/widgets.js'
-import { BelowPrompt, defineMod, sessions, type CwdChange, type Mod } from '../../src/mod.js'
+import { BelowPrompt, defineMod, SessionId, sessions, type CwdChange, type Mod } from '../../src/mod.js'
 import { option } from '../../src/options.js'
 import type { RoutedEvent } from '../../src/runtime/hooks.js'
 import { engineOf } from '../../src/runtime/engine.js'
@@ -1349,7 +1349,7 @@ test("a mod loaded mid-session, as /reload-plugins loads it, whose first prompt 
   const lifecycle = createLifecycle(defineMod({ name: 'demo', setup: () => void sessions.current.onSessionStart(() => void starts.push(sessions.current.id)) }))
   await lifecycle.start(fake.claude, given({ ...pending, isInstalled: true }))
   await fake.settle()
-  const own = await fake.claude.session.id()
+  const own = SessionId.parse(await fake.claude.session.id())
 
   await fire(lifecycle, 'classic.UserPromptSubmit', { ...sessionStart('startup'), session_id: 'fork-session', hook_event_name: 'UserPromptSubmit', prompt: 'a side question' }, {})
   await fake.settle()
@@ -2687,7 +2687,7 @@ function folderPane() {
   return { fake, lifecycle, session, redraws, redrawnFolders, moves, start, drawn }
 }
 
-const movedTo = (oldCwd: string, newCwd: string): CwdChange => ({ session: 'test-session', cwd: newCwd, previous: oldCwd })
+const movedTo = (oldCwd: string, newCwd: string): CwdChange => ({ session: SessionId.parse('test-session'), cwd: newCwd, previous: oldCwd })
 
 const cd = (args: string) => ({ command: 'cd', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 

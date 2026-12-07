@@ -27,6 +27,20 @@ Session                one agent and its record
 
 Every part of the record answers `search`, which finds its messages. Every part of the session the mod runs in also answers `on`, which hears what happens in it, and `before`, which changes or refuses what is about to happen in it.
 
+## Ids
+
+Every id is its own type, so a message id never reaches a call that takes a session id. `mod.js` exports each with a `parse`, which throws on a value that is not 1 to 128 characters with no spaces, and an `is` check:
+
+```ts
+import { SessionId } from '../node_modules/@cmodjs/core/mod.js'
+
+const session = await sessions.get(SessionId.parse(given))
+```
+
+- `SessionId` names a session, `MessageId` a message, and `TaskId` a task, which is a `SessionId` for a task that runs as its own session or an `AgentId` for a subagent.
+- `DeviceId` names a computer, `HarnessId` the program a session runs in, and `MailId` a message between sessions.
+- An id that comes from cmod, such as `message.session`, already has its type. Parse only what comes from outside, such as a command's argument.
+
 ## sessions
 
 ```ts
@@ -34,7 +48,7 @@ type Sessions = {
   readonly current: CurrentSession
   list(options?: { running?: boolean; since?: string; everyProject?: boolean; metadata?: Record<string, JsonValue> }): Promise<Session[]>
   harnesses(): Promise<string[]>
-  get(id: string): Promise<Session>
+  get(id: SessionId): Promise<Session>
   search(text: string, matcher?: Matcher<Message>, options?: { running?: boolean; since?: string; everyProject?: boolean; metadata?: Record<string, JsonValue>; before?: Message }): AsyncIterable<Message>
 }
 ```
@@ -91,14 +105,14 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 
 ```ts
 type Session = {
-  readonly id: string
+  readonly id: SessionId
   readonly title: string
   readonly color?: string
   readonly project: string
-  readonly harness: string
+  readonly harness: HarnessId
   readonly agentType?: string
   readonly model: string
-  readonly parent?: string
+  readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Readonly<Record<string, JsonValue>>
   readonly cwd: string
@@ -106,9 +120,9 @@ type Session = {
   readonly isRunning: boolean
   readonly startedAt: string
   readonly lastAt: string
-  readonly forkedFrom?: string
+  readonly forkedFrom?: SessionId
   readonly visitedAt?: string
-  readonly device?: { id: string; name: string }
+  readonly device?: { id: DeviceId; name: string }
   readonly status?: 'busy' | 'shell' | 'idle' | 'waiting'
   readonly statusSince?: string
   readonly process?: { pid: number; startedAt: string }
@@ -399,13 +413,13 @@ Every message has these fields, and the fields of its type:
 
 ```ts
 type MessageOf<Type> = {
-  readonly id: string
+  readonly id: MessageId
   readonly type: Type
   readonly at: string
-  readonly session: string
+  readonly session: SessionId
   readonly context: number
-  readonly turn?: string
-  readonly task?: string
+  readonly turn?: MessageId
+  readonly task?: TaskId
   readonly agentType?: string
 }
 ```
@@ -495,7 +509,7 @@ type Goal = { text(): Promise<string>; tasks(): Promise<Task[]>; search; on…; 
 type TaskStatus = 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed'
 
 type Task = {
-  readonly id: string
+  readonly id: TaskId
   readonly title: string
   readonly owner: TaskOwner
   readonly openedBy: string

@@ -17,6 +17,7 @@ import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/co
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
@@ -236,23 +237,24 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void): Promise<number> {
-  const own = process.env['CLAUDE_CODE_SESSION_ID'] || undefined
-  const act = (session: string, action: string, input: unknown, task?: string) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
-  const actAs = (caller: string, session: string, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
+  const ownId = process.env['CLAUDE_CODE_SESSION_ID']
+  const own = ownId === undefined || ownId === '' ? undefined : SessionId.parse(ownId)
+  const act = (session: SessionId, action: string, input: unknown, task?: TaskId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
+  const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
-  const resolved = async (given: string): Promise<string> => {
-    if (isWhole(given)) return given
+  const resolved = async (given: string): Promise<SessionId> => {
+    if (isWhole(given)) return SessionId.parse(given)
     const [here, ...others] = transcriptSessions().filter((id) => id.startsWith(given))
     if (here !== undefined && others.length === 0) return here
-    return onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine)
+    return SessionId.parse(onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine))
   }
   const named = async (verb: string) => {
     const session = rest[0] ?? own
     if (rest.length > 1 || session === undefined) throw new Error(`cmod sessions ${verb} takes a session id outside Claude Code. cmod sessions list lists them.`)
     return resolved(session)
   }
-  const forkHere = async (source: string, { prompt, title, at, metadata, color, ...given }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly metadata?: Metadata; readonly color?: unknown; readonly [field: string]: unknown }) => {
+  const forkHere = async (source: SessionId, { prompt, title, at, metadata, color, ...given }: { readonly prompt: string; readonly title: string; readonly at?: unknown; readonly metadata?: Metadata; readonly color?: unknown; readonly [field: string]: unknown }) => {
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
     if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
     const fields = Object.fromEntries(Object.entries(given).filter((entry): entry is [string, string] => entry[0] !== 'isBackground' && typeof entry[1] === 'string'))
@@ -270,7 +272,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (own === undefined) throw new Error(`cmod sessions ${verb} runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.`)
     return own
   }
-  const task = typeof values['task'] === 'string' ? { task: values['task'] } : {}
+  const task = typeof values['task'] === 'string' ? { task: TaskId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
     const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
     const sessions = await ask<SessionData[]>(conversationMethods.sessions, { ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...metadataFilter('list') })
@@ -466,11 +468,11 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
   if (command !== 'read' || named.length !== 1) throw new Error('cmod sessions takes --transcripts only with read <part> <session>.')
   if (!existsSync(join(folder, 'projects'))) throw new Error(`${folder} holds no projects folder, so it is not a Claude Code folder.`)
   process.env['CLAUDE_CONFIG_DIR'] = resolve(folder)
-  const session = named[0] as string
+  const session = SessionId.parse(named[0])
   const history = openHistory({ isInMemory: true })
   try {
     refreshSession(history, session, project)
-    const task = typeof values['task'] === 'string' ? { task: values['task'] } : {}
+    const task = typeof values['task'] === 'string' ? { task: TaskId.parse(values['task']) } : {}
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     if (part === 'messages') {
       const messages = readMessages(history, { session, project, ...task, ...(typeof values['turn'] === 'string' ? { turn: values['turn'] } : {}), ...(typeof values['after'] === 'string' ? { after: values['after'] } : {}), ...lasts })
@@ -566,8 +568,8 @@ function onlyStarting<Session extends { readonly id: string }>(given: string, se
   throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(lineOf).join('').trimEnd()}`)
 }
 
-function startingHere(given: string): string {
-  return isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`)
+function startingHere(given: string): SessionId {
+  return SessionId.parse(isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`))
 }
 
 function titleOf(values: Values, verb: string): string {

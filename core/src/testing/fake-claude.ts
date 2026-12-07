@@ -1,3 +1,4 @@
+import { DeviceId } from '../ids.js'
 import type { AgentInfo, EventResult, Timer } from 'claude-code'
 import { isObject } from '../records.js'
 import type { Claude } from '../runtime/claude.js'
@@ -34,7 +35,7 @@ export type Fakes = {
   serve: Partial<SessionComputer>
 }
 
-export const testDevice: Device = { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer', os: 'linux', arch: 'x64' }
+export const testDevice: Device = { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer', os: 'linux', arch: 'x64' }
 
 export function fakeAgent(agent: Pick<AgentInfo, 'id' | 'type' | 'description' | 'status'> & Partial<AgentInfo>): AgentInfo {
   return { kind: 'local_agent', taskStatus: 'running', label: agent.description, startTime: 0, cwd: '/work', tokenCount: 0, tokenSamples: [], hasRow: true, ...agent }

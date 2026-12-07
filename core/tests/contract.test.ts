@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { CmodInterfaces, JsonValue } from 'claude-code'
-import { defineMod } from '../src/mod.js'
+import { defineMod, SessionId } from '../src/mod.js'
 import { formatEvent, parseEvent, scriptsSha256, type RunnerEvent, type Steps } from '../src/records.js'
 import { testMod } from '../src/testing.js'
 import { claudeCodeOf } from '../src/testing/claude-code.js'
@@ -85,7 +85,7 @@ test('a sessions provider and a harness provider typed by the published contract
   provider.update('worker', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
 
   expect(harness.capabilities().harness).toBe('codex')
-  expect(harness.launch({ kind: 'start', session: 'worker', cwd: '/work/app', prompt: 'Port it.', model: 'gpt-5' })).toEqual({ program: 'codex', args: ['--model', 'gpt-5', 'Port it.'], env: {}, cwd: '/work/app' })
+  expect(harness.launch({ kind: 'start', session: SessionId.parse('worker'), cwd: '/work/app', prompt: 'Port it.', model: 'gpt-5' })).toEqual({ program: 'codex', args: ['--model', 'gpt-5', 'Port it.'], env: {}, cwd: '/work/app' })
   expect(provider.session('worker')).toMatchObject({ harness: 'codex', parent: 'orchestrator', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' } } })
   expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })

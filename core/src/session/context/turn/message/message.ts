@@ -1,3 +1,4 @@
+import { MessageId, type SessionId, type TaskId } from '../../../../ids.js'
 import { cmodPluginName, isObject, mailLinePattern, mailTag, sessionMetadataOf } from '../../../../records.js'
 import { Task } from '../../../goal/task.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from './attached-file.js'
@@ -18,13 +19,13 @@ const pluginNote = 'plugin_note'
 export type MessageType = typeof Prompt | typeof Note | typeof Reply | typeof ToolCall | typeof ToolResult | typeof Skill | typeof InstructionFile | typeof AttachedFile | typeof Notice
 
 export type MessageOf<Type extends MessageType> = {
-  readonly id: string
+  readonly id: MessageId
   readonly type: Type
   readonly at: string
-  readonly session: string
+  readonly session: SessionId
   readonly context: number
-  readonly turn?: string
-  readonly task?: string
+  readonly turn?: MessageId
+  readonly task?: TaskId
   readonly agentType?: string
 }
 
@@ -35,7 +36,7 @@ export type Placed = 'session' | 'context' | 'turn' | 'task' | 'agentType'
 export type Unplaced<M extends Message = Message> = M extends Message ? Omit<M, Placed> : never
 
 export type Row = {
-  readonly id: string
+  readonly id: MessageId
   readonly at: string
   readonly type: 'user' | 'assistant' | 'attachment' | 'system'
   readonly name?: string
@@ -65,7 +66,7 @@ export function instructionPathOf(text: string): string {
 
 export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefined {
   const { uuid, timestamp, type } = row
-  if (typeof uuid !== 'string' || typeof timestamp !== 'string' || typeof type !== 'string' || !rowTypes.includes(type)) return undefined
+  if (!MessageId.is(uuid) || typeof timestamp !== 'string' || typeof type !== 'string' || !rowTypes.includes(type)) return undefined
   const message = isObject(row['message']) ? row['message'] : {}
   const attachment = isObject(row['attachment']) ? row['attachment'] : {}
   const name = type === 'attachment' ? attachment['type'] : row['subtype']
@@ -100,7 +101,7 @@ export function rowOfAppend(append: { readonly uuid: string; readonly door: stri
   const path = message.type === 'attachment' ? (attachmentTypeOf(message.name) !== undefined ? attachedPathOf(text) : instructionPathOf(text)) || undefined : undefined
   const model = isObject(origin) && origin['kind'] === 'model' && typeof origin['model'] === 'string' ? origin['model'] : undefined
   return {
-    id: append.uuid,
+    id: MessageId.parse(append.uuid),
     at,
     type: message.type,
     ...(message.name === undefined ? {} : { name: message.name }),
@@ -118,7 +119,7 @@ export const noFiles: CallFiles = { read: [], changed: [] }
 
 export function messagesOf(row: Row, isInTask: boolean): Unplaced[] {
   const found = unplacedOf(row, isInTask)
-  return found.length === 1 ? found : found.map((message, index) => ({ ...message, id: `${row.id}:${index}` }))
+  return found.length === 1 ? found : found.map((message, index) => ({ ...message, id: MessageId.parse(`${row.id}:${index}`) }))
 }
 
 function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {

@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Task, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, fs, http, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Task, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -1238,12 +1238,12 @@ test('sessions.search finds the messages of the project that hold every word, ne
   const found = await Array.fromAsync(sessions.search('RENAME'))
   const [newest] = found
 
-  expect(found.map((message) => message.session)).toEqual(['test-session', 'older'])
-  expect((await Array.fromAsync(sessions.search('rename', undefined, { before: newest! }))).map((message) => message.session)).toEqual(['older'])
-  expect((await Array.fromAsync(sessions.search('rename', { session: 'older' }))).map((message) => message.session)).toEqual(['older'])
+  expect(found.map((message) => message.session)).toEqual([SessionId.parse('test-session'), SessionId.parse('older')])
+  expect((await Array.fromAsync(sessions.search('rename', undefined, { before: newest! }))).map((message) => message.session)).toEqual([SessionId.parse('older')])
+  expect((await Array.fromAsync(sessions.search('rename', { session: 'older' }))).map((message) => message.session)).toEqual([SessionId.parse('older')])
   await expect(Array.fromAsync(sessions.search('...'))).rejects.toThrow('cmod sessions search takes at least one word to find.')
-  expect((await sessions.list()).map((session) => session.id)).toEqual(['test-session', 'older'])
-  expect((await sessions.list({ running: true })).map((session) => session.id)).toEqual(['test-session'])
+  expect((await sessions.list()).map((session) => session.id)).toEqual([SessionId.parse('test-session'), SessionId.parse('older')])
+  expect((await sessions.list({ running: true })).map((session) => session.id)).toEqual([SessionId.parse('test-session')])
 })
 
 test("a send to another running session reaches cmod and resolves its receipt, as: Session names the current session as its sender, and a Prompt to the current one asks Claude for a turn", async () => {
@@ -1266,8 +1266,8 @@ test("a send to another running session reaches cmod and resolves its receipt, a
   await tested.start()
 
   expect(tested.shown.sent).toEqual([
-    { session: 'older', type: Prompt, text: 'Switch to build mode.', as: Person },
-    { session: 'older', type: Prompt, text: 'Merged.', from: 'test-session' },
+    { session: SessionId.parse('older'), type: Prompt, text: 'Switch to build mode.', as: Person },
+    { session: SessionId.parse('older'), type: Prompt, text: 'Merged.', from: SessionId.parse('test-session') },
   ])
   expect(receipts).toEqual([{ id: 1, state: 'queued' }, { id: 2, state: 'queued' }, { state: 'delivered' }])
   expect(failure).toBe('other: session test-session cannot send as itself to itself.')
@@ -1318,7 +1318,7 @@ test('a mod that declares nothing in package.json "cmod" fetches any host, runs 
   expect(answer).toEqual({ additionalContext: ['<demo_mod>\nThe build is red.\n</demo_mod>'] })
   expect(fetched).toEqual(['https://api.github.com/repos/owner/repo', 'http://localhost/containers/json'])
   expect(ran).toEqual([['/usr/bin/make', 'all']])
-  expect((await sessions.list()).map((session) => session.id)).toEqual(['test-session', 'older'])
+  expect((await sessions.list()).map((session) => session.id)).toEqual([SessionId.parse('test-session'), SessionId.parse('older')])
   expect(tested.shown.toasts.filter(({ type }) => type === 'error' || type === 'warning')).toEqual([])
 })
 

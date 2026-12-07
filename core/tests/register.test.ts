@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { EngineInterface, HookFailure, On, RenderElement } from 'claude-code'
 import { registerCmodPlugin, registerMod, registerPermissionCheck } from '../src/register.js'
-import { commands, defineMod, device, sessions, type Device } from '../src/mod.js'
+import { commands, defineMod, device, DeviceId, sessions, type Device } from '../src/mod.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { processEvents } from '../src/session/session.js'
 import { Message } from '../src/session/context/turn/message/message.js'
@@ -803,13 +803,13 @@ test("a device id is the computer's machine id hashed for cmod the way systemd's
     },
   }
 
-  expect((await readDeviceOn(linux))[0]).toEqual({ id: 'dc896649b2c644849a1caf192c072c77', name: 'host', os: 'linux', arch: 'arm64' })
-  expect((await readDeviceOn(mac))[0]).toEqual({ id: '2e08a4bd6c674208b4d150deaa95ebc6', name: 'Mac-mini', os: 'darwin', arch: 'x64' })
+  expect((await readDeviceOn(linux))[0]).toEqual({ id: DeviceId.parse('dc896649b2c644849a1caf192c072c77'), name: 'host', os: 'linux', arch: 'arm64' })
+  expect((await readDeviceOn(mac))[0]).toEqual({ id: DeviceId.parse('2e08a4bd6c674208b4d150deaa95ebc6'), name: 'Mac-mini', os: 'darwin', arch: 'x64' })
 })
 
 test("a mod reads its device from device.json in the cmod store, which cmod serve writes, and runs no process while the file holds a device", async () => {
   const ran: string[] = []
-  const stored: Device = { id: '2e08a4bd6c674208b4d150deaa95ebc6', name: 'Mac-mini', os: 'darwin', arch: 'arm64' }
+  const stored: Device = { id: DeviceId.parse('2e08a4bd6c674208b4d150deaa95ebc6'), name: 'Mac-mini', os: 'darwin', arch: 'arm64' }
   const computer = (device: string) => ({
     run: (argv: readonly string[]) => {
       ran.push(argv[0] ?? '')
@@ -824,7 +824,7 @@ test("a mod reads its device from device.json in the cmod store, which cmod serv
   const [fromBrokenFile] = await readDeviceOn(computer('{ "id": 7'))
 
   expect([fromFile, ranForFile]).toEqual([stored, []])
-  expect([fromBrokenFile, ran]).toEqual([{ id: 'dc896649b2c644849a1caf192c072c77', name: 'host', os: 'linux', arch: 'arm64' }, ['uname']])
+  expect([fromBrokenFile, ran]).toEqual([{ id: DeviceId.parse('dc896649b2c644849a1caf192c072c77'), name: 'host', os: 'linux', arch: 'arm64' }, ['uname']])
 })
 
 test("a Linux computer whose /etc/machine-id is missing or empty reads D-Bus's /var/lib/dbus/machine-id as systemd does, and one with neither names both files", async () => {
@@ -837,7 +837,7 @@ test("a Linux computer whose /etc/machine-id is missing or empty reads D-Bus's /
       return text
     },
   })
-  const host: Device = { id: 'dc896649b2c644849a1caf192c072c77', name: 'host', os: 'linux', arch: 'arm64' }
+  const host: Device = { id: DeviceId.parse('dc896649b2c644849a1caf192c072c77'), name: 'host', os: 'linux', arch: 'arm64' }
 
   expect((await readDeviceOn(linuxWith({ '/var/lib/dbus/machine-id': id })))[0]).toEqual(host)
   expect((await readDeviceOn(linuxWith({ '/etc/machine-id': '', '/var/lib/dbus/machine-id': id })))[0]).toEqual(host)

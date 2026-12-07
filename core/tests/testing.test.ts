@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { BelowPrompt, Dashboard, defineMod, fs, mods, Note, process, Prompt, Reply, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
+import { BelowPrompt, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -32,7 +32,7 @@ const tickets = defineMod({
 })
 
 test("a mod's own test reads each turn's device, as the cmod plugin's note names it in a live session at each start, resume, and compaction", async () => {
-  const linux = { id: 'dc896649b2c644849a1caf192c072c77', name: 'linux', os: 'linux', arch: 'x64' } as const
+  const linux = { id: DeviceId.parse('dc896649b2c644849a1caf192c072c77'), name: 'linux', os: 'linux', arch: 'x64' } as const
   const where = defineMod({
     name: 'demo',
     setup: () => ({ ranOn: async () => (await sessions.current.turn())?.device ?? null }),
@@ -146,7 +146,7 @@ test("startSession starts a new session that has its own session values, and a r
   await tested.startSession({ source: 'resume', id: 'test-session' })
 
   expect([afterClear, tested.state.session.prompts]).toEqual([0, 1])
-  expect(sessions.current.id).toBe('test-session')
+  expect(sessions.current.id).toBe(SessionId.parse('test-session'))
   expect(sources).toEqual(['clear', 'resume'])
   expect(tested.shown.toasts.filter(({ type }) => type === 'error')).toEqual([])
 })
@@ -166,7 +166,7 @@ test("after /resume to another session, sessions.current.id and the view name th
 
   await tested.startSession({ source: 'resume', id: 'resumed-session' })
 
-  expect(sessions.current.id).toBe('resumed-session')
+  expect(sessions.current.id).toBe(SessionId.parse('resumed-session'))
   expect(heardAtStart).toEqual(['resumed-session'])
   expect((await tested.shown.view.lines()).join('\n')).toContain('This session: resumed-session')
 })
@@ -177,7 +177,7 @@ test('a prompt that names another session, as a fork inside the process sends, l
 
   await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'a side question', session_id: 'fork-session' })
 
-  expect(sessions.current.id).toBe('test-session')
+  expect(sessions.current.id).toBe(SessionId.parse('test-session'))
 })
 
 test("during a /resume's SessionStart, the session id the engine answers is the resumed one, though Claude Code 2.1.317's $.session.id() still answers the old one, so the cmod plugin acts on the resumed session in place instead of relaying to it", async () => {
@@ -957,6 +957,6 @@ test("raise.beforeContextEnd asks about the session's compaction, or a task's wi
 
   await tested.raise.beforeContextEnd()
   await tested.raise.beforeContextEnd({ task })
-  await expect(tested.raise.beforeContextEnd({ task: 'task-missing' })).rejects.toThrow('demo has no task task-missing. Start it with tested.startTask.')
+  await expect(tested.raise.beforeContextEnd({ task: SessionId.parse('task-missing') })).rejects.toThrow('demo has no task task-missing. Start it with tested.startTask.')
   expect(ending).toEqual([{ number: 2 }, { number: 1, task }])
 })

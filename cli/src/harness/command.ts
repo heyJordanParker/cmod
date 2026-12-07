@@ -3,6 +3,7 @@ import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { whenParentEnds } from '../process.js'
 import { capabilities, detach, exportSession, followClaudeCode, fork, importSession, launch, snapshot } from './claude-code.js'
 
@@ -38,10 +39,10 @@ export async function run(argv: string[]): Promise<number> {
       const spec = launch(intent)
       return { ...spec, args: [...spec.args], env: { ...spec.env } }
     },
-    fork: (source, options) => fork(source, options ?? {}),
-    exportSession: (session, to) => exportSession(session, to),
+    fork: (source, options) => fork(SessionId.parse(source), options ?? {}),
+    exportSession: (session, to) => exportSession(SessionId.parse(session), to),
     importSession: (from) => importSession(from),
-    snapshot: (of) => snapshot(of) as never,
+    snapshot: (of) => snapshot('session' in of ? { session: SessionId.parse(of.session) } : of) as never,
   })
   await new Promise(() => undefined)
   return 0

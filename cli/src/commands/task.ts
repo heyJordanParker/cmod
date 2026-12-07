@@ -6,6 +6,7 @@ import { givenMetadataOf, stopSession } from '../claude.js'
 import { harnessFieldsOf, startSession } from '../launch.js'
 import { writeAtomically } from '../files.js'
 import { withScript } from '../script.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
@@ -71,11 +72,12 @@ export async function run(argv: string[]): Promise<number> {
   const handed = { ...fields, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }) }
   if (values.at !== undefined && !values.clone) throw new Error('cmod task start --at takes --clone, because it names the last message of the fork.')
   if (values.from !== undefined && !values.clone) throw new Error('cmod task start --from takes --clone, because it names the session the fork copies.')
-  const session = process.env['CLAUDE_CODE_SESSION_ID']
-  if (session === undefined || session === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
+  const given = process.env['CLAUDE_CODE_SESSION_ID']
+  if (given === undefined || given === '') throw new Error('cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.')
+  const session = SessionId.parse(given)
   const cwd = resolve(values.cwd ?? process.cwd())
   const metadata = givenMetadataOf(values.metadata, 'cmod task start')
-  const fork = values.clone ? { source: values.from ?? session, ...(values.at === undefined ? {} : { at: values.at }) } : undefined
+  const fork = values.clone ? { source: values.from === undefined ? session : SessionId.parse(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
   const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, fields: handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
   const started = await withScript('task', cwd, (script) => startSession(() => script.providers(harnessInterface), asked))
   await writeAtomically(join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session, `${started.id}.json`), JSON.stringify(started))

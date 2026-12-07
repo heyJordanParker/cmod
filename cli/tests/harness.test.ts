@@ -4,13 +4,14 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
 import type { HarnessChange } from '@cmodjs/core/src/session/session.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
 import { deleteTemporaryHomes, spawningTestLimitMs, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
 
-const session = '7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19'
+const session = SessionId.parse('7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19')
 
 const row = (uuid: string, cwd: string, text: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: session, cwd, message: { role: 'user', content: text } })}\n`
 
@@ -54,7 +55,7 @@ test("a session exports whole, then only what changed after the cursor, and impo
 })
 
 test('a launch starts Claude Code on the id it names, with the model, effort, agent, title, and settings the start asked for', () => {
-  const spec = launch({ kind: 'start', session, cwd: '/work/shop', prompt: 'Fix the cart', title: 'Cart fix', model: 'sonnet', effort: 'low', agentType: 'reviewer', parent: 'b0b0b0b0-0000-4000-8000-000000000000', options: { compactAt: '120000' } }, new Date('2026-12-07T10:00:00.000Z'))
+  const spec = launch({ kind: 'start', session, cwd: '/work/shop', prompt: 'Fix the cart', title: 'Cart fix', model: 'sonnet', effort: 'low', agentType: 'reviewer', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000'), options: { compactAt: '120000' } }, new Date('2026-12-07T10:00:00.000Z'))
 
   expect(spec).toEqual({
     program: claudeCode(),

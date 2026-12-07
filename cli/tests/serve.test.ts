@@ -3,7 +3,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { appendFile, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { sessionMetadataOf } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
@@ -629,7 +629,7 @@ test.concurrent("update of metadata on an ended Claude Code session appends one 
 
   expect(rows.length).toBe(3)
   expect(rows[2]).toMatchObject({ type: 'system', parentUuid: 'ended-a', isSidechain: false, sessionId: 'ended', cwd: project(home) })
-  expect(sessionMetadataOf(String(rows[2]?.['content']))).toEqual({ harness: 'claude-code', isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })
+  expect(sessionMetadataOf(String(rows[2]?.['content']))).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })
   expect(described.map(({ id, metadata }) => ({ id, metadata }))).toEqual([{ id: 'ended', metadata: { anyhost: { effort: 'xhigh' } } }])
   expect(refused).toBe('cmod/Sessions.update takes the calling mod as context.caller, the name of the metadata entry it sets.')
 })

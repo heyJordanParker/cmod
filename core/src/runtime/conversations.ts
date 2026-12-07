@@ -1,3 +1,4 @@
+import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, TaskId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
 import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
@@ -32,8 +33,8 @@ type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 type Watch = { readonly mod: string; readonly target: string; readonly list: readonly Listened[] }
 
 type Relay =
-  | { readonly kind: 'act'; readonly id: string; readonly from: string; readonly caller: string; readonly action: Act; readonly input: unknown; readonly task?: string }
-  | { readonly kind: 'goal'; readonly task?: string; readonly text: string }
+  | { readonly kind: 'act'; readonly id: string; readonly from: string; readonly caller: string; readonly action: Act; readonly input: unknown; readonly task?: TaskId }
+  | { readonly kind: 'goal'; readonly task?: TaskId; readonly text: string }
   | { readonly kind: 'taskEnd'; readonly task: TaskData }
 
 const relayKinds: ReadonlySet<unknown> = new Set(['act', 'goal', 'taskEnd'] satisfies Relay['kind'][])
@@ -117,8 +118,8 @@ export function serveConversations({
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
   const watched = new Map<string, Watch>()
   let listenerFiles: Promise<unknown> = Promise.resolve()
-  let session = ''
-  let conversation: Conversation = createConversation(emptyConversation(''))
+  let session = noSession
+  let conversation: Conversation = createConversation(emptyConversation(noSession))
   let starting: Promise<void> = Promise.resolve()
   let listening: Promise<void> = Promise.resolve()
   let hasHeardListeners = false
@@ -218,7 +219,7 @@ export function serveConversations({
     if (e.notification_type === 'permission_prompt' && last !== undefined) waitFor(last)
     return next(e)
   })
-  const endTurn = (ending: TurnEnding, task?: string) => <Below extends { readonly block?: string }>(below: Below, isInterrupted = false): Below => {
+  const endTurn = (ending: TurnEnding, task?: TaskId) => <Below extends { readonly block?: string }>(below: Below, isInterrupted = false): Below => {
     if (below.block !== undefined) return below
     engineTurns.delete(task ?? '')
     if (!isInterrupted) dispatch(conversation.endTurn(new Date().toISOString(), ending, task))
@@ -293,7 +294,7 @@ export function serveConversations({
     }
     return endTurn({ reason: 'failed', failure: text })(await next(e))
   })
-  router.add('classic.SubagentStop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, e.agent_id)(await next(e), next.signal.aborted))
+  router.add('classic.SubagentStop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted))
   router.add('classic.Stop', async (e, next) => {
     const below = await next(e)
     if (below.block === undefined && !next.signal.aborted) {
@@ -360,7 +361,7 @@ export function serveConversations({
       const pid = Number(env['CLAUDE_PID'])
       return Number.isInteger(pid) && pid > 0 ? pid : undefined
     }))
-  const shellParent = async (): Promise<string | undefined> => {
+  const shellParent = async (): Promise<SessionId | undefined> => {
     const pid = await processId()
     if (pid === undefined) return undefined
     const listed = await claude.process.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,lstart='], { env: { TZ: 'UTC', LC_ALL: 'C' } })
@@ -378,7 +379,7 @@ export function serveConversations({
     for (let each = processes.get(pid)?.parent, steps = 0; each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
       const text = await claude.fs.read(`${configRoot}/sessions/${each}.json`).catch(ifMissing(undefined))
       const record: unknown = text === undefined ? undefined : JSON.parse(text)
-      if (!isObject(record) || typeof record['sessionId'] !== 'string') continue
+      if (!isObject(record) || !SessionId.is(record['sessionId'])) continue
       if (typeof record['procStart'] !== 'string' || record['procStart'].replace(/\s+/g, ' ') === processes.get(each)?.startedAt) return record['sessionId']
     }
     return undefined
@@ -440,7 +441,7 @@ export function serveConversations({
     sessionCode,
     device: async () => {
       const { id, name } = await claude.device.read().catch((error: unknown) => {
-        if (error instanceof MissingMachineId) return { id: '', name: '' }
+        if (error instanceof MissingMachineId) return { id: noDevice, name: '' }
         throw error
       })
       return { id, name }
@@ -496,16 +497,16 @@ export function serveConversations({
 
   const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(await providers(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
 
-  let color: SessionColor = { session: '' }
+  let color: SessionColor = { session: noSession }
   let onColor: (told: SessionColor) => void = () => undefined
 
-  const recolor = (id: string, picked: string | undefined) => {
+  const recolor = (id: SessionId, picked: string | undefined) => {
     if (session !== id) return
     color = { session: id, ...(picked === undefined ? {} : { color: picked }) }
     onColor(color)
   }
 
-  const readColor = (id: string) =>
+  const readColor = (id: SessionId) =>
     void listAll({ project: project(), everyProject: true, running: true })
       .then((running) => recolor(id, running.find((each) => each.id === id)?.color))
       .catch((error: unknown) => report('color', `Could not read the color of session ${id}`, error))
@@ -607,7 +608,7 @@ export function serveConversations({
     if (wasHeard || wasWatching.length > 0) void saveListeners().catch((error: unknown) => report('listeners', `Kept the listeners of ${mod}, which left this session`, error))
   }
 
-  const changeGoal = (task: string | undefined, text: string) => dispatch(task === undefined ? conversation.changeGoal(text) : [{ type: GoalChange, goal: { text, task } }])
+  const changeGoal = (task: TaskId | undefined, text: string) => dispatch(task === undefined ? conversation.changeGoal(text) : [{ type: GoalChange, goal: { text, task } }])
 
   const place = (): Place => {
     const { context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = conversation.state
@@ -661,8 +662,8 @@ export function serveConversations({
     const compacted = await next(e)
     if (e.trigger === 'precompute' || compacted.skip !== undefined || session === '') return compacted
     const at = new Date().toISOString()
-    const boundary: Row = { id: `compact:${e.agentId ?? session}:${at}`, at, type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }
-    void take(boundary, e.agentId).catch((error: unknown) => report('compact', 'Missed a compaction', error))
+    const boundary: Row = { id: MessageId.parse(`compact:${e.agentId ?? session}:${at}`), at, type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }
+    void take(boundary, agentOf(e.agentId)).catch((error: unknown) => report('compact', 'Missed a compaction', error))
     return compacted
   }
   router.add('session.compact', recordCompaction, (e, _error, next) => recordCompaction(e, next))
@@ -689,7 +690,7 @@ export function serveConversations({
     })
   }
 
-  const start = (id: string, source: string, agentType: string | undefined) => {
+  const start = (id: SessionId, source: string, agentType: string | undefined) => {
     if (id === session) return
     const previous = session
     session = id
@@ -738,7 +739,7 @@ export function serveConversations({
 
   const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
-  const tellMetadata = async (id: string) => {
+  const tellMetadata = async (id: SessionId) => {
     const metadata = await heldMetadata()
     if (session !== id) return
     described = { session: id, ...metadata }
@@ -760,7 +761,7 @@ export function serveConversations({
     return written
   }
 
-  const describeStart = async (id: string, isNew: boolean) => {
+  const describeStart = async (id: SessionId, isNew: boolean) => {
     if (isNew) {
       const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
       const started = startedMetadata(env, !isInteractive)
@@ -835,7 +836,7 @@ export function serveConversations({
     if (text !== conversation.state.goal) changeGoal(undefined, text)
   }
 
-  const take = async (row: Row, task: string | undefined) => {
+  const take = async (row: Row, task: TaskId | undefined) => {
     await starting
     if (task !== undefined && conversation.state.tasks[task] === undefined) {
       const waiting = waitingRows.get(task) ?? []
@@ -855,14 +856,14 @@ export function serveConversations({
   }
 
   router.add('classic.SessionStart', async (e, next) => {
-    start(e.session_id, e.source, e.agent_type)
+    start(SessionId.parse(e.session_id), e.source, e.agent_type)
     return next(e)
   })
   void (async () => {
     const id = await claude.session.id()
     if (id === '') return
     const isRunning = await claude.fs.exists((await claude.session.info()).transcriptPath)
-    if (session === '' && isRunning) start(id, 'resume', undefined)
+    if (session === '' && isRunning) start(SessionId.parse(id), 'resume', undefined)
   })().catch((error: unknown) => claude.ui.warn('serve:register', `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`))
   router.add('classic.SessionEnd', async (e, next) => {
     if (subscribed.size > 0 || watched.size > 0 || served.listened().length > 0) await saveListeners(true).catch((error: unknown) => report('follow', 'Left its listeners registered', error))
@@ -873,7 +874,7 @@ export function serveConversations({
     const kept = await next(e)
     if (kept.deny !== undefined || session === '' || e.door === 'queue') return kept
     const cwd = e.message.type === 'assistant' ? await claude.session.cwd() : ''
-    void take(rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd), e.agentId).catch((error: unknown) => report('append', 'Missed a message', error))
+    void take(rowOfAppend({ uuid: kept.uuid, door: e.door, origin: e.origin, message: kept.message }, new Date().toISOString(), cwd), agentOf(e.agentId)).catch((error: unknown) => report('append', 'Missed a message', error))
     return kept
   }
   router.add('session.append', recordAppend, (e, _error, next) => recordAppend(e, next))
@@ -893,9 +894,9 @@ export function serveConversations({
   const recordSpawn: RoutedHook<'agent.spawn'> = async (e, next) => {
     const spawned = await next(e)
     if (spawned.deny !== undefined || spawned.agentId === undefined) return spawned
-    const id = spawned.agentId
+    const id = AgentId.parse(spawned.agentId)
     await starting
-    const opened: TaskData = { id, title: e.description, ...ownerOfSpawn(e.subagentType, session), model: spawned.model, openedBy: e.tool_use_id, openedAt: new Date().toISOString(), ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }) }
+    const opened: TaskData = { id, title: e.description, ...ownerOfSpawn(e.subagentType, session), model: spawned.model, openedBy: e.tool_use_id, openedAt: new Date().toISOString(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }) }
     dispatch(conversation.startTask(opened))
     const waiting = waitingRows.get(id) ?? []
     waitingRows.delete(id)
@@ -997,7 +998,7 @@ export function serveConversations({
     if (action === 'startBackgroundTask') return startBackground(taskStartArgsOf(input))
     if (action === 'forkSession') {
       const fork = input as TaskStartArgs & { readonly at?: string; readonly source: string }
-      return startBackground(fork, fork.source, fork.at)
+      return startBackground(fork, SessionId.parse(fork.source), fork.at)
     }
     if (action === 'fork' || action === 'clone') {
       const fork = input as TaskStartArgs & { readonly at?: string }
@@ -1032,11 +1033,11 @@ export function serveConversations({
     return null
   }
 
-  const startBackground = async (task: TaskStartArgs, forkedFrom?: string, at?: string): Promise<TaskData> => {
+  const startBackground = async (task: TaskStartArgs, forkedFrom?: SessionId, at?: string): Promise<TaskData> => {
     if (task.title.trim() === '') throw new Error('a task needs a title.')
     if (task.name !== undefined) throw new Error('a background task takes no name.')
     const fresh: Partial<TaskStartArgs> = task
-    const asked: TaskData = { id: '', title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+    const asked: TaskData = { id: unsavedTask, title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
     const answer = (await wants(TaskStart)) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined
     if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
     const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
@@ -1125,7 +1126,7 @@ export function serveConversations({
     }))
 
   const liveContext = (task: unknown): ContextData[] => {
-    if (typeof task === 'string') {
+    if (TaskId.is(task)) {
       const running = conversation.state.tasks[task]
       return running === undefined ? [] : [{ number: running.context, openedAt: running.contextOpenedAt ?? running.openedAt, task, ...(running.closedAt === undefined ? {} : { closedAt: running.closedAt }) }]
     }
@@ -1218,7 +1219,7 @@ export function serveConversations({
     },
     async [conversationMethods.updateGoal](request) {
       const id = String(request['session'])
-      const task = typeof request['task'] === 'string' ? request['task'] : undefined
+      const task = TaskId.is(request['task']) ? request['task'] : undefined
       const text = String(request['text'])
       await claude.fs.write(`${goals}/${task ?? id}.txt`, text)
       await starting

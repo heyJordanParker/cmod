@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { program, type Program } from '@cmodjs/core/src/jobs/program.js'
 import { defineMod, providers, sessions } from '@cmodjs/core/src/mod.js'
+import { DeviceId, SessionId } from '@cmodjs/core/src/ids.js'
 import type { ProgramInstance } from '@cmodjs/core/src/records.js'
 import { interfaceListeners, interfaceServer, listeningOf, methodName, providersIn, type InterfaceListeners } from '@cmodjs/core/src/runtime/interfaces.js'
 import { connectRpc, rpcRoutes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -536,7 +537,7 @@ case "$1" in
 esac
 `
 
-type DeviceHome = { readonly home: string; readonly device: { readonly id: string; readonly name: string }; readonly address: string }
+type DeviceHome = { readonly home: string; readonly device: { readonly id: DeviceId; readonly name: string }; readonly address: string }
 
 async function deviceHome(name: string, platform: string, files: (home: string) => Record<string, string> = () => ({})): Promise<DeviceHome> {
   const home = await temporaryHome()
@@ -552,7 +553,7 @@ async function deviceHome(name: string, platform: string, files: (home: string) 
   })
   await startCmod(home, 'serve').firstLine()
   const { id } = JSON.parse((await cmod(home, 'device', '--json')).stdout) as { readonly id: string }
-  return { home, device: { id, name }, address: join(home, '.local/share/cmod/serve.sock') }
+  return { home, device: { id: DeviceId.parse(id), name }, address: join(home, '.local/share/cmod/serve.sock') }
 }
 
 async function startProgram(home: string, program: string) {
@@ -603,7 +604,7 @@ test("a session lists another device's sessions with that device, and a message 
   await nextMailChange()
   await nextMailChange()
 
-  expect(listed.map((each) => [each.id, each.device])).toEqual([['devbox-1', devbox.device]])
+  expect(listed.map((each) => [each.id, each.device])).toEqual([[SessionId.parse('devbox-1'), devbox.device]])
   expect(sent).toMatchObject({ id: 1, state: 'queued', isConnected: false })
   expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-8)).toEqual(['--resume', 'devbox-1', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
@@ -628,7 +629,7 @@ test('a message to an ended session that a program on this computer owns goes to
   await sessionOn(mac.home).start()
   const nextMailChange = await serveChanges(mac.home).listen('cmod/Sessions', { session: 'devbox-1', part: 'mail' })
 
-  const sent = await (await sessions.get('devbox-1')).send({ type: 'prompt', text: 'Run it again' })
+  const sent = await (await sessions.get(SessionId.parse('devbox-1'))).send({ type: 'prompt', text: 'Run it again' })
   await nextMailChange()
   await nextMailChange()
 
@@ -761,7 +762,7 @@ async function sessionsProvidersOn(home: string) {
 test('a call on a session that a connect() program throws NotHeld for goes on to the next cmod/Sessions provider, which answers it', async () => {
   await sessionsProvidersOn(await servedHome())
 
-  const usage = await (await sessions.get('s1')).usage()
+  const usage = await (await sessions.get(SessionId.parse('s1'))).usage()
 
   expect(usage.model).toBe('devbox s1')
 })
@@ -769,7 +770,7 @@ test('a call on a session that a connect() program throws NotHeld for goes on to
 test("any other error a connect() program's cmod/Sessions method throws ends the call with its message, and no later provider answers it", async () => {
   await sessionsProvidersOn(await servedHome())
 
-  const failed = await (await sessions.get('s2')).usage().then(
+  const failed = await (await sessions.get(SessionId.parse('s2'))).usage().then(
     () => 'answered',
     (error: unknown) => (error as Error).message,
   )

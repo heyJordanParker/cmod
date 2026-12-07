@@ -13,12 +13,19 @@ import { Skill } from '../../src/session/context/turn/message/skill.js'
 import { ToolCall } from '../../src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '../../src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '../../src/session/context/turn/turn.js'
-import { sessionMetadataOf, sessionMetadataText, type SessionMetadata } from '../../src/records.js'
+import { claudeCodeHarness, sessionMetadataOf, sessionMetadataText, type SessionMetadata } from '../../src/records.js'
+import { AgentId, DeviceId, MessageId, SessionId } from '../../src/ids.js'
 import { createConversation, emptyConversation, metadataOf, type SessionChange } from '../../src/session/conversation.js'
 import { GoalChange } from '../../src/session/goal/goal.js'
 import { TaskEnd, TaskStart } from '../../src/session/goal/task.js'
 
 let seconds = 0
+
+const s1 = SessionId.parse('s1')
+
+const p1 = SessionId.parse('p1')
+
+const agent = AgentId.parse
 
 function line(fields: Readonly<Record<string, unknown>>): Row {
   seconds += 1
@@ -38,7 +45,7 @@ const turnEnded = () => line({ type: 'system', subtype: 'turn_duration', content
 const kinds = (changes: readonly SessionChange[]) => changes.map((change) => (change.type === Message ? change.message.type : change.type))
 
 test('a prompt opens the first context and a turn, sets the goal, and is placed in its own turn', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
 
   const changes = conversation.add(typed('Rename the tree pane'))
   const prompt = changes.find((change) => change.type === Message)
@@ -48,16 +55,16 @@ test('a prompt opens the first context and a turn, sets the goal, and is placed 
 })
 
 test("every message names the agent type of the agent it belongs to: a task's agent's, and the session's own once it runs as an agent", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   const before = conversation.add(typed('Plan the release'))
   conversation.changeAgentType('release-captain')
   conversation.add(said({ type: 'text', text: 'Planning.' }))
-  conversation.startTask({ id: 'a1', title: 'Explore the code', agentType: 'Explore', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:00.000Z' })
-  conversation.startTask({ id: 'a2', title: 'Try a fork', forkedFrom: 's1', openedBy: 'toolu_2', openedAt: '2026-10-13T10:00:00.000Z' })
+  conversation.startTask({ id: agent('a1'), title: 'Explore the code', agentType: 'Explore', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:00.000Z' })
+  conversation.startTask({ id: agent('a2'), title: 'Try a fork', forkedFrom: s1, openedBy: 'toolu_2', openedAt: '2026-10-13T10:00:00.000Z' })
 
   const main = conversation.add(typed('Ship it'))
-  const explored = conversation.add(typed('Find the tree pane'), 'a1')
-  const forked = conversation.add(typed('Try it another way'), 'a2')
+  const explored = conversation.add(typed('Find the tree pane'), agent('a1'))
+  const forked = conversation.add(typed('Try it another way'), agent('a2'))
   const agentTypes = (changes: readonly SessionChange[]) => changes.flatMap((change) => (change.type === Message ? [change.message.agentType] : change.type === TurnStart ? [change.turn.prompt.agentType] : []))
 
   expect(agentTypes(before)).toEqual([undefined, undefined])
@@ -68,21 +75,21 @@ test("every message names the agent type of the agent it belongs to: a task's ag
 })
 
 test("Claude's text and tool calls in one row become a Reply and a ToolCall, each with its own id", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Read the tree'))
 
   const row = said({ type: 'text', text: 'Reading it.' }, { type: 'tool_use', id: 'toolu_1', name: 'Read', input: { file_path: '/work/tree.ts' } })
   const messages = conversation.add(row).flatMap((change) => (change.type === Message ? [change.message] : []))
 
   expect(messages.map((message) => [message.type, message.id])).toEqual([
-    [Reply, `${row.id}:0`],
-    [ToolCall, `${row.id}:1`],
+    [Reply, MessageId.parse(`${row.id}:0`)],
+    [ToolCall, MessageId.parse(`${row.id}:1`)],
   ])
   expect(messages[1]).toMatchObject({ name: 'Read', callId: 'toolu_1', input: { file_path: '/work/tree.ts' } })
 })
 
 test('a tool result becomes a ToolResult, and the turn ends at turn_duration with its closing time', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Read the tree'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} }))
 
@@ -96,7 +103,7 @@ test('a tool result becomes a ToolResult, and the turn ends at turn_duration wit
 })
 
 test('a compact boundary ends the context and opens the next, and the summary row adds no message', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Rename the tree pane'))
 
   const compacted = conversation.add(line({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' }))
@@ -110,7 +117,7 @@ test('a compact boundary ends the context and opens the next, and the summary ro
 })
 
 test('each origin names its sender', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   const senderOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message && 'from' in change.message ? [change.message.from] : []))
 
   expect(senderOf(typed('from the keyboard', { kind: 'human' }))).toEqual([{ type: Person }])
@@ -124,7 +131,7 @@ test('each origin names its sender', () => {
 
 
 test('a meta row is a Note, a skill row a Skill, a nested CLAUDE.md an InstructionFile, and a system line a Notice', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Start'))
   const messageOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message ? [change.message] : []))[0]
 
@@ -135,7 +142,7 @@ test('a meta row is a Note, a skill row a Skill, a nested CLAUDE.md an Instructi
 })
 
 test('a file Claude Code attaches by itself is an AttachedFile: its contents, a reference without them, or a change', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Start'))
   const messageOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message ? [change.message] : []))[0]
 
@@ -145,7 +152,7 @@ test('a file Claude Code attaches by itself is an AttachedFile: its contents, a 
 })
 
 test('a file Claude Code attaches as the session runs is an AttachedFile with the path its text names', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Start'))
   const text = 'Called the Read tool with the following input: {"file_path":"/work/src/total.ts"}\nResult of calling the Read tool: 1\texport const total = 0'
   const row = rowOfAppend({ uuid: 'a1', door: 'attachment', origin: { kind: 'engine' }, message: { type: 'attachment', name: 'file', content: [{ type: 'text', text }] } }, '2026-10-22T10:00:00Z', '/work')
@@ -170,7 +177,7 @@ test('an instruction file Claude Code adds as it runs names its path, with or wi
 })
 
 test('a slash command reads as the command a person typed, and its local output adds no message', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   const textOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message && change.message.type === Prompt ? [change.message.text] : []))
 
   expect(textOf(typed('<command-name>/review</command-name>\n<command-args>12</command-args>'))).toEqual(['/review 12'])
@@ -178,13 +185,13 @@ test('a slash command reads as the command a person typed, and its local output 
 })
 
 test('a slash command a plugin ran adds no prompt, so mods never hear it as one', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
 
   expect(conversation.add(typed('<command-name>/reload-plugins</command-name>', { kind: 'plugin', name: 'cmod' })).filter((change) => change.type === Message)).toEqual([])
 })
 
 test('the row Claude Code writes when the person stops a turn adds no prompt', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
 
   const stopped = [conversation.add(typed('[Request interrupted by user]')), conversation.add(typed('[Request interrupted by user for tool use]'))].flat()
 
@@ -192,24 +199,24 @@ test('the row Claude Code writes when the person stops a turn adds no prompt', (
 })
 
 test('a task opened by an Agent call keeps its own messages and ends at the call result', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
 
-  const started = conversation.startTask({ id: 'agent-3', title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
-  const inTask = conversation.add(said({ type: 'text', text: 'Found it in tree.ts.' }), 'agent-3')
+  const started = conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  const inTask = conversation.add(said({ type: 'text', text: 'Found it in tree.ts.' }), agent('agent-3'))
   const ended = conversation.add(answered('toolu_9', 'found it'))
 
   expect(kinds(started)).toEqual([TaskStart])
-  expect(inTask.map((change) => change.type === Message && [change.message.task, change.message.turn, change.message.context])).toEqual([['agent-3', undefined, 1]])
+  expect(inTask.map((change) => change.type === Message && [change.message.task, change.message.turn, change.message.context])).toEqual([[agent('agent-3'), undefined, 1]])
   expect(kinds(ended)).toEqual([ToolResult, TaskEnd])
 })
 
 test('a task launched in the background ends at its task notification, not at the launch result', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  conversation.startTask({ id: 'agent-3', title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
 
   const launched = conversation.add(answered('toolu_9', 'Async agent launched successfully.'))
   const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><tool-use-id>toolu_9</tool-use-id><summary>Found the pane.</summary></task-notification>' } }))
@@ -220,10 +227,10 @@ test('a task launched in the background ends at its task notification, not at th
 })
 
 test("a rewritten task notification keeps the envelope that ends the task, with the new summary", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  conversation.startTask({ id: 'agent-3', title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(answered('toolu_9', 'Async agent launched successfully.'))
   const original = line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><tool-use-id>toolu_9</tool-use-id><summary>Found the pane.</summary></task-notification>' } })
 
@@ -234,7 +241,7 @@ test("a rewritten task notification keeps the envelope that ends the task, with 
 })
 
 test("each mod's note in a hook's row is a Note from that mod, and another plugin's untagged context is none", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Read the docs'))
   const row = line({ type: 'attachment', attachment: { type: 'hook_additional_context', hookName: 'PostToolUse', content: ['<demo_mod>\nsrc/CLAUDE.md is held.\n</demo_mod>\n\n<other_mod>\nRead only.\n</other_mod>', 'from another plugin'] } })
 
@@ -248,7 +255,7 @@ test("each mod's note in a hook's row is a Note from that mod, and another plugi
 })
 
 test("mail the cmod plugin appended beside its one-line prompt reads back as one Prompt, the whole message from cmod", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   const mail = '<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts third line.\n</cmod-message>'
 
   const submitted = conversation.add(line({ type: 'user', origin: { kind: 'plugin', name: 'cmod' }, message: { role: 'user', content: 'The cmod plugin sent a message:\nMessage 8068 from Site worker (52e137af)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns.' } }))
@@ -259,7 +266,7 @@ test("mail the cmod plugin appended beside its one-line prompt reads back as one
 })
 
 test("a plugin's appended note reads back as a Note from the mod its tag names", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Ship it'))
 
   const noted = conversation.add(line({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'rulebook', content: [{ type: 'text', text: '<rulebook_mod>\n- Never write em dashes.\n</rulebook_mod>' }] } }))
@@ -268,7 +275,7 @@ test("a plugin's appended note reads back as a Note from the mod its tag names",
 })
 
 test("a hook's row as the running session appends it gives the same Notes, and a note cleared to '' leaves no tag", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Read the docs'))
   const text = '<system-reminder>\nPostToolUse:Bash hook additional context: <alpha_mod>\nAlpha note\n</alpha_mod>\n<Beta.Tools_mod>\nBeta note\n</Beta.Tools_mod>\n</system-reminder>'
   const row = rowOfAppend({ uuid: 'h1', door: 'hook-context', origin: undefined, message: { type: 'attachment', name: 'hook_additional_context', content: [{ type: 'text', text }] } }, '2026-10-18T10:00:00.000Z', '/work')
@@ -281,7 +288,7 @@ test("a hook's row as the running session appends it gives the same Notes, and a
 })
 
 test("a compaction's note is a Note from its mod, though the compaction wrote it as a user message", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Go on'))
 
   const noted = conversation.add(line({ type: 'user', isCompactSummary: true, message: { role: 'user', content: '<demo_mod>\nDocs held: none.\n</demo_mod>' } }))
@@ -303,29 +310,29 @@ test("rewriting a tool result's text keeps its images", () => {
 })
 
 test('every task a workflow call started ends when the call returns, and a notification ends only the task it names', () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Review the change'))
   conversation.add(said({ type: 'tool_use', id: 'workflow-call', name: 'Agent', input: { prompt: 'review' } }))
-  for (const id of ['worker-1', 'worker-2']) conversation.startTask({ id, title: id, agentType: 'reviewer', openedBy: 'workflow-call', openedAt: '2026-10-13T10:01:00.000Z' })
+  for (const id of ['worker-1', 'worker-2']) conversation.startTask({ id: agent(id), title: id, agentType: 'reviewer', openedBy: 'workflow-call', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(said({ type: 'tool_use', id: 'async-call', name: 'Agent', input: { prompt: 'watch' } }))
-  for (const id of ['watcher-1', 'watcher-2']) conversation.startTask({ id, title: id, agentType: 'watcher', openedBy: 'async-call', openedAt: '2026-10-13T10:01:00.000Z' })
+  for (const id of ['watcher-1', 'watcher-2']) conversation.startTask({ id: agent(id), title: id, agentType: 'watcher', openedBy: 'async-call', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(answered('async-call', 'Async agent launched successfully.'))
 
   const returned = conversation.add(answered('workflow-call', 'Both reviews are done.'))
   const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><task-id>watcher-2</task-id><tool-use-id>async-call</tool-use-id><summary>Done.</summary></task-notification>' } }))
 
-  expect(returned.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual(['worker-1', 'worker-2'])
-  expect(notified.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual(['watcher-2'])
+  expect(returned.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual([agent('worker-1'), agent('worker-2')])
+  expect(notified.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual([agent('watcher-2')])
 })
 
 test("an async task ends only at a notification whose status ends it, found by its task id when the call is gone, and a TaskStop ends it as killed", () => {
   const notification = (task: string, status: string, call?: string) => line({ type: 'user', isMeta: true, message: { role: 'user', content: `<task-notification><task-id>${task}</task-id>${call === undefined ? '' : `<tool-use-id>${call}</tool-use-id>`}<status>${status}</status><summary>Agent "${task}" ${status}</summary></task-notification>` } })
   const endedIn = (changes: readonly SessionChange[]) => changes.flatMap((change) => (change.type === TaskEnd ? [[change.task.id, change.task.status]] : []))
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Run the lanes'))
   for (const id of ['laws', 'speed', 'engine']) {
     conversation.add(said({ type: 'tool_use', id: `call-${id}`, name: 'Agent', input: { prompt: id, run_in_background: true } }))
-    conversation.startTask({ id, title: id, agentType: 'claude', openedBy: `call-${id}`, openedAt: '2026-10-13T10:01:00.000Z' })
+    conversation.startTask({ id: agent(id), title: id, agentType: 'claude', openedBy: `call-${id}`, openedAt: '2026-10-13T10:01:00.000Z' })
     conversation.add(answered(`call-${id}`, 'Async agent launched successfully.'))
   }
 
@@ -335,14 +342,14 @@ test("an async task ends only at a notification whose status ends it, found by i
   conversation.add(said({ type: 'tool_use', id: 'stop-1', name: 'TaskStop', input: { task_id: 'engine' } }))
   const stopped = conversation.add(answered('stop-1', 'Stopped engine.'))
 
-  expect([endedIn(waiting), endedIn(finished), endedIn(failed), endedIn(stopped)]).toEqual([[], [['laws', 'completed']], [['speed', 'failed']], [['engine', 'killed']]])
+  expect([endedIn(waiting), endedIn(finished), endedIn(failed), endedIn(stopped)]).toEqual([[], [[agent('laws'), 'completed']], [[agent('speed'), 'failed']], [[agent('engine'), 'killed']]])
 })
 
 test('a conversation restarted from its saved state keeps its open turn, goal, and tasks', () => {
-  const first = createConversation(emptyConversation('s1'))
+  const first = createConversation(emptyConversation(s1))
   first.add(typed('Find the pane'))
   first.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  first.startTask({ id: 'agent-3', title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  first.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
 
   const restarted = createConversation(first.state)
   const ended = restarted.add(answered('toolu_9', 'found it'))
@@ -353,20 +360,20 @@ test('a conversation restarted from its saved state keeps its open turn, goal, a
 })
 
 test("a task's device note leaves the session's device alone, so the main turns after it keep the device of the main transcript, and the task's turns the device it started on", () => {
-  const mac: Device = { id: 'a'.repeat(32), name: 'mac', os: 'darwin', arch: 'arm64' }
-  const linux: Device = { id: 'b'.repeat(32), name: 'linux', os: 'linux', arch: 'x64' }
+  const mac: Device = { id: DeviceId.parse('a'.repeat(32)), name: 'mac', os: 'darwin', arch: 'arm64' }
+  const linux: Device = { id: DeviceId.parse('b'.repeat(32)), name: 'linux', os: 'linux', arch: 'x64' }
   const noted = (device: Device) => line({ type: 'attachment', attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: [`<cmod_mod>\n${deviceNote(device, '2026-10-13T10:00:00.000Z')}\n</cmod_mod>`] } })
   const deviceOfTurn = (changes: readonly SessionChange[]) => changes.flatMap((change) => (change.type === TurnStart ? [change.turn.device?.name] : []))
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   conversation.add(noted(mac))
   conversation.add(typed('Plan it'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { prompt: 'explore' } }))
-  conversation.startTask({ id: 'agent-1', title: 'Explore', agentType: 'explorer', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:03.000Z' })
+  conversation.startTask({ id: agent('agent-1'), title: 'Explore', agentType: 'explorer', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:03.000Z' })
   conversation.add(noted(linux))
   const built = conversation.add(typed('Build it'))
 
-  const explored = conversation.add(typed('explore'), 'agent-1')
-  conversation.add(noted(mac), 'agent-1')
+  const explored = conversation.add(typed('explore'), agent('agent-1'))
+  conversation.add(noted(mac), agent('agent-1'))
   const shipped = conversation.add(typed('Ship it'))
 
   expect([...deviceOfTurn(built), ...deviceOfTurn(explored), ...deviceOfTurn(shipped)]).toEqual(['linux', 'mac', 'linux'])
@@ -374,30 +381,30 @@ test("a task's device note leaves the session's device alone, so the main turns 
 })
 
 test("a session's newest metadata row names its harness, parent, headless run, and metadata, and no metadata row is a message", () => {
-  const conversation = createConversation(emptyConversation('s1'))
+  const conversation = createConversation(emptyConversation(s1))
   const described = (metadata: SessionMetadata) => line({ type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] })
 
-  const first = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'high' } } }))
+  const first = conversation.add(described({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'high' } } }))
   conversation.add(line({ type: 'user', entrypoint: 'cli', message: { role: 'user', content: 'Upgrade the dependencies' } }))
-  const second = conversation.add(described({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }))
+  const second = conversation.add(described({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } }))
 
-  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: 'claude-code', parent: 'p1', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } })
+  expect(metadataOf(createConversation(conversation.state).state)).toEqual({ harness: claudeCodeHarness, parent: p1, isHeadless: true, metadata: { anyhost: { effort: 'xhigh' }, oneclaude: { account: 'a@b.c' } } })
   expect([...kinds(first), ...kinds(second)]).toEqual([ContextStart])
 })
 
 test('a metadata row written before 10.0.0, which holds labels and no metadata, reads as no metadata', () => {
-  expect(sessionMetadataOf('<cmod_session_metadata>{"harness":"claude-code","isHeadless":false,"labels":{}}</cmod_session_metadata>')).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
+  expect(sessionMetadataOf('<cmod_session_metadata>{"harness":"claude-code","isHeadless":false,"labels":{}}</cmod_session_metadata>')).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: {} })
 })
 
 test('a session with no metadata row is a Claude Code session with no parent or metadata, headless when Claude Code recorded a -p or SDK run', () => {
   const run = (entrypoint: string) => {
-    const conversation = createConversation(emptyConversation('s1'))
+    const conversation = createConversation(emptyConversation(s1))
     conversation.add(line({ type: 'user', entrypoint, message: { role: 'user', content: 'Summarize the logs' } }))
     return metadataOf(conversation.state)
   }
 
-  expect(run('cli')).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
-  expect(run('sdk-cli')).toEqual({ harness: 'claude-code', isHeadless: true, metadata: {} })
-  expect(run('sdk-ts')).toEqual({ harness: 'claude-code', isHeadless: true, metadata: {} })
-  expect(metadataOf(emptyConversation('s1'))).toEqual({ harness: 'claude-code', isHeadless: false, metadata: {} })
+  expect(run('cli')).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: {} })
+  expect(run('sdk-cli')).toEqual({ harness: claudeCodeHarness, isHeadless: true, metadata: {} })
+  expect(run('sdk-ts')).toEqual({ harness: claudeCodeHarness, isHeadless: true, metadata: {} })
+  expect(metadataOf(emptyConversation(s1))).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: {} })
 })

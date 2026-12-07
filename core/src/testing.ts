@@ -20,6 +20,7 @@ import type {
   UiSelectArgument,
 } from 'claude-code'
 import type { CommandReply } from './jobs/slash-command.js'
+import { DeviceId, unsavedTask, type TaskId } from './ids.js'
 import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from './mod.js'
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, readSteps, type Steps } from './records.js'
@@ -115,11 +116,11 @@ type DraftOf<Name extends MessageBefore> = Omit<Extract<MessageDraft, { readonly
 type RaisedOf<Name extends MessageBefore> = Name extends 'ToolResult' ? Omit<DraftOf<Name>, 'output'> & { readonly output: unknown } : DraftOf<Name>
 
 export type Raise = {
-  readonly [Name in MessageBefore as `before${Name}`]: (message: RaisedOf<Name>, options?: { readonly task?: string }) => Promise<AnswerOf<Name> | undefined>
+  readonly [Name in MessageBefore as `before${Name}`]: (message: RaisedOf<Name>, options?: { readonly task?: TaskId }) => Promise<AnswerOf<Name> | undefined>
 } & {
   beforeTaskStart(task: { readonly title: string; readonly agentType?: string; readonly model?: string }): Promise<AnswerOf<'TaskStart'> | undefined>
   beforeTurnEnd(ending?: Pick<Turn, 'answer' | 'failure'>): Promise<AnswerOf<'TurnEnd'> | undefined>
-  beforeContextEnd(options?: { readonly task?: string }): Promise<AnswerOf<'ContextEnd'> | undefined>
+  beforeContextEnd(options?: { readonly task?: TaskId }): Promise<AnswerOf<'ContextEnd'> | undefined>
 } & {
   readonly [Name in ProcessName as `on${Name}`]: (payload: Placed<ProcessPayload[Name]>) => Promise<void>
 } & {
@@ -136,11 +137,11 @@ export type TestedMod<State extends object, Given extends readonly FakeProvider[
   readonly raise: Raise
   fire<N extends FiredEvent>(event: N, input: Args<N>, below?: EventResult<N>): Promise<EventResult<N>>
   settle(): Promise<void>
-  add(message: MessageDraft, options?: { readonly task?: string }): Promise<Message[]>
-  endTurn(ending?: Pick<Turn, 'answer' | 'failure'>, options?: { readonly task?: string }): Promise<void>
+  add(message: MessageDraft, options?: { readonly task?: TaskId }): Promise<Message[]>
+  endTurn(ending?: Pick<Turn, 'answer' | 'failure'>, options?: { readonly task?: TaskId }): Promise<void>
   compact(): Promise<void>
   startSession(start: { readonly source: 'startup' | 'resume' | 'clear' | 'fork'; readonly id?: string }): Promise<void>
-  startTask(task: StartedTask): Promise<string>
+  startTask(task: StartedTask): Promise<TaskId>
   lines(area: Area, props?: { readonly columns?: number }): Promise<string[]>
   lines<K extends Row>(kind: K, props: KindProps<K>, requestId?: string): Promise<string[]>
   type(line: string): Promise<CommandReply>
@@ -363,7 +364,7 @@ export function testMod<State extends object, Declared extends Options = Options
   }
   const asProgram = (index: number) => {
     const { name: named, mod, program, device, methods } = given[index] as FakeProvider
-    return { name: named, mod, program: program as string, ...(device === undefined ? {} : { device }), methods }
+    return { name: named, mod, program: program as string, ...(device === undefined ? {} : { device: { ...device, id: DeviceId.parse(device.id) } }), methods }
   }
   const isFirst = (index: number) => given[index]?.isStarted !== false
   const inSessionChanged = async (index: number, handle: ProvidedHandle) => {
@@ -779,7 +780,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const raise = Object.fromEntries([
     ...beforeEvents
       .filter((named) => named !== 'TaskStart' && named !== 'TurnEnd' && named !== 'ContextEnd')
-      .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: string }) => {
+      .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: TaskId }) => {
         await start()
         const isResult = named === 'ToolResult'
         const message = conversations.draft({ ...draft, ...(isResult ? { output: '' } : {}), type: sessionEvents[named] } as MessageDraft, placed?.task)
@@ -787,7 +788,7 @@ export function testMod<State extends object, Declared extends Options = Options
       }]),
     ['beforeTaskStart', async ({ title, agentType = 'general-purpose', model }: { readonly title: string; readonly agentType?: string; readonly model?: string }) => {
       await start()
-      return asked(TaskStart, { type: TaskStart, task: { id: '', title, agentType, openedBy: '', openedAt: new Date().toISOString(), context: conversations.place().context, ...(model === undefined ? {} : { model }) } })
+      return asked(TaskStart, { type: TaskStart, task: { id: unsavedTask, title, agentType, openedBy: '', openedAt: new Date().toISOString(), context: conversations.place().context, ...(model === undefined ? {} : { model }) } })
     }],
     ['beforeTurnEnd', async (ending: Pick<Turn, 'answer' | 'failure'> = {}) => {
       await start()
@@ -795,7 +796,7 @@ export function testMod<State extends object, Declared extends Options = Options
       if (turn === undefined) throw new Error(`${name} has no turn open to end. Open one with tested.add({ type: Prompt, text: '…' }).`)
       return asked(TurnEnd, { type: TurnEnd, turn: { ...turn, ...ending, closedAt: new Date().toISOString() } })
     }],
-    ['beforeContextEnd', async (placed: { readonly task?: string } = {}) => {
+    ['beforeContextEnd', async (placed: { readonly task?: TaskId } = {}) => {
       await start()
       const where = conversations.place()
       const task = placed.task === undefined ? undefined : where.tasks[placed.task]

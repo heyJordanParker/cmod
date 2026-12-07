@@ -1,4 +1,5 @@
 import type { JsonValue } from 'claude-code'
+import { HarnessId, SessionId } from './ids.js'
 import { checkHotkeys, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { listed, messageOf } from './utils/text.js'
 
@@ -16,7 +17,7 @@ export type InstallRecord = {
   installedBy: InstalledBy | null
 }
 
-export type InstalledBy = { readonly session: string | null; readonly pid: number }
+export type InstalledBy = { readonly session: SessionId | null; readonly pid: number }
 
 export type Steps = {
   install?: string
@@ -464,7 +465,7 @@ export type LogEntry = {
   readonly at: string
   readonly firstAt?: string
   readonly count?: number
-  readonly session?: string
+  readonly session?: SessionId
   readonly versions?: LogVersions
   readonly contact?: Contact
 }
@@ -543,7 +544,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '13.2.1'
+export const coreVersion = '14.0.0'
 
 export const oldestCmodVersion = '10.0.0'
 
@@ -680,15 +681,15 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export const claudeCodeHarness = 'claude-code'
+export const claudeCodeHarness = HarnessId.parse('claude-code')
 
 export type { JsonValue }
 
 export type Metadata = Readonly<Record<string, JsonValue>>
 
 export type SessionMetadata = {
-  readonly harness: string
-  readonly parent?: string
+  readonly harness: HarnessId
+  readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
 }
@@ -762,9 +763,9 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 }
 
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
-  if (!isObject(value) || typeof value['harness'] !== 'string' || typeof value['isHeadless'] !== 'boolean') return undefined
+  if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(typeof value['parent'] === 'string' ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata }
+  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata }
 }
 
 function isTextList(value: unknown): value is string[] {

@@ -16,6 +16,7 @@ import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import { runningEntries, type RunningEntry } from './history.js'
 import type { SessionServer } from './serve.js'
 import { appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 
 const idleSeconds = 30
 
@@ -58,7 +59,7 @@ type Stream = {
   readonly id: string
   send: ((event: string, data: object) => void) | undefined
   columns: number
-  cursor: string | undefined
+  cursor: SessionId | undefined
   tab: string
   isIdleOpen: boolean
   focus: Screen['focus']
@@ -98,14 +99,14 @@ const feedChanges = { part: 'messages' }
 const unitKey = ({ mod, id }: Pick<UiUnit, 'mod' | 'id'>) => `${mod}/${id}`
 
 export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits'> }): WebApp {
-  const agents = new Map<string, Agent>()
+  const agents = new Map<SessionId, Agent>()
   const streams = new Map<string, Stream>()
   const fetched = new Map<string, Fetched>()
   const heardBy = new Map<string, (payload: unknown) => void>()
   const encoder = new TextEncoder()
   const stores = new Map<string, Subscription>()
-  const feeds = new Map<string, Watched>()
-  const openPages = new Map<string, Set<string>>()
+  const feeds = new Map<SessionId, Watched>()
+  const openPages = new Map<SessionId, Set<string>>()
   let visits = new Map<string, string>()
   let registryTimer: ReturnType<typeof setTimeout> | undefined
   let lastNumber = 0
@@ -202,11 +203,11 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     for (const [key, known] of fetched) if (key.startsWith(prefix)) known.wanted += 1
     redrawAll()
   }
-  const forget = (session: string) => {
+  const forget = (session: SessionId) => {
     agents.delete(session)
     for (const key of fetched.keys()) if (key.startsWith(`${session}\n`)) fetched.delete(key)
   }
-  const openPagesOf = (session: string) => {
+  const openPagesOf = (session: SessionId) => {
     const open = openPages.get(session) ?? new Set<string>()
     openPages.set(session, open)
     return open
@@ -334,7 +335,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     })
 
   let visitWrites = Promise.resolve()
-  const visit = (session: string, at: string) => {
+  const visit = (session: SessionId, at: string) => {
     visits.set(session, at)
     visitWrites = visitWrites.then(async () => void (await sessions.call(session, 'visit', at))).catch((error: unknown) => void report(`kept the visit of ${session} only in memory`, error))
   }
@@ -363,7 +364,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       const index = shown.findIndex((row) => row.id === stream.cursor)
       const next = shown[Math.min(Math.max(index + by, 0), shown.length - 1)]
       if (next !== undefined && next.id !== stream.cursor) {
-        stream.cursor = next.id
+        stream.cursor = SessionId.parse(next.id)
         stream.tab = conversationTab
       }
       stream.focus = 'row'
@@ -371,7 +372,8 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     }
     return {
       move,
-      open(session) {
+      open(given) {
+        const session = SessionId.parse(given)
         stream.cursor = session
         stream.focus = 'prompt'
         stream.notice = undefined
@@ -427,7 +429,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
 
   const screenOf = (stream: Stream, on: On): Screen => {
     const listed = rows()
-    if (stream.cursor === undefined || !agents.has(stream.cursor)) stream.cursor = listed[0]?.id
+    if (stream.cursor === undefined || !agents.has(stream.cursor)) stream.cursor = listed[0] === undefined ? undefined : SessionId.parse(listed[0].id)
     const agent = stream.cursor === undefined ? undefined : agents.get(stream.cursor)
     if (agent === undefined) {
       showIn(stream, undefined)
@@ -510,7 +512,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     redrawSoon(stream)
   }
 
-  const shownIn = (session: string, key: string, isOpen: boolean) => {
+  const shownIn = (session: SessionId, key: string, isOpen: boolean) => {
     if (isOpen) openPagesOf(session).add(key)
     else openPages.get(session)?.delete(key)
     for (const stream of streams.values()) if (stream.cursor === session && (isOpen || stream.tab === key)) stream.tab = isOpen ? key : conversationTab
@@ -526,7 +528,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     agent.messages = [...agent.messages, ...messages.filter((message) => message.task === undefined && !held.has(message.id))].slice(-keptMessages)
     redrawAll()
   }
-  const dropFeed = (session: string, { agent, subscription }: Watched) => {
+  const dropFeed = (session: SessionId, { agent, subscription }: Watched) => {
     subscription.remove()
     agent.messages = []
     feeds.delete(session)
@@ -768,8 +770,8 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
         isHearingUi = true
         listen(uiInterface, 'Change', ({ session }: { readonly session: string }) => refetch(`${session}\nunits`))
         listen(uiInterface, 'Redraw', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => refetch(`${session}\ndraw\n${mod}/${id}\n`))
-        listen(uiInterface, 'Open', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(session, `${mod}/${id}`, true))
-        listen(uiInterface, 'Close', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(session, `${mod}/${id}`, false))
+        listen(uiInterface, 'Open', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, true))
+        listen(uiInterface, 'Close', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, false))
       }
       if (server !== undefined) return server.port ?? port
       try {

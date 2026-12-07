@@ -255,7 +255,7 @@ async function openPage(web: ReturnType<typeof webApp>, store: string, report: (
 
 async function forgetEndedBefores(store: string): Promise<void> {
   const folder = join(dataFolder(store, 'cmod'), 'before')
-  const running = new Set(runningEntries().map((entry) => entry.session))
+  const running = new Set<string>(runningEntries().map((entry) => entry.session))
   const files = await readdir(folder).catch(ifMissing([]))
   for (const name of files) if (!running.has(name.replace(/\.json$/, ''))) await rm(join(folder, name), { force: true })
   if (files.length > 0) await rmdir(folder).catch((error: unknown) => {

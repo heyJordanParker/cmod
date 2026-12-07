@@ -1,3 +1,4 @@
+import { MailId } from '../ids.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
@@ -64,7 +65,7 @@ export function memoryMail(): Mailbox {
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   return {
-    queue: async (mail) => kept.push({ ...mail, id: kept.length + 1 }),
+    queue: async (mail) => MailId.parse(kept.push({ ...mail, id: MailId.parse(kept.length + 1) })),
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),

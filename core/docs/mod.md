@@ -545,7 +545,7 @@ http.fetch(url: string, options?: HttpOptions): Promise<HttpResponse>
 ```ts
 device.read(): Promise<Device>
 
-type Device = { id: string; name: string; os: 'darwin' | 'linux'; arch: 'arm64' | 'x64' }
+type Device = { id: DeviceId; name: string; os: 'darwin' | 'linux'; arch: 'arm64' | 'x64' }
 ```
 
 - `id` is the same on one computer for every session, mod, and reinstall, and differs between computers. `cmod serve` reads the device from the operating system at each start and writes it to `device.json` in the cmod store, so a renamed computer shows its new name after the next start. Every other reader reads that file, and the operating system only while the file is missing: the IOPlatformUUID on macOS, and on Linux `/etc/machine-id`, or `/var/lib/dbus/machine-id` when that holds none, as systemd and D-Bus read them, hashed for cmod the way systemd's `sd_id128_get_machine_app_specific` hashes a machine id for an app, so the id never shows the computer's own.

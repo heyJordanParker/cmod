@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto'
 import type { JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessCapabilities, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
 import { capture, inLoginShell } from './process.js'
 
 export type Harness = {
-  capabilities(): Promise<HarnessCapabilities>
+  capabilities(): Promise<{ readonly harness: string }>
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: string, options: { readonly at?: string }): Promise<string>
 }
@@ -20,15 +21,15 @@ export type SessionStart = {
   readonly fields?: Readonly<Record<string, string>>
   readonly metadata?: JsonValue
   readonly color?: string
-  readonly parent?: string
-  readonly fork?: { readonly source: string; readonly at?: string }
+  readonly parent?: SessionId
+  readonly fork?: { readonly source: SessionId; readonly at?: string }
 }
 
 const intentFields = ['model', 'effort', 'agentType'] as const
 
 export function harnessThrough(call: (method: string, args: readonly unknown[]) => Promise<unknown>): Harness {
   return {
-    capabilities: () => call('capabilities', []) as Promise<HarnessCapabilities>,
+    capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
   }
@@ -38,11 +39,11 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const harness = await harnessNamed(harnesses, start.harness)
   const fields = start.fields ?? {}
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
-  const forked = start.fork === undefined ? undefined : await harness.fork(start.fork.source, start.fork.at === undefined ? {} : { at: start.fork.at })
+  const forked = start.fork === undefined ? undefined : SessionId.parse(await harness.fork(start.fork.source, start.fork.at === undefined ? {} : { at: start.fork.at }))
   const parentTerminal = start.parent === undefined ? undefined : await terminalRunning(start.parent)
   const intent: LaunchIntent = {
     kind: forked === undefined ? 'start' : 'resume',
-    session: forked ?? randomUUID(),
+    session: forked ?? SessionId.parse(randomUUID()),
     cwd: start.cwd,
     prompt: start.prompt,
     title: start.title,
@@ -54,11 +55,11 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const id = await run(start.harness, await harness.launch(intent), intent, parentTerminal)
+  const id = SessionId.parse(await run(start.harness, await harness.launch(intent), intent, parentTerminal))
   return { id, title: start.title, ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: string; readonly cwd: string; readonly prompt: string; readonly model?: string; readonly agentType?: string; readonly owner?: string }): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt: string; readonly model?: string; readonly agentType?: string; readonly owner?: string }): Promise<void> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, cwd, prompt, model, agentType, owner } = resumed
   const intent: LaunchIntent = { kind: 'resume', session, cwd, prompt, ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }) }

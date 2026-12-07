@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
@@ -66,7 +67,7 @@ const messageTypes = new Set(['user', 'assistant', 'attachment', 'system', 'prog
 
 const carriedTypes = new Set(['content-replacement', 'memory-mode', 'relocated'])
 
-export async function fork(source: string, { at }: { readonly at?: string } = {}): Promise<string> {
+export async function fork(source: SessionId, { at }: { readonly at?: string } = {}): Promise<SessionId> {
   const [main] = sessionTranscripts(source, '')
   if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
   const rows = (await readFile(main.path, 'utf8')).split('\n').flatMap((line): Row[] => {
@@ -82,7 +83,7 @@ export async function fork(source: string, { at }: { readonly at?: string } = {}
     if (row === undefined) break
     chain.unshift(row)
   }
-  const forked = randomUUID()
+  const forked = SessionId.parse(randomUUID())
   let parentUuid: unknown = null
   const lines: unknown[] = []
   for (const row of chain) {
@@ -96,7 +97,7 @@ export async function fork(source: string, { at }: { readonly at?: string } = {}
 
 export type Snapshot = { readonly session: SessionData; readonly messages: readonly unknown[]; readonly turns: readonly unknown[]; readonly tasks: readonly unknown[]; readonly goal: string; readonly usage: unknown }
 
-export function snapshot(of: { readonly session: string } | { readonly exports: readonly string[] }): Snapshot {
+export function snapshot(of: { readonly session: SessionId } | { readonly exports: readonly string[] }): Snapshot {
   if ('session' in of) return snapshotHere(of.session, false)
   const [first] = of.exports
   if (first === undefined) throw new Error('snapshot takes at least one export file.')
@@ -104,8 +105,8 @@ export function snapshot(of: { readonly session: string } | { readonly exports: 
   const before = process.env['CLAUDE_CONFIG_DIR']
   try {
     const roots: Roots = { claude: join(folder, 'claude'), cmod: join(folder, 'cmod'), home: homedir() }
-    let session = ''
-    for (const path of of.exports) session = importSession({ path }, roots).session
+    let { session } = importSession({ path: first }, roots)
+    for (const path of of.exports.slice(1)) session = importSession({ path }, roots).session
     process.env['CLAUDE_CONFIG_DIR'] = roots.claude
     return snapshotHere(session, true)
   } finally {
@@ -115,7 +116,7 @@ export function snapshot(of: { readonly session: string } | { readonly exports: 
   }
 }
 
-function snapshotHere(session: string, isImported: boolean): Snapshot {
+function snapshotHere(session: SessionId, isImported: boolean): Snapshot {
   const [main] = sessionTranscripts(session, '')
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(configRoot(), 'projects')}.`)
   const project = cwdOf(main.path)
@@ -152,7 +153,7 @@ export function rootsHere(): Roots {
   return { claude: configRoot(), cmod: dataFolder(storeFolder(process.env), 'cmod'), home: homedir() }
 }
 
-export function exportSession(session: string, to: { readonly path: string; readonly since?: string }, roots: Roots = rootsHere()): { readonly cursor: string } {
+export function exportSession(session: SessionId, to: { readonly path: string; readonly since?: string }, roots: Roots = rootsHere()): { readonly cursor: string } {
   const files = sessionFiles(session, roots)
   const main = files[0]
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(roots.claude, 'projects')}.`)
@@ -182,7 +183,7 @@ export function exportSession(session: string, to: { readonly path: string; read
   return { cursor: Buffer.from(JSON.stringify(marks)).toString('base64url') }
 }
 
-export function importSession(from: { readonly path: string }, roots: Roots = rootsHere()): { readonly session: string } {
+export function importSession(from: { readonly path: string }, roots: Roots = rootsHere()): { readonly session: SessionId } {
   const input = openSync(from.path, 'r')
   try {
     const reader = lineReader(input)
@@ -208,7 +209,7 @@ export function importSession(from: { readonly path: string }, roots: Roots = ro
     mkdirSync(dirname(recordPath), { recursive: true })
     writeFileSync(`${recordPath}.next`, JSON.stringify(held))
     renameSync(`${recordPath}.next`, recordPath)
-    return { session: header.session }
+    return { session: SessionId.parse(header.session) }
   } finally {
     closeSync(input)
   }
@@ -377,9 +378,11 @@ function marksOf(cursor: string): Marks {
 const tellMs = 200
 
 export function followClaudeCode(tell: (change: HarnessChange) => void, report: (error: unknown) => void): { close(): void } {
-  const pending = new Map<string, Set<HarnessChange['part']>>()
+  const pending = new Map<SessionId, Set<HarnessChange['part']>>()
   let flush: ReturnType<typeof setTimeout> | undefined
-  const told = (session: string, part: HarnessChange['part']) => {
+  const told = (given: string, part: HarnessChange['part']) => {
+    if (!SessionId.is(given)) return
+    const session = given
     pending.set(session, (pending.get(session) ?? new Set()).add(part))
     flush ??= setTimeout(() => {
       flush = undefined

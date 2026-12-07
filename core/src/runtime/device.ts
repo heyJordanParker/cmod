@@ -1,3 +1,4 @@
+import { DeviceId } from '../ids.js'
 import { devicePath, isObject } from '../records.js'
 import type { Device } from '../session/context/turn/device.js'
 import { ifMissing } from '../utils/paths.js'
@@ -40,7 +41,7 @@ function storedDevice(text: string): Device | undefined {
   if (!isObject(value)) return undefined
   const { id, name, os, arch } = value
   const isDevice = typeof id === 'string' && machineId.test(id) && typeof name === 'string' && Object.values(systems).includes(os as Device['os']) && Object.values(machines).includes(arch as Device['arch'])
-  return isDevice ? { id, name, os: os as Device['os'], arch: arch as Device['arch'] } : undefined
+  return isDevice ? { id: DeviceId.parse(id), name, os: os as Device['os'], arch: arch as Device['arch'] } : undefined
 }
 
 export async function measureDevice(claude: DeviceSources): Promise<Device> {
@@ -54,11 +55,11 @@ export async function measureDevice(claude: DeviceSources): Promise<Device> {
   const arch = machines[machine]
   if (os === undefined) throw new Error(`cmod reads the device of macOS and Linux, and this computer runs ${system}.`)
   if (arch === undefined) throw new Error(`cmod reads the device of arm64 and x64 computers, and this one is ${machine}.`)
-  if (os === 'linux') return { id: await appSpecific(await linuxMachineId(claude.fs)), name: node, os, arch }
+  if (os === 'linux') return { id: DeviceId.parse(await appSpecific(await linuxMachineId(claude.fs))), name: node, os, arch }
   const [platform, name] = await Promise.all([output(['ioreg', '-rd1', '-c', 'IOPlatformExpertDevice']), output(['scutil', '--get', 'LocalHostName'])])
   const uuid = platformUuid.exec(platform)?.[1]
   if (uuid === undefined) throw new Error('cmod could not read this computer: ioreg -rd1 -c IOPlatformExpertDevice names no IOPlatformUUID.')
-  return { id: await appSpecific(uuid.replaceAll('-', '').toLowerCase()), name, os, arch }
+  return { id: DeviceId.parse(await appSpecific(uuid.replaceAll('-', '').toLowerCase())), name, os, arch }
 }
 
 async function linuxMachineId(fs: DeviceSources['fs']): Promise<string> {

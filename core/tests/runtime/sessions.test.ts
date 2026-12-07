@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Args, Frozen } from 'claude-code'
-import { defineMod, process, sessions } from '../../src/mod.js'
+import { defineMod, DeviceId, process, sessions } from '../../src/mod.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { conversationMethods } from '../../src/runtime/sessions.js'
@@ -202,5 +202,5 @@ test('sessions.current names its device once sessions.list() reads it from the s
   await sessions.list()
 
   expect(atStart).toBeUndefined()
-  expect(current?.device).toEqual({ id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' })
+  expect(current?.device).toEqual({ id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer' })
 })

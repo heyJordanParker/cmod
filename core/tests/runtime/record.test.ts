@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { AttachedFile, defineMod, Note, Prompt, Reply, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
+import { AttachedFile, defineMod, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
 import { createSessionsClient } from '../../src/runtime/sessions.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
@@ -757,13 +757,13 @@ test("a listener on another session's record throws, because a mod hears only th
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'other', messages: [{ type: Prompt, text: 'Deploy the docs' }] }] })
   await tested.start()
   const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true })
-  const [turn] = await (await sessions.get('other')).turns()
+  const [turn] = await (await sessions.get(SessionId.parse('other'))).turns()
   const ended: string[] = []
   task.onTaskEnd((each) => void ended.push(each.id))
 
   expect(() => task.owner.onTurnEnd(() => undefined)).toThrow("demo: onTurnEnd works only in a mod's own session.")
   expect(() => turn!.onReply(() => undefined)).toThrow("demo: onReply works only in a mod's own session.")
-  expect('onPrompt' in (await sessions.get('other'))).toBe(false)
+  expect('onPrompt' in (await sessions.get(SessionId.parse('other')))).toBe(false)
 
   await tested.endTurn({ answer: 'Upgraded.' }, { task: task.id })
   await tested.settle()
@@ -918,7 +918,7 @@ test("a fork's owner is a subagent forked from this session, without an agent ty
 
   const fork = await sessions.current.startTask({ title: 'Write the tests', prompt: 'Write tests for what we just built.', fork: true })
   expect(await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_1', prompt: 'Write tests.', description: 'Write the tests', subagentType: 'fork', parentModel: 'opus' } as never)).toEqual({ agentId: 'agent-1', model: 'opus' } as never)
-  const id = await tested.startTask({ title: 'Write the tests', forkedFrom: 'test-session', openedBy: 'toolu_1' })
+  const id = await tested.startTask({ title: 'Write the tests', forkedFrom: SessionId.parse('test-session'), openedBy: 'toolu_1' })
   await tested.add({ type: ToolResult, callId: 'toolu_1', output: 'Wrote them.', isError: false })
 
   expect(seenOf(fork)).toEqual({ id: 'agent-7', isBackground: undefined, owner: { id: 'agent-7', agentType: undefined, model: 'opus', forkedFrom: 'test-session' } })

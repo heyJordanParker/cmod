@@ -1,3 +1,4 @@
+import { AgentId, noSession, SessionId, unsavedMessage, unsavedTask, type MessageId, type TaskId } from '../ids.js'
 import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
@@ -46,17 +47,17 @@ export const conversationMethods = {
   harnesses: 'cmod:harnesses',
 } as const
 
-export type ToldMetadata = SessionMetadata & { readonly session: string }
+export type ToldMetadata = SessionMetadata & { readonly session: SessionId }
 
 export function harnessOf(task: { readonly harness?: string }): string {
   return task.harness ?? claudeCodeHarness
 }
 
-export type SessionColor = { readonly session: string; readonly color?: string }
+export type SessionColor = { readonly session: SessionId; readonly color?: string }
 
 const resetColors: readonly string[] = ['default', 'reset', 'none', 'gray', 'grey']
 
-export function subagentTranscript(sessionTranscript: string | undefined, task: string): string | undefined {
+export function subagentTranscript(sessionTranscript: string | undefined, task: TaskId): string | undefined {
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
@@ -73,13 +74,13 @@ export type Act = (typeof acts)[number]
 
 export const isAct = (action: string): action is Act => (acts as readonly string[]).includes(action)
 
-export type Scope = { readonly session?: string; readonly context?: number; readonly turn?: string; readonly task?: string; readonly isGoal?: true; readonly isAgent?: true }
+export type Scope = { readonly session?: SessionId; readonly context?: number; readonly turn?: MessageId; readonly task?: TaskId; readonly isGoal?: true; readonly isAgent?: true }
 
 export type SessionsClient = {
   readonly sessions: Sessions
-  changed(session: string, change: SessionChange, cancel: AbortSignal): void
-  answerBefore(session: string, event: BeforeEvent, change: SessionChange, cancel: AbortSignal): Promise<unknown>
-  failedBefore(session: string, event: BeforeEvent, change: SessionChange, error: Error): { readonly refuse: string } | undefined
+  changed(session: SessionId, change: SessionChange, cancel: AbortSignal): void
+  answerBefore(session: SessionId, event: BeforeEvent, change: SessionChange, cancel: AbortSignal): Promise<unknown>
+  failedBefore(session: SessionId, event: BeforeEvent, change: SessionChange, error: Error): { readonly refuse: string } | undefined
   raise(method: string, payload: Readonly<Record<string, unknown>>, cancel: AbortSignal): Promise<unknown>
   listen(method: string, args: readonly unknown[]): Subscription
   turn(data: TurnData): Turn
@@ -91,7 +92,7 @@ export type SessionsClient = {
 
 type Listening = { scope: Scope; readonly event: SessionEvent; readonly method: string; readonly matcher: unknown; readonly listener: (payload: never, time: ListenTime) => unknown; readonly options: ListenOptions }
 
-type Owned = { readonly session: string; readonly task: string }
+type Owned = { readonly session: SessionId; readonly task: TaskId }
 
 export async function usageOf(claude: Pick<Claude, 'session'>): Promise<Usage> {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()])
@@ -118,7 +119,11 @@ export function isHeardBy(event: SessionEvent, matcher: unknown, change: Session
   return named && (matcher === undefined || matches(payloadOf(change), matcher))
 }
 
-function taskOfChange(change: SessionChange): string | undefined {
+function ownedSession(data: TaskData): SessionId {
+  return data.id === unsavedTask ? noSession : SessionId.parse(data.id)
+}
+
+function taskOfChange(change: SessionChange): TaskId | undefined {
   if (change.type === Message) return change.message.task
   if (change.type === TaskStart || change.type === TaskEnd) return change.task.id === '' ? change.task.parent : change.task.id
   if (change.type === TurnStart || change.type === TurnEnd) return change.turn.prompt.task
@@ -127,7 +132,7 @@ function taskOfChange(change: SessionChange): string | undefined {
   return undefined
 }
 
-function ownerOfChange(change: SessionChange): string | undefined {
+function ownerOfChange(change: SessionChange): TaskId | undefined {
   if (change.type === TaskStart || change.type === TaskEnd) return change.task.parent
   return taskOfChange(change)
 }
@@ -140,7 +145,7 @@ function contextOfChange(change: SessionChange): number | undefined {
   return undefined
 }
 
-export function isInScope(scope: Scope, session: string, change: SessionChange, isUnder: (task: string, ancestor: string) => boolean): boolean {
+export function isInScope(scope: Scope, session: SessionId, change: SessionChange, isUnder: (task: TaskId, ancestor: TaskId) => boolean): boolean {
   if (scope.session !== undefined && scope.session !== session) return false
   const task = taskOfChange(change)
   if (scope.isAgent === true) return (change.type === TaskStart || change.type === TaskEnd ? change.task.parent : task) === scope.task
@@ -165,8 +170,8 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
   const parents = new Map<string, Map<string, string | undefined>>()
   const readingParents = new Map<string, Promise<Map<string, string | undefined>>>()
   const known = new Map<string, SessionData>()
-  let current: SessionData = { id: '', title: '', project: '', cwd: '', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
-  let told: SessionColor = { session: '' }
+  let current: SessionData = { id: noSession, title: '', project: '', cwd: '', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
+  let told: SessionColor = { session: noSession }
   let described: ToldMetadata | undefined
 
   const ownOnly = (method: string) => new Error(`${name}: ${method} works only in a mod's own session.`)
@@ -204,7 +209,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     })
   }
 
-  const parentsOf = (session: string) => {
+  const parentsOf = (session: SessionId) => {
     const known = parents.get(session)
     if (known !== undefined) return known
     const reading = readingParents.get(session)
@@ -220,12 +225,12 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     return read
   }
 
-  const isUnderIn = (tree: ReadonlyMap<string, string | undefined> | undefined) => (task: string, ancestor: string) => {
+  const isUnderIn = (tree: ReadonlyMap<string, string | undefined> | undefined) => (task: TaskId, ancestor: string) => {
     for (let at: string | undefined = task, steps = 0; at !== undefined && steps < 64; at = tree?.get(at), steps += 1) if (at === ancestor) return true
     return false
   }
 
-  const inScope = ({ scope }: Listening, session: string, change: SessionChange): boolean | Promise<boolean> => {
+  const inScope = ({ scope }: Listening, session: SessionId, change: SessionChange): boolean | Promise<boolean> => {
     if (scope.task === undefined || scope.isAgent === true) return isInScope(scope, session, change, isUnderIn(undefined))
     const tree = parentsOf(session)
     if (tree instanceof Map) return isInScope(scope, session, change, isUnderIn(tree))
@@ -238,7 +243,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     )
   }
 
-  const remember = (session: string, change: SessionChange) => {
+  const remember = (session: SessionId, change: SessionChange) => {
     if (change.type !== TaskStart) return
     parents.get(session)?.set(change.task.id, change.task.parent)
     void readingParents.get(session)?.then(
@@ -275,11 +280,11 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       return refusalOf(options, takes, error)
     })
 
-  const decidersOf = (session: string, event: BeforeEvent) => [...(deciding.get(session) ?? [])].filter((entry) => entry.event === event)
+  const decidersOf = (session: SessionId, event: BeforeEvent) => [...(deciding.get(session) ?? [])].filter((entry) => entry.event === event)
 
-  const decides = async (entry: Listening, session: string, change: SessionChange) => (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)) && (await inScope(entry, session, change))
+  const decides = async (entry: Listening, session: SessionId, change: SessionChange) => (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)) && (await inScope(entry, session, change))
 
-  const combined = async (session: string, event: BeforeEvent, change: SessionChange, cancel: AbortSignal): Promise<Partial<Answers> | undefined> => {
+  const combined = async (session: SessionId, event: BeforeEvent, change: SessionChange, cancel: AbortSignal): Promise<Partial<Answers> | undefined> => {
     const askers = decidersOf(session, event)
       .map((entry) => async (latest: SessionChange) => {
         if (!(await decides(entry, session, latest))) return undefined
@@ -354,8 +359,8 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     }
   }
 
-  const taskOf = (session: string, data: TaskData): Task => {
-    const record = data.isBackground === true ? { session: data.id } : { session, task: data.id }
+  const taskOf = (session: SessionId, data: TaskData): Task => {
+    const record = data.isBackground === true ? { session: ownedSession(data) } : { session, task: data.id }
     return {
       id: data.id,
       title: data.title,
@@ -390,7 +395,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       },
     }) as Goal
 
-  const payloadFor = async (session: string, change: SessionChange): Promise<unknown> => {
+  const payloadFor = async (session: SessionId, change: SessionChange): Promise<unknown> => {
     const scope = { session }
     if (change.type === Message) return withFiles(change.message)
     if ('turn' in change) return turnOf(scope, change.turn)
@@ -401,7 +406,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     return goalOf(() => ({ session, ...(task === undefined ? {} : { task }) }))
   }
 
-  const act = <Answer>(session: string, action: Act, input: unknown, owned?: Owned) => call<Answer>(conversationMethods.act, { session: owned?.session ?? session, action, input, ...(owned === undefined ? {} : { task: owned.task }) })
+  const act = <Answer>(session: SessionId, action: Act, input: unknown, owned?: Owned) => call<Answer>(conversationMethods.act, { session: owned?.session ?? session, action, input, ...(owned === undefined ? {} : { task: owned.task }) })
 
   const sendHere = async ({ type, text, as }: SessionSend) => {
     if (type === Note) {
@@ -461,7 +466,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       },
     })
     if (isOwner) return session as unknown as Sessions['current']
-    const startedBy = async (owner: string, starting: Promise<TaskData>): Promise<Task> => taskOf(owner, await starting.catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))))
+    const startedBy = async (owner: SessionId, starting: Promise<TaskData>): Promise<Task> => taskOf(owner, await starting.catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))))
     const started = (starting: Promise<TaskData>): Promise<Task> => startedBy(id(), starting)
     const named = <Given extends { readonly metadata?: JsonValue }>(task: Given): Given => (task.metadata === undefined ? task : { ...task, metadata: withMetadataEntry({}, name, task.metadata) })
     return Object.assign(session, {
@@ -503,13 +508,13 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     }) as unknown as Sessions['current']
   }
 
-  const ownerOf = (session: string, data: TaskData): TaskOwner => {
+  const ownerOf = (session: SessionId, data: TaskData): TaskOwner => {
     const parent = session === current.id ? current : known.get(session)
     const isBackground = data.isBackground === true
     const transcriptPath = isBackground ? known.get(data.id)?.transcriptPath : subagentTranscript(parent?.transcriptPath, data.id)
     return sessionOf(
       () => ({
-        id: data.id,
+        id: ownedSession(data),
         title: data.title,
         project: parent?.project ?? '',
         ...(data.agentType === undefined ? {} : { agentType: data.agentType }),
@@ -656,7 +661,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     },
     caption: (toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined) => claude.ui.notice(toolCall.callId, text),
   })
-  const failedBefore = (session: string, event: BeforeEvent, change: SessionChange, error: Error) => {
+  const failedBefore = (session: SessionId, event: BeforeEvent, change: SessionChange, error: Error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)))
     return asked.map((entry) => refusalOf(entry.options, beforeAnswerKeys[event], error)).find((answer) => answer !== undefined)
   }
@@ -808,7 +813,7 @@ const processFields: { readonly [Name in ProcessFieldsName]: (input: HookFields)
   ReplyDisplay: (input) => ({ replyId: input['message_id'], index: input['index'], isLast: input['final'], text: input['delta'] }),
 }
 
-export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartArgs, forkedFrom?: string): Promise<TaskData> {
+export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartArgs, forkedFrom?: SessionId): Promise<TaskData> {
   if (task.title.trim() === '') throw new Error('a task needs a title.')
   if (task.metadata !== undefined) throw new Error('metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
   const { name, agentType, model, cwd }: TaskStartArgs = forkedFrom === undefined ? task : { prompt: task.prompt, title: task.title, agentType: forkAgentType }
@@ -822,7 +827,7 @@ export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartAr
   })
   if (started.deny !== undefined) throw new Error(`Claude Code refused the task: ${started.deny}`)
   if (started.agentId === undefined) throw new Error('Claude Code answered without starting a task.')
-  return { id: started.agentId, title: task.title, ...(forkedFrom === undefined ? { agentType: agentType ?? 'general-purpose' } : { forkedFrom }), model: started.model, openedBy: '', openedAt: new Date().toISOString() }
+  return { id: AgentId.parse(started.agentId), title: task.title, ...(forkedFrom === undefined ? { agentType: agentType ?? 'general-purpose' } : { forkedFrom }), model: started.model, openedBy: '', openedAt: new Date().toISOString() }
 }
 
 export function processPayloadOf(named: ProcessFieldsName, input: unknown): HookFields {
@@ -847,7 +852,7 @@ function hookAnswerOf(name: string, named: string, answer: HookFields): HookFiel
 }
 
 export function resultOf(where: Pick<Place, 'session' | 'context' | 'turn'>, call: ToolCallArgs & { readonly cwd: string }, answered: Awaited<ReturnType<Claude['tool']['call']>>): ToolResult {
-  const base: Omit<ToolResult, 'output' | 'isError'> = { id: '', type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...(where.turn === undefined ? {} : { turn: where.turn.prompt.id }), callId: '', name: call.name, input: call.input, cwd: call.cwd, files: noFiles }
+  const base: Omit<ToolResult, 'output' | 'isError'> = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...(where.turn === undefined ? {} : { turn: where.turn.prompt.id }), callId: '', name: call.name, input: call.input, cwd: call.cwd, files: noFiles }
   if (answered.deny !== undefined) return { ...base, output: answered.deny, isError: true }
   return { ...base, output: answered.result ?? answered.text, isError: answered.isError === true }
 }

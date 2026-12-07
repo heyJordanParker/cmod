@@ -6,6 +6,7 @@ import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { cmodBinary } from './cmod-binary.js'
 import { claudeAnswering, cmod, cmodOnPath, cmodPluginListed, createMod, environment, createProgramMod, deleteTemporaryHomes, fourStepInstall, hashOf, helloBuild, isGone, platform, release, serveRelease, sha256Sums, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -306,7 +307,7 @@ test('the record names the session and the process that asked for the setup', as
   const setup = spawned([cmodBinary, 'setup', root, '--events'], { cwd: home, env: { ...environment(home), CLAUDE_CODE_SESSION_ID: 'a1b2c3d4' }, stdout: 'ignore', stderr: 'ignore' })
 
   expect(await setup.exited).toBe(0)
-  expect((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.installedBy).toEqual({ session: 'a1b2c3d4', pid: process.pid })
+  expect((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.installedBy).toEqual({ session: SessionId.parse('a1b2c3d4'), pid: process.pid })
 })
 
 test('setup --events on a failing install step prints failed with the exit code and a sentence naming the last stderr line, and writes no record', async () => {

@@ -10,6 +10,7 @@ import { openIndex } from '../src/history.js'
 import { answered as answeredRpc, serveSessions, type SessionServer } from '../src/serve.js'
 import { webApp } from '../src/web.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const store = (home: string, file: string) => join(home, '.local/share/cmod', file)
@@ -279,14 +280,14 @@ test.concurrent('a session whose status Change says it waits on a dialog moves t
     const working = await browser.showing('claude-opus-5-5', 'Working 1')
     await writeFiles(home, { 'tmp/1.json': registryEntry(home, 's1', { ...running, status: 'waiting', waitingFor: 'permission prompt' }) })
     await rename(join(home, 'tmp/1.json'), join(home, '.claude/sessions/1.json'))
-    sessions.changed({ session: 's1', part: 'status' })
+    sessions.changed({ session: SessionId.parse('s1'), part: 'status' })
     const waiting = await browser.showing('Needs you 1', 'Wants permission to run a tool</span>')
     browser.close()
 
     expect(working.html).toContain('Working 1')
     expect(working.html).not.toContain('Needs you')
     expect(waiting.html).toContain('Wants permission to run a tool</span>')
-    expect(heard).toContainEqual({ session: 's1', part: 'status' })
+    expect(heard).toContainEqual({ session: SessionId.parse('s1'), part: 'status' })
     expect(reported).toEqual([])
   } finally {
     await web.stop()

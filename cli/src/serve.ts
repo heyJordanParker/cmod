@@ -5,6 +5,7 @@ import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { MailId, MessageId, noDevice, SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -18,7 +19,7 @@ import { herdrTerminals } from './herdr.js'
 import { harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { capture, spawn } from './process.js'
 import { hasExited } from './program.js'
-import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, type HistoryIndex, type RunningEntry } from './history.js'
+import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, type HistoryIndex, type RecordScope, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
@@ -70,11 +71,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     await writes
   }
 
-  const projectOf = (session: string, context: SessionContext, registeredSession: RegisteredSessionOf) => registeredSession(session)?.project ?? (typeof context['project'] === 'string' ? context['project'] : '')
+  const projectOf = (session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf) => registeredSession(session)?.project ?? (typeof context['project'] === 'string' ? context['project'] : '')
 
   const mail = openMail(join(storeFolder(process.env), 'mail.sqlite'))
 
-  const resume = async (session: string, project: string, input: unknown) => {
+  const resume = async (session: SessionId, project: string, input: unknown) => {
     const { text } = isObject(input) && typeof input['text'] === 'string' ? (input as { readonly text: string }) : { text: '' }
     if (text.trim() === '') throw new Error('send needs text.')
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
@@ -84,7 +85,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { session }
   }
 
-  const update = async (session: string, project: string, input: unknown, caller: unknown) => {
+  const update = async (session: SessionId, project: string, input: unknown, caller: unknown) => {
     const changes = updateOf(input)
     const live = runningSettings.filter((setting) => changes[setting] !== undefined)
     if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
@@ -119,7 +120,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     ...statusOf(records.get(session.id), told, session.id),
   })
 
-  const diedAt = async (session: string, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
+  const diedAt = async (session: SessionId, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
     const record = runningEntries().find((entry) => entry.session === session)
     if (record !== undefined) return record.startedAt === undefined ? undefined : new Date(record.startedAt).toISOString()
     if (registeredSession(session) !== undefined) return undefined
@@ -129,7 +130,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startTaskOn = async (here: { readonly name: string }, session: string, task: TaskStartArgs, project: string) => {
+  const startTaskOn = async (here: { readonly name: string }, session: SessionId, task: TaskStartArgs, project: string) => {
     const cwd = task.cwd ?? project
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
@@ -163,7 +164,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const running = new Map<string, Supervised>()
   const routing = routeSessions({
     onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : undefined),
-    device: async () => (await device).device ?? { id: '', name: '' },
+    device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
     report: (error) => (isClosed ? undefined : report('missed a message between sessions, programs, and devices', error, 'warning')),
@@ -213,8 +214,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           ...(typeof options['running'] === 'boolean' ? { running: options['running'] } : {}),
           ...(isObject(options['metadata']) ? { metadata: options['metadata'] as Metadata } : {}),
           ...count('limit', options),
-          ...(isObject(options['before']) ? { before: options['before'] as { session: string; id: string } } : {}),
-          record: isObject(options['record']) ? options['record'] : {},
+          ...(isObject(options['before']) ? { before: { session: SessionId.parse(options['before']['session']), id: MessageId.parse(options['before']['id']) } } : {}),
+          record: recordScopeOf(options['record']),
         })
       },
       async read(session, part, options, registeredSession) {
@@ -309,7 +310,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     report: (error) => report('kept the conversation index as it was', error),
   })
   const harnessChanged = (payload: unknown) => {
-    if (!isObject(payload) || typeof payload['session'] !== 'string') return
+    if (!isObject(payload) || !SessionId.is(payload['session'])) return
     const { session, part } = payload as HarnessChange
     if (part !== 'messages') return tellStatuses()
     routing.changed({ session, part: 'messages' })
@@ -373,8 +374,8 @@ const indexLatestMs = 5_000
 
 const indexSweepMs = 300_000
 
-function indexTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly string[]) => void; readonly report: (error: unknown) => void }): { mark(session: string): void; sweep(): void; close(): void } {
-  const changed = new Set<string>()
+function indexTranscripts({ index, indexed, report }: { readonly index: HistoryIndex; readonly indexed: (sessions: readonly SessionId[]) => void; readonly report: (error: unknown) => void }): { mark(session: SessionId): void; sweep(): void; close(): void } {
+  const changed = new Set<SessionId>()
   let isSweep = true
   let isClosed = false
   let quiet: Timer | undefined
@@ -467,14 +468,14 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
   if (version() === 0) db.transaction(() => db.exec(mailSchema))()
   if (version() === 1) db.transaction(() => db.exec(mailFailures))()
   const mailOf = (row: MailRow): Mail => ({
-    id: row.id,
-    session: row.session,
-    ...(row.from === null ? {} : { from: row.from }),
+    id: MailId.parse(row.id),
+    session: SessionId.parse(row.session),
+    ...(row.from === null ? {} : { from: SessionId.parse(row.from) }),
     ...(row.fromTitle === null ? {} : { fromTitle: row.fromTitle }),
     ...(row.caller === null ? {} : { caller: row.caller }),
     type: row.type,
     text: row.text,
-    ...(row.replyTo === null ? {} : { replyTo: row.replyTo }),
+    ...(row.replyTo === null ? {} : { replyTo: MailId.parse(row.replyTo) }),
     asUser: row.asUser === 1,
     sentAt: row.sentAt,
     ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
@@ -483,13 +484,13 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
   return {
     computer: {
       queue: async (sent) =>
-        Number(
+        MailId.parse(
           db
             .query('insert into mail (session, "from", fromTitle, caller, type, text, replyTo, asUser, sentAt) values (?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt).lastInsertRowid,
         ),
       queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
-      queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from mail where deliveredAt is null and failure is null').all().map((row) => row.session),
+      queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from mail where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       delivered: async (id, at) => void db.query('update mail set deliveredAt = ? where id = ?').run(at, id),
       failed: async (id, failure) => void db.query('update mail set failure = ? where id = ?').run(failure, id),
       mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from mail where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),
@@ -590,8 +591,20 @@ export function answeredOlderPlugin(request: Request): Promise<Response> | undef
   })
 }
 
-function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: string } {
-  return typeof options['task'] === 'string' ? { task: options['task'] } : {}
+function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: TaskId } {
+  return options['task'] === undefined ? {} : { task: TaskId.parse(options['task']) }
+}
+
+function recordScopeOf(given: unknown): RecordScope {
+  if (!isObject(given)) return {}
+  const { session, task, turn, context, isAgent } = given
+  return {
+    ...(session === undefined ? {} : { session: SessionId.parse(session) }),
+    ...(task === undefined ? {} : { task: TaskId.parse(task) }),
+    ...(turn === undefined ? {} : { turn: MessageId.parse(turn) }),
+    ...(typeof context === 'number' ? { context } : {}),
+    ...(isAgent === true ? { isAgent } : {}),
+  }
 }
 
 function text(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, string>> {

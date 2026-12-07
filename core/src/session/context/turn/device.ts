@@ -1,8 +1,9 @@
+import { DeviceId } from '../../../ids.js'
 import type { Note } from './message/note.js'
 import { Mod } from './message/sender.js'
 
 export type Device = {
-  readonly id: string
+  readonly id: DeviceId
   readonly name: string
   readonly os: 'darwin' | 'linux'
   readonly arch: 'arm64' | 'x64'
@@ -17,5 +18,5 @@ export function deviceNote({ id, name, os, arch }: Device, at: string): string {
 export function deviceOf(note: Pick<Note, 'from' | 'text'>): Device | undefined {
   if (note.from.type !== Mod) return undefined
   const [, name, os, arch, id] = deviceLine.exec(note.text) ?? []
-  return name === undefined || id === undefined ? undefined : { id, name, os: os as Device['os'], arch: arch as Device['arch'] }
+  return name === undefined || id === undefined ? undefined : { id: DeviceId.parse(id), name, os: os as Device['os'], arch: arch as Device['arch'] }
 }

@@ -18,6 +18,7 @@ import { TaskEnd, TaskStart, type TaskStatus } from '@cmodjs/core/src/session/go
 import { UsageChange, type Usage } from '@cmodjs/core/src/session/session.js'
 import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
+import { AgentId, DeviceId, MessageId, noSession, SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
@@ -25,7 +26,7 @@ import { storePath } from './store.js'
 
 type Raw = Readonly<Record<string, unknown>>
 
-type Transcript = { readonly path: string; readonly folder: string; readonly session: string; readonly task: string | undefined }
+type Transcript = { readonly path: string; readonly folder: string; readonly session: SessionId; readonly task: AgentId | undefined }
 
 type Line = { readonly bytes: Buffer; readonly offset: number; readonly length: number }
 
@@ -33,7 +34,7 @@ type Place = { readonly week: string; readonly row: number; readonly id: string;
 
 type Summary = { startedAt: string; lastAt: string; project: string; cwd: string; model: string; title: string; customTitle: string | null; color: string | null; agentType: string | null; forkedFrom: string | null; isPrompted: number }
 
-type Meta = { readonly task: string; readonly title: string; readonly agentType: string; readonly call: string }
+type Meta = { readonly task: AgentId; readonly title: string; readonly agentType: string; readonly call: string }
 
 type Step = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw; readonly changes: readonly SessionChange[] }
 
@@ -144,7 +145,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { indexSessions(sessions?: readonly string[]): Promise<string[]>; close(): Promise<void> }
+export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; close(): Promise<void> }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -191,7 +192,7 @@ export function openIndex(): HistoryIndex {
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const refresh = written('refreshSession')
   const sweep = written('sweepSessions')
-  const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: string; readonly project: string }): Promise<Value> => {
+  const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: SessionId; readonly project: string }): Promise<Value> => {
     if (refreshed !== undefined) await refresh(refreshed.session, refreshed.project)
     try {
       return await read()
@@ -203,16 +204,16 @@ export function openIndex(): HistoryIndex {
     }
   }
   const read =
-    <Method extends keyof IndexReads>(method: Method, worker: IndexWorker, isFresh: (...args: Parameters<Asked<IndexReads>[Method]>) => { readonly session: string; readonly project: string } | undefined = () => undefined) =>
+    <Method extends keyof IndexReads>(method: Method, worker: IndexWorker, isFresh: (...args: Parameters<Asked<IndexReads>[Method]>) => { readonly session: SessionId; readonly project: string } | undefined = () => undefined) =>
     (...args: Parameters<Asked<IndexReads>[Method]>) =>
       healed(() => worker.ask(method, args), isFresh(...args)) as ReturnType<Asked<IndexReads>[Method]>
-  const fresh = (request: { readonly session: string; readonly project: string }) => ({ session: request.session, project: request.project })
+  const fresh = (request: { readonly session: SessionId; readonly project: string }) => ({ session: request.session, project: request.project })
   const listSessions = read('listSessions', reads)
   const readGetSession = read('getSession', reads)
   return {
     async indexSessions(sessions) {
       if (sessions !== undefined) return written('indexSessions')(sessions)
-      const changed: string[] = []
+      const changed: SessionId[] = []
       for (let step = await sweep(sweepStepMs); ; step = await sweep(sweepStepMs)) {
         changed.push(...step.changed)
         if (step.isDone) return [...new Set(changed)]
@@ -256,7 +257,7 @@ export function runningFolder(): string {
   return join(configRoot(), 'sessions')
 }
 
-export type RunningEntry = { readonly session: string; readonly cwd: string; readonly pid: number; readonly entrypoint: string; readonly kind?: string; readonly jobId?: string; readonly name?: string; readonly status?: SessionData['status']; readonly waitingFor?: string; readonly statusAt?: number; readonly startedAt?: number }
+export type RunningEntry = { readonly session: SessionId; readonly cwd: string; readonly pid: number; readonly entrypoint: string; readonly kind?: string; readonly jobId?: string; readonly name?: string; readonly status?: SessionData['status']; readonly waitingFor?: string; readonly statusAt?: number; readonly startedAt?: number }
 
 export function leadingJson(text: string): unknown {
   let depth = 0
@@ -302,7 +303,7 @@ function registryRecordOf(path: string, known: RegistryRecord | undefined): Regi
   if (known?.changedAt === mtimeNs && known.size === size) return known
   const read = leadingJson(readFileSync(path, 'utf8'))
   const row = isObject(read) ? read : undefined
-  if (typeof row?.['pid'] !== 'number' || typeof row['sessionId'] !== 'string') return { changedAt: mtimeNs, size, entry: undefined, procStart: undefined }
+  if (typeof row?.['pid'] !== 'number' || !SessionId.is(row['sessionId'])) return { changedAt: mtimeNs, size, entry: undefined, procStart: undefined }
   return {
     changedAt: mtimeNs,
     size,
@@ -358,8 +359,11 @@ function isAlive(pid: number): boolean {
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {
   if (!existsSync(folder)) return []
   return readdirSync(folder)
-    .filter((name) => name.endsWith('.jsonl') && (only === undefined || only.has(name.slice(0, -'.jsonl'.length))))
-    .map((name) => ({ main: { path: join(folder, name), folder, session: name.slice(0, -'.jsonl'.length), task: undefined }, stat: statSync(join(folder, name)) }))
+    .flatMap((name) => {
+      const session = name.endsWith('.jsonl') ? name.slice(0, -'.jsonl'.length) : undefined
+      if (!SessionId.is(session) || (only !== undefined && !only.has(session))) return []
+      return [{ main: { path: join(folder, name), folder, session, task: undefined }, stat: statSync(join(folder, name)) }]
+    })
 }
 
 function taskTranscripts(main: Transcript): Transcript[] {
@@ -368,33 +372,33 @@ function taskTranscripts(main: Transcript): Transcript[] {
   return readdirSync(subagents)
     .flatMap((name) => {
       const task = /^agent-(.+)\.jsonl$/.exec(name)?.[1]
-      return task === undefined ? [] : [{ transcript: { path: join(subagents, name), folder: main.folder, session: main.session, task }, born: statSync(join(subagents, name)).birthtimeMs }]
+      return !AgentId.is(task) ? [] : [{ transcript: { path: join(subagents, name), folder: main.folder, session: main.session, task }, born: statSync(join(subagents, name)).birthtimeMs }]
     })
     .sort((first, second) => first.born - second.born)
     .map(({ transcript }) => transcript)
 }
 
-function sessionFolder(session: string, project: string): string | undefined {
+function sessionFolder(session: SessionId, project: string): string | undefined {
   const preferred = folderOf(project)
   return [preferred, ...foldersIn({ project, everyProject: true }).filter((folder) => folder !== preferred)].find((each) => existsSync(join(each, `${session}.jsonl`)))
 }
 
-export function transcriptPaths(session: string, project: string): string[] {
+export function transcriptPaths(session: SessionId, project: string): string[] {
   const folder = existsSync(join(folderOf(project), `${session}.jsonl`)) ? folderOf(project) : sessionFolder(session, project)
   if (folder === undefined) return []
   const main = { path: join(folder, `${session}.jsonl`), folder, session, task: undefined }
   return [main.path, ...taskTranscripts(main).map((transcript) => transcript.path)]
 }
 
-export function transcriptSessions(): string[] {
-  return [...new Set(foldersIn({ project: '', everyProject: true }).flatMap((folder) => readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => name.slice(0, -'.jsonl'.length))))]
+export function transcriptSessions(): SessionId[] {
+  return [...new Set(foldersIn({ project: '', everyProject: true }).flatMap((folder) => readdirSync(folder).flatMap((name) => (name.endsWith('.jsonl') ? [name.slice(0, -'.jsonl'.length)] : [])).filter(SessionId.is)))]
 }
 
-export function hasTranscript(session: string, project: string): boolean {
+export function hasTranscript(session: SessionId, project: string): boolean {
   return sessionFolder(session, project) !== undefined
 }
 
-export function sessionTranscripts(session: string, project: string): Transcript[] {
+export function sessionTranscripts(session: SessionId, project: string): Transcript[] {
   const folder = sessionFolder(session, project)
   if (folder === undefined && session === process.env['CLAUDE_CODE_SESSION_ID']) return []
   if (folder === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${projectsFolder()}. cmod sessions list --every-project lists the sessions.`)
@@ -402,17 +406,17 @@ export function sessionTranscripts(session: string, project: string): Transcript
   return [main, ...taskTranscripts(main)]
 }
 
-export function readFolders(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
+export function readFolders(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): SessionId[] {
   return [...(only === undefined ? forgetDeleted(history) : []), ...readTranscripts(history, folders, fully, fullSessions, only)]
 }
 
-export function indexSessions(history: History, sessions?: readonly string[]): string[] {
+export function indexSessions(history: History, sessions?: readonly SessionId[]): SessionId[] {
   if (sessions === undefined) return [...new Set(readFolders(history, foldersIn({ project: '', everyProject: true }), true))]
   const indexed = history.catalog.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
   return indexPaths(history, [...new Set([...indexed.map((file) => file.path), ...sessions.flatMap((session) => transcriptPaths(session, ''))])])
 }
 
-export function indexPaths(history: History, paths: readonly string[]): string[] {
+export function indexPaths(history: History, paths: readonly string[]): SessionId[] {
   const wholeFolders = new Set<string>()
   const sessions = new Map<string, Set<string>>()
   for (const path of paths) {
@@ -427,15 +431,15 @@ export function indexPaths(history: History, paths: readonly string[]): string[]
   return [...new Set([...forgetDeleted(history, paths), ...read, ...readSessions])]
 }
 
-export function refreshSession(history: History, session: string, project: string): boolean {
+export function refreshSession(history: History, session: SessionId, project: string): boolean {
   return readSession(history, sessionTranscripts(session, project))
 }
 
-type Sweep = { readonly folders: readonly string[]; readonly queue: Transcript[]; readonly changed: string[] }
+type Sweep = { readonly folders: readonly string[]; readonly queue: Transcript[]; readonly changed: SessionId[] }
 
 const sweeps = new WeakMap<History, Sweep>()
 
-export function sweepSessions(history: History, budgetMs: number): { readonly changed: readonly string[]; readonly isDone: boolean } {
+export function sweepSessions(history: History, budgetMs: number): { readonly changed: readonly SessionId[]; readonly isDone: boolean } {
   const deadline = Date.now() + budgetMs
   const sweep = sweeps.get(history) ?? startSweep(history)
   sweeps.set(history, sweep)
@@ -452,7 +456,7 @@ function startSweep(history: History): Sweep {
   return { folders, queue: mains.map(({ main }) => main), changed: forgetDeleted(history) }
 }
 
-function readTranscripts(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
+function readTranscripts(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): SessionId[] {
   const offsets = offsetsOf(history.catalog)
   const mains = folders.flatMap((folder) => mainTranscripts(folder, only))
   const changed = mains
@@ -544,7 +548,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
   }
 }
 
-type ShardWrites = { shard(week: string): Database; forget(week: string, session: string, where?: string): void; commit(): void; rollback(): void }
+type ShardWrites = { shard(week: string): Database; forget(week: string, session: SessionId, where?: string): void; commit(): void; rollback(): void }
 
 function shardWrites(history: History): ShardWrites {
   const open = new Set<Database>()
@@ -583,7 +587,7 @@ function shardWrites(history: History): ShardWrites {
   }
 }
 
-function sessionWeeks(catalog: Database, session: string): string[] {
+function sessionWeeks(catalog: Database, session: SessionId): string[] {
   return catalog.query<{ week: string }, [string]>('select week from session_weeks where session = ? order by week').all(session).map((row) => row.week)
 }
 
@@ -603,7 +607,7 @@ function fileOf(db: Database, transcript: Transcript): number {
   return db.query<{ id: number }, [string]>('select id from files where path = ?').get(transcript.path)?.id ?? 0
 }
 
-function stateOf(db: Database, session: string): ConversationState | undefined {
+function stateOf(db: Database, session: SessionId): ConversationState | undefined {
   const saved = db.query<{ state: string | null }, [string]>('select state from sessions where id = ?').get(session)?.state
   return typeof saved === 'string' ? (JSON.parse(saved) as ConversationState) : undefined
 }
@@ -652,11 +656,11 @@ function metasOf(tasks: readonly Transcript[]): Map<string, Meta> {
   return metas
 }
 
-function taskData(meta: Meta, at: string, session: string, parent?: string): TaskData {
+function taskData(meta: Meta, at: string, session: SessionId, parent?: AgentId): TaskData {
   return { id: meta.task, title: meta.title, ...ownerOfSpawn(meta.agentType, session), openedBy: meta.call, openedAt: at, ...(parent === undefined ? {} : { parent }) }
 }
 
-function saveChanges(history: History, writes: ShardWrites, place: { readonly session: string; readonly file: number; readonly line: Line; readonly row: string }, changes: readonly SessionChange[]): void {
+function saveChanges(history: History, writes: ShardWrites, place: { readonly session: SessionId; readonly file: number; readonly line: Line; readonly row: string }, changes: readonly SessionChange[]): void {
   const { catalog } = history
   const { session, file, line, row } = place
   for (const change of changes) {
@@ -759,7 +763,7 @@ function emptySummary(): Summary {
   return { startedAt: '', lastAt: '', project: '', cwd: '', model: '', title: '', customTitle: null, color: null, agentType: null, forkedFrom: null, isPrompted: 0 }
 }
 
-function noteRow(summary: Summary, session: string, raw: Raw): void {
+function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
   const at = typeof raw['timestamp'] === 'string' ? raw['timestamp'] : undefined
   if (at !== undefined && (summary.startedAt === '' || at < summary.startedAt)) summary.startedAt = at
   if (at !== undefined && at > summary.lastAt) summary.lastAt = at
@@ -782,7 +786,7 @@ function noteRow(summary: Summary, session: string, raw: Raw): void {
   }
 }
 
-function saveSummary(db: Database, session: string, summary: Summary): void {
+function saveSummary(db: Database, session: SessionId, summary: Summary): void {
   db.query(
     `update sessions set
        started_at = case when ?1 = '' then started_at when started_at = '' or started_at > ?1 then ?1 else started_at end,
@@ -829,7 +833,7 @@ function summarize(db: Database, main: Transcript, size: number): boolean {
   return true
 }
 
-function forgetDeleted(history: History, under?: readonly string[]): string[] {
+function forgetDeleted(history: History, under?: readonly string[]): SessionId[] {
   const { catalog } = history
   const isUnder = (path: string) => under === undefined || under.some((each) => path === each || path.startsWith(`${each}${sep}`))
   const files = catalog.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
@@ -844,12 +848,13 @@ function forgetDeleted(history: History, under?: readonly string[]): string[] {
   const gone = files.filter((file) => !exists(file.path))
   const ended = sessions.filter((session) => !exists(join(session.folder, `${session.id}.jsonl`)))
   if (gone.length === 0 && ended.length === 0) return []
-  for (const session of ended) removeSession(history, session.id)
+  for (const session of ended) removeSession(history, SessionId.parse(session.id))
   const writes = shardWrites(history)
   catalog.exec('begin immediate')
   try {
     for (const file of gone) {
-      for (const week of sessionWeeks(catalog, file.session)) writes.forget(week, file.session, `m.file = ${file.id}`)
+      const session = SessionId.parse(file.session)
+      for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.file = ${file.id}`)
       catalog.query('delete from files where id = ?').run(file.id)
     }
     writes.commit()
@@ -859,10 +864,10 @@ function forgetDeleted(history: History, under?: readonly string[]): string[] {
     if (catalog.inTransaction) catalog.exec('rollback')
     throw error
   }
-  return [...ended.map((session) => session.id), ...gone.map((file) => file.session)]
+  return [...ended, ...gone].map((each) => SessionId.parse('folder' in each ? each.id : each.session))
 }
 
-export function removeSession(history: History, session: string): void {
+export function removeSession(history: History, session: SessionId): void {
   const writes = shardWrites(history)
   history.catalog.exec('begin immediate')
   try {
@@ -879,7 +884,7 @@ export function removeSession(history: History, session: string): void {
   }
 }
 
-function forgetSession(history: History, session: string, writes: ShardWrites): void {
+function forgetSession(history: History, session: SessionId, writes: ShardWrites): void {
   const { catalog } = history
   for (const week of sessionWeeks(catalog, session)) writes.forget(week, session)
   for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(session)
@@ -887,7 +892,7 @@ function forgetSession(history: History, session: string, writes: ShardWrites): 
   catalog.query('update sessions set state = null where id = ?').run(session)
 }
 
-function forgetTask(history: History, session: string, task: string, writes: ShardWrites): void {
+function forgetTask(history: History, session: SessionId, task: string, writes: ShardWrites): void {
   const { catalog } = history
   for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.task = (select id from names where name = ${sqlText(task)})`)
   for (const table of ['turns', 'contexts']) catalog.query(`delete from ${table} where session = ? and task = ?`).run(session, task)
@@ -905,15 +910,16 @@ function sqlText(text: string): string {
   return `'${text.replaceAll("'", "''")}'`
 }
 
-function checkForks(history: History, folders: readonly string[]): string[] {
+function checkForks(history: History, folders: readonly string[]): SessionId[] {
   const { catalog } = history
   const unchecked = catalog
     .query<{ id: string; started_at: string }, string[]>(`select id, started_at from sessions s where folder in (${foldersMarks(folders.length)}) and is_fork_checked = 0 and exists (select 1 from session_weeks where session = s.id)`)
     .all(...folders)
   return unchecked.flatMap((session) => {
-    const parent = parentOf(history, session.id, session.started_at)
-    catalog.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parent ?? null, session.id)
-    return parent === undefined ? [] : [session.id]
+    const id = SessionId.parse(session.id)
+    const parent = parentOf(history, id, session.started_at)
+    catalog.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parent ?? null, id)
+    return parent === undefined ? [] : [id]
   })
 }
 
@@ -944,7 +950,7 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
 
 function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
   const { harness, parent, isHeadless, metadata } = metadataOfRow(row.metadata)
-  return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: row.forked_from }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: SessionId.parse(row.forked_from) }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(history: History, scope: Scope): SessionData[] {
@@ -960,37 +966,38 @@ export function listSessions(history: History, scope: Scope): SessionData[] {
     .all(...folders, scope.since ?? '')
     .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
   const lastTurns = answeredTurnsOf(history, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
-  return rows.map((row) => sessionDataOf(row, running, lastTurns.get(row.id)))
+  return rows.map((row) => sessionDataOf(row, running, lastTurns.get(SessionId.parse(row.id))))
 }
 
-export function getSession(history: History, request: { readonly session: string; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
+export function getSession(history: History, request: { readonly session: SessionId; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
   const folder = sessionFolder(request.session, request.project)
   if (folder === undefined) return undefined
   const unheld = new Set([...runningSessions()].filter((session) => !request.held.includes(session)))
   const running = new Set([...unheld, ...request.held])
   const row = history.catalog.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
-  return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(row.id))
+  return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(SessionId.parse(row.id)))
 }
 
 function lastTurnsQuery(count: number): string {
   return `select session, prompt, closed_at from (select session, prompt, closed_at, row_number() over (partition by session order by opened_at desc) as newest from turns where task = '' and session in (${foldersMarks(count)})) as turns where newest = 1 and closed_at is not null`
 }
 
-function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<string, NonNullable<SessionData['lastTurn']>> {
+function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<SessionId, NonNullable<SessionData['lastTurn']>> {
   if (sessions.length === 0) return new Map()
   const turns = history.catalog.query<{ session: string; prompt: string; closed_at: string }, string[]>(lastTurnsQuery(sessions.length)).all(...sessions)
-  const places = turns.flatMap((turn) => placesOf(history, turn.session, '', `and ${named('turn', '$turn')} and ${named('type', '$type')}`, { $turn: turn.prompt, $type: Reply }, { last: 1, isKeyed: true }))
+  const places = turns.flatMap((turn) => placesOf(history, SessionId.parse(turn.session), '', `and ${named('turn', '$turn')} and ${named('type', '$type')}`, { $turn: turn.prompt, $type: Reply }, { last: 1, isKeyed: true }))
   const replies = messagesAt(history, places)
   const replyOf = new Map(replies.flatMap((message) => (message.type === Reply ? [[message.session, firstLine(message.text)] as const] : [])))
   return new Map(
     turns.map((turn) => {
-      const reply = replyOf.get(turn.session)
-      return [turn.session, { reason: 'answered', at: turn.closed_at, ...(reply === undefined ? {} : { reply }) }]
+      const session = SessionId.parse(turn.session)
+      const reply = replyOf.get(session)
+      return [session, { reason: 'answered', at: turn.closed_at, ...(reply === undefined ? {} : { reply }) }]
     }),
   )
 }
 
-function parentOf(history: History, session: string, startedAt: string): string | undefined {
+function parentOf(history: History, session: SessionId, startedAt: string): string | undefined {
   const earlier = history.catalog.query<{ id: string; started_at: string }, [string, string]>("select id, started_at from sessions where id != ? and started_at != '' and started_at < ?").all(session, startedAt)
   if (earlier.length === 0) return undefined
   const startOf = new Map(earlier.map((row) => [row.id, row.started_at]))
@@ -1024,7 +1031,7 @@ type Params = Readonly<Record<string, string | number>>
 
 type Take = { readonly first?: number; readonly last?: number; readonly isKeyed?: boolean }
 
-function placesOf(history: History, session: string, task: string, where: string, params: Params, take: Take = {}): Place[] {
+function placesOf(history: History, session: SessionId, task: string, where: string, params: Params, take: Take = {}): Place[] {
   const isOrdered = take.isKeyed !== true
   const order = take.last === undefined ? 'asc' : 'desc'
   const limit = take.first ?? take.last
@@ -1041,7 +1048,7 @@ function placesOf(history: History, session: string, task: string, where: string
   return take.last === undefined ? sorted : sorted.slice(-take.last)
 }
 
-export type MessagesRequest = { readonly session: string; readonly project: string; readonly task?: string; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
+export type MessagesRequest = { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
 
 export function readMessages(history: History, request: MessagesRequest): SessionMessage[] {
   if (request.around !== undefined) return messagesAround(history, request, request.around)
@@ -1063,7 +1070,7 @@ function messagesAround(history: History, request: MessagesRequest, around: stri
   return messagesAt(history, [...placesOf(history, request.session, task, 'and (m.offset, m.part) <= ($offset, $part)', at, { last: reach + 1 }), ...placesOf(history, request.session, task, 'and (m.offset, m.part) > ($offset, $part)', at, { first: reach })])
 }
 
-export function readTurns(history: History, request: { readonly session: string; readonly project: string; readonly task?: string; readonly context?: number; readonly last?: number }): TurnData[] {
+export function readTurns(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly context?: number; readonly last?: number }): TurnData[] {
   const inContext = request.context === undefined ? '' : 'and context = ?3'
   const rows = history.catalog
     .query<{ prompt: string; context: number; opened_at: string; closed_at: string | null; device: string | null }, (string | number)[]>(`select prompt, context, opened_at, closed_at, device from turns where session = ?1 and task = ?2 ${inContext} order by opened_at`)
@@ -1072,12 +1079,12 @@ export function readTurns(history: History, request: { readonly session: string;
   const prompts = messagesAt(history, placesOf(history, request.session, request.task ?? '', 'and m.id in (select value from json_each($ids))', { $ids: JSON.stringify(kept.map((turn) => turn.prompt)) }, { isKeyed: true }))
   const byId = new Map(prompts.map((message) => [message.id, message]))
   return kept.flatMap((turn) => {
-    const prompt = byId.get(turn.prompt)
-    return prompt?.type === Prompt ? [{ prompt, context: turn.context, openedAt: turn.opened_at, ...(turn.closed_at === null ? {} : { closedAt: turn.closed_at }), ...(turn.device === null ? {} : { device: JSON.parse(turn.device) as Device }) }] : []
+    const prompt = byId.get(MessageId.parse(turn.prompt))
+    return prompt?.type === Prompt ? [{ prompt, context: turn.context, openedAt: turn.opened_at, ...(turn.closed_at === null ? {} : { closedAt: turn.closed_at }), ...(turn.device === null ? {} : { device: storedDevice(turn.device) }) }] : []
   })
 }
 
-export function readContexts(history: History, request: { readonly session: string; readonly project: string; readonly task?: string }): ContextData[] {
+export function readContexts(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): ContextData[] {
   const db = history.catalog
   const contexts = db
     .query<{ number: number; opened_at: string; closed_at: string | null }, [string, string]>('select number, opened_at, closed_at from contexts where session = ? and task = ? order by number')
@@ -1092,7 +1099,7 @@ export function readContexts(history: History, request: { readonly session: stri
   return task.closed_at === null || last === undefined || last.closedAt !== undefined ? all : [...all.slice(0, -1), { ...last, closedAt: task.closed_at }]
 }
 
-export function readTasks(history: History, request: { readonly session: string; readonly project: string; readonly task?: string; readonly isNested?: boolean }): TaskData[] {
+export function readTasks(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly isNested?: boolean }): TaskData[] {
   const under = request.isNested === true ? '' : 'and parent is ?2'
   const indexed = history.catalog
     .query<{ id: string; title: string; agent_type: string | null; forked_from: string | null; model: string | null; opened_by: string; opened_at: string; closed_at: string | null; status: string | null; parent: string | null }, (string | null)[]>(
@@ -1100,16 +1107,16 @@ export function readTasks(history: History, request: { readonly session: string;
     )
     .all(request.session, ...(request.isNested === true ? [] : [request.task ?? null]))
     .map((row) => ({
-      id: row.id,
+      id: TaskId.parse(row.id),
       title: row.title,
       ...(row.agent_type === null ? {} : { agentType: row.agent_type }),
-      ...(row.forked_from === null ? {} : { forkedFrom: row.forked_from }),
+      ...(row.forked_from === null ? {} : { forkedFrom: SessionId.parse(row.forked_from) }),
       ...(row.model === null ? {} : { model: row.model }),
       openedBy: row.opened_by,
       openedAt: row.opened_at,
       ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
       ...(row.status === null ? {} : { status: row.status as TaskStatus }),
-      ...(row.parent === null ? {} : { parent: row.parent }),
+      ...(row.parent === null ? {} : { parent: TaskId.parse(row.parent) }),
     }))
   const background = request.task === undefined || request.isNested === true ? backgroundTasks(request.session) : []
   return [...indexed, ...background].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt))
@@ -1121,7 +1128,7 @@ export function ownerOfTask(task: string): string | undefined {
   return readdirSync(folder).find((owner) => existsSync(join(folder, owner, `${task}.json`)))
 }
 
-export function backgroundTasks(session: string): TaskData[] {
+export function backgroundTasks(session: SessionId): TaskData[] {
   const folder = join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session)
   if (!existsSync(folder)) return []
   return readdirSync(folder)
@@ -1136,7 +1143,7 @@ function isTaskData(value: unknown): value is TaskData {
   return isObject(value) && ['id', 'title', 'openedBy', 'openedAt'].every((key) => typeof value[key] === 'string')
 }
 
-export function readState(history: History, request: { readonly session: string; readonly project: string }): ConversationState {
+export function readState(history: History, request: { readonly session: SessionId; readonly project: string }): ConversationState {
   const transcripts = sessionTranscripts(request.session, request.project)
   const { catalog } = history
   const [saved, indexed] = catalog.transaction(() => [stateOf(catalog, request.session), offsetsOf(catalog)] as const)()
@@ -1148,7 +1155,7 @@ export function readState(history: History, request: { readonly session: string;
   return goal === undefined ? state : { ...state, goal }
 }
 
-export function readGoal(history: History, request: { readonly session: string; readonly project: string; readonly task?: string }): GoalData {
+export function readGoal(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): GoalData {
   if (request.task === undefined) return { text: readState(history, request).goal ?? '' }
   const saved = savedGoal(request.task)
   if (saved !== undefined) return { text: saved }
@@ -1156,7 +1163,7 @@ export function readGoal(history: History, request: { readonly session: string; 
   return { text: first?.prompt.text ?? '' }
 }
 
-export function readUsage(request: { readonly session: string; readonly project: string; readonly task?: string }): Usage {
+export function readUsage(request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): Usage {
   const transcripts = sessionTranscripts(request.session, request.project)
   const transcript = transcripts.find((each) => each.task === request.task)
   if (transcript === undefined) throw new Error(`Session ${request.session} has no task ${request.task ?? ''}.`)
@@ -1185,17 +1192,22 @@ export function usageOfRow(raw: Raw | undefined): Usage | undefined {
   return { model: message['model'], contextWindow: { tokenCount: count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens') + count('output_tokens') } }
 }
 
-function savedGoal(session: string): string | undefined {
-  const path = join(dataFolder(storeFolder(process.env), 'cmod'), 'goals', `${session}.txt`)
+function storedDevice(text: string): Device {
+  const device = JSON.parse(text) as Device
+  return { ...device, id: DeviceId.parse(device.id) }
+}
+
+function savedGoal(owner: TaskId): string | undefined {
+  const path = join(dataFolder(storeFolder(process.env), 'cmod'), 'goals', `${owner}.txt`)
   return existsSync(path) ? readFileSync(path, 'utf8') : undefined
 }
 
-export type RecordScope = { readonly session?: string; readonly task?: string; readonly turn?: string; readonly context?: number; readonly isAgent?: boolean }
+export type RecordScope = { readonly session?: SessionId; readonly task?: TaskId; readonly turn?: MessageId; readonly context?: number; readonly isAgent?: boolean }
 
 type Filter = { readonly sql: string; readonly params: Readonly<Record<string, string | number>> }
 
 function recordFilter(history: History, record: RecordScope): Filter {
-  const tasks = record.task === undefined || record.isAgent === true ? undefined : taskTree(history.catalog, record.session ?? '', record.task)
+  const tasks = record.task === undefined || record.isAgent === true ? undefined : taskTree(history.catalog, record.session ?? noSession, record.task)
   const parts: Filter[] = [
     record.session === undefined ? undefined : { sql: `and ${named('session', '$session')}`, params: { $session: record.session } },
     record.isAgent === true ? { sql: `and ${named('task', '$task')}`, params: { $task: record.task ?? '' } } : tasks === undefined ? undefined : { sql: 'and t.name in (select value from json_each($tasks))', params: { $tasks: JSON.stringify(tasks) } },
@@ -1205,14 +1217,14 @@ function recordFilter(history: History, record: RecordScope): Filter {
   return { sql: parts.map((part) => part.sql).join(' '), params: Object.assign({}, ...parts.map((part) => part.params)) }
 }
 
-function taskTree(catalog: Database, session: string, task: string): string[] {
+function taskTree(catalog: Database, session: SessionId, task: string): string[] {
   return catalog
     .query<{ id: string }, [string, string]>('with recursive tree(id) as (select ?1 union select tasks.id from tasks join tree on tasks.parent = tree.id where tasks.session = ?2) select id from tree')
     .all(task, session)
     .map((row) => row.id)
 }
 
-type SearchScope = Scope & { readonly limit?: number; readonly before?: { readonly session: string; readonly id: string }; readonly record?: RecordScope }
+type SearchScope = Scope & { readonly limit?: number; readonly before?: { readonly session: SessionId; readonly id: MessageId }; readonly record?: RecordScope }
 
 export type SearchQuery = { readonly all: string; readonly any?: string; readonly words: readonly string[] }
 
@@ -1304,12 +1316,12 @@ export function searchMessages(history: History, text: string, scope: SearchScop
 
 export type SessionsFollower = { look(): void; step(session?: string): void }
 
-export function followSessions(history: History, { sessions, isEveryRunning }: { readonly sessions: readonly string[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: string, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
+export function followSessions(history: History, { sessions, isEveryRunning }: { readonly sessions: readonly SessionId[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: SessionId, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
   const own = process.env['CLAUDE_CODE_SESSION_ID']
   const began = Date.now()
   const runningAtStart = new Set(isEveryRunning ? runningIn(project).map((entry) => entry.session) : [])
   const followed = new Map<string, () => void>()
-  const add = (session: string, since?: number) => {
+  const add = (session: SessionId, since?: number) => {
     if (followed.has(session) || session === own) return
     const isInProject = runningIn(project).some((entry) => entry.session === session) || existsSync(join(folderOf(project), `${session}.jsonl`))
     const step = followSession(history, session, project, (change) => onChange(session, change, isInProject), since)
@@ -1327,7 +1339,7 @@ export function followSessions(history: History, { sessions, isEveryRunning }: {
   }
 }
 
-function followSession(history: History, session: string, project: string, onChange: (change: SessionChange) => void, since: number | undefined): () => void {
+function followSession(history: History, session: SessionId, project: string, onChange: (change: SessionChange) => void, since: number | undefined): () => void {
   let conversation: Conversation | undefined
   let offsets = new Map<string, number>()
   const transcripts = () => {
@@ -1380,7 +1392,7 @@ function messagesAt(history: History, places: readonly Place[]): SessionMessage[
     for (const place of places) {
       const unplaced = lines.messages(place)?.[place.part]
       if (unplaced === undefined || unplaced.id !== place.id) stale.set(place.session, (stale.get(place.session) ?? new Set()).add(place.task))
-      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(history, lines, place, unplaced.callId, messages) : {}), session: place.session, context: place.context, ...(place.turn === null ? {} : { turn: place.turn }), ...(place.task === '' ? {} : { task: place.task }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
+      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(history, lines, place, unplaced.callId, messages) : {}), session: SessionId.parse(place.session), context: place.context, ...(place.turn === null ? {} : { turn: MessageId.parse(place.turn) }), ...(place.task === '' ? {} : { task: TaskId.parse(place.task) }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
     }
     if (stale.size > 0) throw new StaleIndex(Object.fromEntries([...stale].map(([session, tasks]) => [session, [...tasks]])))
     return messages
@@ -1394,8 +1406,8 @@ export function forgetStale(history: History, stale: Stale): void {
   history.catalog.exec('begin immediate')
   try {
     for (const [session, tasks] of Object.entries(stale)) {
-      if (tasks.includes('')) forgetSession(history, session, writes)
-      else for (const task of tasks) forgetTask(history, session, task, writes)
+      if (tasks.includes('')) forgetSession(history, SessionId.parse(session), writes)
+      else for (const task of tasks) forgetTask(history, SessionId.parse(session), task, writes)
     }
     writes.commit()
     history.catalog.exec('commit')
@@ -1412,7 +1424,7 @@ function callOf(history: History, lines: ReturnType<typeof lineReader>, place: P
     const each = read[index]
     if (isTheCall(each)) return { name: each.name, input: each.input, cwd: each.cwd }
   }
-  const earlier = placesOf(history, place.session, place.task, 'and (m.offset, m.part) < ($offset, $part)', { $offset: place.offset, $part: place.part }, { last: callSearchRows })
+  const earlier = placesOf(history, SessionId.parse(place.session), place.task, 'and (m.offset, m.part) < ($offset, $part)', { $offset: place.offset, $part: place.part }, { last: callSearchRows })
   for (const each of earlier.toReversed()) {
     const call = lines.messages(each)?.[each.part]
     if (isTheCall(call)) return { name: call.name, input: call.input, cwd: call.cwd }

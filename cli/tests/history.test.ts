@@ -3,13 +3,16 @@ import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, runningEntries, type History } from '../src/history.js'
 import { openShards, weekOf } from '../src/shards.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
+
+const [s1, s2] = [SessionId.parse('s1'), SessionId.parse('s2')]
 
 const serves = new Map<string, ReturnType<typeof startCmod>>()
 
@@ -500,7 +503,7 @@ test('follow reads a session again only when told to, as cmod serve tells it eac
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const heard: unknown[] = []
   try {
-    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: ['s1'], isEveryRunning: false }, project, (_session, change) => void heard.push(change))
+    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [s1], isEveryRunning: false }, project, (_session, change) => void heard.push(change))
 
     appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: at(41), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
     const beforeTold = heard.length
@@ -911,18 +914,18 @@ test('a list answers at once while a read waits for the index writer to save new
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const index = openIndex()
   try {
-    await index.readMessages({ session: 's1', project })
+    await index.readMessages({ session: s1, project })
     await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'user', uuid: 'u9', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Now the file pane' } }]))
     const holder = writeLockOn(home)
 
-    const waiting = index.readMessages({ session: 's1', project, last: 1 })
+    const waiting = index.readMessages({ session: s1, project, last: 1 })
     const startedAt = Date.now()
     const listed = await index.listSessions({ project, everyProject: false, since: undefined })
     const listedMs = Date.now() - startedAt
     holder.catalog.exec('rollback')
     holder.close()
 
-    expect([listed.map((session) => session.id), listedMs < 5000]).toEqual([['s1'], true])
+    expect([listed.map((session) => session.id), listedMs < 5000]).toEqual([[s1], true])
     expect(ids(await waiting)).toEqual(['u9'])
   } finally {
     await index.close()
@@ -994,7 +997,7 @@ test("a reader that finds another reader's offsets past its own after a write ba
   try {
     history.catalog.exec(`create trigger another_reader after update of offset on files when new.offset > 0 and new.offset < ${end} begin update files set offset = ${end} where id = new.id; end`)
 
-    readSession(history, [{ path, folder: dirname(path), session: 's1', task: undefined }])
+    readSession(history, [{ path, folder: dirname(path), session: s1, task: undefined }])
 
     const saved = storedIds(join(home, 'data'), 's1')
     expect([saved.length > 0, saved.includes('u0'), saved.includes('u1099')]).toEqual([true, true, false])
@@ -1023,7 +1026,7 @@ test('a session an older cmod read is read again whole at its next read, with no
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   try {
     const history = openHistory({ isInMemory: true })
-    const transcript = { path: join(folderOf(project), 's1.jsonl'), folder: folderOf(project), session: 's1', task: undefined }
+    const transcript = { path: join(folderOf(project), 's1.jsonl'), folder: folderOf(project), session: s1, task: undefined }
     readSession(history, [transcript])
     const shard = history.shards.shard(weekOf(at(0)))
     shard.query("insert into messages (id, session, task, type, context, at, file, offset, length, part, built, source) values ('gone', (select id from names where name = 's1'), 0, 0, 1, 0, 1, 999999, 1, 0, 0, x'')").run()
@@ -1045,7 +1048,7 @@ test("a read by a message id or a turn seeks that id or turn, so a session with 
   const path = join(home, `${projectFolder(project)}/s1.jsonl`)
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([{ type: 'user', uuid: 'u1', timestamp: at(1), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Prompt' } }]) })
   const history = openHistory({ isInMemory: true })
-  readSession(history, [{ path, folder: dirname(path), session: 's1', task: undefined }])
+  readSession(history, [{ path, folder: dirname(path), session: s1, task: undefined }])
   const shard = history.shards.shard(weekOf(at(1)))
   const named = (column: string, param: string) => `+m.${column} = (select id from names where name = ${param})`
   const plan = (where: string) => shard.query<{ detail: string }, [Record<string, string>]>(`explain query plan select m.row from messages m where ${named('session', '$session')} and ${named('task', '$task')} ${where} order by m.offset desc, m.part desc limit 1`).all({ $session: 's1', $task: '', $id: 'u1', $turn: 'u1', $type: 'reply' }).map((step) => step.detail).join('\n')
@@ -1065,7 +1068,7 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
   const before = process.env['XDG_DATA_HOME']
   process.env['XDG_DATA_HOME'] = store
   const history = openHistory()
-  const transcript = [{ path, folder: dirname(path), session: 's1', task: undefined }]
+  const transcript = [{ path, folder: dirname(path), session: s1, task: undefined }]
   readSession(history, transcript)
   const readers = [new Worker(join(home, 'reader.ts')), new Worker(join(home, 'reader.ts'))]
   try {
@@ -1090,8 +1093,8 @@ const metadataRow = (uuid: string, second: number, project: string, metadata: Se
 test("the index reads each session's harness, parent, headless run, and metadata from its newest metadata row, and cmod/Sessions.sessions with metadata answers only the sessions whose entries hold it", async () => {
   const home = await temporaryHome()
   const { project, other } = await writeHistory(home)
-  await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([metadataRow('m1', 7, project, { harness: 'claude-code', parent: 'planner', isHeadless: true, metadata: { anyhost: { effort: 'low' } } }), metadataRow('m2', 8, project, { harness: 'claude-code', parent: 'planner', isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } })]))
-  await appendFile(join(home, projectFolder(other), 's9.jsonl'), lines([metadataRow('m3', 31, other, { harness: 'claude-code', isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })]))
+  await appendFile(join(home, projectFolder(project), 's1.jsonl'), lines([metadataRow('m1', 7, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'low' } } }), metadataRow('m2', 8, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } })]))
+  await appendFile(join(home, projectFolder(other), 's9.jsonl'), lines([metadataRow('m3', 31, other, { harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } })]))
   await indexed(home)
   const serve = serveChanges(home)
 
@@ -1102,7 +1105,7 @@ test("the index reads each session's harness, parent, headless run, and metadata
 
   expect(listed.map(({ id, harness, parent, isHeadless, metadata }) => ({ id, harness, parent, isHeadless, metadata })).toSorted((first, second) => first.id.localeCompare(second.id))).toEqual([
     { id: 's0', harness: 'claude-code', parent: undefined, isHeadless: false, metadata: {} },
-    { id: 's1', harness: 'claude-code', parent: 'planner', isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } },
+    { id: 's1', harness: 'claude-code', parent: SessionId.parse('planner'), isHeadless: true, metadata: { anyhost: { effort: 'xhigh', compactWindow: 200000 }, oneclaude: 'a@b.c' } },
     { id: 's9', harness: 'claude-code', parent: undefined, isHeadless: false, metadata: { anyhost: { effort: 'xhigh' } } },
   ])
   expect(xhigh.map(({ id }) => id).toSorted()).toEqual(['s1', 's9'])
@@ -1131,15 +1134,15 @@ test("a session list reads each session's parent from the index alone, and index
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   try {
     const db = openHistory({ isInMemory: true })
-    const transcript = (session: string) => ({ path: join(folderOf(project), `${session}.jsonl`), folder: folderOf(project), session, task: undefined })
-    readSession(db, [transcript('s1')])
-    readSession(db, [transcript('s2')])
+    const transcript = (session: SessionId) => ({ path: join(folderOf(project), `${session}.jsonl`), folder: folderOf(project), session, task: undefined })
+    readSession(db, [transcript(s1)])
+    readSession(db, [transcript(s2)])
 
     const listed = listSessions(db, { project, everyProject: false, since: undefined }).find((session) => session.id === 's2')
 
     expect(listed?.forkedFrom).toBeUndefined()
-    indexSessions(db, ['s2'])
-    expect(getSession(db, { session: 's2', project, held: [] })?.forkedFrom).toBe('s1')
+    indexSessions(db, [s2])
+    expect(getSession(db, { session: s2, project, held: [] })?.forkedFrom).toBe(s1)
   } finally {
     if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = configRoot

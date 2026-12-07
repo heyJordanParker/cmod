@@ -13,6 +13,7 @@ import { ifMissing, listFiles, readLink, readText, writeAtomically } from '../fi
 import { startProgress, type Progress } from '../progress.js'
 import { bindKeys, isLinked, modBindings, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../settings.js'
 import { approvals, approve, modLock, revokeApprovals, storePath, takeLock } from '../store.js'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 
 export const summary = "Run a mod's install step and record it."
 
@@ -265,7 +266,7 @@ async function setUpMod(plugin: Plugin, state: SetupState, hold: SignalHold, emi
       keys: bound,
       permissions: plugin.steps.permissions ?? [],
       grantedOnUpdate: [],
-      installedBy: { session: process.env['CLAUDE_CODE_SESSION_ID'] || null, pid: process.ppid },
+      installedBy: { session: SessionId.is(process.env['CLAUDE_CODE_SESSION_ID']) ? process.env['CLAUDE_CODE_SESSION_ID'] : null, pid: process.ppid },
     })
     isRecorded = true
     if (state.updates !== undefined) {

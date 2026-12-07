@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [14.0.0] - 2026-12-07
+
+### Changed
+
+- Every id is its own type: `SessionId`, `MessageId`, `TaskId`, `AgentId`, `DeviceId`, `HarnessId`, and `MailId`, exported from `mod.js`. A session's, message's, task's, and device's `id`, and a message's `session`, `turn`, and `task`, carry them, so passing a message id where a session id belongs fails to compile. `sessions.get` takes a `SessionId`: write `sessions.get(SessionId.parse(id))` for an id from outside cmod, such as a command's argument. Each `parse` throws on a value that is not 1 to 128 characters with no spaces, and `is` checks one. In a test, build an expected id with `parse`, as `SessionId.parse('s1')`.
+- cmod checks every id where it enters: Claude Code's hook input, each call to `cmod serve`, the conversation index, transcript file names, and each `cmod sessions` argument, so a malformed id fails there with its value named, instead of deep in a read.
+
 ## [13.2.1] - 2026-12-07
 
 ### Fixed

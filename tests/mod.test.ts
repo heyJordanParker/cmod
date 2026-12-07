@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { Prompt, providers, Reply, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
+import { DeviceId, Prompt, providers, Reply, SessionId, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { elements, findElement } from '../node_modules/@cmodjs/core/testing/fake-elements.js'
 import type { Claude } from '../node_modules/@cmodjs/core/runtime/claude.js'
@@ -8,7 +8,7 @@ import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessio
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
-import { sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
+import { claudeCodeHarness, sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
 import { register } from '../hooks/register.js'
 import { cmodPlugin, type CmodPluginState } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
@@ -44,7 +44,7 @@ async function changeSettings(tested: ReturnType<typeof testMod>) {
 
 async function prompt(tested: ReturnType<typeof testMod>, text: string): Promise<readonly string[]> {
   const answered = (await claudeCodeOf(tested).fire('prompt.submit', { text, origin: { kind: 'composer' } } as never)) as { readonly context?: readonly string[] }
-  const appended = { uuid: `prompt-${text}`, door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text }] } }
+  const appended = { uuid: `prompt-${text.replaceAll(' ', '-')}`, door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text }] } }
   await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
   await claudeCodeOf(tested).fire('turn.start', { text, turnId: `turn-${text}` } as never)
   return answered.context ?? []
@@ -110,8 +110,8 @@ test("a mod's global rules linked after Claude Code started reach Claude as one 
 })
 
 test("the note Claude reads at every session start, clear, resume, and compaction names the device the session runs on and when, so Claude Code, which drops a resume's note that repeats an earlier one, keeps each", async () => {
-  const mac = { id: '2e08a4bd6c674208b4d150deaa95ebc6', name: 'mac', os: 'darwin', arch: 'arm64' } as const
-  const linux = { id: 'dc896649b2c644849a1caf192c072c77', name: 'linux', os: 'linux', arch: 'x64' } as const
+  const mac = { id: DeviceId.parse('2e08a4bd6c674208b4d150deaa95ebc6'), name: 'mac', os: 'darwin', arch: 'arm64' } as const
+  const linux = { id: DeviceId.parse('dc896649b2c644849a1caf192c072c77'), name: 'linux', os: 'linux', arch: 'x64' } as const
   const startedOn = async (device: typeof mac | typeof linux, starts: readonly (readonly ['startup' | 'resume' | 'clear' | 'compact', string])[]) => {
     const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
     tested.fakes.device.read = async () => device
@@ -1505,7 +1505,7 @@ test('a session started with a linked mod starts cmod watch only while no watche
 const askCmod = (tested: ReturnType<typeof cmodAnswering>['tested'], caller: string, method: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method, input, caller } as never)
 
 test("the sessions service asks cmod serve with each request's options, and the session start indexes the conversations", async () => {
-  const session = { id: 's1', title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: '5f0e8c2a9b7d4e31a6c4d2b0e8f71a93', name: 'test-computer' } }
+  const session = { id: SessionId.parse('s1'), title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer' } }
   const { tested, spawned } = cmodAnswering({})
   const asked: unknown[] = []
   tested.fakes.serve.sessions = (scope) => (asked.push(['sessions', scope]), [session])
@@ -2298,7 +2298,7 @@ test('Reload pressed while Claude works says the session reloads when the turn e
 
 test("Reload pressed in a session whose cmod plugin started during the running turn, so it heard no turn start, waits for the turn's end, because Claude Code's own record says the session is busy", async () => {
   const { tested, reloads, tick } = await idleSession()
-  tested.fakes.serve.sessions = () => [{ id: 'test-session', title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
+  tested.fakes.serve.sessions = () => [{ id: SessionId.parse('test-session'), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
   await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
   await tick()
 
@@ -2949,11 +2949,11 @@ test("a session another session started records who started it and its metadata 
   await tested.startSession({ source: 'resume' })
   await tested.settle()
 
-  expect(first).toEqual([{ harness: 'claude-code', parent: 'parent-session', isHeadless: false, metadata: { anyhost: { effort: 'high' } } }])
+  expect(first).toEqual([{ harness: claudeCodeHarness, parent: SessionId.parse('parent-session'), isHeadless: false, metadata: { anyhost: { effort: 'high' } } }])
   expect(metadataRows()).toEqual(first)
 })
 
-const auditor = { id: '8e6bec5f-5eb4-4398-a2f7-f0c19ab73f82', title: 'Independent orchestration audit', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, agentType: 'cto' }
+const auditor = { id: SessionId.parse('8e6bec5f-5eb4-4398-a2f7-f0c19ab73f82'), title: 'Independent orchestration audit', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, agentType: 'cto' }
 
 test("another session's message draws as one line: its agent as a badge, its title, and the start of what it says", async () => {
   const tested = testMod(cmodPlugin, { state: bound })

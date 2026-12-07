@@ -1,3 +1,4 @@
+import { SessionId } from '../ids.js'
 import type { Args, Caught, ClassicHookInputs, EventResult, Frozen, PluginOptions, RenderElement, Timer, UiPressArgument } from 'claude-code'
 import type { Step } from '../installer.js'
 
@@ -833,15 +834,15 @@ async function createMod<State extends object, Declared extends Options>(definit
   const announce = (feature: string) => {
     added.push(feature)
   }
-  const [session, root, startCwd, home, configHome, cacheHome] = await Promise.all([claude.session.id(), claude.session.root(), claude.session.cwd(), claude.env.home(), claude.env.configHome(), claude.env.cacheHome()])
+  const [session, root, startCwd, home, configHome, cacheHome] = await Promise.all([claude.session.id().then(SessionId.parse), claude.session.root(), claude.session.cwd(), claude.env.home(), claude.env.configHome(), claude.env.cacheHome()])
   const configRoot = configHome ?? (home === undefined ? undefined : `${home}/.claude`)
   const places: Places = { home, configRoot, projectRoot: () => modState.root }
   const files = createModFiles({ name: definition.name, claude, places, report })
   let cwd = startCwd
   let loadedCwd = startCwd
   let staleCwd: string | undefined
-  let forkedFrom: string | undefined
-  let parentAsked: Promise<string | undefined> | undefined
+  let forkedFrom: SessionId | undefined
+  let parentAsked: Promise<SessionId | undefined> | undefined
   let hasEarlierPrompts = true
   let agentType: string | undefined
   let parts: DrawnParts | undefined
@@ -858,11 +859,11 @@ async function createMod<State extends object, Declared extends Options>(definit
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
   })
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided() })
-  const askParent = async (): Promise<string | undefined> => {
+  const askParent = async (): Promise<SessionId | undefined> => {
     if (definition.name === cmodPluginName) return undefined
     try {
       const parent = await claude.cmod.call({ to: cmodPluginName, method: 'forkParent', input: null })
-      return typeof parent === 'string' ? parent : undefined
+      return SessionId.is(parent) ? parent : undefined
     } catch (error) {
       claude.ui.warn('fork:values', `${definition.name} starts without the session values of the conversation it was forked from: ${messageOf(error)}`)
       return undefined
@@ -1126,8 +1127,8 @@ async function createMod<State extends object, Declared extends Options>(definit
       report({ id: 'cmod:follow', message: `Keeps the state of ${modState.root} until the next prompt or folder move`, error })
     }
   }
-  const isHeadlessIn = async (id: string) => (followed?.id === id ? followed.isHeadless : !(await claude.session.isInteractive()))
-  const followCurrent = async (id: string, title: string | undefined) => {
+  const isHeadlessIn = async (id: SessionId) => (followed?.id === id ? followed.isHeadless : !(await claude.session.isInteractive()))
+  const followCurrent = async (id: SessionId, title: string | undefined) => {
     const [model, usage, { transcriptPath }, isHeadless] = await Promise.all([claude.session.model(), claude.session.usage(), claude.session.info(), isHeadlessIn(id)])
     followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
     client.follow(followed)
@@ -1135,13 +1136,13 @@ async function createMod<State extends object, Declared extends Options>(definit
   router.add('classic.SessionStart', async (e, next) => {
     agentType = e.agent_id === undefined ? e.agent_type : agentType
     const previous = followed?.id
-    if (e.source === 'fork' && previous !== undefined && previous !== e.session_id) forkedFrom = previous
+    if (e.source === 'fork' && previous !== undefined && previous !== e.session_id) forkedFrom = SessionId.parse(previous)
     else if (e.session_id !== previous) {
       forkedFrom = undefined
       parentAsked = undefined
     }
     hasEarlierPrompts = e.source !== 'startup' && e.source !== 'clear'
-    await followCurrent(e.session_id, e.session_title).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
+    await followCurrent(SessionId.parse(e.session_id), e.session_title).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
     await modState.switchSession(e.session_id, e.source, e.transcript_path).catch((error: unknown) => {
       report({ id: 'cmod:session', message: `Kept its session values from before the ${e.source}`, error })
     })
@@ -1152,7 +1153,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     await followSession()
     if (e.session_id !== (await claude.session.id())) return next(e)
     const isPerson = e.source === undefined || e.source === 'user' || e.source === 'sdk'
-    await followCurrent(e.session_id, e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === '' ? firstLine(e.prompt) : undefined)).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
+    await followCurrent(SessionId.parse(e.session_id), e.session_title || (isPerson && !hasEarlierPrompts && client.sessions.current.title === '' ? firstLine(e.prompt) : undefined)).catch((error: unknown) => report({ id: 'cmod:current', message: 'Kept the details of the session from before', error }))
     return next(e)
   })
   for (const event of ['classic.PostToolUse', 'classic.PostToolUseFailure'] as const) {
@@ -1217,7 +1218,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     if (e.to !== definition.name) return next(e)
     const call = e as typeof e & { readonly caller?: string }
     if (e.method === conversationMethods.changed && call.caller === cmodPluginName) {
-      const { session: changedSession, change } = e.input as { readonly session: string; readonly change: SessionChange }
+      const { session: changedSession, change } = e.input as { readonly session: SessionId; readonly change: SessionChange }
       client.changed(changedSession, change, next.signal)
       return { value: null }
     }
@@ -1312,7 +1313,7 @@ function checkedMs(name: string, subject: string, ms: number): number {
   return ms
 }
 
-type BeforeAsk = { readonly session: string; readonly event: BeforeEvent; readonly change: SessionChange }
+type BeforeAsk = { readonly session: SessionId; readonly event: BeforeEvent; readonly change: SessionChange }
 
 function beforeAskOf(call: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): BeforeAsk | undefined {
   return call.method === conversationMethods.before && call.caller === cmodPluginName ? (call.input as BeforeAsk) : undefined
