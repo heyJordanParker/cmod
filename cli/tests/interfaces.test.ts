@@ -605,7 +605,7 @@ test("a session lists another device's sessions with that device, and a message 
 
   expect(listed.map((each) => [each.id, each.device])).toEqual([['devbox-1', devbox.device]])
   expect(sent).toMatchObject({ id: 1, state: 'queued', isConnected: false })
-  expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-6)).toEqual(['--resume', 'devbox-1', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
+  expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-8)).toEqual(['--resume', 'devbox-1', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
 
 const ownerProgram = `import { appendFileSync } from 'node:fs'

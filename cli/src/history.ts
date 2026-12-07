@@ -2,6 +2,7 @@ import { Database, SQLiteError } from 'bun:sqlite'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, type Stats } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
+import { devicePath } from '@cmodjs/core/src/records.js'
 import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
@@ -19,6 +20,7 @@ import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, search
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
 import type { IndexMethods } from './history-worker.js'
 import { configRoot } from './settings.js'
+import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
 import { storePath } from './store.js'
 
 type Raw = Readonly<Record<string, unknown>>
@@ -27,7 +29,7 @@ type Transcript = { readonly path: string; readonly folder: string; readonly ses
 
 type Line = { readonly bytes: Buffer; readonly offset: number; readonly length: number }
 
-type Place = { readonly row: number; readonly id: string; readonly session: string; readonly task: string; readonly context: number; readonly turn: string | null; readonly agent_type: string | null; readonly file: number; readonly offset: number; readonly length: number; readonly part: number }
+type Place = { readonly week: string; readonly row: number; readonly id: string; readonly session: string; readonly task: string; readonly context: number; readonly turn: string | null; readonly agent_type: string | null; readonly file: number; readonly offset: number; readonly length: number; readonly part: number }
 
 type Summary = { startedAt: string; lastAt: string; project: string; cwd: string; model: string; title: string; customTitle: string | null; color: string | null; agentType: string | null; forkedFrom: string | null; isPrompted: number }
 
@@ -39,24 +41,22 @@ export type Scope = { readonly project: string; readonly everyProject: boolean; 
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0);
 create table folders (id integer primary key, path text not null unique);
-create table messages (row integer primary key, id text not null, session text not null, task text not null, type text not null, context integer not null, turn text, agent_type text, folder integer not null, at text not null, file integer not null, offset integer not null, length integer not null, part integer not null, seq integer, unique (file, offset, part));
-create index messages_by_id on messages (id);
-create index messages_by_task on messages (session, task, seq);
-create index messages_by_turn on messages (session, turn, seq);
-create index messages_by_time on messages (at);
-create index messages_by_folder on messages (folder, at);
-create index messages_by_seq on messages (session, seq);
+create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
+create table about (device text not null);
 create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, primary key (session, prompt));
 create table contexts (session text not null, task text not null default '', number integer not null, opened_at text not null, closed_at text, primary key (session, task, number));
 create table tasks (session text not null, id text not null, title text not null, agent_type text, forked_from text, model text, opened_by text not null, opened_at text not null, closed_at text, status text, parent text, context integer not null, primary key (session, id));
-create virtual table message_text using fts5 (said, note, call, other, tokenize = 'unicode61 remove_diacritics 2', content = '', contentless_delete = 1);
 `
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 18
+const indexVersion = 19
+
+const parseVersion = 1
+
+const storedChars = 1024
 
 const numberedIndex = /^history-\d+\.sqlite(-wal|-shm)?$/
 
@@ -72,90 +72,76 @@ const batchBytes = 8_388_608
 
 const tailBytes = 65_536
 
-const busyTimeoutMs = 120_000
-
 const analysisRows = 400
-
-const walLimitFrames = 4_096
-
-const checkpointWaitMs = 1_000
-
-const walLimitBytes = 16_777_216
 
 const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"forkedFrom"']
 
-export function openHistory({ isInMemory = false }: { readonly isInMemory?: boolean } = {}): Database {
-  const path = isInMemory ? ':memory:' : storePath(indexFile)
+export type History = { readonly catalog: Database; readonly shards: Shards; close(): void }
+
+export function openHistory({ isInMemory = false, device = localDevice() }: { readonly isInMemory?: boolean; readonly device?: string } = {}): History {
   if (!isInMemory) {
     mkdirSync(storePath(), { recursive: true })
     for (const numbered of readdirSync(storePath()).filter((name) => numberedIndex.test(name))) rmSync(storePath(numbered), { force: true })
   }
-  const db = new Database(path)
+  const catalog = new Database(isInMemory ? ':memory:' : storePath(indexFile))
   try {
-    db.exec(`pragma busy_timeout = ${busyTimeoutMs}`)
-    const version = db.query<{ version: string }, []>('select sqlite_version() as version').get()?.version ?? ''
+    catalog.exec(`pragma busy_timeout = ${busyTimeoutMs}`)
+    const version = catalog.query<{ version: string }, []>('select sqlite_version() as version').get()?.version ?? ''
     if (!isAtLeast(version, '3.43.0')) throw new Error(`cmod sessions needs SQLite 3.43 or later, and this system has ${version}.`)
-    switchToWal(db)
-    db.exec('pragma synchronous = normal')
-    db.exec(`pragma journal_size_limit = ${walLimitBytes}`)
-    if (builtVersion(db) !== indexVersion) build(db)
-    db.exec(`pragma analysis_limit = ${analysisRows}`)
-    return db
+    switchToWal(catalog)
+    catalog.exec('pragma synchronous = normal')
+    catalog.exec(`pragma journal_size_limit = ${walLimitBytes}`)
+    if (builtVersion(catalog) !== indexVersion) build(catalog, isInMemory ? undefined : storePath('history'), device)
+    catalog.exec(`pragma analysis_limit = ${analysisRows}`)
   } catch (error) {
-    db.close()
+    catalog.close()
     throw error
   }
+  const builtBy = catalog.query<{ device: string }, []>('select device from about').get()?.device ?? device
+  const shards = openShards(isInMemory ? undefined : storePath('history', builtBy))
+  return {
+    catalog,
+    shards,
+    close() {
+      shards.close()
+      catalog.close()
+    },
+  }
+}
+
+function localDevice(): string {
+  const path = devicePath(storePath())
+  const read: unknown = existsSync(path) ? leadingJson(readFileSync(path, 'utf8')) : undefined
+  return isObject(read) && typeof read['id'] === 'string' && /^[0-9a-f]{32}$/.test(read['id']) ? read['id'] : 'local'
 }
 
 function builtVersion(db: Database): number {
   return db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version ?? 0
 }
 
-function build(db: Database): void {
+function build(db: Database, shards: string | undefined, device: string): void {
   const tables = (only = '') => db.query<{ name: string }, []>(`select name from sqlite_schema where type = 'table' and name not like 'sqlite_%' ${only}`).all()
-  const isRebuilt = db.transaction(() => {
+  const hadTables = db.transaction(() => {
     const version = builtVersion(db)
     if (version > indexVersion) throw new Error(`A newer cmod built the conversation index at version ${version}, and this cmod reads version ${indexVersion}. Run cmod update cmod.`)
     if (version === indexVersion) return false
-    const hadTables = tables().length > 0
+    const had = tables().length > 0
     for (const { name } of tables("and sql like 'create virtual table%'")) db.exec(`drop table "${name}"`)
     for (const { name } of tables()) db.exec(`drop table "${name}"`)
+    if (shards !== undefined) rmSync(shards, { recursive: true, force: true })
     db.exec(schema)
+    db.query('insert into about (device) values (?)').run(device)
     db.exec(`pragma user_version = ${indexVersion}`)
-    return hadTables
+    return had
   }).immediate()
-  if (isRebuilt) db.exec('vacuum')
-}
-
-function boundWal(db: Database): void {
-  const { log } = db.query<{ log: number }, []>('pragma wal_checkpoint(passive)').get() ?? { log: 0 }
-  if (log <= walLimitFrames) return
-  db.exec(`pragma busy_timeout = ${checkpointWaitMs}`)
-  try {
-    db.exec('pragma wal_checkpoint(truncate)')
-  } finally {
-    db.exec(`pragma busy_timeout = ${busyTimeoutMs}`)
-  }
-}
-
-function switchToWal(db: Database): void {
-  const giveUpAt = Date.now() + busyTimeoutMs
-  for (;;) {
-    try {
-      db.exec('pragma journal_mode = wal')
-      return
-    } catch (error) {
-      if (!(error instanceof SQLiteError && error.code === 'SQLITE_BUSY') || Date.now() > giveUpAt) throw error
-      Bun.sleepSync(10)
-    }
-  }
+  if (hadTables) db.exec('vacuum')
 }
 
 export type IndexCall = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
 
 export type IndexAnswer = { readonly id: number; readonly value?: unknown; readonly error?: string }
 
-type IndexReads = { readonly [Method in keyof IndexMethods]: IndexMethods[Method] extends (db: Database, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
+type IndexReads = { readonly [Method in keyof IndexMethods]: IndexMethods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
 export type HistoryIndex = IndexReads & { close(): Promise<void> }
 
@@ -380,17 +366,17 @@ export function sessionTranscripts(session: string, project: string): Transcript
   return [main, ...taskTranscripts(main)]
 }
 
-export function readFolders(db: Database, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
-  return [...(only === undefined ? forgetDeleted(db) : []), ...readTranscripts(db, folders, fully, fullSessions, only)]
+export function readFolders(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
+  return [...(only === undefined ? forgetDeleted(history) : []), ...readTranscripts(history, folders, fully, fullSessions, only)]
 }
 
-export function indexSessions(db: Database, sessions?: readonly string[]): string[] {
-  if (sessions === undefined) return [...new Set(readFolders(db, foldersIn({ project: '', everyProject: true }), true))]
-  const indexed = db.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
-  return indexPaths(db, [...new Set([...indexed.map((file) => file.path), ...sessions.flatMap((session) => transcriptPaths(session, ''))])])
+export function indexSessions(history: History, sessions?: readonly string[]): string[] {
+  if (sessions === undefined) return [...new Set(readFolders(history, foldersIn({ project: '', everyProject: true }), true))]
+  const indexed = history.catalog.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
+  return indexPaths(history, [...new Set([...indexed.map((file) => file.path), ...sessions.flatMap((session) => transcriptPaths(session, ''))])])
 }
 
-export function indexPaths(db: Database, paths: readonly string[]): string[] {
+export function indexPaths(history: History, paths: readonly string[]): string[] {
   const wholeFolders = new Set<string>()
   const sessions = new Map<string, Set<string>>()
   for (const path of paths) {
@@ -400,18 +386,18 @@ export function indexPaths(db: Database, paths: readonly string[]): string[] {
     if (name === undefined) wholeFolders.add(folder)
     else sessions.set(folder, (sessions.get(folder) ?? new Set()).add(name.replace(/\.jsonl$/, '')))
   }
-  const read = [...wholeFolders].flatMap((folder) => readTranscripts(db, [folder], true))
-  const readSessions = [...sessions].filter(([folder]) => !wholeFolders.has(folder)).flatMap(([folder, only]) => readTranscripts(db, [folder], true, new Set(), only))
-  return [...new Set([...forgetDeleted(db, paths), ...read, ...readSessions])]
+  const read = [...wholeFolders].flatMap((folder) => readTranscripts(history, [folder], true))
+  const readSessions = [...sessions].filter(([folder]) => !wholeFolders.has(folder)).flatMap(([folder, only]) => readTranscripts(history, [folder], true, new Set(), only))
+  return [...new Set([...forgetDeleted(history, paths), ...read, ...readSessions])]
 }
 
-function readTranscripts(db: Database, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
-  const offsets = offsetsOf(db)
+function readTranscripts(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): string[] {
+  const offsets = offsetsOf(history.catalog)
   const mains = folders.flatMap((folder) => mainTranscripts(folder, only))
   const changed = mains
-    .sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs)
-    .flatMap(({ main, stat }) => ((fully || offsets.has(main.path) || fullSessions.has(main.session) ? readSession(db, [main, ...taskTranscripts(main)], offsets) : summarize(db, main, stat.size)) ? [main.session] : []))
-  return folders.length > 0 ? [...changed, ...checkForks(db, folders)] : changed
+    .sort((first, second) => second.stat.mtimeMs - first.stat.mtimeMs)
+    .flatMap(({ main, stat }) => ((fully || offsets.has(main.path) || fullSessions.has(main.session) ? readSession(history, [main, ...taskTranscripts(main)], offsets) : summarize(history.catalog, main, stat.size)) ? [main.session] : []))
+  return folders.length > 0 ? [...changed, ...checkForks(history, folders)] : changed
 }
 
 function offsetsOf(db: Database): Map<string, number> {
@@ -422,59 +408,122 @@ function sizeOf(path: string): number {
   return existsSync(path) ? statSync(path).size : 0
 }
 
-export function readSession(db: Database, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(db)): boolean {
+type Rebuild = { readonly indexed_by: number; readonly is_rebuilding: number }
+
+export function readSession(history: History, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(history.catalog)): boolean {
+  const { catalog } = history
   const [main] = transcripts
-  if (main === undefined || !transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))) return false
-  db.exec('begin immediate')
+  if (main === undefined) return false
+  const rebuild = catalog.query<Rebuild, [string]>('select indexed_by, is_rebuilding from sessions where id = ?').get(main.session)
+  const isStale = rebuild !== null && (rebuild.indexed_by < parseVersion || rebuild.is_rebuilding === 1)
+  if (!isStale && !transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))) return false
+  const writes = shardWrites(history)
+  catalog.exec('begin immediate')
   try {
-    const offsets = offsetsOf(db)
+    const before = catalog.query<Rebuild, [string]>('select indexed_by, is_rebuilding from sessions where id = ?').get(main.session)
+    if (before !== null && before.indexed_by < parseVersion) {
+      catalog.query('update files set offset = 0 where session = ?').run(main.session)
+      for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(main.session)
+      catalog.query('update sessions set state = null, indexed_by = ?, is_rebuilding = 1 where id = ?').run(parseVersion, main.session)
+    }
+    const offsets = offsetsOf(catalog)
     const rewritten = transcripts.filter((transcript) => (offsets.get(transcript.path) ?? 0) > sizeOf(transcript.path))
-    if (rewritten.some((transcript) => transcript.task === undefined)) forgetSession(db, main.session)
-    else for (const transcript of rewritten) forgetTask(db, main.session, transcript.task ?? '')
+    if (rewritten.some((transcript) => transcript.task === undefined)) forgetSession(history, main.session, writes)
+    else for (const transcript of rewritten) forgetTask(history, main.session, transcript.task ?? '', writes)
     for (const transcript of rewritten.some((each) => each.task === undefined) ? transcripts : rewritten) offsets.delete(transcript.path)
-    db.query('insert into sessions (id, folder) values (?, ?) on conflict (id) do nothing').run(main.session, main.folder)
-    const folder = db.query<{ id: number }, [string]>('insert into folders (path) values (?) on conflict (path) do update set path = path returning id').get(main.folder)?.id ?? 0
-    const files = new Map(transcripts.map((transcript) => [transcript.path, fileOf(db, transcript)]))
-    const conversation = createConversation(stateOf(db, main.session) ?? emptyConversation(main.session))
+    catalog.query('insert into sessions (id, folder, indexed_by) values (?, ?, ?) on conflict (id) do nothing').run(main.session, main.folder, parseVersion)
+    catalog.query('insert into folders (path) values (?) on conflict (path) do nothing').run(main.folder)
+    const files = new Map(transcripts.map((transcript) => [transcript.path, fileOf(catalog, transcript)]))
+    const conversation = createConversation(stateOf(catalog, main.session) ?? emptyConversation(main.session))
     let summary = emptySummary()
     const reached = new Map<string, number>()
     let pending = 0
     const save = () => {
-      saveSummary(db, main.session, summary)
+      saveSummary(catalog, main.session, summary)
       summary = emptySummary()
-      db.query('update sessions set state = ?, metadata = ? where id = ?').run(JSON.stringify(conversation.state), JSON.stringify(metadataOf(conversation.state)), main.session)
-      for (const [path, offset] of reached) db.query('update files set offset = ? where path = ?').run(offset, path)
-      assignSeq(db, main.session)
+      catalog.query('update sessions set state = ?, metadata = ? where id = ?').run(JSON.stringify(conversation.state), JSON.stringify(metadataOf(conversation.state)), main.session)
+      for (const [path, offset] of reached) catalog.query('update files set offset = ? where path = ?').run(offset, path)
+    }
+    const commit = () => {
+      writes.commit()
+      catalog.exec('commit')
+      boundWal(catalog)
     }
     const ended = stepThrough(conversation, transcripts, offsets, ({ transcript, line, raw, changes }) => {
       if (transcript.task === undefined) noteRow(summary, main.session, raw)
-      saveChanges(db, { session: main.session, folder, file: files.get(transcript.path) ?? 0, line, row: typeof raw['uuid'] === 'string' ? raw['uuid'] : '' }, changes)
+      saveChanges(history, writes, { session: main.session, file: files.get(transcript.path) ?? 0, line, row: typeof raw['uuid'] === 'string' ? raw['uuid'] : '' }, changes)
       reached.set(transcript.path, line.offset + line.length + 1)
       pending += line.length
       if (pending < batchBytes) return true
       pending = 0
       save()
-      db.exec('commit')
-      boundWal(db)
-      db.exec('begin immediate')
-      const now = offsetsOf(db)
+      commit()
+      catalog.exec('begin immediate')
+      const now = offsetsOf(catalog)
       return [...reached].every(([path, offset]) => now.get(path) === offset)
     })
     if (ended === undefined) {
-      db.exec('commit')
-      readSession(db, transcripts)
+      commit()
+      readSession(history, transcripts)
       return true
     }
     for (const [path, offset] of ended) reached.set(path, offset)
     save()
-    db.exec('commit')
-    boundWal(db)
-    db.exec('pragma optimize')
+    if (catalog.query<{ is_rebuilding: number }, [string]>('select is_rebuilding from sessions where id = ?').get(main.session)?.is_rebuilding === 1) {
+      for (const week of sessionWeeks(catalog, main.session)) writes.forget(week, main.session, `m.built < ${parseVersion}`)
+      catalog.query('update sessions set is_rebuilding = 0 where id = ?').run(main.session)
+    }
+    catalog.exec('pragma optimize')
+    commit()
     return true
   } catch (error) {
-    if (db.inTransaction) db.exec('rollback')
+    writes.rollback()
+    if (catalog.inTransaction) catalog.exec('rollback')
     throw error
   }
+}
+
+type ShardWrites = { shard(week: string): Database; forget(week: string, session: string, where?: string): void; commit(): void; rollback(): void }
+
+function shardWrites(history: History): ShardWrites {
+  const open = new Set<Database>()
+  const shard = (week: string) => {
+    const db = history.shards.shard(week)
+    if (!open.has(db)) {
+      db.exec('begin immediate')
+      open.add(db)
+    }
+    return db
+  }
+  return {
+    shard,
+    forget(week, session, where = '1') {
+      const db = history.shards.existing(week)
+      if (db === undefined) return
+      shard(week)
+      const matching = `select m.row from messages m where m.session = (select id from names where name = ?) and ${where}`
+      db.query(`delete from message_text where rowid in (${matching})`).run(session)
+      db.query(`delete from messages where row in (${matching})`).run(session)
+    },
+    commit() {
+      for (const db of open) {
+        db.exec('commit')
+        boundWal(db)
+      }
+      open.clear()
+    },
+    rollback() {
+      for (const db of open) {
+        if (db.inTransaction) db.exec('rollback')
+        forgetNames(db)
+      }
+      open.clear()
+    },
+  }
+}
+
+function sessionWeeks(catalog: Database, session: string): string[] {
+  return catalog.query<{ week: string }, [string]>('select week from session_weeks where session = ? order by week').all(session).map((row) => row.week)
 }
 
 function hasNewLine(path: string, from: number): boolean {
@@ -546,32 +595,53 @@ function taskData(meta: Meta, at: string, session: string, parent?: string): Tas
   return { id: meta.task, title: meta.title, ...ownerOfSpawn(meta.agentType, session), openedBy: meta.call, openedAt: at, ...(parent === undefined ? {} : { parent }) }
 }
 
-function saveChanges(db: Database, place: { readonly session: string; readonly folder: number; readonly file: number; readonly line: Line; readonly row: string }, changes: readonly SessionChange[]): void {
-  const { session, folder, file, line, row } = place
+function saveChanges(history: History, writes: ShardWrites, place: { readonly session: string; readonly file: number; readonly line: Line; readonly row: string }, changes: readonly SessionChange[]): void {
+  const { catalog } = history
+  const { session, file, line, row } = place
   for (const change of changes) {
     if (change.type === Message) {
       const { message } = change
+      const week = weekOf(message.at)
+      const shard = writes.shard(week)
+      catalog.query('insert into session_weeks (session, week) values (?, ?) on conflict do nothing').run(session, week)
       const part = message.id === row ? 0 : Number(message.id.slice(row.length + 1))
-      const added = db
-        .query('insert or ignore into messages (id, session, task, type, context, turn, agent_type, folder, at, file, offset, length, part) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(message.id, session, message.task ?? '', message.type, message.context, message.turn ?? null, message.agentType ?? null, folder, message.at, file, line.offset, line.length, part)
+      const values = { $id: message.id, $session: nameId(shard, session), $task: nameId(shard, message.task ?? ''), $type: nameId(shard, message.type), $context: message.context, $turn: message.turn === undefined ? null : nameId(shard, message.turn), $agentType: message.agentType === undefined ? null : nameId(shard, message.agentType), $at: Date.parse(message.at) || 0, $file: file, $offset: line.offset, $length: line.length, $part: part, $built: parseVersion, $source: storedOf(message) }
+      const added = shard.query<{ row: number }, [typeof values]>('insert into messages (id, session, task, type, context, turn, agent_type, at, file, offset, length, part, built, source) values ($id, $session, $task, $type, $context, $turn, $agentType, $at, $file, $offset, $length, $part, $built, $source) on conflict (session, task, offset, part) do nothing returning row').get(values)
+      const kept =
+        added ??
+        shard
+          .query<{ row: number }, [typeof values]>('update messages set id = $id, type = $type, context = $context, turn = $turn, agent_type = $agentType, at = $at, file = $file, length = $length, built = $built, source = $source where session = $session and task = $task and offset = $offset and part = $part returning row')
+          .get(values)
+      if (kept === null) continue
+      if (added === null) shard.query('delete from message_text where rowid = ?').run(kept.row)
       const text = searchText(message)
-      if (added.changes > 0 && text !== '') db.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(added.lastInsertRowid, text)
+      if (text !== '') shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(kept.row, text)
     } else if (change.type === TurnStart) {
-      db.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device) values (?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device))
+      catalog.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device) values (?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device))
     } else if (change.type === TurnEnd) {
-      db.query('update turns set closed_at = ? where session = ? and prompt = ?').run(change.turn.closedAt ?? null, session, change.turn.prompt.id)
+      catalog.query('update turns set closed_at = ? where session = ? and prompt = ?').run(change.turn.closedAt ?? null, session, change.turn.prompt.id)
     } else if (change.type === ContextStart) {
-      db.query('insert or replace into contexts (session, task, number, opened_at) values (?, ?, ?, ?)').run(session, change.context.task ?? '', change.context.number, change.context.openedAt)
+      catalog.query('insert or replace into contexts (session, task, number, opened_at) values (?, ?, ?, ?)').run(session, change.context.task ?? '', change.context.number, change.context.openedAt)
     } else if (change.type === ContextEnd) {
-      db.query('insert into contexts (session, task, number, opened_at, closed_at) values (?, ?, ?, ?, ?) on conflict (session, task, number) do update set closed_at = excluded.closed_at').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, change.context.closedAt ?? null)
+      catalog.query('insert into contexts (session, task, number, opened_at, closed_at) values (?, ?, ?, ?, ?) on conflict (session, task, number) do update set closed_at = excluded.closed_at').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, change.context.closedAt ?? null)
     } else if (change.type === TaskStart) {
       const { task } = change
-      db.query('insert or replace into tasks (session, id, title, agent_type, forked_from, model, opened_by, opened_at, parent, context) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(session, task.id, task.title, task.agentType ?? null, task.forkedFrom ?? null, task.model ?? null, task.openedBy, task.openedAt, task.parent ?? null, task.context)
+      catalog.query('insert or replace into tasks (session, id, title, agent_type, forked_from, model, opened_by, opened_at, parent, context) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(session, task.id, task.title, task.agentType ?? null, task.forkedFrom ?? null, task.model ?? null, task.openedBy, task.openedAt, task.parent ?? null, task.context)
     } else if (change.type === TaskEnd) {
-      db.query('update tasks set closed_at = ?, status = ? where session = ? and id = ?').run(change.task.closedAt ?? null, change.task.status ?? null, session, change.task.id)
+      catalog.query('update tasks set closed_at = ?, status = ? where session = ? and id = ?').run(change.task.closedAt ?? null, change.task.status ?? null, session, change.task.id)
     }
   }
+}
+
+function storedOf(message: Unplaced): Uint8Array {
+  const kept = message.type === ToolResult ? Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'input' && key !== 'output')) : message.type === ToolCall ? { ...message, input: cappedStrings(message.input) } : message
+  return Bun.zstdCompressSync(Buffer.from(JSON.stringify(kept)))
+}
+
+function cappedStrings(value: unknown): unknown {
+  if (typeof value === 'string') return value.slice(0, storedChars)
+  if (Array.isArray(value)) return value.map(cappedStrings)
+  return isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, each]) => [key, cappedStrings(each)])) : value
 }
 
 function textColumnOf(type: SessionMessage['type']): string {
@@ -622,15 +692,6 @@ function readLines(path: string, from: number, to: number, onLine: (line: Line) 
 
 function wantedRow(line: Line): Raw | undefined {
   return wantedRows.some((marker) => line.bytes.includes(marker)) ? parsedRow(line.bytes.toString('utf8')) : undefined
-}
-
-function assignSeq(db: Database, session: string): void {
-  if (db.query<{ found: number }, [string]>('select exists (select 1 from messages where session = ? and seq is null) as found').get(session)?.found !== 1) return
-  db.query(
-    `update messages set seq = ordered.seq
-     from (select row, (select coalesce(max(seq), 0) from messages where session = ?1) + row_number() over (order by at, row) as seq from messages where session = ?1 and seq is null) as ordered
-     where messages.row = ordered.row`,
-  ).run(session)
 }
 
 function emptySummary(): Summary {
@@ -707,10 +768,11 @@ function summarize(db: Database, main: Transcript, size: number): boolean {
   return true
 }
 
-function forgetDeleted(db: Database, under?: readonly string[]): string[] {
+function forgetDeleted(history: History, under?: readonly string[]): string[] {
+  const { catalog } = history
   const isUnder = (path: string) => under === undefined || under.some((each) => path === each || path.startsWith(`${each}${sep}`))
-  const files = db.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
-  const sessions = db.query<{ id: string; folder: string }, []>('select id, folder from sessions').all().filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
+  const files = catalog.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
+  const sessions = catalog.query<{ id: string; folder: string }, []>('select id, folder from sessions').all().filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
   const listings = new Map<string, ReadonlySet<string>>()
   const exists = (path: string) => {
     const folder = dirname(path)
@@ -721,60 +783,81 @@ function forgetDeleted(db: Database, under?: readonly string[]): string[] {
   const gone = files.filter((file) => !exists(file.path))
   const ended = sessions.filter((session) => !exists(join(session.folder, `${session.id}.jsonl`)))
   if (gone.length === 0 && ended.length === 0) return []
-  db.transaction(() => {
-    for (const session of ended) removeSession(db, session.id)
+  for (const session of ended) removeSession(history, session.id)
+  const writes = shardWrites(history)
+  catalog.exec('begin immediate')
+  try {
     for (const file of gone) {
-      db.query('delete from message_text where rowid in (select row from messages where file = ?)').run(file.id)
-      db.query('delete from messages where file = ?').run(file.id)
-      db.query('delete from files where id = ?').run(file.id)
+      for (const week of sessionWeeks(catalog, file.session)) writes.forget(week, file.session, `m.file = ${file.id}`)
+      catalog.query('delete from files where id = ?').run(file.id)
     }
-  }).immediate()
+    writes.commit()
+    catalog.exec('commit')
+  } catch (error) {
+    writes.rollback()
+    if (catalog.inTransaction) catalog.exec('rollback')
+    throw error
+  }
   return [...ended.map((session) => session.id), ...gone.map((file) => file.session)]
 }
 
-export function removeSession(db: Database, session: string): void {
-  db.transaction(() => {
-    forgetSession(db, session)
-    db.query('delete from files where session = ?').run(session)
-    db.query('delete from sessions where id = ?').run(session)
-  }).immediate()
+export function removeSession(history: History, session: string): void {
+  const writes = shardWrites(history)
+  history.catalog.exec('begin immediate')
+  try {
+    forgetSession(history, session, writes)
+    history.catalog.query('delete from session_weeks where session = ?').run(session)
+    history.catalog.query('delete from files where session = ?').run(session)
+    history.catalog.query('delete from sessions where id = ?').run(session)
+    writes.commit()
+    history.catalog.exec('commit')
+  } catch (error) {
+    writes.rollback()
+    if (history.catalog.inTransaction) history.catalog.exec('rollback')
+    throw error
+  }
 }
 
-function forgetSession(db: Database, session: string): void {
-  db.query('delete from message_text where rowid in (select row from messages where session = ?)').run(session)
-  db.query('delete from messages where session = ?').run(session)
-  for (const table of ['turns', 'contexts', 'tasks']) db.query(`delete from ${table} where session = ?`).run(session)
-  db.query('update files set offset = 0 where session = ?').run(session)
-  db.query('update sessions set state = null where id = ?').run(session)
+function forgetSession(history: History, session: string, writes: ShardWrites): void {
+  const { catalog } = history
+  for (const week of sessionWeeks(catalog, session)) writes.forget(week, session)
+  for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(session)
+  catalog.query('update files set offset = 0 where session = ?').run(session)
+  catalog.query('update sessions set state = null where id = ?').run(session)
 }
 
-function forgetTask(db: Database, session: string, task: string): void {
-  db.query('delete from message_text where rowid in (select row from messages where session = ? and task = ?)').run(session, task)
-  db.query('delete from messages where session = ? and task = ?').run(session, task)
-  for (const table of ['turns', 'contexts']) db.query(`delete from ${table} where session = ? and task = ?`).run(session, task)
-  db.query('update files set offset = 0 where session = ? and task = ?').run(session, task)
-  const state = stateOf(db, session)
+function forgetTask(history: History, session: string, task: string, writes: ShardWrites): void {
+  const { catalog } = history
+  for (const week of sessionWeeks(catalog, session)) writes.forget(week, session, `m.task = (select id from names where name = ${sqlText(task)})`)
+  for (const table of ['turns', 'contexts']) catalog.query(`delete from ${table} where session = ? and task = ?`).run(session, task)
+  catalog.query('update files set offset = 0 where session = ? and task = ?').run(session, task)
+  const state = stateOf(catalog, session)
   const owner = state?.tasks[task]
-  const started = db.query<{ context: number }, [string, string]>('select context from tasks where session = ? and id = ?').get(session, task)
+  const started = catalog.query<{ context: number }, [string, string]>('select context from tasks where session = ? and id = ?').get(session, task)
   if (state === undefined || owner === undefined || started === null) return
   const { contextOpenedAt, ...rest } = owner
   const restarted = { ...state, tasks: { ...state.tasks, [task]: { ...rest, context: started.context } }, taskTurns: Object.fromEntries(Object.entries(state.taskTurns).filter(([each]) => each !== task)) }
-  db.query('update sessions set state = ? where id = ?').run(JSON.stringify(restarted), session)
+  catalog.query('update sessions set state = ? where id = ?').run(JSON.stringify(restarted), session)
 }
 
-function checkForks(db: Database, folders: readonly string[]): string[] {
-  const unchecked = db
-    .query<{ id: string; started_at: string }, string[]>(`select id, started_at from sessions s where folder in (${foldersMarks(folders.length)}) and is_fork_checked = 0 and exists (select 1 from messages where session = s.id and task = '')`)
+function sqlText(text: string): string {
+  return `'${text.replaceAll("'", "''")}'`
+}
+
+function checkForks(history: History, folders: readonly string[]): string[] {
+  const { catalog } = history
+  const unchecked = catalog
+    .query<{ id: string; started_at: string }, string[]>(`select id, started_at from sessions s where folder in (${foldersMarks(folders.length)}) and is_fork_checked = 0 and exists (select 1 from session_weeks where session = s.id)`)
     .all(...folders)
   return unchecked.flatMap((session) => {
-    const parent = parentOf(db, session.id, session.started_at)
-    db.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parent ?? null, session.id)
+    const parent = parentOf(history, session.id, session.started_at)
+    catalog.query('update sessions set forked_from = coalesce(forked_from, ?), is_fork_checked = 1 where id = ?').run(parent ?? null, session.id)
     return parent === undefined ? [] : [session.id]
   })
 }
 
-export function indexedProjects(db: Database): string[] {
-  const asked = db.query<{ project: string }, []>("select distinct project from sessions where project != '' order by project")
+export function indexedProjects(history: History): string[] {
+  const asked = history.catalog.query<{ project: string }, []>("select distinct project from sessions where project != '' order by project")
   try {
     return asked.all().map(({ project }) => project)
   } finally {
@@ -803,44 +886,42 @@ function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: 
   return { id: row.id, title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: row.forked_from }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
-export function listSessions(db: Database, scope: Scope): SessionData[] {
+export function listSessions(history: History, scope: Scope): SessionData[] {
+  const { catalog } = history
   const folders = scope.everyProject ? [] : [folderOf(scope.project)]
   const held = scope.held ?? []
   const unheld = new Set([...runningSessions()].filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
   const inFolder = scope.everyProject ? '' : 'folder = ? and'
   const wanted = scope.metadata ?? {}
-  const rows = db
+  const rows = catalog
     .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
     .all(...folders, scope.since ?? '')
     .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
-  const lastTurns = answeredTurnsOf(db, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
+  const lastTurns = answeredTurnsOf(history, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))
   return rows.map((row) => sessionDataOf(row, running, lastTurns.get(row.id)))
 }
 
-export function getSession(db: Database, request: { readonly session: string; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
+export function getSession(history: History, request: { readonly session: string; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
   const folder = sessionFolder(request.session, request.project)
   if (folder === undefined) return undefined
   const unheld = new Set([...runningSessions()].filter((session) => !request.held.includes(session)))
   const running = new Set([...unheld, ...request.held])
-  readFolders(db, [folder], false, unheld, new Set([request.session]))
-  const row = db.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
-  return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(db, unheld.has(row.id) ? [row.id] : []).get(row.id))
+  readFolders(history, [folder], false, unheld, new Set([request.session]))
+  const row = history.catalog.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
+  return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(row.id))
 }
 
-export function lastTurnsQuery(count: number): string {
-  return `select session, closed_at, (select row from messages where messages.session = turns.session and messages.task = '' and messages.turn = turns.prompt and messages.type = ? order by seq desc limit 1) as reply
-    from (select session, prompt, closed_at, row_number() over (partition by session order by opened_at desc) as newest from turns where task = '' and session in (${foldersMarks(count)})) as turns
-    where newest = 1 and closed_at is not null`
+function lastTurnsQuery(count: number): string {
+  return `select session, prompt, closed_at from (select session, prompt, closed_at, row_number() over (partition by session order by opened_at desc) as newest from turns where task = '' and session in (${foldersMarks(count)})) as turns where newest = 1 and closed_at is not null`
 }
 
-function answeredTurnsOf(db: Database, sessions: readonly string[]): ReadonlyMap<string, NonNullable<SessionData['lastTurn']>> {
+function answeredTurnsOf(history: History, sessions: readonly string[]): ReadonlyMap<string, NonNullable<SessionData['lastTurn']>> {
   if (sessions.length === 0) return new Map()
   return readTwice('The transcripts changed while cmod read their last turns. Run the command again.', () => {
-    const turns = db.query<{ session: string; closed_at: string; reply: number | null }, string[]>(lastTurnsQuery(sessions.length)).all(Reply, ...sessions)
-    const replyRows = turns.flatMap((turn) => (turn.reply === null ? [] : [turn.reply]))
-    const places = replyRows.length === 0 ? [] : db.query<Place, number[]>(`select ${placeColumns} from messages where row in (${foldersMarks(replyRows.length)})`).all(...replyRows)
-    const replies = messagesAt(db, places)
+    const turns = history.catalog.query<{ session: string; prompt: string; closed_at: string }, string[]>(lastTurnsQuery(sessions.length)).all(...sessions)
+    const places = turns.flatMap((turn) => placesOf(history, turn.session, '', `and ${named('turn', '$turn')} and ${named('type', '$type')}`, { $turn: turn.prompt, $type: Reply }, { last: 1, isKeyed: true }))
+    const replies = messagesAt(history, places)
     if (replies === undefined) return undefined
     const replyOf = new Map(replies.flatMap((message) => (message.type === Reply ? [[message.session, firstLine(message.text)] as const] : [])))
     return new Map(
@@ -852,64 +933,91 @@ function answeredTurnsOf(db: Database, sessions: readonly string[]): ReadonlyMap
   })
 }
 
-function parentOf(db: Database, session: string, startedAt: string): string | undefined {
-  const found = db
-    .query<{ session: string }, [string, string]>(
-      `select other.session from messages own
-       join messages other on other.id = own.id and other.session != own.session and other.task = ''
-       join sessions parent on parent.id = other.session
-       where own.session = ? and own.task = '' and parent.started_at < ?
-       order by own.row desc, parent.started_at asc limit 1`,
-    )
-    .get(session, startedAt)
-  return found?.session
+function parentOf(history: History, session: string, startedAt: string): string | undefined {
+  const earlier = history.catalog.query<{ id: string; started_at: string }, [string, string]>("select id, started_at from sessions where id != ? and started_at != '' and started_at < ?").all(session, startedAt)
+  if (earlier.length === 0) return undefined
+  const startOf = new Map(earlier.map((row) => [row.id, row.started_at]))
+  for (const week of sessionWeeks(history.catalog, session).toReversed()) {
+    const found = history.shards
+      .existing(week)
+      ?.query<{ session: string; offset: number; part: number }, [Record<string, string>]>(
+        `select o.name as session, own.offset, own.part from messages own
+         join messages other on other.id = own.id and other.session != own.session and other.task = 0
+         join names o on o.id = other.session
+         where own.session = (select id from names where name = $session) and own.task = 0 and o.name in (select value from json_each($earlier))
+         order by own.offset desc, own.part desc limit 64`,
+      )
+      .all({ $session: session, $earlier: JSON.stringify([...startOf.keys()]) })
+    const [last] = found ?? []
+    if (last === undefined) continue
+    return (found ?? []).filter((each) => each.offset === last.offset && each.part === last.part).toSorted((first, second) => (startOf.get(first.session) ?? '').localeCompare(startOf.get(second.session) ?? ''))[0]?.session
+  }
+  return undefined
 }
 
-const placeColumns = 'row, id, session, task, context, turn, agent_type, file, offset, length, part'
+const placeColumns = 'm.row, m.id, s.name as session, t.name as task, m.context, u.name as turn, a.name as agent_type, m.file, m.offset, m.length, m.part'
+
+const placeNames = 'join names s on s.id = m.session join names t on t.id = m.task left join names u on u.id = m.turn left join names a on a.id = m.agent_type'
+
+function named(column: string, param: string, isIndexed = true): string {
+  return `${isIndexed ? '' : '+'}m.${column} = (select id from names where name = ${param})`
+}
+
+type Params = Readonly<Record<string, string | number>>
+
+type Take = { readonly first?: number; readonly last?: number; readonly isKeyed?: boolean }
+
+function placesOf(history: History, session: string, task: string, where: string, params: Params, take: Take = {}): Place[] {
+  const isOrdered = take.isKeyed !== true
+  const order = take.last === undefined ? 'asc' : 'desc'
+  const limit = take.first ?? take.last
+  const found = sessionWeeks(history.catalog, session).flatMap((week) =>
+    (
+      history.shards
+        .existing(week)
+        ?.query<Omit<Place, 'week'>, [Params]>(`select ${placeColumns} from messages m ${placeNames} where ${named('session', '$session', isOrdered)} and ${named('task', '$task', isOrdered)} ${where} order by m.offset ${order}, m.part ${order}${limit === undefined ? '' : ` limit ${limit}`}`)
+        .all({ ...params, $session: session, $task: task }) ?? []
+    ).map((place) => ({ ...place, week })),
+  )
+  const sorted = found.toSorted((first, second) => first.offset - second.offset || first.part - second.part)
+  if (take.first !== undefined) return sorted.slice(0, take.first)
+  return take.last === undefined ? sorted : sorted.slice(-take.last)
+}
 
 export type MessagesRequest = { readonly session: string; readonly project: string; readonly task?: string; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
 
-export function readMessages(db: Database, request: MessagesRequest): SessionMessage[] {
+export function readMessages(history: History, request: MessagesRequest): SessionMessage[] {
   return readTwice(`The transcripts of ${request.session} changed while cmod read them. Run the command again.`, () => {
-    readSession(db, sessionTranscripts(request.session, request.project))
-    if (request.around !== undefined) return messagesAround(db, request, request.around)
-    const after = request.after === undefined ? 0 : (db.query<{ seq: number }, [string, string]>('select seq from messages where session = ? and id = ? and seq is not null').get(request.session, request.after)?.seq ?? Number.POSITIVE_INFINITY)
-    const inTurn = request.turn === undefined ? '' : 'and turn = ?4'
-    const fits = `session = ?1 and task = ?2 ${inTurn} and seq > ?3`
-    const params = [request.session, request.task ?? '', after, ...(request.turn === undefined ? [] : [request.turn])]
-    const places =
-      request.last === undefined
-        ? db.query<Place, (string | number)[]>(`select ${placeColumns} from messages where ${fits} order by seq`).all(...params)
-        : db.query<Place, (string | number)[]>(`select * from (select ${placeColumns}, seq from messages where ${fits} order by seq desc limit ${request.last}) order by seq`).all(...params)
-    return messagesAt(db, places)
+    readSession(history, sessionTranscripts(request.session, request.project))
+    if (request.around !== undefined) return messagesAround(history, request, request.around)
+    const task = request.task ?? ''
+    const after = request.after === undefined ? undefined : placesOf(history, request.session, task, 'and m.id = $after', { $after: request.after }, { first: 1, isKeyed: true })[0]
+    if (request.after !== undefined && after === undefined) return []
+    const inTurn = request.turn === undefined ? '' : `and ${named('turn', '$turn')}`
+    const past = after === undefined ? '' : 'and (m.offset, m.part) > ($offset, $part)'
+    const params = { ...(request.turn === undefined ? {} : { $turn: request.turn }), ...(after === undefined ? {} : { $offset: after.offset, $part: after.part }) }
+    return messagesAt(history, placesOf(history, request.session, task, `${inTurn} ${past}`, params, { ...(request.last === undefined ? {} : { last: request.last }), isKeyed: request.turn !== undefined }))
   })
 }
 
-function messagesAround(db: Database, request: MessagesRequest, around: string): SessionMessage[] | undefined {
+function messagesAround(history: History, request: MessagesRequest, around: string): SessionMessage[] | undefined {
   const task = request.task ?? ''
-  const seq = db.query<{ seq: number }, [string, string, string]>('select seq from messages where session = ? and task = ? and id = ? and seq is not null').get(request.session, task, around)?.seq
-  if (seq === undefined) throw new Error(`session ${request.session} has no message ${around}${task === '' ? '' : ` in task ${task}`}. read messages lists each message's id.`)
+  const [center] = placesOf(history, request.session, task, 'and m.id = $around', { $around: around }, { first: 1, isKeyed: true })
+  if (center === undefined) throw new Error(`session ${request.session} has no message ${around}${task === '' ? '' : ` in task ${task}`}. read messages lists each message's id.`)
   const reach = request.surrounding ?? 3
-  const side = (where: string, order: string, count: number) => db.query<Place, [string, string, number]>(`select ${placeColumns} from messages where session = ? and task = ? and ${where} order by seq ${order} limit ${count}`).all(request.session, task, seq)
-  return messagesAt(db, [...side('seq <= ?', 'desc', reach + 1).toReversed(), ...side('seq > ?', 'asc', reach)])
+  const at = { $offset: center.offset, $part: center.part }
+  return messagesAt(history, [...placesOf(history, request.session, task, 'and (m.offset, m.part) <= ($offset, $part)', at, { last: reach + 1 }), ...placesOf(history, request.session, task, 'and (m.offset, m.part) > ($offset, $part)', at, { first: reach })])
 }
 
-export function readTurns(db: Database, request: { readonly session: string; readonly project: string; readonly task?: string; readonly context?: number; readonly last?: number }): TurnData[] {
+export function readTurns(history: History, request: { readonly session: string; readonly project: string; readonly task?: string; readonly context?: number; readonly last?: number }): TurnData[] {
   return readTwice(`The transcripts of ${request.session} changed while cmod read them. Run the command again.`, () => {
-    readSession(db, sessionTranscripts(request.session, request.project))
+    readSession(history, sessionTranscripts(request.session, request.project))
     const inContext = request.context === undefined ? '' : 'and context = ?3'
-    const rows = db
+    const rows = history.catalog
       .query<{ prompt: string; context: number; opened_at: string; closed_at: string | null; device: string | null }, (string | number)[]>(`select prompt, context, opened_at, closed_at, device from turns where session = ?1 and task = ?2 ${inContext} order by opened_at`)
       .all(request.session, request.task ?? '', ...(request.context === undefined ? [] : [request.context]))
     const kept = request.last === undefined ? rows : rows.slice(-request.last)
-    const placeOf = db.query<Place, [string, string, string]>(`select ${placeColumns} from messages where session = ?1 and task = ?2 and id = ?3`)
-    const prompts = messagesAt(
-      db,
-      kept.flatMap((turn) => {
-        const place = placeOf.get(request.session, request.task ?? '', turn.prompt)
-        return place === null ? [] : [place]
-      }),
-    )
+    const prompts = messagesAt(history, placesOf(history, request.session, request.task ?? '', 'and m.id in (select value from json_each($ids))', { $ids: JSON.stringify(kept.map((turn) => turn.prompt)) }, { isKeyed: true }))
     if (prompts === undefined) return undefined
     const byId = new Map(prompts.map((message) => [message.id, message]))
     return kept.flatMap((turn) => {
@@ -919,8 +1027,9 @@ export function readTurns(db: Database, request: { readonly session: string; rea
   })
 }
 
-export function readContexts(db: Database, request: { readonly session: string; readonly project: string; readonly task?: string }): ContextData[] {
-  readSession(db, sessionTranscripts(request.session, request.project))
+export function readContexts(history: History, request: { readonly session: string; readonly project: string; readonly task?: string }): ContextData[] {
+  readSession(history, sessionTranscripts(request.session, request.project))
+  const db = history.catalog
   const contexts = db
     .query<{ number: number; opened_at: string; closed_at: string | null }, [string, string]>('select number, opened_at, closed_at from contexts where session = ? and task = ? order by number')
     .all(request.session, request.task ?? '')
@@ -934,10 +1043,10 @@ export function readContexts(db: Database, request: { readonly session: string; 
   return task.closed_at === null || last === undefined || last.closedAt !== undefined ? all : [...all.slice(0, -1), { ...last, closedAt: task.closed_at }]
 }
 
-export function readTasks(db: Database, request: { readonly session: string; readonly project: string; readonly task?: string; readonly isNested?: boolean }): TaskData[] {
-  readSession(db, sessionTranscripts(request.session, request.project))
+export function readTasks(history: History, request: { readonly session: string; readonly project: string; readonly task?: string; readonly isNested?: boolean }): TaskData[] {
+  readSession(history, sessionTranscripts(request.session, request.project))
   const under = request.isNested === true ? '' : 'and parent is ?2'
-  const indexed = db
+  const indexed = history.catalog
     .query<{ id: string; title: string; agent_type: string | null; forked_from: string | null; model: string | null; opened_by: string; opened_at: string; closed_at: string | null; status: string | null; parent: string | null }, (string | null)[]>(
       `select id, title, agent_type, forked_from, model, opened_by, opened_at, closed_at, status, parent from tasks where session = ?1 ${under} order by opened_at`,
     )
@@ -979,9 +1088,10 @@ function isTaskData(value: unknown): value is TaskData {
   return isObject(value) && ['id', 'title', 'openedBy', 'openedAt'].every((key) => typeof value[key] === 'string')
 }
 
-export function readState(db: Database, request: { readonly session: string; readonly project: string }): ConversationState {
+export function readState(history: History, request: { readonly session: string; readonly project: string }): ConversationState {
   const transcripts = sessionTranscripts(request.session, request.project)
-  const [saved, indexed] = db.transaction(() => [stateOf(db, request.session), offsetsOf(db)] as const)()
+  const { catalog } = history
+  const [saved, indexed] = catalog.transaction(() => [stateOf(catalog, request.session), offsetsOf(catalog)] as const)()
   const isRewritten = transcripts.some((transcript) => (indexed.get(transcript.path) ?? 0) > sizeOf(transcript.path))
   const conversation = createConversation((isRewritten ? undefined : saved) ?? emptyConversation(request.session))
   stepThrough(conversation, transcripts, isRewritten ? new Map() : indexed, () => undefined)
@@ -990,11 +1100,11 @@ export function readState(db: Database, request: { readonly session: string; rea
   return goal === undefined ? state : { ...state, goal }
 }
 
-export function readGoal(db: Database, request: { readonly session: string; readonly project: string; readonly task?: string }): GoalData {
-  if (request.task === undefined) return { text: readState(db, request).goal ?? '' }
+export function readGoal(history: History, request: { readonly session: string; readonly project: string; readonly task?: string }): GoalData {
+  if (request.task === undefined) return { text: readState(history, request).goal ?? '' }
   const saved = savedGoal(request.task)
   if (saved !== undefined) return { text: saved }
-  const [first] = readTurns(db, request)
+  const [first] = readTurns(history, request)
   return { text: first?.prompt.text ?? '' }
 }
 
@@ -1036,15 +1146,22 @@ export type RecordScope = { readonly session?: string; readonly task?: string; r
 
 type Filter = { readonly sql: string; readonly params: Readonly<Record<string, string | number>> }
 
-function recordFilter(record: RecordScope): Filter {
-  const tree = 'with recursive tree(id) as (select $task union select tasks.id from tasks join tree on tasks.parent = tree.id where tasks.session = $treeSession) select id from tree'
+function recordFilter(history: History, record: RecordScope): Filter {
+  const tasks = record.task === undefined || record.isAgent === true ? undefined : taskTree(history.catalog, record.session ?? '', record.task)
   const parts: Filter[] = [
-    record.session === undefined ? undefined : { sql: 'and m.session = $session', params: { $session: record.session } },
-    record.isAgent === true ? (record.task === undefined ? { sql: "and m.task = ''", params: {} } : { sql: 'and m.task = $task', params: { $task: record.task } }) : record.task === undefined ? undefined : { sql: `and m.task in (${tree})`, params: { $task: record.task, $treeSession: record.session ?? '' } },
-    record.turn === undefined ? undefined : { sql: 'and m.turn = $turn', params: { $turn: record.turn } },
-    record.context === undefined ? undefined : { sql: 'and m.context = $context and m.task = $contextTask', params: { $context: record.context, $contextTask: record.task ?? '' } },
+    record.session === undefined ? undefined : { sql: `and ${named('session', '$session')}`, params: { $session: record.session } },
+    record.isAgent === true ? { sql: `and ${named('task', '$task')}`, params: { $task: record.task ?? '' } } : tasks === undefined ? undefined : { sql: 'and t.name in (select value from json_each($tasks))', params: { $tasks: JSON.stringify(tasks) } },
+    record.turn === undefined ? undefined : { sql: `and ${named('turn', '$turn')}`, params: { $turn: record.turn } },
+    record.context === undefined ? undefined : { sql: `and m.context = $context and ${named('task', '$contextTask')}`, params: { $context: record.context, $contextTask: record.task ?? '' } },
   ].filter((part) => part !== undefined)
   return { sql: parts.map((part) => part.sql).join(' '), params: Object.assign({}, ...parts.map((part) => part.params)) }
+}
+
+function taskTree(catalog: Database, session: string, task: string): string[] {
+  return catalog
+    .query<{ id: string }, [string, string]>('with recursive tree(id) as (select ?1 union select tasks.id from tasks join tree on tasks.parent = tree.id where tasks.session = ?2) select id from tree')
+    .all(task, session)
+    .map((row) => row.id)
 }
 
 type SearchScope = Scope & { readonly limit?: number; readonly before?: { readonly session: string; readonly id: string }; readonly record?: RecordScope }
@@ -1084,46 +1201,65 @@ export function searchQuery(text: string): SearchQuery {
   return { all, ...(isPlain && kept.length > 1 ? { any: kept.join(' OR ') } : {}), words }
 }
 
-export function searchMessages(db: Database, text: string, scope: SearchScope): SessionMessage[] {
+type Ranked = Place & { readonly score: number; readonly at: number }
+
+export function searchMessages(history: History, text: string, scope: SearchScope): SessionMessage[] {
   const query = searchQuery(text)
+  const { catalog } = history
   const session = scope.record?.session
-  const record = recordFilter(scope.record ?? {})
-  const inFolder: Filter = scope.everyProject || session !== undefined ? { sql: '', params: {} } : { sql: 'and m.folder = (select id from folders where path = $folder)', params: { $folder: folderOf(scope.project) } }
-  const running: Filter = scope.running === true ? { sql: 'and m.session in (select value from json_each($running))', params: { $running: JSON.stringify([...runningSessions()]) } } : { sql: '', params: {} }
-  const holding: Filter = Object.keys(scope.metadata ?? {}).length === 0 ? { sql: '', params: {} } : { sql: 'and m.session in (select value from json_each($holding))', params: { $holding: JSON.stringify(sessionsHolding(db, scope.metadata ?? {})) } }
-  const filters = `${inFolder.sql} ${running.sql} ${holding.sql} ${record.sql} and m.at >= $since`
-  const params = { ...inFolder.params, ...running.params, ...holding.params, ...record.params, $since: scope.since ?? '' }
-  const inScope = (match: string, window: number) => `(select rowid, rank as score from message_text where message_text match ${match} and rank match '${textRank}' order by rank limit ${window}) f join messages m on m.row = f.rowid`
-  const matching = <Row>(sql: string, match: string, more: Readonly<Record<string, string | number>> = {}) => {
+  const record = recordFilter(history, scope.record ?? {})
+  const sessionSets = [
+    scope.everyProject || session !== undefined ? undefined : catalog.query<{ id: string }, [string]>('select id from sessions where folder = ?').all(folderOf(scope.project)).map((row) => row.id),
+    scope.running === true ? [...runningSessions()] : undefined,
+    Object.keys(scope.metadata ?? {}).length === 0 ? undefined : sessionsHolding(catalog, scope.metadata ?? {}),
+  ].filter((each) => each !== undefined)
+  const allowed = sessionSets.reduce<string[] | undefined>((kept, each) => (kept === undefined ? each : kept.filter((id) => each.includes(id))), undefined)
+  const inSessions: Filter = allowed === undefined ? { sql: '', params: {} } : { sql: 'and s.name in (select value from json_each($allowed))', params: { $allowed: JSON.stringify(allowed) } }
+  const sinceMs = scope.since === undefined || scope.since === '' ? 0 : Date.parse(scope.since)
+  const filters = `${inSessions.sql} ${record.sql} and m.at >= $since`
+  const params = { ...inSessions.params, ...record.params, $since: sinceMs }
+  const matching = <Row>(shard: Database, sql: string, match: string, more: Params = {}) => {
     try {
-      return db.query<Row, [Record<string, string | number>]>(sql).all({ ...params, ...more, $match: match })
+      return shard.query<Row, [Params]>(sql).all({ ...params, ...more, $match: match })
     } catch (error) {
       if (error instanceof SQLiteError && /fts5/i.test(error.message)) throw new Error(`cmod sessions search could not read ${JSON.stringify(text)}: ${error.message}. Words are ANDed, and OR, NOT, -word, "a phrase", prefix*, and parentheses work.`)
       throw error
     }
   }
+  const from = (window: string) => `(select rowid, rank as score from message_text where message_text match $match and rank match '${textRank}' order by rank limit ${window}) f join messages m on m.row = f.rowid ${placeNames}`
   return readTwice('The transcripts changed while cmod searched them. Run the command again.', () => {
-    if (session !== undefined) readSession(db, sessionTranscripts(session, scope.project))
+    if (session !== undefined) readSession(history, sessionTranscripts(session, scope.project))
+    const weeks = (session === undefined ? history.shards.weeks() : sessionWeeks(catalog, session)).filter((week) => weekEndMs(week) > sinceMs)
+    const shards = weeks.flatMap((week) => {
+      const shard = history.shards.existing(week)
+      return shard === undefined ? [] : [{ week, shard }]
+    })
     const { any } = query
-    const isFew = () => matching<{ found: number }>(`select count(*) as found from (select 1 from (select rowid from message_text where message_text match $match) f join messages m on m.row = f.rowid where 1 ${filters} limit ${fallbackHits})`, query.all)[0]?.found !== fallbackHits
-    const match = any !== undefined && isFew() ? any : query.all
-    const total = matching<{ found: number }>('select count(*) as found from message_text where message_text match $match', match)[0]?.found ?? 0
+    const counted = (match: string) => shards.reduce((sum, { shard }) => sum + (matching<{ found: number }>(shard, `select count(*) as found from (select 1 from ${from('-1')} where 1 ${filters} limit ${fallbackHits})`, match)[0]?.found ?? 0), 0)
+    const match = any !== undefined && counted(query.all) < fallbackHits ? any : query.all
     const before = scope.before
-    const [cursor] = before === undefined ? [] : matching<{ score: number; at: string; row: number }>("select f.rank as score, m.at, m.row from messages m join message_text f on f.rowid = m.row where m.session = $cursorSession and m.id = $cursorId and f.message_text match $match and f.rank match '" + textRank + "' limit 1", match, { $cursorSession: before.session, $cursorId: before.id })
+    const cursor = before === undefined ? undefined : shards.flatMap(({ week, shard }) => matching<Ranked>(shard, `select ${placeColumns}, f.score, m.at from ${from('-1')} where s.name = $cursorSession and m.id = $cursorId limit 1`, match, { $cursorSession: before.session, $cursorId: before.id }).map((found) => ({ ...found, week })))[0]
     if (before !== undefined && cursor === undefined) throw new Error(`No message ${before.id} of session ${before.session} matches ${JSON.stringify(text)}.`)
-    const after = cursor === undefined ? '' : 'and (f.score > $score or (f.score = $score and (m.at, m.row) < ($at, $row)))'
     const limit = scope.limit ?? searchLimit
-    const ranked = (window: number): Place[] => {
-      const places = matching<Place>(`select ${placeColumns} from ${inScope('$match', window)} where 1 ${filters} ${after} order by f.score, m.at desc, m.row desc limit $limit`, match, { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) })
-      return places.length >= limit || window >= total ? places : ranked(window * 4)
-    }
-    return messagesAt(db, ranked(Math.max(rankedWindow, limit * 8)))
+    const found = shards.flatMap(({ week, shard }) => {
+      const tie = cursor === undefined ? '' : week < cursor.week ? '1' : week > cursor.week ? '0' : 'm.row < $row'
+      const after = cursor === undefined ? '' : `and (f.score > $score or (f.score = $score and (m.at < $at or (m.at = $at and ${tie}))))`
+      const more = { $limit: limit, ...(cursor === undefined ? {} : { $score: cursor.score, $at: cursor.at, $row: cursor.row }) }
+      const total = matching<{ found: number }>(shard, 'select count(*) as found from message_text where message_text match $match', match)[0]?.found ?? 0
+      const ranked = (window: number): Ranked[] => {
+        const places = matching<Omit<Ranked, 'week'>>(shard, `select ${placeColumns}, f.score, m.at from ${from(String(window))} where 1 ${filters} ${after} order by f.score, m.at desc, m.row desc limit $limit`, match, more)
+        return places.length >= limit || window >= total ? places.map((place) => ({ ...place, week })) : ranked(window * 4)
+      }
+      return ranked(Math.max(rankedWindow, limit * 8))
+    })
+    const best = found.toSorted((first, second) => first.score - second.score || second.at - first.at || second.week.localeCompare(first.week) || second.row - first.row).slice(0, limit)
+    return messagesAt(history, best)
   })
 }
 
 export type SessionsFollower = { look(): void; step(session?: string): void }
 
-export function followSessions(db: Database, { sessions, isEveryRunning }: { readonly sessions: readonly string[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: string, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
+export function followSessions(history: History, { sessions, isEveryRunning }: { readonly sessions: readonly string[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: string, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
   const own = process.env['CLAUDE_CODE_SESSION_ID']
   const began = Date.now()
   const runningAtStart = new Set(isEveryRunning ? runningIn(project).map((entry) => entry.session) : [])
@@ -1131,7 +1267,7 @@ export function followSessions(db: Database, { sessions, isEveryRunning }: { rea
   const add = (session: string, since?: number) => {
     if (followed.has(session) || session === own) return
     const isInProject = runningIn(project).some((entry) => entry.session === session) || existsSync(join(folderOf(project), `${session}.jsonl`))
-    const step = followSession(db, session, project, (change) => onChange(session, change, isInProject), since)
+    const step = followSession(history, session, project, (change) => onChange(session, change, isInProject), since)
     followed.set(session, step)
     step()
   }
@@ -1146,7 +1282,7 @@ export function followSessions(db: Database, { sessions, isEveryRunning }: { rea
   }
 }
 
-function followSession(db: Database, session: string, project: string, onChange: (change: SessionChange) => void, since: number | undefined): () => void {
+function followSession(history: History, session: string, project: string, onChange: (change: SessionChange) => void, since: number | undefined): () => void {
   let conversation: Conversation | undefined
   let offsets = new Map<string, number>()
   const transcripts = () => {
@@ -1159,8 +1295,9 @@ function followSession(db: Database, session: string, project: string, onChange:
     if (conversation === undefined && since !== undefined) conversation = createConversation(emptyConversation(session))
     if (conversation === undefined) {
       const found = transcripts()
-      readSession(db, found)
-      const [state, indexed] = db.transaction(() => [stateOf(db, session), offsetsOf(db)] as const)()
+      readSession(history, found)
+      const { catalog } = history
+      const [state, indexed] = catalog.transaction(() => [stateOf(catalog, session), offsetsOf(catalog)] as const)()
       conversation = createConversation(found.length === 0 ? emptyConversation(session) : (state ?? emptyConversation(session)))
       offsets = indexed
       return
@@ -1185,37 +1322,45 @@ function readTwice<Value>(failure: string, read: () => Value | undefined): Value
   return value
 }
 
-function messagesAt(db: Database, places: readonly Place[]): SessionMessage[] | undefined {
-  const lines = lineReader(db)
+function messagesAt(history: History, places: readonly Place[]): SessionMessage[] | undefined {
+  const lines = lineReader(history.catalog)
   try {
     const messages: SessionMessage[] = []
     const stale = new Map<string, Set<string>>()
     for (const place of places) {
       const unplaced = lines.messages(place)?.[place.part]
       if (unplaced === undefined || unplaced.id !== place.id) stale.set(place.session, (stale.get(place.session) ?? new Set()).add(place.task))
-      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(db, lines, place, unplaced.callId, messages) : {}), session: place.session, context: place.context, ...(place.turn === null ? {} : { turn: place.turn }), ...(place.task === '' ? {} : { task: place.task }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
+      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(history, lines, place, unplaced.callId, messages) : {}), session: place.session, context: place.context, ...(place.turn === null ? {} : { turn: place.turn }), ...(place.task === '' ? {} : { task: place.task }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
     }
     if (stale.size === 0) return messages
-    db.transaction(() => {
+    const writes = shardWrites(history)
+    history.catalog.exec('begin immediate')
+    try {
       for (const [session, tasks] of stale) {
-        if (tasks.has('')) forgetSession(db, session)
-        else for (const task of tasks) forgetTask(db, session, task)
+        if (tasks.has('')) forgetSession(history, session, writes)
+        else for (const task of tasks) forgetTask(history, session, task, writes)
       }
-    }).immediate()
+      writes.commit()
+      history.catalog.exec('commit')
+    } catch (error) {
+      writes.rollback()
+      if (history.catalog.inTransaction) history.catalog.exec('rollback')
+      throw error
+    }
     return undefined
   } finally {
     lines.close()
   }
 }
 
-function callOf(db: Database, lines: ReturnType<typeof lineReader>, place: Place, callId: string, read: readonly SessionMessage[]): Pick<ToolCall, 'name' | 'input' | 'cwd'> | undefined {
+function callOf(history: History, lines: ReturnType<typeof lineReader>, place: Place, callId: string, read: readonly SessionMessage[]): Pick<ToolCall, 'name' | 'input' | 'cwd'> | undefined {
   const isTheCall = (message: { readonly type: string } | undefined): message is Pick<ToolCall, 'type' | 'callId' | 'name' | 'input' | 'cwd'> => message?.type === ToolCall && (message as ToolCall).callId === callId
   for (let index = read.length - 1; index >= 0; index -= 1) {
     const each = read[index]
     if (isTheCall(each)) return { name: each.name, input: each.input, cwd: each.cwd }
   }
-  const earlier = db.query<Place, [string, string, number]>(`select ${placeColumns} from messages where session = ?1 and task = ?2 and seq < (select seq from messages where row = ?3) order by seq desc limit ${callSearchRows}`).all(place.session, place.task, place.row)
-  for (const each of earlier) {
+  const earlier = placesOf(history, place.session, place.task, 'and (m.offset, m.part) < ($offset, $part)', { $offset: place.offset, $part: place.part }, { last: callSearchRows })
+  for (const each of earlier.toReversed()) {
     const call = lines.messages(each)?.[each.part]
     if (isTheCall(call)) return { name: call.name, input: call.input, cwd: call.cwd }
   }

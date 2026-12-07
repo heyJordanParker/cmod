@@ -58,10 +58,11 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   return { id, title: start.title, ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: string; readonly cwd: string; readonly prompt: string; readonly owner?: string }): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: string; readonly cwd: string; readonly prompt: string; readonly model?: string; readonly agentType?: string; readonly owner?: string }): Promise<void> {
   const harness = await harnessNamed(harnesses, resumed.harness)
-  const intent: LaunchIntent = { kind: 'resume', session: resumed.session, cwd: resumed.cwd, prompt: resumed.prompt }
-  await run(resumed.harness, await harness.launch(intent), intent, resumed.owner === undefined ? undefined : await terminalRunning(resumed.owner))
+  const { session, cwd, prompt, model, agentType, owner } = resumed
+  const intent: LaunchIntent = { kind: 'resume', session, cwd, prompt, ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }) }
+  await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalRunning(owner))
 }
 
 async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {

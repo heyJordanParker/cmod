@@ -80,7 +80,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
     const found = await index.getSession({ session, project, held: [] })
     const owner = ownerOfTask(session)
-    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), prompt: text, ...(owner === undefined ? {} : { owner }) })
+    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), prompt: text, ...(found?.model ? { model: found.model } : {}), ...(found?.agentType === undefined ? {} : { agentType: found.agentType }), ...(owner === undefined ? {} : { owner }) })
     return { session }
   }
 

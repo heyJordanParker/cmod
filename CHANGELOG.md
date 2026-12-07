@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.2.0] - 2026-12-07
+
+### Changed
+
+- The conversation index keeps each week's messages in a file of its own, `history/<device>/<yyyy>-W<ww>.sqlite` in the cmod store, beside `history.sqlite`, which now holds the sessions, turns, contexts, and tasks. Each week holds every message's searchable text and a compressed copy of the message without tool output, so a later cmod can read a session whose transcript is on another computer. The first start of this cmod rebuilds the index, and search finds the newest sessions first while it fills in.
+- A newer cmod that changes how it reads a transcript reads each session again in the background, and a session someone reads before that is read again at once.
+
+### Fixed
+
+- `cmod sessions` no longer fails now and then with `database is locked` while `cmod serve` indexes a session.
+- A session that ended and wakes on a message resumes with the model and agent type it last ran with. It resumed with Claude Code's default model and no agent.
+
 ## [13.1.1] - 2026-12-07
 
 ### Fixed

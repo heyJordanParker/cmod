@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
-import { folderOf, followSessions, getSession, lastTurnsQuery, listSessions, openHistory, openIndex, readSession, runningEntries } from '../src/history.js'
+import { folderOf, followSessions, getSession, listSessions, openHistory, openIndex, readSession, runningEntries, type History } from '../src/history.js'
+import { openShards, weekOf } from '../src/shards.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -46,6 +47,21 @@ const projectFolder = (project: string) => `.claude/projects/${project.replace(/
 
 const ids = (found: unknown) => (found as { id: string }[]).map((message) => message.id)
 
+const storedRows = (store: string, session: string) => {
+  const folder = join(store, 'cmod/history')
+  if (!existsSync(folder)) return []
+  return readdirSync(folder).flatMap((device) => {
+    const shards = openShards(join(folder, device))
+    try {
+      return shards.weeks().flatMap((week) => shards.shard(week).query<{ id: string; row: number }, [string]>("select m.id, m.row from messages m join names s on s.id = m.session join names t on t.id = m.task where s.name = ? and t.name = '' order by m.row").all(session))
+    } finally {
+      shards.close()
+    }
+  })
+}
+
+const storedIds = (store: string, session: string) => storedRows(store, session).map((row) => row.id)
+
 function conversation(project: string) {
   return [
     { type: 'user', uuid: 'u1', timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } },
@@ -69,12 +85,12 @@ async function writeHistory(home: string): Promise<{ project: string; other: str
   return { project, other }
 }
 
-function writeLockOn(home: string): Database {
+function writeLockOn(home: string): History {
   const before = process.env['XDG_DATA_HOME']
   process.env['XDG_DATA_HOME'] = join(home, '.local/share')
   try {
     const holder = openHistory()
-    holder.exec('begin immediate')
+    holder.catalog.exec('begin immediate')
     return holder
   } finally {
     if (before === undefined) delete process.env['XDG_DATA_HOME']
@@ -163,15 +179,13 @@ test('readers of a session longer than several write batches, running at once, e
     }
   })
   const expected = rows.map((row) => row.uuid).flatMap((id) => (id === 'a3' ? ['a3:0', 'a3:1'] : [id]))
-  const db = new Database(join(home, '.local/share/cmod/history.sqlite'), { readonly: true })
-  const counts = db.query<{ total: number; ids: number; unordered: number }, []>("select count(*) as total, count(distinct id) as ids, (select count(*) from messages where seq is null) as unordered from messages where session = 's1'").get()
-  db.close()
+  const stored = storedIds(join(home, '.local/share'), 's1')
 
   expect(first?.map((message) => message.id)).toEqual(expected)
   expect(second?.map((message) => message.id)).toEqual(expected)
   expect(task?.map((message) => message.id)).toEqual(taskRows.map((row) => row.uuid))
   expect(turns).toHaveLength(20)
-  expect(counts).toEqual({ total: counts?.ids ?? -1, ids: counts?.ids ?? -1, unordered: 0 })
+  expect(stored.toSorted()).toEqual(expected.toSorted())
 })
 
 test('each cmod history form a released session or the inbox runs prints what its cmod sessions form prints, on the same store', async () => {
@@ -755,7 +769,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(18)
+  expect(version).toBe(19)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -767,14 +781,16 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   older.exec("create table messages (id text); insert into messages values ('stale'); pragma user_version = 15")
   older.close()
 
+  await indexed(home)
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
-  newer.exec('pragma user_version = 19')
+  newer.exec('pragma busy_timeout = 10000')
+  newer.exec('pragma user_version = 20')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 19, and this cmod reads version 18. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 20, and this cmod reads version 19. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -819,12 +835,7 @@ test('a task transcript rewritten under the index is read again alone, and the m
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7')
-  const mainRows = () => {
-    const db = new Database(join(home, '.local/share/cmod/history.sqlite'), { readonly: true })
-    const rows = db.query<{ row: number }, []>("select row from messages where session = 's1' and task = '' order by row").all().map(({ row }) => row)
-    db.close()
-    return rows
-  }
+  const mainRows = () => storedRows(join(home, '.local/share'), 's1')
   const before = mainRows()
   await writeFiles(home, { [`${projectFolder(project)}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x9', timestamp: at(3), message: { role: 'user', content: 'look again' } }]) })
 
@@ -886,7 +897,7 @@ test('reading an unchanged transcript takes no write lock on the index', async (
   const startedAt = Date.now()
   const listed = await cmod(home, 'sessions', 'list', '--project', project, '--json')
   const read = await cmod(home, 'sessions', 'read', 'messages', 's1', '--project', project, '--json')
-  holder.exec('rollback')
+  holder.catalog.exec('rollback')
   holder.close()
 
   expect([listed.exitCode, read.exitCode, Date.now() - startedAt < 5000]).toEqual([0, 0, true])
@@ -901,7 +912,7 @@ test("sessions read state reads the lines the index has not yet saved while anot
 
   const startedAt = Date.now()
   const state = await cmod(home, 'sessions', 'read', 'state', 's1', '--project', project)
-  holder.exec('rollback')
+  holder.catalog.exec('rollback')
   holder.close()
 
   expect([state.exitCode, Date.now() - startedAt < 5000]).toEqual([0, true])
@@ -936,7 +947,7 @@ test('a transcript rewritten under the index returns its new messages', async ()
   const rewritten = [{ type: 'user', uuid: 'n1', timestamp: at(20), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `A new first prompt ${'that is longer than before '.repeat(20)}` } }]
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([...rewritten, ...conversation(project)]) })
 
-  expect(ids(await json(home, 'read', 'messages', 's1', '--project', project))).toEqual(['u1', 'a1:0', 'a1:1', 'r1', 'p1', 'n1'])
+  expect(ids(await json(home, 'read', 'messages', 's1', '--project', project))).toEqual(['n1', 'u1', 'a1:0', 'a1:1', 'r1', 'p1'])
   expect(await json(home, 'read', 'tasks', 's1', '--project', project)).toEqual([{ id: 'a7', title: 'Find the pane', agentType: 'explorer', openedBy: 'toolu_1', openedAt: at(1), closedAt: at(5), status: 'completed' }])
 })
 
@@ -949,16 +960,16 @@ test("a reader that finds another reader's offsets past its own after a write ba
   const end = Bun.file(path).size
   const before = process.env['XDG_DATA_HOME']
   process.env['XDG_DATA_HOME'] = join(home, 'data')
-  const db = openHistory()
+  const history = openHistory()
   try {
-    db.exec(`create trigger another_reader after update of offset on files when new.offset > 0 and new.offset < ${end} begin update files set offset = ${end} where id = new.id; end`)
+    history.catalog.exec(`create trigger another_reader after update of offset on files when new.offset > 0 and new.offset < ${end} begin update files set offset = ${end} where id = new.id; end`)
 
-    readSession(db, [{ path, folder: dirname(path), session: 's1', task: undefined }])
+    readSession(history, [{ path, folder: dirname(path), session: 's1', task: undefined }])
 
-    const saved = db.query<{ id: string }, []>("select id from messages where session = 's1'").all().map(({ id }) => id)
+    const saved = storedIds(join(home, 'data'), 's1')
     expect([saved.length > 0, saved.includes('u0'), saved.includes('u1099')]).toEqual([true, true, false])
   } finally {
-    db.close()
+    history.close()
     process.env['XDG_DATA_HOME'] = before
   }
 })
@@ -975,26 +986,43 @@ test('a conversation whose transcript was deleted leaves the sessions list and t
   expect(ids(await json(home, 'search', 'tree pane', '--project', project))).toEqual(['u1', 'x1', 'a1:1'])
 })
 
-test("each save's two questions about a session's order seek one index entry, so a session with millions of messages costs a save no walk of its rows", () => {
-  const db = openHistory({ isInMemory: true })
-  const plan = (query: string) => db.query<{ detail: string }, [string]>(`explain query plan ${query}`).all('s1').map((step) => step.detail).join('\n')
+test('a session an older cmod read is read again whole at its next read, with no message twice and none it no longer holds', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const history = openHistory({ isInMemory: true })
+    const transcript = { path: join(folderOf(project), 's1.jsonl'), folder: folderOf(project), session: 's1', task: undefined }
+    readSession(history, [transcript])
+    const shard = history.shards.shard(weekOf(at(0)))
+    shard.query("insert into messages (id, session, task, type, context, at, file, offset, length, part, built, source) values ('gone', (select id from names where name = 's1'), 0, 0, 1, 0, 1, 999999, 1, 0, 0, x'')").run()
+    history.catalog.query("update sessions set indexed_by = 0 where id = 's1'").run()
 
-  expect(plan('select exists (select 1 from messages where session = ? and seq is null) as found')).toContain('messages_by_seq (session=? AND seq=?)')
-  expect(plan('select coalesce(max(seq), 0) from messages where session = ?')).toContain('messages_by_seq')
+    expect(readSession(history, [transcript])).toBe(true)
+    expect(shard.query<{ id: string }, []>("select m.id from messages m join names s on s.id = m.session where s.name = 's1' order by m.offset, m.part").all().map((row) => row.id)).toEqual(['u1', 'a1:0', 'a1:1', 'r1', 'p1'])
+    expect(readSession(history, [transcript])).toBe(false)
+    history.close()
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
 })
 
-test("a session's turns read each prompt by its id once the session is indexed, so a session with hundreds of thousands of messages costs a turns read no walk of its rows", async () => {
+test("a read by a message id or a turn seeks that id or turn, so a session with hundreds of thousands of messages costs it no walk of its rows", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
-  const rows = Array.from({ length: 40 }, (_, index) => ({ type: 'user', uuid: `u${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Prompt ${index}` } }))
   const path = join(home, `${projectFolder(project)}/s1.jsonl`)
-  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows) })
-  const db = openHistory({ isInMemory: true })
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([{ type: 'user', uuid: 'u1', timestamp: at(1), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Prompt' } }]) })
+  const history = openHistory({ isInMemory: true })
+  readSession(history, [{ path, folder: dirname(path), session: 's1', task: undefined }])
+  const shard = history.shards.shard(weekOf(at(1)))
+  const named = (column: string, param: string) => `+m.${column} = (select id from names where name = ${param})`
+  const plan = (where: string) => shard.query<{ detail: string }, [Record<string, string>]>(`explain query plan select m.row from messages m where ${named('session', '$session')} and ${named('task', '$task')} ${where} order by m.offset desc, m.part desc limit 1`).all({ $session: 's1', $task: '', $id: 'u1', $turn: 'u1', $type: 'reply' }).map((step) => step.detail).join('\n')
 
-  readSession(db, [{ path, folder: dirname(path), session: 's1', task: undefined }])
-
-  const plan = db.query<{ detail: string }, [string, string, string]>('explain query plan select row from messages where session = ?1 and task = ?2 and id = ?3').all('s1', '', 'u1')
-  expect(plan.map((step) => step.detail).join('\n')).toContain('messages_by_id (id=?)')
+  expect(plan('and m.id = $id')).toContain('messages_by_id (id=?)')
+  expect(plan('and m.turn = (select id from names where name = $turn) and m.type = (select id from names where name = $type)')).toContain('messages_by_turn (turn=? AND type=?)')
+  history.close()
 })
 
 test("the index's write-ahead log stays bounded while a session keeps adding messages and two other threads keep reading the index", async () => {
@@ -1002,35 +1030,29 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
   const project = join(home, 'work/app')
   const path = join(home, `${projectFolder(project)}/s1.jsonl`)
   const store = join(home, 'data')
-  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: '', 'reader.ts': `import { Database } from 'bun:sqlite'\nconst db = new Database(${JSON.stringify(join(store, 'cmod/history.sqlite'))})\ndb.exec('pragma busy_timeout = 120000')\npostMessage('reading')\nfor (;;) db.query('select count(*), sum(length(id)) from messages').get()\n` })
+  const shardPath = join(store, 'cmod/history/local', `${weekOf(at(0))}.sqlite`)
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([{ type: 'user', uuid: 'u0', timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Prompt' } }]), 'reader.ts': `import { Database } from 'bun:sqlite'\nconst shard = new Database(${JSON.stringify(shardPath)})\nshard.exec('pragma busy_timeout = 120000')\npostMessage('reading')\nfor (;;) shard.query('select count(*), sum(length(id)) from messages').get()\n` })
   const before = process.env['XDG_DATA_HOME']
   process.env['XDG_DATA_HOME'] = store
-  const db = openHistory()
+  const history = openHistory()
+  const transcript = [{ path, folder: dirname(path), session: 's1', task: undefined }]
+  readSession(history, transcript)
   const readers = [new Worker(join(home, 'reader.ts')), new Worker(join(home, 'reader.ts'))]
   try {
     await Promise.all(readers.map((reader) => new Promise((resolve) => (reader.onmessage = resolve))))
-    const transcript = [{ path, folder: dirname(path), session: 's1', task: undefined }]
     let largest = 0
     for (let round = 0; round < 600; round += 1) {
       appendFileSync(path, lines(Array.from({ length: 10 }, (_, index) => ({ type: 'user', uuid: `u${round}-${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Prompt ${round} ${index} ${crypto.randomUUID().repeat(60)}` } }))))
-      readSession(db, transcript)
-      largest = Math.max(largest, statSync(join(store, 'cmod/history.sqlite-wal')).size)
+      readSession(history, transcript)
+      largest = Math.max(largest, statSync(`${shardPath}-wal`).size, statSync(join(store, 'cmod/history.sqlite-wal')).size)
     }
 
     expect(largest).toBeLessThan(20_971_520)
   } finally {
     for (const reader of readers) reader.terminate()
-    db.close()
+    history.close()
     process.env['XDG_DATA_HOME'] = before
   }
-})
-
-test("the newest turn of each running session the list names is found in one pass over the session's turns, so a session with thousands of turns costs a list no turn-by-turn search", () => {
-  const db = openHistory({ isInMemory: true })
-  const plan = db.query<{ id: number; parent: number; detail: string }, string[]>(`explain query plan ${lastTurnsQuery(2)}`).all('reply', 's1', 's2')
-  const perRow = plan.filter((step) => step.detail.startsWith('CORRELATED SCALAR SUBQUERY')).map((subquery) => plan.filter((step) => step.parent === subquery.id).map((step) => step.detail))
-
-  expect(perRow).toEqual([[expect.stringContaining('SEARCH messages')]])
 })
 
 const metadataRow = (uuid: string, second: number, project: string, metadata: SessionMetadata) => ({ type: 'system', subtype: 'informational', uuid, timestamp: at(second), cwd: project, content: sessionMetadataText(metadata), isMeta: false, level: 'info' })

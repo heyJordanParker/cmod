@@ -467,33 +467,33 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
   if (!existsSync(join(folder, 'projects'))) throw new Error(`${folder} holds no projects folder, so it is not a Claude Code folder.`)
   process.env['CLAUDE_CONFIG_DIR'] = resolve(folder)
   const session = named[0] as string
-  const db = openHistory({ isInMemory: true })
+  const history = openHistory({ isInMemory: true })
   try {
     const task = typeof values['task'] === 'string' ? { task: values['task'] } : {}
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     if (part === 'messages') {
-      const messages = readMessages(db, { session, project, ...task, ...(typeof values['turn'] === 'string' ? { turn: values['turn'] } : {}), ...(typeof values['after'] === 'string' ? { after: values['after'] } : {}), ...lasts })
+      const messages = readMessages(history, { session, project, ...task, ...(typeof values['turn'] === 'string' ? { turn: values['turn'] } : {}), ...(typeof values['after'] === 'string' ? { after: values['after'] } : {}), ...lasts })
       print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
     } else if (part === 'turns') {
-      const turns = readTurns(db, { session, project, ...task, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
+      const turns = readTurns(history, { session, project, ...task, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
       print(turns, () => turns.map((turn) => `${localTime(turn.openedAt)}  ${turn.closedAt === undefined ? 'open  ' : localTime(turn.closedAt)}  ${firstLine(turn.prompt.text)}\n`).join(''))
     } else if (part === 'contexts') {
-      const contexts = readContexts(db, { session, project, ...task })
+      const contexts = readContexts(history, { session, project, ...task })
       print(contexts, () => contexts.map((context) => `${context.number}  ${localTime(context.openedAt, true)}${context.closedAt === undefined ? '' : `  to ${localTime(context.closedAt, true)}`}\n`).join(''))
     } else if (part === 'tasks') {
-      const tasks = readTasks(db, { session, project, ...task, ...(values['nested'] === true ? { isNested: true } : {}) })
+      const tasks = readTasks(history, { session, project, ...task, ...(values['nested'] === true ? { isNested: true } : {}) })
       print(tasks, () => tasks.map(taskLine).join(''))
     } else if (part === 'goal') {
-      const goal = readGoal(db, { session, project, ...task })
+      const goal = readGoal(history, { session, project, ...task })
       print(goal, () => `${goal.text}\n`)
     } else if (part === 'usage') {
       const usage = readUsage({ session, project, ...task })
       print(usage, () => `${usage.model}  ${usage.contextWindow.tokenCount ?? 0} tokens\n`)
-    } else if (part === 'state') process.stdout.write(`${JSON.stringify(readState(db, { session, project }))}\n`)
+    } else if (part === 'state') process.stdout.write(`${JSON.stringify(readState(history, { session, project }))}\n`)
     else throw new Error(`cmod sessions read takes messages, turns, contexts, tasks, goal, usage, or state, not ${part ?? 'nothing'}.`)
     return 0
   } finally {
-    db.close()
+    history.close()
   }
 }
 
@@ -506,20 +506,20 @@ function followServe(sessions: readonly (string | undefined)[], parts: readonly 
 }
 
 async function readHere(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): Promise<number> {
-  const db = openHistory()
+  const history = openHistory()
   try {
     if (command === 'read') {
       const given = rest[1] ?? process.env['CLAUDE_CODE_SESSION_ID']
       if (rest.length > 2 || given === undefined || given === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
       const session = startingHere(given)
       if (!hasTranscript(session, project)) throw new Error(`cmod sessions read state reads what a conversation on this computer resumes from, and session ${session} has no transcript on this computer. cmod sessions read turns ${session} reads it on any device.`)
-      print(readState(db, { session, project }), () => `${JSON.stringify(readState(db, { session, project }))}\n`)
+      print(readState(history, { session, project }), () => `${JSON.stringify(readState(history, { session, project }))}\n`)
       return 0
     }
     if (command === 'follow' && (rest.length > 0 || values['running'] === true)) {
       const isEveryRunning = values['running'] === true
       const sessions = rest.map(startingHere)
-      const follower = followSessions(db, { sessions, isEveryRunning }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
+      const follower = followSessions(history, { sessions, isEveryRunning }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
       const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
         if (told === undefined || told.part === 'running') follower.look()
         follower.step(told?.session)
@@ -541,7 +541,7 @@ async function readHere(command: string, rest: readonly string[], values: Values
       if (lock === undefined) return 0
       try {
         const scope: Pick<Scope, 'project' | 'everyProject'> = { project, everyProject: true }
-        readFolders(db, foldersIn(scope), true)
+        readFolders(history, foldersIn(scope), true)
       } finally {
         await lock[Symbol.asyncDispose]()
       }
@@ -549,7 +549,7 @@ async function readHere(command: string, rest: readonly string[], values: Values
     }
     throw new Error(`cmod sessions follow takes a session or --running.\n\n${help}`)
   } finally {
-    db.close()
+    history.close()
   }
 }
 

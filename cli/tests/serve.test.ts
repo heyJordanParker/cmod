@@ -251,7 +251,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   stop()
 
   expect(resumed).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
   expect([existsSync(join(home, folder, 'ended.jsonl')), existsSync(join(home, '.local/share/cmod/data/cmod/goals/ended.txt'))]).toEqual([false, false])
@@ -279,7 +279,7 @@ esac
   await nextMailChange()
   stop()
 
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
@@ -312,7 +312,7 @@ test.concurrent('two messages that reach an ended session at once wake it once, 
     [1, 'string'],
     [2, 'undefined'],
   ])
-  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
 
 test.concurrent("a message to a running session no cmod plugin holds survives a cmod serve restart in mail.sqlite, and its cmod plugin's $/hold after the restart delivers it once", async () => {
@@ -692,7 +692,7 @@ test.concurrent('mail to an ended headless session bounces to the Log as a warni
   const logged = JSON.parse((await cmod(home, 'log', '--json')).stdout) as readonly { readonly level: string; readonly details: string }[]
 
   expect(logged.map((each) => [each.level, each.details.slice(0, each.details.indexOf(' failed:'))])).toEqual([['warning', 'Mail 1 to session headless']])
-  expect(woken(home).claude).toEqual(['--resume', 'ended', '--', '<cmod-message id="2">', 'Run it again', '</cmod-message>'])
+  expect(woken(home).claude).toEqual(['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="2">', 'Run it again', '</cmod-message>'])
   expect(readFileSync(join(home, 'hc-args'), 'utf8')).not.toContain('headless')
 })
 

@@ -119,15 +119,15 @@ function snapshotHere(session: string, isImported: boolean): Snapshot {
   const [main] = sessionTranscripts(session, '')
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(configRoot(), 'projects')}.`)
   const project = cwdOf(main.path)
-  const db = openHistory({ isInMemory: isImported })
+  const history = openHistory({ isInMemory: isImported })
   try {
-    if (isImported) indexPaths(db, sessionTranscripts(session, project).map((transcript) => transcript.path))
+    if (isImported) indexPaths(history, sessionTranscripts(session, project).map((transcript) => transcript.path))
     const request = { session, project }
-    const found = getSession(db, { ...request, held: [] })
+    const found = getSession(history, { ...request, held: [] })
     if (found === undefined) throw new Error(`The index holds no session ${session}.`)
-    return { session: found, messages: readMessages(db, request), turns: readTurns(db, request), tasks: readTasks(db, request), goal: readGoal(db, request).text, usage: readUsage(request) }
+    return { session: found, messages: readMessages(history, request), turns: readTurns(history, request), tasks: readTasks(history, request), goal: readGoal(history, request).text, usage: readUsage(request) }
   } finally {
-    db.close()
+    history.close()
   }
 }
 
