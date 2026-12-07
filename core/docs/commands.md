@@ -218,7 +218,9 @@ cmod sessions read surfaces [<session>] [--json]
 cmod sessions read <part> <session> --transcripts <folder> [--json]
 cmod sessions send <session> <text> [--note] [--reply-to <mail>] [--json]
 cmod sessions start <prompt> --title <title> [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
-cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>]
+cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
+cmod sessions open <session>
+cmod sessions release <session>
 cmod sessions harnesses [--json]
 cmod sessions call-tool <session> <tool> <json>
 cmod sessions visit [<session>] [--at <time>]

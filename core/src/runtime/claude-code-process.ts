@@ -1,3 +1,4 @@
+import { ProcessId } from '../ids.js'
 import type { SessionData } from '../session/conversation.js'
 import type { ClaudeCodeStatus, ProcessStatus, SessionProcess } from '../session/session.js'
 
@@ -21,5 +22,5 @@ export function processOf(data: SessionData): SessionProcess | undefined {
   if (data.process === undefined) return undefined
   const { pid, startedAt } = data.process
   const since = data.process.statusSince ?? data.statusSince
-  return { pid, startedAt, ...processStatusOf(data), ...(since === undefined ? {} : { statusSince: since }) }
+  return { id: data.process.id ?? ProcessId.of(pid, startedAt), pid, startedAt, ...processStatusOf(data), ...(since === undefined ? {} : { statusSince: since }), runner: data.process.runner ?? { kind: 'detached' }, isOwned: data.process.isOwned === true }
 }

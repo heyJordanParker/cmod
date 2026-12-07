@@ -12,7 +12,7 @@ import { Skill } from '@cmodjs/core/src/session/context/turn/message/skill.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
-import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
+import type { SendReceipt, SessionProcess, Usage } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
@@ -46,7 +46,9 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start <prompt> --title <title> [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
-       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>]
+       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
+       cmod sessions open <session>
+       cmod sessions release <session>
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
@@ -167,6 +169,19 @@ terminal runs, as one claude --bg started.
 delete deletes a session that ended: its
 transcripts, goal, tasks, and index rows.
 
+open prints the Claude Code process that runs the session: its id, status, and
+whether cmod opened it. A session that ended resumes first, with its model and
+the settings it started with, and cmod then owns the process. release asks cmod
+to end the process of a session cmod opened, as soon as it is ready for its next
+prompt, and a prompt sent before then keeps it. cmod serve also releases a
+process it opened by itself once the session has waited idle for the
+releaseIdleAfter option of the cmod plugin, 2m unless cmod options set cmod
+releaseIdleAfter changes it, and never one a person started in a terminal. A
+prompt to a released session resumes it. update --release takes the policy of
+one session as JSON in milliseconds, such as '{"idleAfterMs":"never"}', with
+idleAfterMs, holdWhileShownMs (or false), and maxBackgroundHoldMs, and null
+removes it.
+
 follow prints each message, turn, context, task, and goal change of this
 computer's sessions named as Claude Code saves them, until stopped. It reads
 a session again each time cmod serve tells that its messages changed, and
@@ -223,6 +238,7 @@ const options = {
   effort: { type: 'string' },
   color: { type: 'string' },
   goal: { type: 'string' },
+  release: { type: 'string' },
 } as const
 
 export async function run(argv: string[]): Promise<number> {
@@ -417,8 +433,10 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (given !== undefined && given.length > 1) throw new Error('cmod sessions update takes one --metadata <name>=<json>|null, the entry of the mod it names.')
     const [name, text] = given === undefined || given[0] === undefined ? [] : pairOf(given[0], 'cmod sessions update', '--metadata', '<name>=<json>')
     const goal = typeof values['goal'] === 'string' ? values['goal'] : undefined
-    if (Object.keys(settings).length === 0 && name === undefined && goal === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, or --goal.')
-    if (Object.keys(settings).length > 0) await act(session, 'update', settings)
+    const release = typeof values['release'] === 'string' ? (JSON.parse(values['release']) as unknown) : undefined
+    if (release !== undefined) updateOf({ release })
+    if (Object.keys(settings).length === 0 && name === undefined && goal === undefined && release === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, --goal, or --release.')
+    if (Object.keys(settings).length > 0 || release !== undefined) await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }) })
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)
       withMetadataEntry({}, name, value)
@@ -439,6 +457,18 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const answer = (await act(session, 'end', null)) as ({ readonly ends?: 'now' | 'afterTurn' } & Partial<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>) | null
     if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
     process.stdout.write(`Session ${session} ${answer?.isRunning === false ? 'ended' : answer?.ends === 'now' ? 'ends now' : answer?.ends === 'afterTurn' ? 'ends once its turn ends' : 'ends now, or once its turn ends if one runs'}.\n`)
+    return 0
+  }
+  if (command === 'open') {
+    const session = await named('open')
+    const opened = (await act(session, 'open', null)) as SessionProcess
+    process.stdout.write(`Session ${session} runs as process ${opened.id}, ${opened.status}, ${opened.isOwned ? 'opened by cmod' : 'not opened by cmod, so cmod never releases it'}.\n`)
+    return 0
+  }
+  if (command === 'release') {
+    const session = await named('release')
+    await act(session, 'release', null)
+    process.stdout.write(`Session ${session} releases once it is ready, and a prompt before then keeps it.\n`)
     return 0
   }
   if (command === 'compact') {

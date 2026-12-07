@@ -17,6 +17,8 @@ import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type 
 import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { Claude } from './claude.js'
 import { processOf } from './claude-code-process.js'
+import { defaultReleasePolicy, withRelease } from './release-policy.js'
+import type { SessionProcess } from '../session/session.js'
 import { cmodPluginName } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
 import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
@@ -62,7 +64,7 @@ export function subagentTranscript(sessionTranscript: string | undefined, task: 
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'transcriptPath' | 'contextPercent'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'release' | 'transcriptPath' | 'contextPercent'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true }
 
 const claudeCodeFields = ['transcriptPath', 'contextPercent'] as const
 
@@ -71,7 +73,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -181,7 +183,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
 
   const colored = ({ color: _color, ...data }: SessionData): SessionData => (told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data)
 
-  const describedAs = ({ parent: _parent, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
+  const describedAs = ({ parent: _parent, release: _release, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
 
   const withMetadata = (data: SessionData): SessionData => (described?.session === data.id ? describedAs(data, described) : data)
 
@@ -441,6 +443,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
         native: field(() => nativeOf(read().harness, read().id)),
         process: field(() => processOf(read())),
         settings: field(() => read().settings ?? {}),
+        releasePolicy: field(() => withRelease(defaultReleasePolicy, read().release)),
       },
     ) as Record<string, unknown>
     const session = Object.assign(data, {
@@ -474,6 +477,10 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       },
       async end() {
         await act(id(), 'end', null, owned)
+      },
+      open: () => act<SessionProcess>(id(), 'open', null, owned),
+      async release() {
+        await act(id(), 'release', null, owned)
       },
       async visit(at?: string) {
         await act(id(), 'visit', at ?? new Date().toISOString(), owned)

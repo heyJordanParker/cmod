@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { configFolders, isObject } from '@cmodjs/core/src/records.js'
-import { optionsOf, projectOptionsOf } from '@cmodjs/core/src/options.js'
+import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { configurePlugin, listPlugins, type InstalledPlugin } from '../claude.js'
@@ -44,7 +44,7 @@ export async function run(argv: string[]): Promise<number> {
   throw new Error(`cmod options takes get <mod>, or set <mod> <key> <value>.\n\n${help}`)
 }
 
-async function installedPlugin(name: string): Promise<InstalledPlugin> {
+export async function installedPlugin(name: string): Promise<InstalledPlugin> {
   const copies = (await listPlugins()).filter((plugin) => plugin.name === name || plugin.id === name)
   const installed = copies.find((plugin) => plugin.enabled) ?? copies[0]
   if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
@@ -60,13 +60,21 @@ async function setOption(name: string, key: string, value: string): Promise<numb
   return 0
 }
 
+async function personOptionsOf(installed: InstalledPlugin, declared: Options): Promise<Record<string, unknown>> {
+  const settings = await readJson(settingsPath())
+  const configs = isObject(settings) && isObject(settings['pluginConfigs']) ? settings['pluginConfigs'][installed.id] : undefined
+  const given = isObject(configs) ? configs['options'] : undefined
+  return isObject(given) ? Object.fromEntries(Object.entries(given).filter(([key]) => declared[key] !== undefined && declared[key].type !== 'secret')) : {}
+}
+
+export async function personOptions(installed: InstalledPlugin): Promise<Record<string, unknown>> {
+  return personOptionsOf(installed, optionsOf(await manifestOptions(installed.installPath)))
+}
+
 async function printOptions(name: string, values: { readonly project?: readonly string[]; readonly json: boolean }): Promise<number> {
   const installed = await installedPlugin(name)
   const declared = optionsOf(await manifestOptions(installed.installPath))
-  const kept = (given: unknown) => (isObject(given) ? Object.fromEntries(Object.entries(given).filter(([key]) => declared[key] !== undefined && declared[key].type !== 'secret')) : {})
-  const settings = await readJson(settingsPath())
-  const configs = isObject(settings) && isObject(settings['pluginConfigs']) ? settings['pluginConfigs'][installed.id] : undefined
-  const person = kept(isObject(configs) ? configs['options'] : undefined)
+  const person = await personOptionsOf(installed, declared)
   const roots = values.project?.map((folder) => resolve(folder)) ?? indexedProjects(openHistory())
   const projects: Record<string, Record<string, unknown>> = {}
   for (const root of roots) {

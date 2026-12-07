@@ -2412,7 +2412,7 @@ test('session.update runs /rename and /color in that session and refuses a model
   expect(mail).toEqual([])
   expect(plugin.rows()).toHaveLength(1)
   expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
-  expect(empty).toBe('demo: update needs a change: title, color, or metadata.')
+  expect(empty).toBe('demo: update needs a change: title, color, metadata, or release.')
   plugin.close()
 })
 

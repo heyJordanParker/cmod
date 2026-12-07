@@ -106,6 +106,15 @@ export async function terminalRunning(session: string): Promise<string | undefin
   return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
 }
 
+export async function terminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+  if (pids.length === 0 || installed('hc') === undefined) return new Map()
+  const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
+  return new Map(pids.flatMap((pid) => {
+    const address = terminals.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
+    return address === undefined ? [] : [[pid, address] as const]
+  }))
+}
+
 export async function stopTerminal(session: string): Promise<boolean> {
   const terminal = await terminalRunning(session)
   if (terminal === undefined) return false

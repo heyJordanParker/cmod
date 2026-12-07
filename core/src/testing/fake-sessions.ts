@@ -1,4 +1,4 @@
-import { MessageId, noSession, SessionId, TaskId, unsavedTask } from '../ids.js'
+import { MessageId, noSession, ProcessId, SessionId, TaskId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -9,7 +9,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
 import { GoalChange } from '../session/goal/goal.js'
-import { Session } from '../session/session.js'
+import { Session, type ReleasePolicy, type SessionProcess } from '../session/session.js'
 import { Task, TaskStart } from '../session/goal/task.js'
 import { Skill } from '../session/context/turn/message/skill.js'
 import { ToolCall } from '../session/context/turn/message/tool-call.js'
@@ -133,7 +133,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
 
-  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, settings } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }) })
+  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, settings, release } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(release === undefined ? {} : { release }) })
 
   const place = (): Place => {
     const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
@@ -250,11 +250,15 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       if (action === 'usage') return { model: task === undefined ? session.data.model : (taskOf(session, task).model ?? session.data.model), contextWindow: {} }
       if (action === 'surfaces') return isLive ? ['terminal'] : []
       if (action === 'update') {
-        const { metadata, ...settings } = updateOf(input)
+        const { metadata, release, ...settings } = updateOf(input)
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
-        session.data = { ...session.data, ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
-        return metadata === undefined ? null : metadataOf(session)
+        session.data = { ...(release === undefined ? session.data : withOverride(session.data, release)), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
+        return metadata === undefined && release === undefined ? null : metadataOf(session)
+      }
+      if (action === 'open') {
+        session.data = { ...session.data, isRunning: true }
+        return { id: ProcessId.of(1, session.data.startedAt), pid: 1, startedAt: session.data.startedAt, status: 'ready', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: true } satisfies SessionProcess
       }
       if (!isLive) throw new Error(`session ${task ?? session.data.id} has ended`)
       if (action === 'abort') {
@@ -265,6 +269,10 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       if (action === 'end') {
         session.data = { ...session.data, isRunning: false }
         return { ends: 'now' }
+      }
+      if (action === 'release') {
+        session.data = { ...session.data, isRunning: false }
+        return null
       }
       if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'now' }
       if (action === 'send') {
@@ -374,6 +382,11 @@ function rowOf(draft: MessageDraft, id: string, at: string, cwd: string): Row {
   if (draft.type === InstructionFile) return { ...base, type: 'attachment', name: 'nested_memory', content: text(draft.text), path: draft.path }
   if (draft.type === AttachedFile) return { ...base, type: 'attachment', name: attachmentNameOf(draft.attachmentType), content: text(draft.text), path: draft.path }
   return { ...base, type: 'system', name: 'informational', content: text(draft.text) }
+}
+
+function withOverride(data: SessionData, release: Partial<ReleasePolicy> | null): SessionData {
+  const { release: held, ...rest } = data
+  return release === null ? rest : { ...rest, release: { ...held, ...release } }
 }
 
 function wordsOf(text: string): string[] {

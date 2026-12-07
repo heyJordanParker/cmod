@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { JsonValue } from '@cmodjs/core/src/records.js'
+import { join } from 'node:path'
+import { isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
+import { readJson, writeAtomically } from './files.js'
 import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
 import { capture, inLoginShell } from './process.js'
 
@@ -35,6 +37,26 @@ export function harnessThrough(call: (method: string, args: readonly unknown[]) 
   }
 }
 
+export type OwnedClaim = { readonly openedAt: string; readonly pid?: number; readonly startedAt?: string }
+
+export type Processes = Readonly<Record<string, OwnedClaim>>
+
+export const processesPath = (): string => join(storeFolder(process.env), 'processes.json')
+
+export async function readProcesses(): Promise<Processes> {
+  const saved = await readJson(processesPath())
+  if (!isObject(saved)) return {}
+  return Object.fromEntries(Object.entries(saved).flatMap(([session, claim]) => (isObject(claim) && typeof claim['openedAt'] === 'string' ? [[session, claim as OwnedClaim]] : [])))
+}
+
+export async function writeProcesses(processes: Processes): Promise<void> {
+  await writeAtomically(processesPath(), `${JSON.stringify(processes, null, 2)}\n`)
+}
+
+export async function claimProcess(session: SessionId): Promise<void> {
+  await writeProcesses({ ...(await readProcesses()), [session]: { openedAt: new Date().toISOString() } })
+}
+
 export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart): Promise<TaskData> {
   const harness = await harnessNamed(harnesses, start.harness)
   const harnessId = HarnessId.parse(start.harness)
@@ -57,14 +79,16 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(await run(start.harness, await harness.launch(intent), intent, parentTerminal)) })
+  await claimProcess(id)
   return { id, title: start.title, ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt: string; readonly model?: string; readonly agentType?: string; readonly owner?: string }): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }): Promise<void> {
   const harness = await harnessNamed(harnesses, resumed.harness)
-  const { session, cwd, prompt, model, agentType, owner } = resumed
-  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, prompt, ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }) }
+  const { session, cwd, prompt, model, agentType, effort, options, owner } = resumed
+  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
   await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalRunning(owner))
+  await claimProcess(session)
 }
 
 async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {

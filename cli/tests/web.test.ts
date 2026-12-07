@@ -263,7 +263,7 @@ test.concurrent('a session moves to Needs you once Claude Code records it waits 
   expect(both.html).toContain('Wants permission to run a tool</span>')
 })
 
-test.concurrent('a session whose status Change says it waits on a dialog moves to Needs you in the browser', async () => {
+test('a session whose status Change says it waits on a dialog moves to Needs you in the browser', async () => {
   const running = { project: 'work/app', prompt: 'Run the suite', reply: 'Running it.', isTurnOpen: true }
   const home = await homeWith({ s1: { ...running, status: 'busy' } })
   const before = { CLAUDE_CONFIG_DIR: process.env['CLAUDE_CONFIG_DIR'], XDG_DATA_HOME: process.env['XDG_DATA_HOME'] }

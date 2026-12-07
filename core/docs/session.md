@@ -150,6 +150,7 @@ type SessionCore = {
   readonly lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }
   readonly openCall?: { tool: string; summary: string }
   readonly goal: Goal
+  readonly releasePolicy: ReleasePolicy
   context(): Promise<Context>
   contexts(): Promise<Context[]>
   turn(): Promise<Turn | undefined>
@@ -158,7 +159,9 @@ type SessionCore = {
   search(text: string, matcher?: Matcher<Message>): AsyncIterable<Message>
   send(message: { type: Prompt | Note; text: string; as?: Person | Session }): Promise<SendReceipt>
   startTask(task: { prompt: string; title: string; fork?: true | { at: string }; harness?: string; agentType?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; compactAt?: number; name?: string; cwd?: string; isBackground?: boolean; device?: string; metadata?: JsonValue; color?: string }): Promise<Task>
-  update(changes: { title?: string; color?: string; metadata?: JsonValue | null }): Promise<void>
+  update(changes: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null }): Promise<void>
+  open(): Promise<SessionProcess>
+  release(): Promise<void>
   compact(options?: { keep?: string }): Promise<{ runs: 'now' | 'afterTurn' }>
   mail(options?: { last?: number }): Promise<Mail[]>
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
@@ -189,13 +192,29 @@ type SessionCore = {
 - `transcriptPath` (a Claude Code session) is the file Claude Code writes the session's conversation to. A task's owner names its own file, `subagents/agent-<task>.jsonl` in the folder beside the session's file, and a background task names the file of the session that runs it.
 - `isRunning` is true while the session is open in a Claude Code window, and for a task's owner while its task runs.
 - `device` is the computer the session runs on, its `id` and `name` as `device.read()` answers them ([mod.md](mod.md#device-the-computer-the-session-runs-on)). A listed session's is the one its sessions provider names ([Sessions providers](#sessions-providers)). A session of a computer without a machine id has none, and so does a task's `owner`. `sessions.get(task.id)` reads a background task's session with the device its store names.
-- `process` is the harness process the session runs in, as every harness answers it: its `pid`, when it started as an ISO time (`startedAt`), its `status`, when the status last changed (`statusSince`), and `hasBackgroundWork`. An ended session, a session whose harness records no start, and a task's `owner` have none. `status` is `starting` before the process says anything, `running` while a turn runs, `waiting` while a dialog waits on the person, and `ready` between turns, and the process is `stopped` or `error` once it ends. `hasBackgroundWork` is true while a command a stopped turn left runs in the session's terminal, and while one of its background tasks has no `closedAt`. A `ready` process with no background work can be released.
+- `process` is the harness process the session runs in, as every harness answers it: its `pid`, when it started as an ISO time (`startedAt`), its `status`, when the status last changed (`statusSince`), and `hasBackgroundWork`. An ended session, a session whose harness records no start, and a task's `owner` have none. `status` is `starting` before the process says anything, `running` while a turn runs, `waiting` while a dialog waits on the person, and `ready` between turns, and the process is `stopped` or `error` once it ends. `hasBackgroundWork` is true while a command a stopped turn left runs in the session's terminal, and while one of its background tasks has no `closedAt`. A `ready` process with no background work can be released. Its `id` is `<pid>@<startedAt>`, a `ProcessId`, `runner` is `{ kind: 'terminal', terminal }` for a process that runs in a terminal and `{ kind: 'detached' }` for any other, and `isOwned` is true for a process cmod opened, which [release](#release-an-idle-process) reaches, and false for one a person started in their own terminal.
 - A Claude Code session maps its own words into `process.status`: `busy` is `running`, `waiting` is `waiting`, `idle` is `ready`, and `shell`, a command a stopped turn left running, is `ready` with `hasBackgroundWork` once the cmod plugin hears the turn end, and `running` until then.
 - `waitingFor` is what a `waiting` session waits on. `dialog` is Claude Code's name for it, such as `permission prompt`, `input needed`, or `dialog open`. A permission prompt for a tool call adds the call's `tool` and `input`, and an `AskUserQuestion` call adds its first `question`.
 - `contextPercent` (a Claude Code session) is how full the session's context window is, in percent, from its `usage()` after each turn. A session before its first answer has none.
 - `lastTurn` is how the session's last main turn ended, as its cmod plugin hears it: `answered`, `stopped` when the person stopped it with Esc or an app's `abort`, or `failed` with the `failure` text Claude Code gave, and `at`, the ISO time it ended. An `answered` turn adds `reply`, the first line of Claude's last answer in it. A running session no cmod plugin holds takes it from its transcript: `answered`, with `reply`, once its last main turn ended. A turn stopped with Esc has no ending in its transcript until the next prompt, so only the cmod plugin's hooks hear it. A running turn and an ended session have none.
 - `openCall` is the tool call the session's main agent runs now, as its cmod plugin hears it: its `tool`, such as `Bash`, and `summary`, the first line of its command, file, pattern, URL, query, question, description, or prompt. It goes away once the call returns. A `ready` session, a session between calls, and an ended session have none.
 - `cmod/Sessions` tells a `Change` of `part: 'status'` whenever a session's `process.status`, `process.hasBackgroundWork`, `waitingFor`, `contextPercent`, `lastTurn`, or `openCall` changes, and one of `part: 'title'` when the name Claude Code records for a running session changes.
+
+### Release an idle process
+
+A session's Claude Code process stays alive after its work ends and holds memory. `cmod serve` ends the process of a session it opened once the session has been idle long enough, and starts it again the moment someone opens or messages the session, as T3 Code's `ProviderSessionManager` releases the provider sessions it started. A process a person started in their own terminal is never ended: `process.isOwned` is false for it.
+
+- `open()` answers the session's live process. A session that ended resumes first, with its model and the `settings` it started with, and the new process is `isOwned`. It fails for a session no transcript of this computer names.
+- `release()` ends the process of a session cmod opened the next time its `status` is `ready`, as soon as it is already. A prompt sent to the session before then cancels it. It fails for a process `isOwned` says is not cmod's.
+- `releasePolicy` says when `cmod serve` releases the session by itself: `idleAfterMs` is how long the process stays `ready` with no open, send, or show before release, or `'never'`, `holdWhileShownMs` is how long after an app last showed the session its process stays, or `false` for no hold, and `maxBackgroundHoldMs` is how long a `ready` process with `hasBackgroundWork` stays. It never releases a `running` or `waiting` process.
+- The global policy is three options of the cmod plugin, which `/config` and `cmod options set cmod <option> <value>` set: `releaseIdleAfter` (`2m`, or `never`), `releaseHoldWhileShown` (`90s`, or `off`), and `releaseMaxBackgroundHold` (`4h`). Each is a duration such as `30s`, `5m`, or `24h`. `cmod serve` reads them every 30 seconds.
+- `update({ release })` keeps a policy for one session in its metadata row, as milliseconds, and replaces only the fields it names. `update({ release: null })` removes it. `releasePolicy` is the global policy with the session's own fields over it.
+
+```ts
+const session = await sessions.get(id)
+await session.update({ release: { idleAfterMs: 'never' } })
+const { isOwned } = await session.open()
+```
 
 ### Read a record
 

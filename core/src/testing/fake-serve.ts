@@ -87,6 +87,8 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   visit: async () => undefined,
   remove: async () => undefined,
   stop: async () => false,
+  open: (session) => Promise.reject(notHere(session)),
+  release: (session) => Promise.reject(notHere(session)),
   ended: async () => ({ isRunning: false }),
 }
 
@@ -133,6 +135,8 @@ export function fakeServe(
       visit: (...args) => answer('visit')(...args),
       remove: (...args) => answer('remove')(...args),
       stop: (...args) => answer('stop')(...args),
+      open: (...args) => answer('open')(...args),
+      release: (...args) => answer('release')(...args),
       ended: (...args) => answer('ended')(...args),
       queue: (...args) => answer('queue')(...args),
       queued: (...args) => answer('queued')(...args),

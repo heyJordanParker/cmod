@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.1.0] - 2026-12-08
+
+### Added
+
+- `cmod serve` ends the Claude Code process of a session it opened once the session has waited idle for `releaseIdleAfter` (2m), and starts it again when someone opens or messages the session. It never ends a `claude` a person started in a terminal, a process that runs a turn or waits on a dialog, one an app showed within `releaseHoldWhileShown` (90s), or one with background work for longer than `releaseMaxBackgroundHold` (4h). Set the three options in `/config` or with `cmod options set cmod releaseIdleAfter never`, each a duration such as `30s`, `5m`, or `24h`, with `never` for the first and `off` for the second.
+- `session.open()` answers a session's live process, and resumes one that ended with its model and settings. `session.release()` ends the process of a session cmod opened the next time it is `ready`, and a prompt sent before then cancels it. `cmod sessions open <session>` and `cmod sessions release <session>` run them.
+- `session.update({ release })` keeps a release policy for one session as milliseconds, and `null` removes it. `session.releasePolicy` is the global policy with that session's own fields over it. `cmod sessions update --release '{"idleAfterMs":"never"}'` sets it, and `cmod sessions list --json` shows it as `release`.
+- `session.process` gains `id`, a `ProcessId` of `<pid>@<startedAt>`, `runner`, which says whether the process runs in a terminal or detached, and `isOwned`, true for a process cmod opened. `ReleasePolicy`, `ProcessRunner`, and `ProcessId` come from `mod.js`. A `cmod/Sessions` provider's `SessionData` gains `process.id`, `process.runner`, `process.isOwned`, and `release`, and the provider takes the `open` and `release` actions.
+
 ## [16.0.0] - 2026-12-07
 
 ### Changed

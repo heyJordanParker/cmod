@@ -2,6 +2,7 @@ import type { JsonValue } from 'claude-code'
 import { HarnessId, SessionId } from './ids.js'
 import { checkHotkeys, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { listed, messageOf } from './utils/text.js'
+import type { ReleasePolicy } from './session/session.js'
 
 export type InstallRecord = {
   name: string
@@ -544,7 +545,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '16.0.0'
+export const coreVersion = '16.1.0'
 
 export const oldestCmodVersion = '10.0.0'
 
@@ -693,6 +694,27 @@ export type SessionMetadata = {
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly settings?: Metadata
+  readonly release?: Partial<ReleasePolicy>
+}
+
+const durationUnits: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
+
+export function parseDuration(text: string): number {
+  const found = /^(\d+)(ms|s|m|h|d)$/.exec(text.trim())
+  if (found === null) throw new Error(`${JSON.stringify(text)} is no duration: write a whole number and a unit, such as 30s, 5m, or 24h.`)
+  return Number(found[1]) * (durationUnits[found[2] as string] as number)
+}
+
+export function releaseOf(value: unknown): Partial<ReleasePolicy> {
+  if (!isObject(value)) throw new Error('release takes { idleAfterMs, holdWhileShownMs, maxBackgroundHoldMs }.')
+  const unknown = Object.keys(value).filter((key) => !['idleAfterMs', 'holdWhileShownMs', 'maxBackgroundHoldMs'].includes(key))
+  if (unknown.length > 0) throw new Error(`release takes idleAfterMs, holdWhileShownMs, and maxBackgroundHoldMs, not ${unknown.join(', ')}.`)
+  const { idleAfterMs, holdWhileShownMs, maxBackgroundHoldMs } = value
+  const isMs = (given: unknown) => typeof given === 'number' && Number.isFinite(given) && given >= 0
+  if (idleAfterMs !== undefined && idleAfterMs !== 'never' && !isMs(idleAfterMs)) throw new Error("release.idleAfterMs takes milliseconds, or 'never'.")
+  if (holdWhileShownMs !== undefined && holdWhileShownMs !== false && !isMs(holdWhileShownMs)) throw new Error('release.holdWhileShownMs takes milliseconds, or false.')
+  if (maxBackgroundHoldMs !== undefined && !isMs(maxBackgroundHoldMs)) throw new Error('release.maxBackgroundHoldMs takes milliseconds.')
+  return value
 }
 
 const metadataTag = 'cmod_session_metadata'
@@ -705,7 +727,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?: from .+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null }
 
 export const settingCommands = { title: 'rename', color: 'color' } as const
 
@@ -714,17 +736,18 @@ export const runningSettings = ['color'] as const
 const startSettings = ['model', 'effort']
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, color, metadata }.')
-  const named = [...Object.keys(settingCommands), 'metadata']
+  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release }.')
+  const named = [...Object.keys(settingCommands), 'metadata', 'release']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
   const atStart = unknown.filter((key) => startSettings.includes(key))
   if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
-  if (unknown.length > 0) throw new Error(`update takes title, color, and metadata, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, and release, not ${unknown.join(', ')}.`)
+  if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
   for (const key of Object.keys(settingCommands)) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, or metadata.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, or release.')
   return input
 }
 
@@ -766,7 +789,7 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
   if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
+  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}), ...(isObject(value['release']) ? { release: releaseOf(value['release']) } : {}) }
 }
 
 function isTextList(value: unknown): value is string[] {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Args, Frozen } from 'claude-code'
 import { defineMod, DeviceId, process, sessions } from '../../src/mod.js'
-import { SessionId } from '../../src/ids.js'
+import { ProcessId, SessionId } from '../../src/ids.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { conversationMethods } from '../../src/runtime/sessions.js'
@@ -224,13 +224,48 @@ test("a session reads Claude Code's busy, idle, and waiting as the running, read
 test('a session from a provider that sends status busy and a process with no status reads the process as running, with no background work', async () => {
   const session = await listedSession({ status: 'busy', statusSince: '2026-12-07T10:05:00.000Z', process: { pid: 7, startedAt: processStart } })
 
-  expect(session.process).toEqual({ pid: 7, startedAt: processStart, status: 'running', statusSince: '2026-12-07T10:05:00.000Z', hasBackgroundWork: false })
+  expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'running', statusSince: '2026-12-07T10:05:00.000Z', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: false })
 })
 
 test('a session whose process says its status and background work reads them as they are', async () => {
   const session = await listedSession({ status: 'shell', process: { pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true } })
 
-  expect(session.process).toEqual({ pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true })
+  expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true, runner: { kind: 'detached' }, isOwned: false })
+})
+
+test("a session's process reads the id, runner, and ownership its provider sends", async () => {
+  const session = await listedSession({ status: 'idle', process: { id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, runner: { kind: 'terminal', terminal: 't9' }, isOwned: true } })
+
+  expect([session.process?.id, session.process?.runner, session.process?.isOwned]).toEqual([ProcessId.of(7, processStart), { kind: 'terminal', terminal: 't9' }, true])
+})
+
+test("a session's release policy is the global policy with its own override applied, and update({ release: null }) drops the override", async () => {
+  const session = await listedSession({ release: { idleAfterMs: 'never' } })
+  const global = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+
+  expect(session.releasePolicy).toEqual({ ...global, idleAfterMs: 'never' })
+
+  await session.update({ release: { holdWhileShownMs: false } })
+  expect((await sessions.get(session.id)).releasePolicy).toEqual({ ...global, idleAfterMs: 'never', holdWhileShownMs: false })
+
+  await session.update({ release: null })
+  expect((await sessions.get(session.id)).releasePolicy).toEqual(global)
+})
+
+test('open() resumes an ended session and answers its owned process, and release() ends it', async () => {
+  const session = await listedSession({ isRunning: false })
+
+  const process = await session.open()
+  expect([process.isOwned, process.status, (await sessions.get(session.id)).isRunning]).toEqual([true, 'ready', true])
+
+  await session.release()
+  expect((await sessions.get(session.id)).isRunning).toBe(false)
+})
+
+test('update refuses a release that is no policy', async () => {
+  const session = await listedSession({})
+
+  await expect(session.update({ release: { idleAfterMs: -1 } })).rejects.toThrow('release.idleAfterMs takes milliseconds')
 })
 
 test("a session started with effort high reads its settings, and one nobody launched reads none", async () => {

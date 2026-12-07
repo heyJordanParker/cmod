@@ -14,6 +14,8 @@ afterAll(deleteTemporaryHomes)
 
 const [s1, s2] = [SessionId.parse('s1'), SessionId.parse('s2')]
 
+const defaultRelease = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+
 const serves = new Map<string, ReturnType<typeof startCmod>>()
 
 afterEach(async () => {
@@ -592,8 +594,8 @@ test("list lists the project's conversations newest first, and --every-project, 
   await indexed(home)
 
   expect(await json(home, 'list', '--project', project)).toEqual([
-    { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object) },
-    { id: 's0', title: 'Add the tree pane', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's0.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object) },
+    { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object), release: defaultRelease },
+    { id: 's0', title: 'Add the tree pane', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's0.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object), release: defaultRelease },
   ])
   expect(ids(await json(home, 'list', '--project', project, '--every-project'))).toEqual(['s9', 's1', 's0'])
   expect(ids(await json(home, 'list', '--project', other, '--since', '2026-10-05'))).toEqual(['s9'])
@@ -753,7 +755,7 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
     [`${projectFolder(project)}/late.jsonl`]: lines([hook('h2', 2), hook('h3', 3), { type: 'user', uuid: 'u9', timestamp: at(4), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the late session' } }]),
   })
   await indexed(home)
-  const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object) }
+  const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object), release: defaultRelease }
 
   expect(await json(home, 'list', '--project', project)).toEqual([late])
   await cmod(home, 'sessions', 'index')

@@ -5,7 +5,7 @@ import type { SessionData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { ListOptions, SendReceipt } from '../session/session.js'
+import type { ListOptions, SendReceipt, SessionProcess } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -400,6 +400,8 @@ export type SessionComputer = {
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId): Promise<boolean>
+  open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<SessionProcess>
+  release(session: SessionId): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<MailId>
@@ -416,12 +418,14 @@ export type SessionRouting = {
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
+  shownAt(session: SessionId): number | undefined
+  read(session: SessionId): Promise<SessionData | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release'] as const
 
 export const showLeaseMs = 16_000
 
@@ -513,6 +517,11 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
+    if (action === 'open' || action === 'release') {
+      const runner = await runnerElsewhere(session)
+      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
+      return action === 'open' ? computer.open(session, context, registeredSession) : computer.release(session)
+    }
     if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
       const { fork, ...task } = input
       return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
@@ -767,6 +776,7 @@ export function routeSessions({
   type ShownSet = { readonly parts: readonly ShownPart[]; readonly isHost: boolean; readonly until: number }
   const shownSets = new Map<string, Map<string, ShownSet>>()
   const toldShown = new Map<string, string>()
+  const shownAt = new Map<SessionId, number>()
   const toldNothing = JSON.stringify({ union: [], isHosted: false })
 
   const tellShown = (session: string) => {
@@ -789,6 +799,7 @@ export function routeSessions({
     if (typeof client !== 'string' || client === '') throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the client that shows the parts, a name its app picks.`)
     if (!Array.isArray(parts) || !parts.every((each) => isObject(each) && typeof each['mod'] === 'string' && typeof each['id'] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the parts it shows as { mod, id }[].`)
     const isHost = isObject(options) && options['isHost'] === true
+    if (parts.length > 0 || isHost) shownAt.set(session as SessionId, now())
     const sets = shownSets.get(session) ?? new Map<string, ShownSet>()
     shownSets.set(session, sets)
     if (parts.length === 0 && !isHost) sets.delete(client)
@@ -914,6 +925,11 @@ export function routeSessions({
     providers,
     registeredSession,
     registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
+    shownAt: (session) => shownAt.get(session),
+    read: async (session) => {
+      const found = await computer.session(session, registeredSession, toldAt())
+      return found === undefined ? undefined : withStatus(found, registrationOf(session))
+    },
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
     close: () => {

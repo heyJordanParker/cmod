@@ -5,18 +5,21 @@ import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
-import { HarnessId, MailId, MessageId, NativeId, noDevice, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
+import { HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessChange, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import type { HarnessChange, ReleasePolicy, SessionProcess, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
+import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
-import { activeSessions, stopSession, withBackgroundStatus } from './claude.js'
+import { activeSessions, stopSession, withBackgroundStatus, type InstalledPlugin } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
-import { herdrTerminals } from './herdr.js'
-import { harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
+import { herdrTerminals, terminalsOfPids } from './herdr.js'
+import { harnessThrough, readProcesses, resumeSession, startSession, writeProcesses, type Harness, type OwnedClaim, type Processes } from './launch.js'
+import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, spawn } from './process.js'
 import { hasExited } from './program.js'
 import { backgroundTasks, foldersIn, ownerOfTask, hasTranscript, readUsage, runningEntries, type HistoryIndex, type RecordScope, type RunningEntry } from './history.js'
@@ -95,8 +98,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const path = found.transcriptPath
     const rows: Record<string, unknown>[] = []
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
-    if (changes.metadata !== undefined) {
-      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
+    if (changes.metadata !== undefined || changes.release !== undefined) {
+      const release = changes.release === null ? undefined : changes.release === undefined ? found.release : { ...found.release, ...changes.release }
+      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(release === undefined ? {} : { release }) }
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
@@ -113,13 +117,37 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { ...process, ...(isToldNewer && entry?.status !== 'shell' ? {} : recordedStatus(entry)) }
   }
 
-  const sessionData = (session: SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, RunningEntry>, told: ToldAt): SessionData => ({
-    ...session,
-    ...here,
-    isRunning: session.isRunning || told.has(session.id),
-    ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
-    ...statusOf(records.get(session.id), told, session.id),
-  })
+  let policy = defaultReleasePolicy
+  let owners: { readonly claims: Processes; readonly runners: ReadonlyMap<number, string>; readonly at: number } = { claims: {}, runners: new Map(), at: 0 }
+  const ownersMemoMs = 2_000
+
+  const readOwners = async (isForced = false) => {
+    if (!isForced && Date.now() - owners.at < ownersMemoMs) return
+    const claims = await readProcesses()
+    const pids = Object.keys(claims).length === 0 ? [] : runningEntries().map((entry) => entry.pid)
+    owners = { claims, runners: await terminalsOfPids(pids).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now() }
+  }
+
+  const ownedBy = (entry: RunningEntry | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined
+
+  const withProcess = (data: SessionData, entry: RunningEntry | undefined): SessionData => {
+    if (data.process === undefined || entry === undefined) return data
+    const terminal = owners.runners.get(entry.pid)
+    return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
+  }
+
+  const sessionData = (session: SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, RunningEntry>, told: ToldAt): SessionData =>
+    withProcess(
+      {
+        ...session,
+        ...here,
+        isRunning: session.isRunning || told.has(session.id),
+        release: withRelease(policy, session.release),
+        ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
+        ...statusOf(records.get(session.id), told, session.id),
+      },
+      records.get(session.id),
+    )
 
   const diedAt = async (session: SessionId, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
     const record = runningEntries().find((entry) => entry.session === session)
@@ -186,7 +214,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     computer: {
       async sessions(scope, _holding, told) {
-        const [visits, here] = await Promise.all([readVisits(), device])
+        const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const project = typeof scope['project'] === 'string' ? scope['project'] : undefined
         const records = new Map(runningEntries().map((entry) => [entry.session, entry]))
         const everyProject = scope['everyProject'] === true || project === undefined
@@ -198,7 +226,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         return [...unindexed, ...listed].map((session) => sessionData(session, here, visits, records, told))
       },
       async session(session, registeredSession, told) {
-        const [visits, here] = await Promise.all([readVisits(), device])
+        const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const held = registeredSession(session)
         const records = new Map(runningEntries().map((entry) => [entry.session, entry]))
         const record = records.get(session)
@@ -256,6 +284,37 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       stop: stopped,
+      open: async (session, context, registeredSession) => {
+        touch(session)
+        const project = projectOf(session, context, registeredSession)
+        if (!runningEntries().some((entry) => entry.session === session)) {
+          const found = await index.getSession({ session, project, held: [] })
+          if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+          const { effort, agentType: launchedAs, compactAt } = found.settings ?? {}
+          const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
+          const owner = ownerOfTask(session)
+          await resumeSession(localHarnesses, {
+            harness: found.harness,
+            session,
+            cwd: found.cwd || project || process.cwd(),
+            ...(found.model ? { model: found.model } : {}),
+            ...(agentType === undefined ? {} : { agentType }),
+            ...(typeof effort === 'string' ? { effort } : {}),
+            ...(typeof compactAt === 'number' ? { options: { compactAt: String(compactAt) } } : {}),
+            ...(owner === undefined ? {} : { owner }),
+          })
+          await recorded(session)
+        }
+        tellStatuses()
+        const opened = await openedProcess(session)
+        if (opened === undefined) throw new Error(`Session ${session} did not start.`)
+        return opened
+      },
+      release: async (session) => {
+        if (!ownedBy(runningEntries().find((entry) => entry.session === session))) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
+        pendingRelease.add(session)
+        await releasePending()
+      },
       olderProcess(session, pid) {
         const records = runningEntries().filter((entry) => entry.session === session)
         const own = records.find((entry) => entry.pid === pid)
@@ -279,6 +338,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       ...mail.computer,
+      queue: async (sent) => {
+        touch(sent.session)
+        return mail.computer.queue(sent)
+      },
     },
   })
 
@@ -303,6 +366,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     }
     told = read
     for (const look of endings) look()
+    void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
   }
   const indexing = indexTranscripts({
     index,
@@ -341,6 +405,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     started()
     indexing.sweep()
   }
+  let cmodCopy: Promise<InstalledPlugin> | undefined
   const pluginsFile = join(configRoot(), 'plugins', 'installed_plugins.json')
   const observers = [
     indexing,
@@ -348,10 +413,71 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       folders: () => [dirname(pluginsFile)],
       isRecursive: false,
       list: async () => [pluginsFile],
-      onChange: () => routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange),
+      onChange: () => {
+        cmodCopy = undefined
+        routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
+      },
       report: (error) => report("missed a change of Claude Code's installed plugins", error),
     }),
   ]
+
+  const touched = new Map<SessionId, number>()
+  const pendingRelease = new Set<SessionId>()
+  const touch = (session: SessionId) => {
+    touched.set(session, Date.now())
+    pendingRelease.delete(session)
+  }
+  let releasings = Promise.resolve()
+  const releasePending = () =>
+    (releasings = releasings.then(async () => {
+      for (const session of pendingRelease) {
+        const data = await routing.read(session)
+        const process = data === undefined ? undefined : processOf(data)
+        if (process === undefined) pendingRelease.delete(session)
+        if (process?.status !== 'ready') continue
+        pendingRelease.delete(session)
+        await stopped(session)
+        routing.changed({ session, part: 'running' })
+      }
+    }))
+  const recorded = async (session: SessionId) => {
+    for (let waited = 0; waited < openWaitMs; waited += openPollMs) {
+      if (runningEntries().some((entry) => entry.session === session && entry.startedAt !== undefined)) return
+      await Bun.sleep(openPollMs)
+    }
+    throw new Error(`Session ${session} started no Claude Code process within ${openWaitMs / 1000} seconds.`)
+  }
+  const openedProcess = async (session: SessionId): Promise<SessionProcess | undefined> => {
+    await readOwners(true)
+    const data = await routing.read(session)
+    return data === undefined ? undefined : processOf(data)
+  }
+  const releasing = setInterval(() => {
+    releaseIdle({
+      now: () => Date.now(),
+      claims: readProcesses,
+      write: writeProcesses,
+      entries: runningEntries,
+      policy: async () => {
+        policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
+          cmodCopy = undefined
+          report('keeps its last release policy, because the cmod plugin options did not read', error, 'warning')
+          return policy
+        })
+        return policy
+      },
+      read: (session) => routing.read(session),
+      shownAt: (session) => routing.shownAt(session),
+      touchedAt: (session) => touched.get(session),
+      stop: stopped,
+    }).then(
+      (released) => {
+        for (const session of released) routing.changed({ session, part: 'running' })
+      },
+      (error: unknown) => report('did not release the idle sessions it opened', error),
+    )
+  }, releaseCheckMs)
+  releasing.unref()
 
   return {
     ...routing,
@@ -362,12 +488,72 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     close: () => {
       isClosed = true
+      clearInterval(releasing)
       for (const each of running.values()) each.close()
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
     },
   }
+}
+
+const releaseCheckMs = 30_000
+
+const openWaitMs = 30_000
+
+const openPollMs = 200
+
+const claimGraceMs = 300_000
+
+const claimSlackMs = 60_000
+
+export function boundClaim(claim: OwnedClaim, entry: RunningEntry): OwnedClaim | undefined {
+  if (entry.startedAt === undefined) return undefined
+  const startedAt = new Date(entry.startedAt).toISOString()
+  if (claim.pid !== undefined) return claim.pid === entry.pid && claim.startedAt === startedAt ? claim : undefined
+  return entry.startedAt >= Date.parse(claim.openedAt) - claimSlackMs ? { ...claim, pid: entry.pid, startedAt } : undefined
+}
+
+export type ReleaseWatch = {
+  now(): number
+  claims(): Promise<Processes>
+  write(claims: Processes): Promise<void>
+  entries(): readonly RunningEntry[]
+  policy(): Promise<ReleasePolicy>
+  read(session: SessionId): Promise<SessionData | undefined>
+  shownAt(session: SessionId): number | undefined
+  touchedAt(session: SessionId): number | undefined
+  stop(session: SessionId): Promise<unknown>
+}
+
+export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
+  const claims = await watch.claims()
+  if (Object.keys(claims).length === 0) return []
+  const policy = await watch.policy()
+  const now = watch.now()
+  const kept: Record<string, OwnedClaim> = {}
+  const released: SessionId[] = []
+  for (const [id, claim] of Object.entries(claims)) {
+    const session = SessionId.parse(id)
+    const entry = watch.entries().find((each) => each.session === session)
+    const bound = entry === undefined ? undefined : boundClaim(claim, entry)
+    if (bound === undefined) {
+      if (claim.pid === undefined && now - Date.parse(claim.openedAt) < claimGraceMs) kept[id] = claim
+      continue
+    }
+    kept[id] = bound
+    const data = await watch.read(session)
+    const process = data === undefined ? undefined : processOf(data)
+    if (process === undefined) continue
+    const shownAt = watch.shownAt(session)
+    const touchedAt = Math.max(Date.parse(bound.openedAt), watch.touchedAt(session) ?? 0)
+    if (!mayRelease(process, withRelease(policy, data?.release), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
+    await watch.stop(session)
+    released.push(session)
+    delete kept[id]
+  }
+  if (JSON.stringify(kept) !== JSON.stringify(claims)) await watch.write(kept)
+  return released
 }
 
 const indexQuietMs = 2_000

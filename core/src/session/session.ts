@@ -18,7 +18,7 @@ import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
-import type { HarnessId, HarnessRef, MailId, NativeId, SessionId, TaskId } from '../ids.js'
+import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, SessionId, TaskId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
 
@@ -166,13 +166,20 @@ export type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stop
 
 export type ClaudeCodeStatus = 'busy' | 'shell' | 'idle' | 'waiting'
 
+export type ProcessRunner = { readonly kind: 'terminal'; readonly terminal: string } | { readonly kind: 'detached' }
+
 export type SessionProcess = {
+  readonly id: ProcessId
   readonly pid: number
   readonly startedAt: string
   readonly status: ProcessStatus
   readonly statusSince?: string
   readonly hasBackgroundWork: boolean
+  readonly runner: ProcessRunner
+  readonly isOwned: boolean
 }
+
+export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number }
 
 export type ClaudeCodeSession = {
   readonly transcriptPath?: string
@@ -255,6 +262,9 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }
   readonly openCall?: { readonly tool: string; readonly summary: string }
   readonly goal: Goal
+  readonly releasePolicy: ReleasePolicy
+  open(): Promise<SessionProcess>
+  release(): Promise<void>
   context(): Promise<Context>
   contexts(): Promise<Context[]>
   turn(): Promise<Turn | undefined>
@@ -278,7 +288,7 @@ export type Session<H extends HarnessName = HarnessName> = H extends HarnessName
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

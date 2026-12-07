@@ -70,6 +70,16 @@ export function sessionOfNative(native: HarnessRef): SessionId {
   return SessionId.parse(native.id)
 }
 
+export type ProcessId = Id<'ProcessId'>
+export const ProcessId = {
+  is: (value: unknown): value is ProcessId => typeof value === 'string' && /^\d+@\S+$/.test(value) && value.length <= 128,
+  parse(value: unknown): ProcessId {
+    if (!ProcessId.is(value)) throw new Error(`${String(JSON.stringify(value))} is no ProcessId: it is <pid>@<startedAt>, such as 4242@2026-12-07T10:00:00.000Z.`)
+    return value
+  },
+  of: (pid: number, startedAt: string): ProcessId => ProcessId.parse(`${pid}@${startedAt}`),
+}
+
 export type MailId = Serial<'MailId'>
 export const MailId = serialOf('MailId')
 
