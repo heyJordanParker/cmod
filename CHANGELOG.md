@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.4] - 2026-12-07
+
+### Fixed
+
+- `cmod sessions end` stops a session that just started. Its cmod plugin now names its session when it asks `cmod serve` to stop it, so the stop no longer fails when Claude Code restarted the plugin, or its connection reconnected, between its registration and the end. Before, `end` fell back to typing `/exit`, which waits behind any dialog the session shows.
+
 ## [13.0.3] - 2026-12-07
 
 ### Fixed
