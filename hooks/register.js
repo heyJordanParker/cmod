@@ -458,7 +458,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "11.2.0";
+var coreVersion = "12.0.0";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3895,7 +3895,7 @@ var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
 var uiParts = ["widgets", "views", "pages"];
 var sessionActs = {
-  hold: "$/hold",
+  register: "$/registerSession",
   stop: "$/stop",
   act: "$/act",
   changed: "$/changed",
@@ -4469,7 +4469,8 @@ function locatingPrograms(claude) {
           const ready = waiting(request.argv);
           const spawn = () => claude.process.spawn({ ...request, argv: located(request.argv) });
           return ready === undefined ? spawn() : spawnedAfter(ready, spawn);
-        }
+        },
+        hookEnv: () => claude.process.hookEnv()
       }
     },
     waitFor(download) {
@@ -6269,7 +6270,18 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
     const started = (starting) => startedBy(id(), starting);
     const named = (task) => task.metadata === undefined ? task : { ...task, metadata: withMetadataEntry({}, name, task.metadata) };
     return Object.assign(session, {
-      startTask: (task) => started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act(id(), "startBackgroundTask", named(task)) : isHere() ? spawnTask(claude, task) : act(id(), "startTask", task)),
+      startTask: (task) => {
+        if (task.fork !== undefined) {
+          const { fork, ...rest } = task;
+          const forked = fork === true ? rest : { ...rest, at: fork.at };
+          if (isHere() && task.isBackground !== true && fork === true)
+            return started(spawnTask(claude, rest, current.id));
+          if (!isHere() && task.isBackground === true && current.id !== "")
+            return startedBy(current.id, act(current.id, "forkSession", { ...named(forked), source: id() }));
+          return started(act(id(), "fork", named(forked)));
+        }
+        return started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act(id(), "startBackgroundTask", named(task)) : isHere() ? spawnTask(claude, task) : act(id(), "startTask", task));
+      },
       update: async (changes) => {
         try {
           updateOf(changes);
@@ -6285,13 +6297,6 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
           redescribe(told);
         else
           relist(told);
-      },
-      fork: (task) => {
-        if (isHere() && task.isBackground !== true && task.at === undefined)
-          return started(spawnTask(claude, task, current.id));
-        if (!isHere() && task.isBackground === true && current.id !== "")
-          return startedBy(current.id, act(current.id, "forkSession", { ...named(task), source: id() }));
-        return started(act(id(), "fork", named(task)));
       },
       delete: async () => {
         await act(id(), "delete", null);
@@ -6932,10 +6937,30 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       return provided;
     throw new RpcError(rpcCodes.methodNotFound, `The cmod plugin of session ${session} answers no ${method}.`);
   };
-  const holdHere = async (client) => {
+  let ownPid;
+  const processId = () => ownPid ??= claude.process.hookEnv().then((env) => {
+    const pid = Number(env["CLAUDE_PID"]);
+    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+  });
+  const branching = new Set;
+  const branchAway = (id, olderProcess) => {
+    if (branching.has(id))
+      return;
+    branching.add(id);
+    claude.clock.after(0, () => void (async () => {
+      await claude.command.run({ command: "branch" });
+      const fork = await claude.session.id();
+      claude.ui.toast(`Session ${id} already runs in Claude Code process ${olderProcess}, so this process continues as its fork ${fork}.`);
+    })().catch((error) => report("branch", `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)));
+  };
+  const registerSession = async (client) => {
     if (session === "")
       return;
-    await client.request(sessionActs.hold, { session, project: project(), cwd: await claude.session.cwd(), acceptsMail: true });
+    const id = session;
+    const pid = await processId();
+    const registered = await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, ...pid === undefined ? {} : { pid } });
+    if (registered?.olderProcess !== undefined && session === id)
+      branchAway(id, registered.olderProcess);
   };
   let serveChanges;
   let isUnreached = false;
@@ -6951,7 +6976,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       handle,
       onConnect: async (client) => {
         isUnreached = false;
-        await holdHere(client);
+        await registerSession(client);
         tellStatus();
         await served.replay();
         await held.replay(client);
@@ -7246,13 +7271,13 @@ ${target}`;
       return;
     });
     hasHeardListeners = false;
-    const holding = holdHere(local.client).then(() => {
+    const registering = registerSession(local.client).then(() => {
       if (session !== id)
         return;
       hasHeardListeners = true;
       tellStatus();
-    }, (error) => claude.ui.warn("serve:hold", `cmod: other sessions reach session ${id} once cmod serve answers: ${messageOf(error)}`));
-    listening = Promise.all([restored, holding]).then(() => {
+    }, (error) => claude.ui.warn("serve:register", `cmod: other sessions reach session ${id} once cmod serve answers: ${messageOf(error)}`));
+    listening = Promise.all([restored, registering]).then(() => {
       return;
     });
     listenToServe();
@@ -7407,7 +7432,7 @@ ${target}`;
     const isRunning = await claude.fs.exists((await claude.session.info()).transcriptPath);
     if (session === "" && isRunning)
       start(id, "resume", undefined);
-  })().catch((error) => claude.ui.warn("serve:hold", `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`));
+  })().catch((error) => claude.ui.warn("serve:register", `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`));
   router.add("classic.SessionEnd", async (e, next) => {
     if (subscribed.size > 0 || watched.size > 0 || served.listened().length > 0)
       await saveListeners(true).catch((error) => report("follow", "Left its listeners registered", error));
@@ -7871,7 +7896,7 @@ ${target}`;
       onMetadata = listener;
     },
     moved() {
-      holdHere(local.client).catch((error) => report("hold", "Other sessions see this session in its old project until cmod serve answers", error));
+      registerSession(local.client).catch((error) => report("register", "Other sessions see this session in its old project until cmod serve answers", error));
     },
     serveUi(methods) {
       ui = methods;
@@ -12213,7 +12238,8 @@ async function startMod($, eventInput, passOn) {
     },
     process: {
       run: (argv, init) => $.process.run(argv, init),
-      spawn: (request) => $.process.spawn(request)
+      spawn: (request) => $.process.spawn(request),
+      hookEnv: () => $.process.hookEnv()
     },
     fs: {
       read: (path) => $.fs.read(path),
@@ -12678,7 +12704,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13111,7 +13137,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13126,7 +13152,7 @@ function routeAgents(mod) {
     const prompt = typeof input["prompt"] === "string" ? input["prompt"] : "";
     const type = typeof input["subagent_type"] === "string" ? input["subagent_type"] : undefined;
     const model = typeof input["model"] === "string" ? { model: input["model"] } : {};
-    const task = type === forkType ? await sessions.current.fork({ title, prompt, isBackground: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
+    const task = type === forkType ? await sessions.current.startTask({ title, prompt, isBackground: true, fork: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
     const short = task.id.slice(0, 8);
     return {
       result: { status: "async_launched", agentId: task.id, description: title, prompt, outputFile: ot(at(transcriptPath), `${task.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
@@ -17069,7 +17095,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17202,7 +17228,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17334,7 +17360,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17450,7 +17476,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17527,7 +17553,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17717,7 +17743,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18003,7 +18029,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18033,7 +18059,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18555,7 +18581,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-W1R0Dz/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-ocq1qF/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

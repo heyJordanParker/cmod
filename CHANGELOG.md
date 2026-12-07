@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [12.0.0] - 2026-12-07
+
+### Changed
+
+- A fork is a parameter of starting a task. `Session.fork(args)` is gone: call `session.startTask({ ...args, fork: true })`, or `fork: { at: '<message uuid>' }` to fork at a message. A fork runs in its source's folder, harness, and device, so it takes no `cwd`, `harness`, or `device`.
+- `cmod sessions fork <prompt> --session <id>` is now `cmod sessions start <prompt> --fork <id>`, with `--at <message>` to fork at a message. `cmod sessions start` takes `--effort` beside `--model` and `--agent-type`.
+- A send's receipt says `isConnected`, whether the session's cmod plugin was connected to `cmod serve` when the mail was stored, where it said `isHeld`.
+
+### Fixed
+
+- One session runs in one Claude Code process. Claude Code can resume a session that already runs in another process, and the two processes then wrote one conversation. The later process now moves itself to a fork of the session with `/branch`, and a toast names the session, the process that keeps it, and the fork.
+
 ## [11.2.0] - 2026-12-07
 
 ### Added
