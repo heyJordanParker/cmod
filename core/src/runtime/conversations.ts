@@ -360,6 +360,29 @@ export function serveConversations({
       const pid = Number(env['CLAUDE_PID'])
       return Number.isInteger(pid) && pid > 0 ? pid : undefined
     }))
+  const shellParent = async (): Promise<string | undefined> => {
+    const pid = await processId()
+    if (pid === undefined) return undefined
+    const listed = await claude.process.run(['/bin/ps', '-A', '-o', 'pid=,ppid=,lstart='], { env: { TZ: 'UTC', LC_ALL: 'C' } })
+    if (listed.exitCode !== 0) {
+      claude.ui.warn('parent:ps', `cmod reads no parent of session ${session}, because ps exited ${listed.exitCode}: ${listed.stderr.trim()}`)
+      return undefined
+    }
+    const processes = new Map(
+      listed.stdout.split('\n').flatMap((line) => {
+        const [each, parent, ...started] = line.trim().split(/\s+/)
+        return each === undefined || parent === undefined ? [] : [[Number(each), { parent: Number(parent), startedAt: started.join(' ') }] as const]
+      }),
+    )
+    const configRoot = (await claude.env.configHome()) ?? `${await claude.env.home()}/.claude`
+    for (let each = processes.get(pid)?.parent, steps = 0; each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
+      const text = await claude.fs.read(`${configRoot}/sessions/${each}.json`).catch(ifMissing(undefined))
+      const record: unknown = text === undefined ? undefined : JSON.parse(text)
+      if (!isObject(record) || typeof record['sessionId'] !== 'string') continue
+      if (typeof record['procStart'] !== 'string' || record['procStart'].replace(/\s+/g, ' ') === processes.get(each)?.startedAt) return record['sessionId']
+    }
+    return undefined
+  }
   const branching = new Set<string>()
   const branchAway = (id: string, olderProcess: number) => {
     if (branching.has(id)) return
@@ -740,7 +763,9 @@ export function serveConversations({
   const describeStart = async (id: string, isNew: boolean) => {
     if (isNew) {
       const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
-      if (session === id) await describe(() => startedMetadata(env, !isInteractive))
+      const started = startedMetadata(env, !isInteractive)
+      const parent = started.parent ?? (await shellParent())
+      if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)
       if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })
     }

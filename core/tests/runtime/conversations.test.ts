@@ -1435,6 +1435,30 @@ test("every new session records at its first start whether it runs headless, fro
   expect(await startedRow(true)).toEqual([{ harness: 'claude-code', isHeadless: false, metadata: {} }])
 })
 
+test("a new session started from another session's shell records that session as its parent, and one started from a terminal records none", async () => {
+  const startedRow = async (processes: string) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({
+      '/test/home/.claude/sessions/300.json': JSON.stringify({ pid: 300, sessionId: 'agent', procStart: 'Mon Dec  7 10:00:00 2026' }),
+      '/test/home/.claude/sessions/400.json': JSON.stringify({ pid: 400, sessionId: 'gone', procStart: 'Sun Dec  6 09:00:00 2026' }),
+    })
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '100' })
+    fake.fakes.process.run = async (argv) => (argv[0] === '/bin/ps' ? { exitCode: 0, stdout: processes, stderr: '' } : { exitCode: 1, stdout: '', stderr: '' }) as never
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'probe', source: 'startup' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text))?.parent)
+  }
+  const fromAgent = ['  100   200 Mon Dec  7 11:00:00 2026', '  200   300 Mon Dec  7 10:30:00 2026', '  300     1 Mon Dec  7 10:00:00 2026'].join('\n')
+  const fromTerminal = ['  100   200 Mon Dec  7 11:00:00 2026', '  200   400 Mon Dec  7 10:30:00 2026', '  400     1 Mon Dec  7 08:00:00 2026'].join('\n')
+
+  expect(await startedRow(fromAgent)).toEqual(['agent'])
+  expect(await startedRow(fromTerminal)).toEqual([undefined])
+})
+
 test("a session Claude Code forks from another records its own start, so it never lists with the copied session's parent, metadata, or headless run", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
