@@ -74,6 +74,10 @@ var TaskId = SessionId;
 var MessageId = idOf("MessageId");
 var DeviceId = idOf("DeviceId");
 var HarnessId = idOf("HarnessId");
+var NativeId = idOf("NativeId");
+function nativeOf(harness, session) {
+  return { harness, id: NativeId.parse(session) };
+}
 var MailId = serialOf("MailId");
 var noSession = "";
 var noDevice = "";
@@ -498,7 +502,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "14.0.1";
+var coreVersion = "16.0.0";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -665,7 +669,7 @@ function sessionMetadataFrom(value) {
   if (!isObject(value) || !HarnessId.is(value["harness"]) || typeof value["isHeadless"] !== "boolean")
     return;
   const metadata = isObject(value["metadata"]) ? value["metadata"] : {};
-  return { harness: value["harness"], ...SessionId.is(value["parent"]) ? { parent: value["parent"] } : {}, isHeadless: value["isHeadless"], metadata };
+  return { harness: value["harness"], ...SessionId.is(value["parent"]) ? { parent: value["parent"] } : {}, isHeadless: value["isHeadless"], metadata, ...isObject(value["settings"]) ? { settings: value["settings"] } : {} };
 }
 function isTextList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -1334,8 +1338,8 @@ var taskVariable = "CMOD_TASK";
 var headlessEntrypoint = /^sdk-/;
 function startedMetadata(env, isHeadless) {
   const asked = isObject(env) ? env[taskVariable] : undefined;
-  const { session, metadata } = typeof asked === "string" ? JSON.parse(asked) : {};
-  return { harness: claudeCodeHarness, ...SessionId.is(session) ? { parent: session } : {}, isHeadless, metadata: isObject(metadata) ? metadata : {} };
+  const { session, metadata, settings } = typeof asked === "string" ? JSON.parse(asked) : {};
+  return { harness: claudeCodeHarness, ...SessionId.is(session) ? { parent: session } : {}, isHeadless, metadata: isObject(metadata) ? metadata : {}, ...isObject(settings) ? { settings } : {} };
 }
 function startedColor(env) {
   const asked = isObject(env) ? env[taskVariable] : undefined;
@@ -3530,6 +3534,29 @@ async function hmacSha256(key, message) {
 }
 function bytesOf(hex) {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+}
+
+// node_modules/@cmodjs/core/runtime/claude-code-process.js
+var processOfWords = { busy: "running", waiting: "waiting", idle: "ready" };
+function claudeCodeProcess(words, told = {}) {
+  const hasBackgroundWork = told.hasBackgroundWork === true;
+  if (words === undefined)
+    return { status: "starting", hasBackgroundWork };
+  if (words !== "shell")
+    return { status: processOfWords[words], hasBackgroundWork };
+  return told.status === "idle" ? { status: "ready", hasBackgroundWork: true } : { status: "running", hasBackgroundWork };
+}
+function processStatusOf({ process, status }) {
+  if (process?.status !== undefined)
+    return { status: process.status, hasBackgroundWork: process.hasBackgroundWork === true };
+  return claudeCodeProcess(status, process?.hasBackgroundWork === undefined ? {} : { hasBackgroundWork: process.hasBackgroundWork });
+}
+function processOf(data) {
+  if (data.process === undefined)
+    return;
+  const { pid, startedAt } = data.process;
+  const since = data.process.statusSince ?? data.statusSince;
+  return { pid, startedAt, ...processStatusOf(data), ...since === undefined ? {} : { statusSince: since } };
 }
 
 // node_modules/@cmodjs/core/runtime/router.js
@@ -5938,7 +5965,8 @@ var resetColors = ["default", "reset", "none", "gray", "grey"];
 function subagentTranscript(sessionTranscript, task) {
   return sessionTranscript?.endsWith(".jsonl") === true ? `${sessionTranscript.slice(0, -".jsonl".length)}/subagents/agent-${task}.jsonl` : undefined;
 }
-var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, harness: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, statusSince: true, process: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true };
+var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true };
+var claudeCodeFields = ["transcriptPath", "contextPercent"];
 function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
@@ -6272,7 +6300,15 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
     const where = () => owned === undefined ? { session: id() } : { session: owned.session, task: owned.task };
     const turnsOf = async (options = {}) => (await call(conversationMethods.turns, { ...where(), ...options })).map((turn) => turnOf(where(), turn));
     const contextsOf = async () => (await call(conversationMethods.contexts, where())).map((context) => contextOf(where(), context));
-    const data = Object.defineProperties({}, Object.fromEntries(Object.keys(sessionFields).map((key) => [key, { get: () => read()[key], enumerable: true, configurable: true }])));
+    const isClaudeCode = read().harness === claudeCodeHarness;
+    const field = (get) => ({ get, enumerable: true, configurable: true });
+    const data = Object.defineProperties({}, {
+      ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key])])),
+      ...isClaudeCode ? Object.fromEntries(claudeCodeFields.map((key) => [key, field(() => read()[key])])) : {},
+      native: field(() => nativeOf(read().harness, read().id)),
+      process: field(() => processOf(read())),
+      settings: field(() => read().settings ?? {})
+    });
     const session = Object.assign(data, {
       search: (text, matcher) => recordPart(scope()).search(text, matcher),
       ...hears ? eventMethods(scope, true) : {},
@@ -6356,8 +6392,7 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
         return { runs: isTurning ? "afterTurn" : "now" };
       },
       mail: (options = {}) => call(conversationMethods.mail, { session: id(), ...options }),
-      reloadPlugins: () => act(id(), "reloadPlugins", null),
-      reloadSkills: () => act(id(), "reloadSkills", null),
+      ...isClaudeCode ? { reloadPlugins: () => act(id(), "reloadPlugins", null), reloadSkills: () => act(id(), "reloadSkills", null) } : {},
       restart: () => act(id(), "restart", null),
       callTool: async (toolCall) => await withFiles(await act(id(), "callTool", toolCall))
     });
@@ -6513,7 +6548,7 @@ function createSessionsClient({ name, claude, report, hookOn, routeOn, permissio
       known.set(data.id, data);
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false);
     }
-    current = { ...current, title: current.title || data.title, device: data.device };
+    current = { ...current, title: current.title || data.title, device: data.device, ...data.settings === undefined ? {} : { settings: data.settings } };
     return currentSession;
   };
   return {
@@ -6761,7 +6796,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       return;
     const open = [...openCalls.values()].at(-1);
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) };
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall } });
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: openTasks().length > 0, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall } });
   };
   const waitFor = (callId) => {
     const call = openCalls.get(callId);
@@ -7158,8 +7193,10 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return;
   };
   const dispatch = (changes) => {
-    if (session !== "" && changes.some((change) => change.type === TaskStart || change.type === TaskEnd))
+    if (session !== "" && changes.some((change) => change.type === TaskStart || change.type === TaskEnd)) {
       local.client.notify(sessionActs.changed, { session, part: "tasks" });
+      tellStatus();
+    }
     for (const change of changes) {
       if (change.type === TaskEnd)
         unwatchTask(change.task.id);
@@ -12777,7 +12814,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13210,7 +13247,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17168,7 +17205,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17301,7 +17338,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17433,7 +17470,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17549,7 +17586,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17626,7 +17663,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17816,7 +17853,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18102,7 +18139,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18132,7 +18169,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18286,8 +18323,9 @@ var cmodPlugin = defineMod({
     let isWorking = false;
     let isBuildCheckDue = false;
     const isBusyByRecord = async () => {
-      const { status } = await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } });
-      return status === "busy" || status === "waiting";
+      const session = await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } });
+      const { status } = processStatusOf(session);
+      return status === "running" || status === "waiting";
     };
     const reloadWhenIdle = (readsRecord) => {
       reloading = reloading.then(async () => {
@@ -18654,7 +18692,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-d1WZJM/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-83Hv0r/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
