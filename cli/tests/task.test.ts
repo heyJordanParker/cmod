@@ -276,6 +276,19 @@ test("the starting session's tasks list a background task, with the status claud
   expect(JSON.parse(listed.stdout)).toEqual([{ id: sessionId, title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, status: 'running' }])
 })
 
+test("the starting session's tasks list a background task with no status and log no failure when the person turned Claude Code's agent list off", async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home }) })
+  await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--json', 'Upgrade every dependency.')
+  await writeFiles(home, { 'bin/claude': backgroundClaude.replace(/  agents\) .*\n/, "  agents) echo \"'claude agents --json' is disabled by the 'disableAgentView' setting.\" >&2; exit 1 ;;\n") })
+
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'sessions', 'read', 'tasks', '--json')
+  const logged = await cmodWith(home, {}, 'log', '--json')
+
+  expect(JSON.parse(listed.stdout)).toEqual([{ id: sessionId, title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true }])
+  expect(JSON.parse(logged.stdout)).toEqual([])
+})
+
 test("the starting session's tasks leave out a task file that names no start, as cmod 9 wrote, and list the rest", async () => {
   const home = await backgroundHome()
   await writeFiles(home, {

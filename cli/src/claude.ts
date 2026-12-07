@@ -275,16 +275,22 @@ export async function stopSession(session: string): Promise<boolean> {
   return true
 }
 
+async function listAgents(...flags: string[]): Promise<Record<string, unknown>[]> {
+  const command = ['agents', '--json', ...flags]
+  const { exitCode, stdout, stderr } = await capture([claudeCode(), ...command])
+  if (exitCode !== 0 && stderr.includes("'disableAgentView' setting")) return []
+  if (exitCode !== 0) throw new Error(`claude ${command.join(' ')} exited ${exitCode}:\n${(stderr.trim() || stdout.trim()).split('\n').slice(-5).join('\n')}`)
+  const entries = parse(stdout, `claude ${command.join(' ')}`)
+  if (!Array.isArray(entries)) throw new Error(`claude ${command.join(' ')} printed no list. Update Claude Code to 2.1.308 or later.`)
+  return entries.filter(isObject)
+}
+
 export async function backgroundAgents(): Promise<{ readonly id: string; readonly sessionId: string; readonly status: string }[]> {
-  const entries = parse(await run([claudeCode(), 'agents', '--json', '--all']), 'claude agents --json --all')
-  if (!Array.isArray(entries)) throw new Error('claude agents --json --all printed no list. Update Claude Code to 2.1.308 or later.')
-  return entries.filter(isObject).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [{ id: String(entry['id']), sessionId: entry['sessionId'], status: String(entry['status']) }] : []))
+  return (await listAgents('--all')).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [{ id: String(entry['id']), sessionId: entry['sessionId'], status: String(entry['status']) }] : []))
 }
 
 export async function activeSessions(): Promise<ReadonlySet<string>> {
-  const entries = parse(await run([claudeCode(), 'agents', '--json']), 'claude agents --json')
-  if (!Array.isArray(entries)) throw new Error('claude agents --json printed no list. Update Claude Code to 2.1.308 or later.')
-  return new Set(entries.filter(isObject).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [entry['sessionId']] : [])))
+  return new Set((await listAgents()).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [entry['sessionId']] : [])))
 }
 
 const taskStatuses: ReadonlySet<string> = new Set(['pending', 'running', 'waiting', 'idle', 'completed', 'failed', 'killed'] satisfies TaskStatus[])
