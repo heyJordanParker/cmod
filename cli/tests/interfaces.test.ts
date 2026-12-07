@@ -657,6 +657,33 @@ test("a background task that names another device starts there, from that device
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: 'test-session', title: 'Upgrade the dependencies', isBackground: true })
 })
 
+const starterProgram = `import { appendFileSync } from 'node:fs'
+  import { connect } from '${coreSource}/rpc.ts'
+  import { provide } from '${coreSource}/mod.ts'
+  await connect()
+  provide('cmod/Sessions', {
+    sessions: () => [],
+    startTask: (session, task) => (appendFileSync(\`\${process.env.HOME}/starter-started\`, \`\${task.title}\\n\`), { id: 'started-by-another-provider', title: task.title, openedBy: '', openedAt: '', isBackground: true }),
+  })
+  `
+
+test("a background task that names another device starts through that device's cmod serve, though another program there provides cmod/Sessions too", async () => {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', (home) => ({ ...endedOn(home), 'starter.ts': starterProgram, 'bin/starter-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/starter.ts"\n` }))
+  expect(await startCmod(devbox.home, 'program', 'another', '--no-wait', '--', 'starter-provider').firstLine()).toBe('provided')
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  await listsDevices(mac, devbox)
+  const session = sessionOn(mac.home)
+  await session.start()
+  await claudeCodeOf(session).fire('SessionStart', { source: 'startup' })
+  await session.settle()
+
+  const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), isBackground: true, device: 'devbox' })
+  const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
+
+  expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)
+  expect(existsSync(join(devbox.home, 'starter-started'))).toBe(false)
+})
+
 test('two devices that list each other carry a call one hop, because each offers the other only its own providers', async () => {
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
   const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')

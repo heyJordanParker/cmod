@@ -1021,7 +1021,7 @@ export function serveConversations({
         const elsewhere: TaskStartArgs = { ...task, ...owner, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt }
         const others = await otherProviders()
         const onDevice = others.filter(({ identity }) => identity.device !== undefined && (identity.device.name === task.device || identity.device.id === task.device))
-        const candidates = onDevice.length > 0 ? onDevice : others
+        const candidates = (onDevice.length > 0 ? onDevice : others).toSorted((a, b) => Number(b.identity.mod === cmodPluginName) - Number(a.identity.mod === cmodPluginName))
         const { opened, runner } = await firstHolding(candidates, async (runner) => ({ opened: await runner.peer.request<TaskData>(`${sessionsInterface}.startTask`, [session, elsewhere, { project: project() }]), runner })).catch((error: unknown) => {
           throw isNotHeld(error) ? new Error(`no mod starts sessions on ${task.device}, so the task did not start. Leave device out to start it on ${here.name}.`) : error
         })

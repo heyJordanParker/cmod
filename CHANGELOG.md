@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [13.0.2] - 2026-12-07
+
+### Fixed
+
+- `cmod sessions start --device <device>` starts the session through that device's `cmod serve`. Before, another program on the device that also provides `cmod/Sessions`, such as anyhost, could take the start, answer with an id, and start nothing.
+- An ended session's title or metadata update reaches `cmod sessions list` and search at once, even when the computer drops file events.
+
 ## [13.0.1] - 2026-12-07
 
 ### Fixed
