@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { AttachedFile, defineMod, HarnessId, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
+import { claudeCodeHarness } from '../../src/records.js'
+import { AttachedFile, defineMod, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
 import { createSessionsClient } from '../../src/runtime/sessions.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
@@ -759,7 +760,7 @@ test('a session names its harness and the harness\'s own id for it, which a Clau
 
   const other = await sessions.get(SessionId.parse('other'))
 
-  expect({ native: other.native, hasHarness: 'harness' in other }).toEqual({ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('other') }, hasHarness: false })
+  expect({ native: other.native, hasHarness: 'harness' in other }).toEqual({ native: { harness: claudeCodeHarness, id: NativeId.parse('other') }, hasHarness: false })
 })
 
 test("a listener on another session's record throws, because a mod hears only the session it runs in, and its task's end still reaches this session", async () => {

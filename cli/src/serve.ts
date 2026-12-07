@@ -96,7 +96,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const rows: Record<string, unknown>[] = []
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
     if (changes.metadata !== undefined) {
-      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata) }
+      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
@@ -109,7 +109,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const statusOf = (entry: RunningEntry | undefined, told: ToldAt, session: string) => {
     const toldAt = told.get(session)
     const process = entry?.startedAt === undefined ? {} : { process: { pid: entry.pid, startedAt: new Date(entry.startedAt).toISOString() } }
-    return { ...process, ...(toldAt !== undefined && toldAt > (entry?.statusAt ?? 0) ? {} : recordedStatus(entry)) }
+    const isToldNewer = toldAt !== undefined && toldAt > (entry?.statusAt ?? 0)
+    return { ...process, ...(isToldNewer && entry?.status !== 'shell' ? {} : recordedStatus(entry)) }
   }
 
   const sessionData = (session: SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, RunningEntry>, told: ToldAt): SessionData => ({
@@ -310,9 +311,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     report: (error) => report('kept the conversation index as it was', error),
   })
-  const harnessChanged = (harness: HarnessId) => (payload: unknown) => {
-    if (!isObject(payload) || !NativeId.is(payload['native'])) return
-    const { native, part } = payload as HarnessChange
+  const harnessChanged = (payload: unknown) => {
+    if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
+    const { harness, native, part } = payload as HarnessChange
     const session = sessionOfNative({ harness, id: native })
     if (part !== 'messages') return tellStatuses()
     routing.changed({ session, part: 'messages' })
@@ -329,7 +330,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       .then(async () => {
         const local = await localProviders()
         const replaced = heard
-        heard = await Promise.all(local.map(async (provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged(HarnessId.parse((await harnessOf(provider).capabilities()).harness)))))
+        heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()
         if (local.length >= adapters.length) started()
         indexing.sweep()

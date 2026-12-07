@@ -544,7 +544,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '15.0.0'
+export const coreVersion = '16.0.0'
 
 export const oldestCmodVersion = '10.0.0'
 
@@ -681,7 +681,7 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export const claudeCodeHarness = HarnessId.parse('claude-code')
+export const claudeCodeHarness = HarnessId.parse('claude-code') as HarnessId & 'claude-code'
 
 export type { JsonValue }
 
@@ -692,6 +692,7 @@ export type SessionMetadata = {
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
+  readonly settings?: Metadata
 }
 
 const metadataTag = 'cmod_session_metadata'
@@ -765,7 +766,7 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
   if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata }
+  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
 }
 
 function isTextList(value: unknown): value is string[] {

@@ -1,4 +1,4 @@
-import { AgentId, nativeOf, noSession, SessionId, unsavedMessage, unsavedTask, type HarnessRef, type MessageId, type TaskId } from '../ids.js'
+import { AgentId, nativeOf, noSession, SessionId, unsavedMessage, unsavedTask, type MessageId, type TaskId } from '../ids.js'
 import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
@@ -16,6 +16,7 @@ import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/m
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { Claude } from './claude.js'
+import { processOf } from './claude-code-process.js'
 import { cmodPluginName } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
 import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
@@ -61,7 +62,9 @@ export function subagentTranscript(sessionTranscript: string | undefined, task: 
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, transcriptPath: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, status: true, statusSince: true, process: true, waitingFor: true, contextPercent: true, lastTurn: true, openCall: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'transcriptPath' | 'contextPercent'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true }
+
+const claudeCodeFields = ['transcriptPath', 'contextPercent'] as const
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
@@ -428,7 +431,18 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     const where = () => (owned === undefined ? { session: id() } : { session: owned.session, task: owned.task })
     const turnsOf = async (options: { readonly last?: number } = {}): Promise<Turn[]> => (await call<TurnData[]>(conversationMethods.turns, { ...where(), ...options })).map((turn) => turnOf(where(), turn))
     const contextsOf = async (): Promise<Context[]> => (await call<ContextData[]>(conversationMethods.contexts, where())).map((context) => contextOf(where(), context))
-    const data = Object.defineProperties({}, { ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, { get: () => read()[key as keyof SessionData], enumerable: true, configurable: true }])), native: { get: () => nativeOf(read().harness, read().id), enumerable: true, configurable: true } }) as Readonly<Omit<SessionData, 'harness'> & { readonly native: HarnessRef }>
+    const isClaudeCode = read().harness === claudeCodeHarness
+    const field = (get: () => unknown) => ({ get, enumerable: true, configurable: true })
+    const data = Object.defineProperties(
+      {},
+      {
+        ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key as keyof SessionData])])),
+        ...(isClaudeCode ? Object.fromEntries(claudeCodeFields.map((key) => [key, field(() => read()[key])])) : {}),
+        native: field(() => nativeOf(read().harness, read().id)),
+        process: field(() => processOf(read())),
+        settings: field(() => read().settings ?? {}),
+      },
+    ) as Record<string, unknown>
     const session = Object.assign(data, {
       search: (text: string, matcher?: Matcher<Message>) => recordPart(scope()).search(text, matcher),
       ...(hears ? eventMethods(scope, true) : {}),
@@ -501,8 +515,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
         return { runs: isTurning ? 'afterTurn' : 'now' }
       },
       mail: (options: { readonly last?: number } = {}) => call<Mail[]>(conversationMethods.mail, { session: id(), ...options }),
-      reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null),
-      reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null),
+      ...(isClaudeCode ? { reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null), reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null) } : {}),
       restart: () => act<CommandRunsAt>(id(), 'restart', null),
       callTool: async (toolCall: ToolCallArgs): Promise<ToolResult> => (await withFiles(await act<ToolResult>(id(), 'callTool', toolCall))) as ToolResult,
     }) as unknown as Sessions['current']
@@ -671,7 +684,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.settings === undefined ? {} : { settings: data.settings }) }
     return currentSession
   }
 

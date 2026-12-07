@@ -156,7 +156,7 @@ export function serveConversations({
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }) } satisfies SessionStatus & { readonly session: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }) } satisfies SessionStatus & { readonly session: string })
   }
   const waitFor = (callId: string) => {
     const call = openCalls.get(callId)
@@ -528,7 +528,10 @@ export function serveConversations({
   const closings = new Map<string, TurnData>()
   let onTurnClosed: (turn: TurnData) => void = () => undefined
   const dispatch = (changes: readonly SessionChange[]) => {
-    if (session !== '' && changes.some((change) => change.type === TaskStart || change.type === TaskEnd)) local.client.notify(sessionActs.changed, { session, part: 'tasks' })
+    if (session !== '' && changes.some((change) => change.type === TaskStart || change.type === TaskEnd)) {
+      local.client.notify(sessionActs.changed, { session, part: 'tasks' })
+      tellStatus()
+    }
     for (const change of changes) {
       if (change.type === TaskEnd) unwatchTask(change.task.id)
       if ((change.type === TurnStart || change.type === TurnEnd) && change.turn.prompt.task === undefined) lastTurn = change.turn

@@ -9,7 +9,7 @@ import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
-import type { Session, UsageChange, Usage } from './session.js'
+import type { ClaudeCodeStatus, Session, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type TaskId } from '../ids.js'
 
 export type SessionData = {
@@ -31,9 +31,10 @@ export type SessionData = {
   readonly agentType?: string
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
-  readonly status?: Session['status']
+  readonly status?: ClaudeCodeStatus
   readonly statusSince?: string
-  readonly process?: Session['process']
+  readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'status' | 'statusSince' | 'hasBackgroundWork'>>
+  readonly settings?: Metadata
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number
   readonly lastTurn?: Session['lastTurn']
@@ -117,8 +118,8 @@ export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadle
 
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
-  const { session, metadata } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly metadata?: unknown }
-  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {} }
+  const { session, metadata, settings } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly metadata?: unknown; readonly settings?: unknown }
+  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}) }
 }
 
 export function startedColor(env: unknown): string | undefined {

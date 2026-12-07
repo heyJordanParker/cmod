@@ -2464,3 +2464,80 @@ test('a background task passes each harness field to cmod task start as its keba
   expect(argv.slice(argv.indexOf('--title') + 2, argv.indexOf('--cwd'))).toEqual(['--effort', 'low', '--compact-at', '300000', '--agent-type', 'Explore'])
   plugin.close()
 })
+
+const processStartedAt = '2026-12-07T10:00:00.000Z'
+
+async function servedWithProcess(recorded: Partial<SessionData>, spawn: (argv: readonly string[]) => unknown = () => printed('[]')) {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = (request) => spawn(request.argv) as never
+  fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: processStartedAt }, ...recorded }]
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+  const call = (method: string, input: unknown) => served.answer({ to: 'cmod', method, input, caller: 'demo' })
+  const listed = async () => {
+    await fake.settle()
+    const answer = (await call(conversationMethods.sessions, {})) as { readonly value: readonly SessionData[] }
+    return answer.value[0] as SessionData
+  }
+  return { fake, router, call, listed }
+}
+
+test("a session whose Claude Code record says shell after its cmod plugin told idle lists its process as ready with background work, and one whose plugin told busy lists it running", async () => {
+  const idle = await servedWithProcess({ status: 'shell' })
+  const busy = await servedWithProcess({ status: 'shell' })
+  await busy.router.dispatch('turn.start', { text: 'Deploy', turnId: 'turn-1' }, async () => ({}) as never)
+
+  expect((await idle.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'ready', hasBackgroundWork: true })
+  expect((await busy.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: false })
+})
+
+test("a session lists its process as running, ready, and waiting from its cmod plugin's turn and permission prompt when Claude Code's record names no status", async () => {
+  const { router, listed } = await servedWithProcess({})
+  const ready = (await listed()).process?.status
+  await router.dispatch('turn.start', { text: 'Clean up', turnId: 'turn-1' }, async () => ({}) as never)
+  const running = (await listed()).process?.status
+  let allow: (answer: never) => void = () => undefined
+  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' } as never, () => new Promise((resolve) => void (allow = resolve)))
+  await router.dispatch('classic.Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' } as never, async () => ({}))
+  const waiting = (await listed()).process?.status
+  allow({} as never)
+  await called
+
+  expect([ready, running, waiting]).toEqual(['ready', 'running', 'waiting'])
+})
+
+test('a session with an open background task lists hasBackgroundWork, and lists none again once the task closes', async () => {
+  const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
+  const { router, call, listed } = await servedWithProcess({}, (argv) => printed(argv[1] === 'task' ? JSON.stringify(started) : '[]'))
+
+  const before = (await listed()).process?.hasBackgroundWork
+  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })
+  const during = (await listed()).process?.hasBackgroundWork
+  const answered = `<cmod-relay>${JSON.stringify({ kind: 'taskEnd', task: { ...started, closedAt: '2026-10-23T10:05:00.000Z' } })}</cmod-relay>`
+  await router.dispatch('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text: answered } as never, async () => ({}) as never)
+  const after = (await listed()).process?.hasBackgroundWork
+
+  expect([before, during, after]).toEqual([false, true, false])
+})
+
+test("a session started with effort high records its settings in its metadata row, and one nobody launched records none", async () => {
+  const startedRow = async (task: object | undefined) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    if (task !== undefined) fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify(task) } })
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text))?.settings)
+  }
+  const launched = { session: '', title: 'Review', openedBy: '', openedAt: '2026-12-07T10:00:00.000Z', isBackground: true, settings: { effort: 'high' } }
+
+  expect(await startedRow(launched)).toEqual([{ effort: 'high' }])
+  expect(await startedRow(undefined)).toEqual([undefined])
+})

@@ -61,7 +61,7 @@ test('a launch starts Claude Code on the id it names, with the model, effort, ag
     program: claudeCode(),
     args: [
       '--session-id', session, '--agent', 'reviewer', '--model', 'sonnet', '--effort', 'low', '--name', 'Cart fix',
-      '--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session: 'b0b0b0b0-0000-4000-8000-000000000000', title: 'Cart fix', agentType: 'reviewer', model: 'sonnet', openedBy: '', openedAt: '2026-12-07T10:00:00.000Z', isBackground: true }), CLAUDE_CODE_AUTO_COMPACT_WINDOW: '120000' } }),
+      '--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify({ session: 'b0b0b0b0-0000-4000-8000-000000000000', title: 'Cart fix', agentType: 'reviewer', model: 'sonnet', openedBy: '', openedAt: '2026-12-07T10:00:00.000Z', isBackground: true, settings: { effort: 'low', compactAt: 120000, agentType: 'reviewer' } }), CLAUDE_CODE_AUTO_COMPACT_WINDOW: '120000' } }),
       '--', 'Fix the cart',
     ],
     env: {},
@@ -69,10 +69,20 @@ test('a launch starts Claude Code on the id it names, with the model, effort, ag
   })
 })
 
+test('a launch that asks for no setting puts none in CMOD_TASK, and one that asks for an effort puts it there', () => {
+  const told = (intent: Parameters<typeof launch>[0]) => {
+    const { args } = launch(intent, new Date('2026-12-07T10:00:00.000Z'))
+    const settings = args[args.indexOf('--settings') + 1]
+    return settings === undefined ? undefined : (JSON.parse(JSON.parse(settings).env.CMOD_TASK) as { settings?: unknown }).settings
+  }
+
+  expect([told({ kind: 'start', native: session, cwd: '/work/shop', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000') }), told({ kind: 'start', native: session, cwd: '/work/shop', color: 'blue', effort: 'high' })]).toEqual([undefined, { effort: 'high' }])
+})
+
 test('a background launch resumes through cmod harness claude-code detach, which prints the id Claude Code picked', () => {
   const spec = launch({ kind: 'resume', native: session, cwd: '/work/shop', prompt: 'Go on', isBackground: true })
 
-  expect([spec.isDetached, spec.args.slice(-7)]).toEqual([true, ['harness', 'claude-code', 'detach', '--', '--resume', session, '--', 'Go on'].slice(-7)])
+  expect([spec.isDetached, spec.args.filter((arg, at) => arg !== '--settings' && spec.args[at - 1] !== '--settings').slice(-7)]).toEqual([true, ['harness', 'claude-code', 'detach', '--', '--resume', session, '--', 'Go on'].slice(-7)])
 })
 
 test('a launch refuses a field Claude Code does not take, naming the ones it takes', () => {

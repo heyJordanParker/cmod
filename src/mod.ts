@@ -2,12 +2,14 @@ import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { defineMod, device, fs, longestMs, messageOf, process, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, hasLinkedMods, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
+import { processStatusOf } from '../node_modules/@cmodjs/core/runtime/claude-code-process.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
+import type { SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
 import { failedMethod } from '../node_modules/@cmodjs/core/runtime/toaster.js'
 import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
@@ -216,8 +218,9 @@ export const cmodPlugin = defineMod({
     let isWorking = false
     let isBuildCheckDue = false
     const isBusyByRecord = async () => {
-      const { status } = (await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })) as { readonly status?: string }
-      return status === 'busy' || status === 'waiting'
+      const session = (await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })) as SessionData
+      const { status } = processStatusOf(session)
+      return status === 'running' || status === 'waiting'
     }
     const reloadWhenIdle = (readsRecord: boolean) => {
       reloading = reloading

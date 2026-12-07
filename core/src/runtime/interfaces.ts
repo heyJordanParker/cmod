@@ -12,6 +12,7 @@ import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
+import { claudeCodeProcess } from './claude-code-process.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcMessage, type RpcRoutes } from './rpc.js'
 
@@ -79,7 +80,7 @@ export type SessionRegistered = { readonly olderProcess?: number }
 
 const registerBefore12 = '$/hold'
 
-export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
+export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly hasBackgroundWork?: boolean }
 
 export type VisitedAt = Readonly<Record<string, string>>
 
@@ -720,7 +721,8 @@ export function routeSessions({
     const statusSince = listed.status !== undefined || told.status === undefined || statusAt === 0 ? listed.statusSince : new Date(statusAt).toISOString()
     const recorded = listed.waitingFor
     const waitingFor = status !== 'waiting' || told.waitingFor === undefined ? recorded : { ...told.waitingFor, ...(recorded === undefined ? {} : { dialog: recorded.dialog }) }
-    return { ...listed, ...(status === undefined ? {} : { status }), ...(statusSince === undefined ? {} : { statusSince }), ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || status === 'idle' ? {} : { openCall: told.openCall }) }
+    const process = listed.process === undefined ? {} : { process: { ...listed.process, ...claudeCodeProcess(status, told), ...(statusSince === undefined ? {} : { statusSince }) } }
+    return { ...listed, ...process, ...(status === undefined ? {} : { status }), ...(statusSince === undefined ? {} : { statusSince }), ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || status === 'idle' ? {} : { openCall: told.openCall }) }
   }
 
   const implementation: Implementation = {

@@ -949,8 +949,8 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
 }
 
 function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
-  const { harness, parent, isHeadless, metadata } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: SessionId.parse(row.forked_from) }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  const { harness, parent, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from === null ? {} : { forkedFrom: SessionId.parse(row.forked_from) }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(history: History, scope: Scope): SessionData[] {

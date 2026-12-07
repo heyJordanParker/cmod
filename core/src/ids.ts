@@ -60,7 +60,7 @@ export const HarnessId = idOf('HarnessId')
 export type NativeId = Id<'NativeId'>
 export const NativeId = idOf('NativeId')
 
-export type HarnessRef = { readonly harness: HarnessId; readonly id: NativeId }
+export type HarnessRef<H extends string = string> = { readonly harness: HarnessId & H; readonly id: NativeId }
 
 export function nativeOf(harness: HarnessId, session: SessionId): HarnessRef {
   return { harness, id: NativeId.parse(session) }

@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { claudeCodeProcess, processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
 import type { Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
@@ -238,14 +239,14 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       }),
     )
 
-  const statusOf = (agent: Agent) => agent.entry.status ?? agent.summary?.status
+  const processOfAgent = (agent: Agent) => (agent.summary === undefined ? claudeCodeProcess(agent.entry.status) : processStatusOf(agent.summary))
   const isWorking = (agent: Agent) => {
-    const status = statusOf(agent)
-    return status === 'busy' || (status === 'waiting' && agent.summary?.openCall !== undefined)
+    const { status } = processOfAgent(agent)
+    return status === 'running' || (status === 'waiting' && agent.summary?.openCall !== undefined)
   }
   const lastTurnOf = (agent: Agent): SessionData['lastTurn'] => (isWorking(agent) ? undefined : agent.summary?.lastTurn)
   const waitOf = (agent: Agent): string | undefined => {
-    if (statusOf(agent) !== 'waiting') return undefined
+    if (processOfAgent(agent).status !== 'waiting') return undefined
     const waiting = agent.summary?.waitingFor
     if (waiting?.question !== undefined) return `Asks: ${waiting.question}`
     if (waiting?.tool !== undefined) return `Wants to run ${waiting.tool}: ${callSummary(waiting.input ?? {})}`
@@ -261,7 +262,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     const isUnread = ended !== undefined && (visitedAt === undefined || visitedAt < ended.at)
     const replyLine = summary?.lastTurn?.reply ?? ''
     const current = summary?.openCall
-    const isStillRunning = ended?.reason === 'stopped' && statusOf(agent) === 'shell'
+    const isStillRunning = ended?.reason === 'stopped' && processOfAgent(agent).status === 'ready' && processOfAgent(agent).hasBackgroundWork
     const [group, reason]: readonly [Group, string] =
       wait !== undefined
         ? ['needs', wait]

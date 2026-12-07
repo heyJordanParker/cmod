@@ -15,6 +15,7 @@ import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from
 import type { SendReceipt, Usage } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
+import { processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
@@ -587,7 +588,7 @@ function isSearchCall(message: SessionMessage): boolean {
 
 function sessionLine(session: SessionData): string {
   const forked = session.forkedFrom === undefined ? '' : `  (forked from ${session.forkedFrom})`
-  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${session.status === 'busy' ? 'working' : 'running'}`
+  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${processStatusOf(session).status === 'running' ? 'working' : 'running'}`
   const device = session.device === undefined ? '' : `  on ${session.device.name}`
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
 }
@@ -596,8 +597,9 @@ function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isCo
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
   if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
-  if (session.status === 'busy' || session.status === 'shell') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
-  if (session.status === 'idle') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }
+  const status = processStatusOf(session).status
+  if (status === 'running') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
+  if (status === 'ready') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }
   return { words: 'It arrives as soon as the session can take it.' }
 }
 

@@ -42,7 +42,7 @@ function answered(session: string, project: string, prompt: string, reply: strin
 type Running = { readonly project: string; readonly prompt: string; readonly reply: string; readonly entrypoint?: string; readonly name?: string; readonly status?: string; readonly waitingFor?: string; readonly isTurnOpen?: boolean }
 
 const registryEntry = (home: string, session: string, { project, entrypoint, name, status, waitingFor }: Running) =>
-  JSON.stringify({ pid: process.pid, sessionId: session, cwd: join(home, project), kind: 'interactive', entrypoint: entrypoint ?? 'cli', ...(name === undefined ? {} : { name, nameSource: 'derived' }), ...(status === undefined ? {} : { status }), ...(waitingFor === undefined ? {} : { waitingFor }) })
+  JSON.stringify({ pid: process.pid, startedAt: Date.parse('2026-12-07T09:00:00.000Z'), sessionId: session, cwd: join(home, project), kind: 'interactive', entrypoint: entrypoint ?? 'cli', ...(name === undefined ? {} : { name, nameSource: 'derived' }), ...(status === undefined ? {} : { status }), ...(waitingFor === undefined ? {} : { waitingFor }) })
 
 async function homeWith(sessions: Record<string, Running>): Promise<string> {
   const home = await temporaryHome()

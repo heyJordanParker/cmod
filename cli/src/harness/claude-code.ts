@@ -35,7 +35,13 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
 }
 
 function settingsOf(intent: LaunchIntent, compactAt: string | undefined, now: Date): string[] {
-  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && compactAt === undefined) return []
+  const settings = {
+    ...(intent.effort === undefined ? {} : { effort: intent.effort }),
+    ...(compactAt === undefined ? {} : { compactAt: Number(compactAt) }),
+    ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
+    ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
+  }
+  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
   const task: Omit<TaskData, 'id'> & { readonly session: string } = {
     session: intent.parent ?? '',
     title: intent.title ?? '',
@@ -46,7 +52,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, now: Da
     openedAt: now.toISOString(),
     isBackground: true,
   }
-  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }) }
+  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
   return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
 }
 
@@ -391,7 +397,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       flush = undefined
       const changes = [...pending]
       pending.clear()
-      for (const [each, parts] of changes) for (const changed of parts) tell({ native: each, part: changed })
+      for (const [each, parts] of changes) for (const changed of parts) tell({ harness: claudeCodeHarness, native: each, part: changed })
     }, tellMs)
   }
   const recordsOf = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor, entry.name]), cwd: entry.cwd }]))

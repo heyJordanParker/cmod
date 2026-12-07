@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Args, Frozen } from 'claude-code'
 import { defineMod, DeviceId, process, sessions } from '../../src/mod.js'
+import { SessionId } from '../../src/ids.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { conversationMethods } from '../../src/runtime/sessions.js'
@@ -203,4 +204,38 @@ test('sessions.current names its device once sessions.list() reads it from the s
 
   expect(atStart).toBeUndefined()
   expect(current?.device).toEqual({ id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer' })
+})
+
+const processStart = '2026-12-07T10:00:00.000Z'
+
+async function listedSession(given: object) {
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), { sessions: [{ id: 'worker', ...given }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  return sessions.get(SessionId.parse('worker'))
+}
+
+test("a session reads Claude Code's busy, idle, and waiting as the running, ready, and waiting process status every harness answers in", async () => {
+  const statuses: (string | undefined)[] = []
+  for (const status of ['busy', 'idle', 'waiting'] as const) statuses.push((await listedSession({ status, process: { pid: 7, startedAt: processStart } })).process?.status)
+
+  expect(statuses).toEqual(['running', 'ready', 'waiting'])
+})
+
+test('a session from a provider that sends status busy and a process with no status reads the process as running, with no background work', async () => {
+  const session = await listedSession({ status: 'busy', statusSince: '2026-12-07T10:05:00.000Z', process: { pid: 7, startedAt: processStart } })
+
+  expect(session.process).toEqual({ pid: 7, startedAt: processStart, status: 'running', statusSince: '2026-12-07T10:05:00.000Z', hasBackgroundWork: false })
+})
+
+test('a session whose process says its status and background work reads them as they are', async () => {
+  const session = await listedSession({ status: 'shell', process: { pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true } })
+
+  expect(session.process).toEqual({ pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true })
+})
+
+test("a session started with effort high reads its settings, and one nobody launched reads none", async () => {
+  const launched = await listedSession({ settings: { effort: 'high' } })
+  const unlaunched = await listedSession({})
+
+  expect([launched.settings, unlaunched.settings]).toEqual([{ effort: 'high' }, {}])
 })

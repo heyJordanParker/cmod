@@ -45,7 +45,7 @@ test('cmod task start on a computer without herdr-core runs claude --bg named wi
   expect(started.stderr).toBe('')
   expect(JSON.parse(started.stdout)).toEqual({ id: sessionId, ...task })
   expect(args).toEqual(['--bg', '--agent', 'Explore', '--model', 'haiku', '--name', 'Upgrade', '--settings', settings, '--', 'Upgrade every dependency.'])
-  expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', ...task })
+  expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', ...task, settings: { agentType: 'Explore', isBackground: true } })
   expect(await lines(home, 'bg-place')).toEqual([join(home, 'work'), 'unset'])
 })
 
@@ -57,7 +57,7 @@ test('cmod task start puts each --metadata entry in CMOD_TASK beside the startin
   const refused = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--metadata', 'Any Host=1', 'Upgrade every dependency.')
 
   expect(started.stderr).toBe('')
-  expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, metadata: { anyhost: { effort: 'high', compactWindow: 200000 }, oneclaude: 'a@b.c' } })
+  expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', title: 'Upgrade', openedBy: '', openedAt: expect.any(String), isBackground: true, metadata: { anyhost: { effort: 'high', compactWindow: 200000 }, oneclaude: 'a@b.c' }, settings: { isBackground: true } })
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod task: "Any Host" is not a mod name: use lowercase letters, digits, and "-", starting with a letter.\n'])
 })
 
@@ -72,7 +72,7 @@ test("cmod task start turns each harness field into Claude Code's own control, a
   expect(started.stderr).toBe('')
   expect(args.slice(0, 7)).toEqual(['--bg', '--agent', 'Explore', '--effort', 'low', '--name', 'Upgrade'])
   expect(settings.env['CLAUDE_CODE_AUTO_COMPACT_WINDOW']).toBe('300000')
-  expect(JSON.parse(settings.env['CMOD_TASK'] ?? '{}')).toEqual({ session: 'starter', title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
+  expect(JSON.parse(settings.env['CMOD_TASK'] ?? '{}')).toEqual({ session: 'starter', title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true, settings: { effort: 'low', compactAt: 300000, agentType: 'Explore', isBackground: true } })
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod task: Claude Code takes no field colour. It takes model, effort, agentType, and compactAt.\n'])
 })
 
@@ -247,7 +247,8 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   const args = await lines(home, 'bg-args')
 
   expect([forked.stderr, JSON.parse(forked.stdout)]).toEqual(['', { id: sessionId, title: 'Try SQL', forkedFrom: 'starter', model: 'opus', openedBy: '', openedAt: expect.any(String), isBackground: true }])
-  expect(args).toEqual(['--bg', '--resume', args[2] ?? '', '--model', 'opus', '--effort', 'low', '--name', 'Try SQL', '--', 'Rebuild this on SQL.'])
+  expect(args).toEqual(['--bg', '--resume', args[2] ?? '', '--model', 'opus', '--effort', 'low', '--name', 'Try SQL', '--settings', args[10] ?? '', '--', 'Rebuild this on SQL.'])
+  expect(JSON.parse((JSON.parse(args[10] ?? '{}') as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toMatchObject({ settings: { effort: 'low', isBackground: true } })
   expect(await lines(home, 'bg-place')).toEqual([work, 'unset'])
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
@@ -262,7 +263,7 @@ test('cmod sessions start --fork --metadata outside Claude Code hands the entrie
 
   expect(forked.stderr).toBe('')
   expect(args.slice(3, 6)).toEqual(['--name', 'Try SQL', '--settings'])
-  expect(JSON.parse((JSON.parse(args[6] ?? '{}') as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: '', title: 'Try SQL', forkedFrom: 'starter', openedBy: '', openedAt: expect.any(String), isBackground: true, metadata: { anyhost: { effort: 'low' } } })
+  expect(JSON.parse((JSON.parse(args[6] ?? '{}') as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: '', title: 'Try SQL', forkedFrom: 'starter', openedBy: '', openedAt: expect.any(String), isBackground: true, metadata: { anyhost: { effort: 'low' } }, settings: { isBackground: true } })
 })
 
 test("the starting session's tasks list a background task, with the status claude agents gives it", async () => {

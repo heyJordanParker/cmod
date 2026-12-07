@@ -162,15 +162,39 @@ export type Mail = {
 
 export type SendReceipt = { readonly id?: MailId; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }
 
+export type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stopped' | 'error'
+
+export type ClaudeCodeStatus = 'busy' | 'shell' | 'idle' | 'waiting'
+
+export type SessionProcess = {
+  readonly pid: number
+  readonly startedAt: string
+  readonly status: ProcessStatus
+  readonly statusSince?: string
+  readonly hasBackgroundWork: boolean
+}
+
+export type ClaudeCodeSession = {
+  readonly transcriptPath?: string
+  readonly contextPercent?: number
+  reloadPlugins(): Promise<CommandRunsAt>
+  reloadSkills(): Promise<CommandRunsAt>
+}
+
 export interface Harnesses {
   'claude-code': {
-    readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-    readonly compactAt?: number
-    readonly agentType?: string
-    readonly name?: string
-    readonly isBackground?: boolean
+    readonly settings: {
+      readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+      readonly compactAt?: number
+      readonly agentType?: string
+      readonly name?: string
+      readonly isBackground?: boolean
+    }
+    readonly session: ClaudeCodeSession
   }
 }
+
+export type HarnessName = keyof Harnesses
 
 export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean }
 
@@ -193,15 +217,15 @@ export type LaunchIntent = {
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
 
-export type HarnessChange = { readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
+export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
 
-export type TaskStartArgs<H extends keyof Harnesses = 'claude-code'> = {
+export type TaskStartArgs<H extends HarnessName = 'claude-code'> = {
   readonly prompt: string
   readonly title: string
   readonly model?: string
   readonly metadata?: JsonValue
   readonly color?: string
-} & Harnesses[H] &
+} & Harnesses[H]['settings'] &
   ({ readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly fork?: never } | { readonly fork: true | { readonly at: string }; readonly harness?: never; readonly cwd?: never; readonly device?: never })
 
 export type ToolCallArgs = {
@@ -209,30 +233,25 @@ export type ToolCallArgs = {
   readonly input: Readonly<Record<string, unknown>>
 }
 
-export type Session = Pick<RecordPart, 'search'> & {
+type SessionCore = Pick<RecordPart, 'search'> & {
   readonly id: SessionId
   readonly title: string
   readonly color?: string
   readonly project: string
-  readonly native: HarnessRef
   readonly agentType?: string
   readonly model: string
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly cwd: string
-  readonly transcriptPath?: string
   readonly isRunning: boolean
   readonly startedAt: string
   readonly lastAt: string
   readonly forkedFrom?: SessionId
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'>
-  readonly status?: 'busy' | 'shell' | 'idle' | 'waiting'
-  readonly statusSince?: string
-  readonly process?: { readonly pid: number; readonly startedAt: string }
+  readonly process?: SessionProcess
   readonly waitingFor?: { readonly dialog: string; readonly tool?: string; readonly input?: Readonly<Record<string, unknown>>; readonly question?: string }
-  readonly contextPercent?: number
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }
   readonly openCall?: { readonly tool: string; readonly summary: string }
   readonly goal: Goal
@@ -242,7 +261,7 @@ export type Session = Pick<RecordPart, 'search'> & {
   turns(options?: { readonly last?: number }): Promise<Turn[]>
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
-  startTask<H extends keyof Harnesses = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
+  startTask<H extends HarnessName = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
   mail(options?: { readonly last?: number }): Promise<Mail[]>
@@ -252,10 +271,10 @@ export type Session = Pick<RecordPart, 'search'> & {
   end(): Promise<void>
   visit(at?: string): Promise<void>
   delete(): Promise<void>
-  reloadPlugins(): Promise<CommandRunsAt>
-  reloadSkills(): Promise<CommandRunsAt>
   restart(): Promise<CommandRunsAt>
 }
+
+export type Session<H extends HarnessName = HarnessName> = H extends HarnessName ? SessionCore & { readonly native: HarnessRef<H>; readonly settings: Harnesses[H]['settings'] } & Harnesses[H]['session'] : never
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 

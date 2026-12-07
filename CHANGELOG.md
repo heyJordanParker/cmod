@@ -4,12 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-## [15.0.0] - 2026-12-07
+## [16.0.0] - 2026-12-07
 
 ### Changed
 
 - A session names its harness through `native`, a `HarnessRef` of `{ harness, id }`, in place of `harness`: read `session.native.harness` for `session.harness`. `native.id` is the harness's own id for the session, a `NativeId` that `mod.js` exports, equal to the session's `id` for every Claude Code session.
-- A `cmod/Harness` provider names each session by its own id: `Change` carries `native`, a launch intent names `native`, and `exportSession`, `importSession`, and `snapshot` take and answer `native`. `cmod serve` turns each into the session's id, so a harness that picks its own ids, such as one started detached, keeps them.
+- A `cmod/Harness` provider names each session by its own id: `Change` carries `harness` and `native`, a launch intent names `native`, and `exportSession`, `importSession`, and `snapshot` take and answer `native`. `cmod serve` turns each into the session's id, so a harness that picks its own ids, such as one started detached, keeps them.
+- A session answers what its process does in one set of words for every harness: `session.process` holds `pid`, `startedAt`, `status`, `statusSince`, and `hasBackgroundWork`, and `status` is `starting`, `ready`, `running`, `waiting`, `stopped`, or `error`. Read `session.process?.status === 'running'` for `session.status === 'busy'`, `'ready'` for `'idle'`, and `'waiting'` for `'waiting'`. `session.status` and `session.statusSince` are gone. A Claude Code session whose turn ended while a command still runs in its terminal reads `ready` with `hasBackgroundWork: true`, where it read `shell`. `hasBackgroundWork` is also true while one of the session's background tasks is open. `ProcessStatus` and `SessionProcess` come from `mod.js`.
+- A session carries only the members its harness has. `transcriptPath`, `contextPercent`, `reloadPlugins`, and `reloadSkills` belong to a Claude Code session, typed as `ClaudeCodeSession`, and `Session` is the union of `Session<H>` over every `Harnesses` entry, `HarnessName` names them, so a mod that knows only Claude Code compiles as before. A `Harnesses` entry is now `{ settings, session }`, and `startTask` takes `Harnesses[H]['settings']`.
+- A session keeps the settings it was launched with: `session.settings` holds the `effort`, `compactAt`, `agentType`, and `isBackground` that `startTask` or `cmod sessions start` gave it, and is `{}` for a session nobody launched through cmod.
+- A `cmod/Sessions` provider's `SessionData` gains `process.status`, `process.statusSince`, `process.hasBackgroundWork`, and `settings`, and keeps `status` and `statusSince` in Claude Code's words. A provider that sends no `process.status` has it read from `status`.
 
 ## [14.0.1] - 2026-12-07
 
