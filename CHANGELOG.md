@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.4.0] - 2026-12-08
+
+### Changed
+
+- A background session sends every answer to the session that started it, not only its first. Its answer to a follow-up, from that session, another session, or the person typing in it, reaches the starting session as the first answer does. The first answer still ends the task.
+
 ## [16.3.0] - 2026-12-08
 
 ### Added
