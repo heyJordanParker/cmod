@@ -18,6 +18,7 @@ export type Script = {
   answer(method: string, input: unknown, caller?: string): Promise<unknown>
   provide: ReturnType<typeof serveConversations>['provide']
   readonly providers: Imports['providers']
+  serve(named: string): unknown
   close(): Promise<void>
 }
 
@@ -49,6 +50,7 @@ export function connectScript(name: string, project: string = process.cwd()): Sc
     answer: (method, input, caller) => answer(method, input, cmodPluginName, caller),
     provide: (named, methods) => conversations.provide(named, methods),
     providers: (named) => provided.providers(named) as never,
+    serve: (named) => provided.serveProvider(named),
     close: () => conversations.close(),
   }
 }

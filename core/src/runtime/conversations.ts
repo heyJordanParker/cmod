@@ -1169,6 +1169,7 @@ export function serveConversations({
       return found.map(asHeld)
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
+    [conversationMethods.start]: (request) => local.client.request<SessionData>(`${sessionsInterface}.start`, [{ cwd: project(), ...request }]),
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])

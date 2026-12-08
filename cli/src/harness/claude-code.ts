@@ -10,6 +10,7 @@ import type { HarnessCapabilities, HarnessChange, LaunchIntent, LaunchSpec } fro
 import { backgroundAgents, claudeCode } from '../claude.js'
 import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, refreshSession, runningEntries, runningFolder, sessionTranscripts, transcriptPaths } from '../history.js'
 import { observe } from '../observer.js'
+import { writeAtomically } from '../files.js'
 import { capture, cmodArgv } from '../process.js'
 import { configRoot } from '../settings.js'
 
@@ -54,6 +55,26 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, now: Da
   }
   const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
   return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
+}
+
+export async function trustFolder(cwd: string): Promise<void> {
+  const path = join(process.env['CLAUDE_CONFIG_DIR'] || homedir(), '.claude.json')
+  const text = await readFile(path, 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '{}'
+    throw error
+  })
+  const config: unknown = JSON.parse(text)
+  if (!isObject(config)) throw new Error(`${path} holds no JSON object, so cmod cannot record that Claude Code trusts ${cwd}.`)
+  const projects = isObject(config['projects']) ? config['projects'] : {}
+  const isTrusted = (folder: string): boolean => {
+    const project = projects[folder]
+    if (isObject(project) && project['hasTrustDialogAccepted'] === true) return true
+    return dirname(folder) !== folder && isTrusted(dirname(folder))
+  }
+  if (isTrusted(cwd)) return
+  const project = projects[cwd]
+  const mode = statSync(path, { throwIfNoEntry: false })?.mode ?? 0o600
+  await writeAtomically(path, `${JSON.stringify({ ...config, projects: { ...projects, [cwd]: { ...(isObject(project) ? project : {}), hasTrustDialogAccepted: true } } }, null, 2)}\n`, { mode: mode & 0o777 })
 }
 
 export async function detach(args: readonly string[], cwd: string): Promise<string> {

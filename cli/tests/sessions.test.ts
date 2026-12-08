@@ -144,7 +144,6 @@ test.concurrent('cmod sessions start starts a background task of this session, a
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'sonnet', '--device', 'devbox')
   const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Try the other parser.', '--title', 'Other parser', '--fork', 'worker', '--at', 'm3')
   const outsideFork = await cmodWith(home, outside, 'sessions', 'start', 'Try SQL.', '--title', 'SQL', '--fork', 'worker')
-  const outsideStart = await cmodWith(home, outside, 'sessions', 'start', 'Upgrade.', '--title', 'Upgrade')
   const untitled = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'start', 'Upgrade.')
   stop()
 
@@ -153,7 +152,6 @@ test.concurrent('cmod sessions start starts a background task of this session, a
     { exitCode: 0, stdout: 'bg-2  Other parser\n', stderr: '' },
   ])
   expect(outsideFork).toEqual({ exitCode: 1, stdout: '', stderr: "cmod sessions: session worker has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.\n" })
-  expect([outsideStart.exitCode, outsideStart.stderr]).toEqual([1, 'cmod sessions: cmod sessions start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.\n'])
   expect([untitled.exitCode, untitled.stderr]).toEqual([1, 'cmod sessions: cmod sessions start takes --title <title>, a few words that name the task.\n'])
   expect(acted).toEqual([
     ['planner', 'startBackgroundTask', { prompt: 'Upgrade every dependency.', title: 'Upgrade', isBackground: true, model: 'sonnet', device: 'devbox' }],

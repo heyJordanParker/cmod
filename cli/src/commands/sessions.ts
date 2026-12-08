@@ -146,7 +146,10 @@ start runs Claude Code, or with --harness the harness a sessions provider
 runs, which cmod sessions harnesses lists. Each flag start does not know goes
 to the harness as a field, camelCase from kebab-case, as --reasoning-effort low
 goes as reasoningEffort, and the harness refuses a field it does not take. A
-start from inside Claude Code makes this session its parent. Each
+start from inside Claude Code makes this session its parent. Outside Claude
+Code, a start is a session of its own that no session owns, in --cwd or the
+folder the command runs in, and cmod releases its Claude Code once it idles.
+The Claude Code harness trusts the folder a session starts in. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
 string. metadata sets the entry <name> of a session to the JSON value, and null
@@ -296,10 +299,6 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const metadata = metadataFilterOf(values['metadata'] as readonly string[] | undefined, `cmod sessions ${verb}`)
     return metadata === undefined ? {} : { metadata }
   }
-  const ownOrRefuse = (verb: string) => {
-    if (own === undefined) throw new Error(`cmod sessions ${verb} runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.`)
-    return own
-  }
   const task = typeof values['task'] === 'string' ? { task: TaskId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
     const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
@@ -412,7 +411,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'start' && rest.length === 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
-    const started = (await act(ownOrRefuse('start'), 'startBackgroundTask', { ...fields, prompt: rest[0], title: titleOf(values, 'start'), isBackground: true, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...givenMetadata('start') })) as TaskData
+    const task = { ...fields, prompt: rest[0], title: titleOf(values, 'start'), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const started = (own === undefined ? await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) }) : await act(own, 'startBackgroundTask', { ...task, isBackground: true, ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData
     print(started, () => `${started.id}  ${started.title}\n`)
     return 0
   }

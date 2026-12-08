@@ -1246,6 +1246,18 @@ test('sessions.search finds the messages of the project that hold every word, ne
   expect((await sessions.list({ running: true })).map((session) => session.id)).toEqual([SessionId.parse('test-session')])
 })
 
+test('sessions.start starts a session no session owns, in the project unless the task names a folder, which sessions.list then lists', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+
+  const started = await sessions.start({ title: 'Upgrade', prompt: 'Upgrade every dependency.', model: 'sonnet', metadata: { effort: 'high' } })
+  const elsewhere = await sessions.start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app' })
+
+  expect([started.title, started.cwd, started.model, started.metadata, elsewhere.cwd]).toEqual(['Upgrade', sessions.current.project, 'sonnet', { demo: { effort: 'high' } }, '/srv/app'])
+  expect((await sessions.list({ everyProject: true })).map((session) => session.title)).toContain('Upgrade')
+  await expect(sessions.start({ title: ' ', prompt: 'Deploy it.' })).rejects.toThrow('demo: cmod/Sessions.start takes a task with a title and a prompt.')
+})
+
 test("a send to another running session reaches cmod and resolves its receipt, as: Session names the current session as its sender, and a Prompt to the current one asks Claude for a turn", async () => {
   const receipts: unknown[] = []
   let failure = ''

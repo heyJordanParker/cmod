@@ -23,7 +23,7 @@ import { checkOptions, type Option, type Options, type OptionValues } from './op
 import { bound } from './runtime/bound.js'
 import type { Device } from './session/context/turn/device.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
-import type { BeforeMethod, CommandRun, CommandRunAnswer, Harnesses, LaunchIntent, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, Sessions, TaskStartArgs } from './session/session.js'
+import type { BeforeMethod, CommandRun, CommandRunAnswer, Harnesses, LaunchIntent, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, Sessions, SessionStart, TaskStartArgs } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
 import type { Page, PageInit, Pane, PaneInit, View, ViewInit } from './ui/panes.js'
 import type { Kind, Style, StyleInit } from './ui/styles.js'
@@ -127,6 +127,7 @@ declare module 'claude-code' {
         abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string }): void
         end(session: string, input: null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs<keyof Harnesses>, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
+        start(task: SessionStart<keyof Harnesses>): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
         update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null }, context?: { project?: string; caller?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
@@ -280,6 +281,7 @@ export const sessions: Imports['sessions'] = {
   },
   list: (options) => bound().sessions.list(options),
   harnesses: () => bound().sessions.harnesses(),
+  start: (start) => bound().sessions.start(start),
   get: (id) => bound().sessions.get(id),
   search: (text, matcher, options) => bound().sessions.search(text, matcher, options),
 }
@@ -432,7 +434,7 @@ export { AbovePrompt, BelowPrompt, Dashboard, TurnEnd, Working, type Area, type 
 export type { Step } from './installer.js'
 export type { SlashCommand } from './jobs/slash-command.js'
 export type { Tool } from './jobs/tool.js'
-export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type Harnesses, type HarnessCapabilities, type HarnessChange, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart, type HarnessName, type ClaudeCodeSession } from './session/session.js'
+export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type Harnesses, type HarnessCapabilities, type HarnessChange, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type TaskOwner, type SessionStart, type TaskStartArgs, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart, type HarnessName, type ClaudeCodeSession } from './session/session.js'
 export { AgentId, DeviceId, HarnessId, MailId, MessageId, NativeId, ProcessId, Sequence, SessionId, TaskId, type HarnessRef } from './ids.js'
 export type { Context } from './session/context/context.js'
 export type { Turn } from './session/context/turn/turn.js'

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
-import { dirname, join, sep } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
@@ -125,7 +125,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const running = runningEntries().map((entry) => entry.pid).toSorted((first, second) => first - second)
     if (!isForced && Date.now() - owners.at < ownersMemoMs && owners.running === running.join()) return
     const claims = await readProcesses()
-    owners = { claims, runners: await terminalsOfPids(Object.keys(claims).length === 0 ? [] : running).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now(), running: running.join() }
+    owners = { claims, runners: await terminalsOfPids(running).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now(), running: running.join() }
   }
 
   const ownedBy = (entry: RunningEntry | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined
@@ -159,11 +159,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startTaskOn = async (here: { readonly name: string }, session: SessionId, task: TaskStartArgs, project: string) => {
-    const cwd = task.cwd ?? project
+  const startOn = async (here: { readonly name: string }, task: TaskStartArgs, cwd: string | undefined, parent?: SessionId) => {
+    if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, title: task.title, prompt: task.prompt, cwd, fields, parent: session, ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
+    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, title: task.title, prompt: task.prompt, cwd, fields, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
   }
 
   const stopped = (session: string) =>
@@ -265,7 +265,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
-        if (named !== undefined) return startTaskOn(named, session, input as TaskStartArgs, projectOf(session, context, registeredSession))
+        if (named !== undefined) return startOn(named, input as TaskStartArgs, (input as TaskStartArgs).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session))) return { ends: 'now' }
         if (runningEntries().some((entry) => entry.session === session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
@@ -284,6 +284,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       stop: stopped,
+      start: async (task) => startOn((await device).device ?? { name: 'this computer' }, task, task.cwd),
       open: async (session, context, registeredSession) => {
         touch(session)
         const project = projectOf(session, context, registeredSession)
