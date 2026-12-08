@@ -212,8 +212,11 @@ esac
 
 const herdrCore = `#!/bin/sh
 case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
-  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  connect) read -r line; if [ -e "$HOME/hc-terminals.json" ]; then cat "$HOME/hc-terminals.json"; else echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}'; fi ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; if [ -e "$HOME/hc-run-effect" ]; then sh "$HOME/hc-run-effect" "$@"; fi; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  attach) printf '%s\\n' "$2" >> "$HOME/hc-attached"; if [ -e "$HOME/hc-attach-effect-$2" ]; then sh "$HOME/hc-attach-effect-$2"; fi ;;
+  get) if [ -e "$HOME/hc-finished-$3" ]; then echo "{\\"address\\":\\"$3\\",\\"state\\":\\"finished\\"}"; else echo "{\\"address\\":\\"$3\\",\\"state\\":\\"live\\"}"; fi ;;
+  machine) echo '{"machines":[]}' ;;
   *) exit 2 ;;
 esac
 `
@@ -244,6 +247,11 @@ export function startCmod(home: string, ...args: string[]) {
 
 export function startCmodWith(home: string, env: Record<string, string>, ...args: string[]) {
   const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...env }, stdout: 'pipe', stderr: 'pipe' })
+  return { child, ...watchOutput(child) }
+}
+
+export function startCmodTyping(home: string, env: Record<string, string>, ...args: string[]) {
+  const child = spawned([cmodBinary, ...args], { cwd: home, env: { ...environment(home), ...env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
   return { child, ...watchOutput(child) }
 }
 

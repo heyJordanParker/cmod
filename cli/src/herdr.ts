@@ -138,6 +138,30 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   return started['address']
 }
 
+export async function attachTerminal(target: string): Promise<number> {
+  const hc = installed('hc')
+  if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so there is no terminal to attach to.')
+  const attached = Bun.spawn([hc, 'attach', target], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+  return attached.exited
+}
+
+export async function terminalIsLive(target: string): Promise<boolean> {
+  const hc = installed('hc')
+  if (hc === undefined) return false
+  const { exitCode, stdout } = await capture([hc, 'get', '--json', target])
+  if (exitCode !== 0) return false
+  const found: unknown = JSON.parse(stdout)
+  return isObject(found) && found['state'] === 'live'
+}
+
+export async function herdrMachines(): Promise<readonly string[]> {
+  const hc = installed('hc')
+  if (hc === undefined) return []
+  const { exitCode, stdout } = await capture([hc, 'machine', 'ls', '--json'])
+  const listed: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
+  return isObject(listed) && Array.isArray(listed['machines']) ? listed['machines'].flatMap((machine: unknown) => (isObject(machine) && typeof machine['name'] === 'string' ? [machine['name']] : [])) : []
+}
+
 async function herdrApp(...args: string[]): Promise<string> {
   const app = installed('herdr-app')
   if (app === undefined) throw new Error('The Herdr app is not installed on this computer, so no Herdr window shows the session.')

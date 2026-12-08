@@ -16,7 +16,7 @@ import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { TurnEnd } from '../session/context/turn/turn.js'
 import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, type RunningTask, type SessionChange, type TurnData } from '../session/conversation.js'
 import { Task, TaskStart } from '../session/goal/task.js'
-import { sessionEvents, type BeforeEvent, type SessionEvent } from '../session/session.js'
+import { sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
@@ -315,7 +315,7 @@ export function withAnswer(change: SessionChange, answer: Partial<Answers>): Ses
   return change
 }
 
-export const methodOf = (prefix: 'on' | 'before', event: SessionEvent): string => `${prefix}${Object.entries(sessionEvents).find(([, each]) => each === event)?.[0] ?? event}`
+export const methodOf = (prefix: 'on' | 'before', event: RecordEvent): string => `${prefix}${Object.entries(sessionEvents).find(([, each]) => each === event)?.[0] ?? event}`
 
 export const beforeAnswerKeys: Readonly<Record<BeforeEvent, readonly (keyof Answers)[]>> = {
   prompt: ['text', 'note', 'title', 'refuse'],

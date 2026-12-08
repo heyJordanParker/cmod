@@ -197,7 +197,7 @@ test.concurrent('cmod serve lists a session Claude Code records as waiting with 
     { id: 'ended', status: undefined, waitingFor: undefined },
     { id: 'older', status: 'waiting', waitingFor: { dialog: 'permission prompt' } },
   ])
-  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status' }, cursor: '1' })
+  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '1' })
   expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'busy', waitingFor: undefined })
   expect(stderr).toBe('')
 })
@@ -215,8 +215,8 @@ test.concurrent('cmod serve tells one title Change and no status Change when the
   const { stderr } = await stopped()
 
   expect(heardAll).toEqual([
-    { id: '1', payload: { session: 'older', part: 'title' }, cursor: '1' },
-    { id: '1', payload: { session: 'older', part: 'status' }, cursor: '2' },
+    { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: '1' },
+    { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '2' },
   ])
   expect(stderr).toBe('')
 })
@@ -400,7 +400,7 @@ test.concurrent('cmod serve lists a running session a cmod plugin holds with no 
   const indexed = await indexChanges()
   await appendFile(join(home, folder, 'older.jsonl'), answeredTranscript('older', project(home)))
   await writeFiles(home, { [`${folder}/held.jsonl`]: answeredTranscript('held', project(home)) })
-  const told = new Set([await indexed(), await indexed()])
+  const told = new Set(([await indexed(), await indexed()] as { readonly session: string; readonly part: string }[]).map(({ session, part }) => JSON.stringify({ session, part })))
   await client.request('$/registerSession', { session: 'held', project: project(home), cwd: project(home) })
   await client.request('$/status', { session: 'held', status: 'idle' })
 
@@ -408,7 +408,7 @@ test.concurrent('cmod serve lists a running session a cmod plugin holds with no 
   const found = await client.request<{ readonly lastTurn?: unknown }>('cmod/Sessions.session', ['held'])
   stop()
 
-  expect(told).toEqual(new Set([{ session: 'older', part: 'indexed' }, { session: 'held', part: 'indexed' }]))
+  expect(told).toEqual(new Set([JSON.stringify({ session: 'older', part: 'indexed' }), JSON.stringify({ session: 'held', part: 'indexed' })]))
   expect(Object.fromEntries(listed.map(({ id, lastTurn }) => [id, lastTurn]))).toEqual({ held: undefined, older: { reason: 'answered', at: '2026-11-19T10:01:03.000Z', reply: 'Deployed to production.' } })
   expect(found.lastTurn).toBeUndefined()
 })

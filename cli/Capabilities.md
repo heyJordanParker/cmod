@@ -17,6 +17,7 @@
 - An agent can start a background session on a task with its model, effort, and agent type, in any harness a `cmod/Harness` provider runs, on another device with `--device`, or fork one from a conversation (`cmod sessions start`, with `--fork`).
 - An agent can stop a session's turn, end its Claude Code, compact it, reload its plugins or skills, restart its Claude Code, or delete one that ended (`cmod sessions stop`, `cmod sessions end`, `cmod sessions compact`, `cmod sessions reload-plugins`, `cmod sessions reload-skills`, `cmod sessions restart`, `cmod sessions delete`).
 - An agent can follow every message, turn, context, task, and goal change of this computer's sessions live (`cmod sessions follow`).
+- A pane can keep one session on screen through every release and reopening of its Claude Code, attached to its terminal while it runs (`cmod sessions attach`).
 - An agent can read a session's screen, press keys in it, and show its terminal, through the app that runs it (`cmod terminal`).
 - An agent or an app can list, draw, open, and press each session's widgets, views, and pages (`cmod ui`).
 - An agent can run a TypeScript script that reads and drives this computer's sessions (`cmod run`).

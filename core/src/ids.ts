@@ -80,6 +80,18 @@ export const ProcessId = {
   of: (pid: number, startedAt: string): ProcessId => ProcessId.parse(`${pid}@${startedAt}`),
 }
 
+export type Sequence = Id<'Sequence'>
+export const Sequence = {
+  is: (value: unknown): value is Sequence => typeof value === 'string' && /^[^\s:]+:\d+$/.test(value) && value.length <= 128,
+  parse(value: unknown): Sequence {
+    if (!Sequence.is(value)) throw new Error(`${String(JSON.stringify(value))} is no Sequence: it is <epoch>:<n>, such as k3x9:42.`)
+    return value
+  },
+  of: (epoch: string, count: number): Sequence => Sequence.parse(`${epoch}:${count}`),
+  epochOf: (sequence: Sequence): string => sequence.slice(0, sequence.lastIndexOf(':')),
+  countOf: (sequence: Sequence): number => Number(sequence.slice(sequence.lastIndexOf(':') + 1)),
+}
+
 export type MailId = Serial<'MailId'>
 export const MailId = serialOf('MailId')
 

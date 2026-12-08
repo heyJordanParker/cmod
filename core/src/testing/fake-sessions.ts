@@ -1,4 +1,4 @@
-import { MessageId, noSession, ProcessId, SessionId, TaskId, unsavedTask } from '../ids.js'
+import { MessageId, noSession, ProcessId, Sequence, SessionId, TaskId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -49,6 +49,8 @@ type Kept = {
   readonly contexts: Map<number, ContextData>
   readonly tasks: Map<string, TaskData>
 }
+
+const testEpoch = 'test'
 
 type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 
@@ -170,6 +172,12 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         .map((session) => session.data)
         .toSorted((first, second) => second.lastAt.localeCompare(first.lastAt)),
     [conversationMethods.session]: (request) => sessionOf(String(request['session'])).data,
+    [conversationMethods.subscribeSession](request) {
+      const session = sessionOf(String(request['session']))
+      const after = request['after']
+      if (Sequence.is(after) && Sequence.epochOf(after) === testEpoch) return { sequence: after, changes: [] }
+      return { sequence: Sequence.of(testEpoch, 0), changes: [], snapshot: session.data }
+    },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
     [conversationMethods.search](request) {
       const words = wordsOf(String(request['text']))

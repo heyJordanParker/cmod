@@ -18,7 +18,7 @@ import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
 import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
-import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, SessionId, TaskId } from '../ids.js'
+import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, TaskId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
 
@@ -26,7 +26,7 @@ export const Session = 'session'
 
 export const UsageChange = 'usageChange'
 
-export type SessionEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof TaskStart | typeof TaskEnd | typeof GoalChange | typeof UsageChange
+export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof TaskStart | typeof TaskEnd | typeof GoalChange | typeof UsageChange
 
 export type SessionPayload = {
   readonly message: Message
@@ -100,7 +100,7 @@ export const sessionEvents = {
   TaskEnd: 'taskEnd',
   GoalChange: 'goalChange',
   UsageChange: 'usageChange',
-} as const satisfies Readonly<Record<string, SessionEvent>>
+} as const satisfies Readonly<Record<string, RecordEvent>>
 
 export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'TaskStart', 'TurnEnd', 'ContextEnd'] as const satisfies readonly (keyof typeof sessionEvents)[]
 
@@ -178,6 +178,10 @@ export type SessionProcess = {
   readonly runner: ProcessRunner
   readonly isOwned: boolean
 }
+
+export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail'
+
+export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart }
 
 export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number }
 
@@ -265,6 +269,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly releasePolicy: ReleasePolicy
   open(): Promise<SessionProcess>
   release(): Promise<void>
+  subscribe(options?: { readonly after?: Sequence }): AsyncIterable<SessionEvent>
   context(): Promise<Context>
   contexts(): Promise<Context[]>
   turn(): Promise<Turn | undefined>
@@ -288,7 +293,7 @@ export type Session<H extends HarnessName = HarnessName> = H extends HarnessName
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release' | 'subscribe'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

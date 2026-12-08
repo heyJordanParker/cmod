@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject } from '@cmodjs/core/src/records.js'
-import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeProcess, processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
@@ -155,26 +155,30 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
   const serve = sessions.interfaces.handler(app)
   const callOwn = async <Result>(name: string, method: string, args: readonly unknown[]): Promise<Result> => (await serve(methodName(name, method), args, following.signal)) as Result
   const callUi = <Result>(method: string, args: readonly unknown[]) => callOwn<Result>(uiInterface, method, args)
-  const listen = <Payload>(name: string, event: string, heard: (payload: Payload) => void, matcher?: Listening['matcher'], args: readonly unknown[] = []): Subscription => {
+  const listen = <Payload>(name: string, event: string, heard: (payload: Payload) => void, matcher?: Listening['matcher'], args: readonly unknown[] = []): Registering => {
     lastListener += 1
     const id = `${name} ${event} ${lastListener}`
     heardBy.set(id, (payload) => heard(payload as Payload))
-    void Promise.resolve(serve(listenMethod, { id, ...listeningOf(name, 'on', event, args, matcher) } satisfies Listening, following.signal)).catch((error: unknown) => report(`hears no ${event} of ${name}`, error))
+    const ready = Promise.resolve(serve(listenMethod, { id, ...listeningOf(name, 'on', event, args, matcher) } satisfies Listening, following.signal)).then(
+      () => undefined,
+      (error: unknown) => void report(`hears no ${event} of ${name}`, error),
+    )
     return {
+      ready,
       remove() {
         if (!heardBy.delete(id)) return
         void Promise.resolve(serve(unlistenMethod, { id }, following.signal)).catch((error: unknown) => report(`kept hearing ${event} of ${name}`, error))
       },
     }
   }
-  const hearSessions = (store: ProviderIdentity | undefined, args: readonly unknown[], matcher: Listening['matcher'], heard: (change: SessionsChange) => void, failed: () => void = () => undefined): Subscription => {
+  const hearSessions = (store: ProviderIdentity | undefined, args: readonly unknown[], matcher: Listening['matcher'], heard: (change: SessionsChange) => void, failed: () => void = () => undefined): Registering => {
     if (store === undefined) return listen(sessionsInterface, 'Change', heard, matcher, args)
     const subscription = sessions.providers.hear(listeningOf(sessionsInterface, 'on', 'Change', args, matcher), store, (payload) => heard(payload as SessionsChange)).catch((error: unknown) => {
       report(`hears no change of ${store.device?.name ?? store.mod}'s sessions`, error)
       failed()
       return undefined
     })
-    return { remove: () => void subscription.then((each) => each?.remove()) }
+    return { ready: subscription.then(() => undefined), remove: () => void subscription.then((each) => each?.remove()) }
   }
   const callSessions = async <Result>(store: ProviderIdentity | undefined, method: string, args: readonly unknown[]): Promise<Result> =>
     (store === undefined ? await callOwn(sessionsInterface, method, args) : await sessions.providers.call({ interface: sessionsInterface, method, args, ...store })) as Result
@@ -542,8 +546,9 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       const agent = agents.get(session)
       if (agent === undefined || feeds.has(session)) continue
       const readFeedSoon = (agent.readFeedSoon ??= oneAtATime(`shows no new messages of ${session}`, () => readFeed(agent)))
-      feeds.set(session, { agent, subscription: hearSessions(agent.store, [session], feedChanges, readFeedSoon) })
-      readFeedSoon()
+      const subscription = hearSessions(agent.store, [session], feedChanges, readFeedSoon)
+      feeds.set(session, { agent, subscription })
+      void subscription.ready.then(readFeedSoon)
     }
   }
 
@@ -635,7 +640,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       },
       failed,
     )
-    relist()
+    void subscription.ready.then(relist)
     return subscription
   }
   const followStoresSoon = oneAtATime('kept the sessions providers it listed last', async () => {
@@ -666,10 +671,14 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
   }
   const startWatching = () => {
     if (watched !== undefined) return
-    watched = [hearSessions(undefined, [], listChanges, changedHere), listen(providersInterface, 'Change', followStoresSoon, { interface: sessionsInterface })]
-    readRegistry()
-    summarizeSoon()
-    followStoresSoon()
+    const local = hearSessions(undefined, [], listChanges, changedHere)
+    const providers = listen(providersInterface, 'Change', followStoresSoon, { interface: sessionsInterface })
+    watched = [local, providers]
+    void local.ready.then(() => {
+      readRegistry()
+      summarizeSoon()
+    })
+    void providers.ready.then(followStoresSoon)
   }
   const stopWatching = () => {
     for (const each of [...(watched ?? []), ...stores.values()]) each.remove()

@@ -1,0 +1,112 @@
+import type { Session, Sessions } from '@cmodjs/core/src/mod.js'
+import type { SessionId } from '@cmodjs/core/src/ids.js'
+import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
+import { readDevice } from '@cmodjs/core/src/runtime/device.js'
+import { storeFolder } from '@cmodjs/core/src/records.js'
+import { readFile } from 'node:fs/promises'
+import { attachTerminal, herdrMachines, terminalIsLive } from './herdr.js'
+import { capture } from './process.js'
+
+const clearScreen = '\x1b[2J\x1b[H'
+
+async function terminalTarget(session: Session, endedProcess: string | undefined): Promise<string | undefined> {
+  const running = session.process
+  if (running === undefined || running.id === endedProcess || running.runner.kind !== 'terminal') return undefined
+  const { terminal } = running.runner
+  const here = await readDevice({ process: { run: (command) => capture([...command]) }, fs: { read: (path) => readFile(path, 'utf8') } }, storeFolder(process.env))
+  if (session.device === undefined || session.device.id === here.id) return terminal
+  const machines = await herdrMachines()
+  if (!machines.includes(session.device.name)) throw new Error(`session ${session.id} runs on ${session.device.name}, and herdr-core names no machine ${session.device.name}. hc machine add names one.`)
+  return `${session.device.name}/${terminal}`
+}
+
+async function lastReplyOf(session: Session): Promise<string | undefined> {
+  const [turn] = await session.turns({ last: 1 })
+  const messages = turn === undefined ? [] : await turn.messages()
+  return messages.flatMap((message) => (message.type === Reply ? [message.text] : [])).at(-1)
+}
+
+async function screenOf(session: Session): Promise<string> {
+  const state = session.process === undefined ? 'Released' : session.process.status
+  const reply = await lastReplyOf(session)
+  return `${session.title === '' ? session.id : session.title}\n${state}\n${reply === undefined ? '' : `\n${reply}\n`}\nenter: open · q: detach\n`
+}
+
+function keyReader() {
+  const queued: string[] = []
+  const waiting: ((key: string) => void)[] = []
+  const heard = (chunk: Buffer | string) => {
+    for (const key of String(chunk)) {
+      const wait = waiting.shift()
+      if (wait === undefined) queued.push(key)
+      else wait(key)
+    }
+  }
+  if (process.stdin.isTTY) process.stdin.setRawMode(true)
+  process.stdin.on('data', heard)
+  process.stdin.resume()
+  return {
+    next: () => {
+      const key = queued.shift()
+      return key === undefined ? new Promise<string>((resolve) => waiting.push(resolve)) : Promise.resolve(key)
+    },
+    stop() {
+      process.stdin.off('data', heard)
+      process.stdin.pause()
+      if (process.stdin.isTTY) process.stdin.setRawMode(false)
+    },
+  }
+}
+
+async function follow(sessions: Sessions, first: Session, endedProcess: string | undefined): Promise<'again' | 'quit'> {
+  const draw = async (session: Session) => process.stdout.write(`${process.stdout.isTTY ? clearScreen : ''}${await screenOf(session)}`)
+  await draw(first)
+  const keys = keyReader()
+  const events = first.subscribe()[Symbol.asyncIterator]()
+  let nextEvent = events.next()
+  let nextKey = keys.next()
+  try {
+    for (;;) {
+      const heard = await Promise.race([nextEvent.then((event) => ({ event })), nextKey.then((key) => ({ key }))])
+      if ('key' in heard) {
+        if (heard.key === 'q' || heard.key === '\x03') return 'quit'
+        if (heard.key === '\r' || heard.key === '\n') {
+          await first.open()
+          return 'again'
+        }
+        nextKey = keys.next()
+        continue
+      }
+      nextEvent = events.next()
+      if (heard.event.done === true) return 'quit'
+      const session = await sessions.get(first.id)
+      if ((await terminalTarget(session, endedProcess)) !== undefined) return 'again'
+      await draw(session)
+    }
+  } finally {
+    keys.stop()
+    void nextEvent.catch(() => undefined)
+    void events.return?.()
+  }
+}
+
+export async function attach(sessions: Sessions, id: SessionId): Promise<number> {
+  let endedProcess: string | undefined
+  for (;;) {
+    const session = await sessions.get(id)
+    const target = await terminalTarget(session, endedProcess)
+    if (target === undefined) {
+      if ((await follow(sessions, session, endedProcess)) === 'quit') return 0
+      endedProcess = undefined
+      continue
+    }
+    const exitCode = await attachTerminal(target)
+    const after = await sessions.get(id)
+    const isLive = await terminalIsLive(target)
+    if (after.process !== undefined && isLive) {
+      if (exitCode !== 0) throw new Error(`hc attach ${target} exited ${exitCode}.`)
+      return 0
+    }
+    endedProcess = session.process?.id
+  }
+}

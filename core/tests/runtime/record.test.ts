@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
 import { claudeCodeHarness } from '../../src/records.js'
 import { AttachedFile, defineMod, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
-import { createSessionsClient } from '../../src/runtime/sessions.js'
+import { Sequence } from '../../src/ids.js'
+import type { SequencedChange, SessionSubscribed } from '../../src/runtime/interfaces.js'
+import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
+import type { SessionEvent } from '../../src/session/session.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
@@ -990,3 +993,99 @@ test("a background fork is a background task whose owner is forked from this ses
   expect((await sessions.current.goal.tasks()).map((task) => task.title)).toEqual(['Try files'])
   expect(ended).toEqual([clone.id])
 })
+
+function streamedSession(answer: (after: unknown, heard: (change: SequencedChange) => void) => SessionSubscribed) {
+  const fake = fakeClaude({ name: 'demo', root: '/work' })
+  const listeners = new Set<(change: SequencedChange) => void>()
+  const asked: unknown[] = []
+  const heard = (change: SequencedChange) => listeners.forEach((listener) => listener(change))
+  fake.fakes.cmod.call = async (call) => {
+    if (call.method !== conversationMethods.subscribeSession) throw new Error(`unexpected ${call.method}`)
+    asked.push(call.input)
+    return answer((call.input as { readonly after?: unknown }).after, heard)
+  }
+  const client = createSessionsClient({
+    name: 'demo',
+    claude: fake.claude,
+    report: () => {},
+    hearChanges: (_session, listener) => {
+      listeners.add(listener)
+      return { ready: Promise.resolve(), remove: () => void listeners.delete(listener) }
+    },
+  })
+  client.follow({ id: SessionId.parse('worker'), title: 'Release', project: '/work', cwd: '/work', model: 'test-model', startedAt: '', harness: claudeCodeHarness, isHeadless: false, metadata: {} })
+  const take = async (count: number, after?: Sequence): Promise<SessionEvent[]> => {
+    const taken: SessionEvent[] = []
+    for await (const event of client.sessions.current.subscribe(after === undefined ? {} : { after })) {
+      taken.push(event)
+      if (taken.length === count) break
+    }
+    return taken
+  }
+  return { take, heard, asked, listeners }
+}
+
+const at = (count: number) => Sequence.of('e', count)
+
+const changeAt = (count: number): SequencedChange => ({ session: SessionId.parse('worker'), part: 'messages', sequence: at(count) })
+
+const workerData = { id: SessionId.parse('worker'), title: 'Release', project: '/work', cwd: '/work', model: 'test-model', startedAt: '', lastAt: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, isRunning: true }
+
+test('subscribe with no after yields a snapshot of the session and then each change with a rising sequence, and ending the loop removes the listener', async () => {
+  const { take, heard, asked, listeners } = streamedSession(() => ({ sequence: at(2), changes: [], snapshot: workerData }))
+  const taking = take(3)
+  heard(changeAt(3))
+  heard(changeAt(4))
+
+  const events = await taking
+
+  expect(events.map((event) => [event.kind, event.sequence])).toEqual([['snapshot', at(2)], ['change', at(3)], ['change', at(4)]])
+  expect(events[0]?.kind === 'snapshot' && events[0].session.title).toBe('Release')
+  expect(asked).toEqual([{ session: 'worker' }])
+  expect(listeners.size).toBe(0)
+})
+
+test('subscribe with an after from the same epoch yields only the changes after it, and one from another epoch or older than the last 256 yields a new snapshot', async () => {
+  const kept = { sequence: at(5), changes: [changeAt(4), changeAt(5)] } satisfies SessionSubscribed
+  const { take, asked } = streamedSession((after) => (after === at(3) ? kept : { sequence: at(5), changes: [], snapshot: workerData }))
+
+  const missed = await take(2, at(3))
+  const fresh = await take(1, Sequence.of('another', 3))
+
+  expect(missed.map((event) => [event.kind, event.sequence])).toEqual([['change', at(4)], ['change', at(5)]])
+  expect(fresh.map((event) => [event.kind, event.sequence])).toEqual([['snapshot', at(5)]])
+  expect(asked).toEqual([{ session: 'worker', after: at(3) }, { session: 'worker', after: Sequence.of('another', 3) }])
+})
+
+test('a change emitted between the listen and the subscribe answer is yielded once, and one the snapshot already holds is not yielded', async () => {
+  const { take } = streamedSession((_after, heard) => {
+    heard(changeAt(2))
+    heard(changeAt(3))
+    heard(changeAt(3))
+    return { sequence: at(2), changes: [], snapshot: workerData }
+  })
+
+  const events = await take(2)
+
+  expect(events.map((event) => [event.kind, event.sequence])).toEqual([['snapshot', at(2)], ['change', at(3)]])
+})
+
+test('the test kit answers subscribe with a snapshot of the session', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
+
+  const [first] = await Array.fromAsync(take(sessions.current.subscribe(), 1))
+
+  expect(first?.kind).toBe('snapshot')
+  expect(first?.kind === 'snapshot' && first.session.title).toBe('Rename the tree pane')
+})
+
+async function* take<Item>(items: AsyncIterable<Item>, count: number): AsyncIterable<Item> {
+  let taken = 0
+  for await (const item of items) {
+    yield item
+    taken += 1
+    if (taken === count) return
+  }
+}

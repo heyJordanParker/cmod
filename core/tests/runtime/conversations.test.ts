@@ -1834,7 +1834,7 @@ test("a session tells cmod serve its status at each main-agent tool call that op
   await second
   await settled(here)
 
-  expect(changes).toEqual(Array.from({ length: 4 }, () => ({ session: 'here', part: 'status' })))
+  expect(changes).toEqual(Array.from({ length: 4 }, () => ({ session: 'here', part: 'status', sequence: expect.any(String) })))
   expect(here.reported).toEqual([])
 })
 

@@ -7,7 +7,7 @@ import { bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import type { Claude } from '@cmodjs/core/src/runtime/claude.js'
 import { serveConversations } from '@cmodjs/core/src/runtime/conversations.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
-import { createProviders, interfaceMethods } from '@cmodjs/core/src/runtime/interfaces.js'
+import { createProviders, interfaceMethods, sessionsInterface, type Registering, type SequencedChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { createRouter } from '@cmodjs/core/src/runtime/router.js'
 import { createSessionsClient, type SessionsClient } from '@cmodjs/core/src/runtime/sessions.js'
 import type { Imports } from '@cmodjs/core/src/mod.js'
@@ -24,7 +24,7 @@ export type Script = {
 export function connectScript(name: string, project: string = process.cwd()): Script {
   const report = (_id: string, message: string, error: unknown) => process.stderr.write(`cmod ${name}: ${message}: ${messageOf(error)}\n`)
   const claude = scriptClaude(name, (call) => answer(call.method, call.input, call.to))
-  const client = createSessionsClient({ name, claude, report })
+  const client = createSessionsClient({ name, claude, report, hearChanges: (session, heard) => (provided.serveProvider(sessionsInterface) as { onChange(matcher: unknown, listener: (change: SequencedChange) => void): Registering }).onChange({ session }, heard) })
   const conversations = serveConversations({
     claude,
     router: createRouter(),

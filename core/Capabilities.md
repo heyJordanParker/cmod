@@ -9,6 +9,7 @@
 - A mod author can change how Claude Code draws a reply's blocks (`mod.styles.add`).
 - A mod author can add a slash command, a tool, permission rules, a schedule, or a program (`slashCommand`, `tool`, `permissions`, `schedule`, `program`).
 - A mod author can read, search, and follow this conversation and every other session cmod reaches, and start a task in one (`sessions`, `Session.startTask`).
+- A mod author can follow a session's changes as one ordered stream that resumes after a reconnect (`Session.subscribe`).
 - A mod author can reach files, programs, the network, and a model from inside Claude Code (`fs`, `process`, `http`, `model`).
 - A mod author can provide an interface, and call whichever mods or programs provide one (`provide`, `providers`).
 - A mod author can connect a program to `cmod serve` and provide interfaces from it (`connect` in `rpc.js`).

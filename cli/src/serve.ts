@@ -118,14 +118,14 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   }
 
   let policy = defaultReleasePolicy
-  let owners: { readonly claims: Processes; readonly runners: ReadonlyMap<number, string>; readonly at: number } = { claims: {}, runners: new Map(), at: 0 }
+  let owners: { readonly claims: Processes; readonly runners: ReadonlyMap<number, string>; readonly at: number; readonly running: string } = { claims: {}, runners: new Map(), at: 0, running: '' }
   const ownersMemoMs = 2_000
 
   const readOwners = async (isForced = false) => {
-    if (!isForced && Date.now() - owners.at < ownersMemoMs) return
+    const running = runningEntries().map((entry) => entry.pid).toSorted((first, second) => first - second)
+    if (!isForced && Date.now() - owners.at < ownersMemoMs && owners.running === running.join()) return
     const claims = await readProcesses()
-    const pids = Object.keys(claims).length === 0 ? [] : runningEntries().map((entry) => entry.pid)
-    owners = { claims, runners: await terminalsOfPids(pids).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now() }
+    owners = { claims, runners: await terminalsOfPids(Object.keys(claims).length === 0 ? [] : running).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now(), running: running.join() }
   }
 
   const ownedBy = (entry: RunningEntry | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined

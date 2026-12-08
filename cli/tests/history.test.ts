@@ -549,15 +549,15 @@ test('cmod serve indexes a transcript written while it runs, so list and search 
   const indexed = await serve.listen('cmod/Sessions', { part: 'indexed' })
 
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([conversation(project)[0] as object]) })
-  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String) })
   expect(ids(await json(home, 'list', '--every-project'))).toEqual(['s1'])
 
   await appendFile(path, lines([{ type: 'user', uuid: 'u2', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
-  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String) })
   expect(ids(await json(home, 'search', 'search pane', '--every-project'))).toEqual(['u2', 'u1'])
 
   await rm(path)
-  expect(await indexed()).toEqual({ session: 's1', part: 'indexed' })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String) })
   expect(await json(home, 'list', '--every-project')).toEqual([])
 })
 

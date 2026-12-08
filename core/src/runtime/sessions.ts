@@ -1,4 +1,4 @@
-import { AgentId, nativeOf, noSession, SessionId, unsavedMessage, unsavedTask, type MessageId, type TaskId } from '../ids.js'
+import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MessageId, type TaskId } from '../ids.js'
 import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
@@ -11,7 +11,7 @@ import { TurnEnd, TurnStart, type Turn } from '../session/context/turn/turn.js'
 import { forkAgentType, searchLimit, type ContextData, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '../session/conversation.js'
 import { GoalChange, type Goal } from '../session/goal/goal.js'
 import { TaskEnd, TaskStart, type Task } from '../session/goal/task.js'
-import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type Mail, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
+import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type Mail, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type RecordEvent, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type Sessions, type TaskOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type SessionMetadata, type SessionUpdate } from '../records.js'
@@ -24,8 +24,9 @@ import { messageOf } from '../utils/text.js'
 import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
 import { callFiles, type HomeFolders, type HookFields } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
+import type { Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
 
-export type Listened = { readonly event: SessionEvent; readonly matcher: SentMatcher | undefined; readonly onFailure?: 'refuse'; readonly scope?: Scope; readonly timeoutMs?: number }
+export type Listened = { readonly event: RecordEvent; readonly matcher: SentMatcher | undefined; readonly onFailure?: 'refuse'; readonly scope?: Scope; readonly timeoutMs?: number }
 
 export const everySession = '*'
 
@@ -41,6 +42,7 @@ export const conversationMethods = {
   mail: 'cmod:mail',
   updateGoal: 'cmod:updateGoal',
   subscribe: 'cmod:subscribe',
+  subscribeSession: 'cmod:subscribeSession',
   watchBefore: 'cmod:watchBefore',
   act: 'cmod:act',
   changed: 'cmod:changed',
@@ -95,7 +97,7 @@ export type SessionsClient = {
   redescribe(told: ToldMetadata): void
 }
 
-type Listening = { scope: Scope; readonly event: SessionEvent; readonly method: string; readonly matcher: unknown; readonly listener: (payload: never, time: ListenTime) => unknown; readonly options: ListenOptions }
+type Listening = { scope: Scope; readonly event: RecordEvent; readonly method: string; readonly matcher: unknown; readonly listener: (payload: never, time: ListenTime) => unknown; readonly options: ListenOptions }
 
 type Owned = { readonly session: SessionId; readonly task: TaskId }
 
@@ -119,7 +121,7 @@ export function payloadOf(change: SessionChange): unknown {
   return change.goal
 }
 
-export function isHeardBy(event: SessionEvent, matcher: unknown, change: SessionChange): boolean {
+export function isHeardBy(event: RecordEvent, matcher: unknown, change: SessionChange): boolean {
   const named = change.type === Message ? event === Message || event === change.message.type : event === change.type
   return named && (matcher === undefined || matches(payloadOf(change), matcher))
 }
@@ -167,7 +169,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
-export function createSessionsClient({ name, claude, report, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
+export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
   const call = <Answer>(method: string, input: unknown) => claude.cmod.call({ to: cmodPluginName, method, input }) as Promise<Answer>
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
@@ -257,7 +259,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
     )
   }
 
-  const add = (into: Map<string, Set<Listening>>, scope: Scope, event: SessionEvent, method: string, args: readonly unknown[], onChange: (key: string) => void): Subscription => {
+  const add = (into: Map<string, Set<Listening>>, scope: Scope, event: RecordEvent, method: string, args: readonly unknown[], onChange: (key: string) => void): Subscription => {
     const key = keyOf(scope)
     const entry: Listening = { scope, event, method, ...listenerOf(name, method, args) }
     const set = into.get(key) ?? new Set()
@@ -301,7 +303,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
   }
 
   const eventMethods = (scopeOf: () => Scope, hasBefore: boolean, ended?: string): OnMethods & Partial<BeforeMethods> => {
-    const method = (into: Map<string, Set<Listening>>, named: string, event: SessionEvent) => (...args: unknown[]) => {
+    const method = (into: Map<string, Set<Listening>>, named: string, event: RecordEvent) => (...args: unknown[]) => {
       if (ended !== undefined) throw new Error(`${name}: ${ended} has ended, so its ${named} never fires. Listen on its Session.`)
       const scope = scopeOf()
       if (routeOn === undefined || keyOf(scope) !== current.id) throw ownOnly(named)
@@ -426,6 +428,42 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
 
   const surfacesHere = async (): Promise<Surface[]> => [...(await claude.session.surfaces())]
 
+  const isPast = (sequence: Sequence, last: Sequence) => Sequence.epochOf(sequence) !== Sequence.epochOf(last) || Sequence.countOf(sequence) > Sequence.countOf(last)
+
+  const subscribeTo = (session: SessionId, after: Sequence | undefined): AsyncIterable<SessionEvent> => ({
+    async *[Symbol.asyncIterator]() {
+      if (hearChanges === undefined) throw new Error(`${name}: subscribe needs a connection to cmod serve, which this code lacks.`)
+      const heard: SequencedChange[] = []
+      let wake: (() => void) | undefined
+      const listening = hearChanges(session, (change) => {
+        heard.push(change)
+        wake?.()
+      })
+      try {
+        await listening.ready
+        const answer = await call<SessionSubscribed>(conversationMethods.subscribeSession, { session, ...(after === undefined ? {} : { after }) })
+        let last = answer.sequence
+        if (answer.snapshot !== undefined) {
+          const snapshot = answer.snapshot
+          yield { kind: 'snapshot', sequence: answer.sequence, session: sessionOf(() => snapshot, undefined, false, false) as unknown as Session }
+        } else for (const { sequence, part } of answer.changes) yield { kind: 'change', sequence, part }
+        for (;;) {
+          const next = heard.shift()
+          if (next === undefined) {
+            await new Promise<void>((resolve) => (wake = resolve))
+            wake = undefined
+            continue
+          }
+          if (!isPast(next.sequence, last)) continue
+          last = next.sequence
+          yield { kind: 'change', sequence: next.sequence, part: next.part }
+        }
+      } finally {
+        listening.remove()
+      }
+    },
+  })
+
   const sessionOf = (read: () => SessionData, owned?: Owned, isOwner = owned !== undefined, hears = true) => {
     const id = () => read().id
     const isHere = () => owned === undefined && id() === current.id
@@ -479,6 +517,7 @@ export function createSessionsClient({ name, claude, report, hookOn, routeOn, pe
         await act(id(), 'end', null, owned)
       },
       open: () => act<SessionProcess>(id(), 'open', null, owned),
+      subscribe: (options: { readonly after?: Sequence } = {}) => subscribeTo(id(), options.after),
       async release() {
         await act(id(), 'release', null, owned)
       },

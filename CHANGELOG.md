@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.2.0] - 2026-12-08
+
+### Added
+
+- `session.subscribe({ after })` yields a session's changes as one ordered stream an app resumes after a reconnect: a `snapshot` event of the session, then a `change` event for each `part` that changes, each with a `sequence`. `cmod serve` keeps the last 256 changes of each session, so an `after` it still holds replays only what the app missed, and any other `after` yields a new snapshot. `SessionEvent`, `SessionPart`, and `Sequence` come from `mod.js`, and the test kit answers `subscribe` with the snapshot.
+- `cmod sessions attach <session>` is the program a pane runs for a session's whole life. It runs `hc attach` on the terminal of the session's process, and once cmod releases that process it draws the session's title and last reply, so the pane keeps the session. Enter, a message, or another app's `open` starts the process again and attaches to its new terminal, and ctrl+`\` detaches with the process still running.
+- A `cmod/Sessions` provider's `Change` carries `sequence`, and the provider answers the new method `subscribe(session, after?)` with `{ sequence, changes }` or `{ sequence, snapshot, changes: [] }`.
+
+### Fixed
+
+- The browser app shows a new reply in a session another program provides even when the reply lands while the page still registers its listener. Before, that reply stayed off the page until something else about the session changed.
+
 ## [16.1.0] - 2026-12-08
 
 ### Added

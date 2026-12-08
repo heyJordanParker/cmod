@@ -1,11 +1,11 @@
 import { instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
-import { DeviceId, MailId, SessionId } from '../ids.js'
+import { DeviceId, MailId, Sequence, SessionId } from '../ids.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { ListOptions, SendReceipt, SessionProcess } from '../session/session.js'
+import type { ListOptions, SendReceipt, SessionPart, SessionProcess } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -84,7 +84,13 @@ export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'context
 
 export type VisitedAt = Readonly<Record<string, string>>
 
-export type SessionsChange = { readonly session: SessionId; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail' }
+export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence }
+
+export type SequencedChange = SessionsChange & { readonly sequence: Sequence }
+
+export type SessionSubscribed = { readonly sequence: Sequence; readonly changes: readonly SequencedChange[]; readonly snapshot?: SessionData }
+
+export const keptChanges = 256
 
 export const storeInterface = 'cmod/Store'
 
@@ -272,10 +278,12 @@ export function interfaceServer({
 
 export type Listener = (payload: never, signal: AbortSignal) => unknown
 
-type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; cursor: string | undefined; isPending: boolean }
+type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; cursor: string | undefined; isPending: boolean; sending: Promise<void> }
+
+export type Registering = Subscription & { readonly ready: Promise<void> }
 
 export type InterfaceListeners = {
-  listen(request: Pick<Peer, 'request'>, listening: Omit<Listening, 'id'>, listener: Listener): Subscription
+  listen(request: Pick<Peer, 'request'>, listening: Omit<Listening, 'id'>, listener: Listener): Registering
   handler(method: string, params: unknown, signal: AbortSignal): { readonly result: unknown } | undefined | Promise<{ readonly result: unknown }>
   replay(request: Pick<Peer, 'request'>): Promise<void>
   followProviders(request: Pick<Peer, 'request'>): Subscription
@@ -302,15 +310,16 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
   const listeners: InterfaceListeners = {
     listen(request, listening, listener) {
       const key = listening.kind === 'on' ? sharedKey(listening) : undefined
-      const each: Registered = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${(next += 1)}` }, joined: new Set(), cursor: undefined, isPending: false }
+      const each: Registered = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${(next += 1)}` }, joined: new Set(), cursor: undefined, isPending: false, sending: Promise.resolve() }
       const mine = { listener }
       each.joined.add(mine)
       if (!registered.has(each.listening.id)) {
         registered.set(each.listening.id, each)
         if (key !== undefined) shared.set(key, each)
-        void send(request, each)
+        each.sending = send(request, each)
       }
       return {
+        ready: each.sending,
         remove() {
           if (!each.joined.delete(mine) || each.joined.size > 0) return
           registered.delete(each.listening.id)
@@ -357,7 +366,7 @@ export function listeningOf(name: string, kind: ListenKind, event: string, args:
 
 export type ProviderIdentity = { readonly mod: string; readonly program?: string; readonly device?: Pick<Device, 'id' | 'name'> | undefined }
 
-export type ListenTo = (kind: ListenKind, event: string, matcher: unknown, listener: Listener, options: ListenOptions) => Subscription
+export type ListenTo = (kind: ListenKind, event: string, matcher: unknown, listener: Listener, options: ListenOptions) => Registering
 
 export function providerClient(name: string, identity: ProviderIdentity, call: (method: string, args: readonly unknown[]) => Promise<unknown>, listen: ListenTo): Readonly<Record<string, unknown>> {
   return new Proxy(identity, {
@@ -480,8 +489,29 @@ export function routeSessions({
   }
   const names = [sessionsInterface, ...aliases]
 
-  const changed = (change: SessionsChange) => {
+  const epoch = globalThis.crypto.randomUUID().slice(0, 8)
+  const counts = new Map<string, number>()
+  const kept = new Map<string, SequencedChange[]>()
+
+  const changed = ({ session, part }: SessionsChange) => {
+    const count = (counts.get(session) ?? 0) + 1
+    counts.set(session, count)
+    const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
+    kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
+  }
+
+  const latestOf = (session: string) => Sequence.of(epoch, counts.get(session) ?? 0)
+
+  const missedSince = (session: string, after: unknown): readonly SequencedChange[] | undefined => {
+    if (after === undefined) return undefined
+    if (!Sequence.is(after) || Sequence.epochOf(after) !== epoch) return undefined
+    const since = Sequence.countOf(after)
+    const latest = counts.get(session) ?? 0
+    if (since > latest) return undefined
+    const held = kept.get(session) ?? []
+    if (latest - since > held.length) return undefined
+    return held.filter((each) => Sequence.countOf(each.sequence) > since)
   }
 
   const store: Implementation = {
@@ -520,7 +550,10 @@ export function routeSessions({
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
-      return action === 'open' ? computer.open(session, context, registeredSession) : computer.release(session)
+      if (action === 'release') return computer.release(session)
+      const opened = await computer.open(session, context, registeredSession)
+      changed({ session, part: 'running' })
+      return opened
     }
     if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
       const { fork, ...task } = input
@@ -743,6 +776,14 @@ export function routeSessions({
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     harnesses,
+    subscribe: async (session: SessionId, after?: unknown): Promise<SessionSubscribed> => {
+      const before = latestOf(session)
+      const found = await computer.session(session, registeredSession, toldAt())
+      if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      const missed = missedSince(session, after)
+      if (missed !== undefined) return { sequence: latestOf(session), changes: missed }
+      return { sequence: before, changes: [], snapshot: withStatus(found, registrationOf(session)) }
+    },
     read: async (session: SessionId, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
       const saved = await computer.read(session, part, options, registeredSession)
@@ -1408,7 +1449,9 @@ export function routeProviders({
     async hear(listening, provider, heard) {
       const target = await targetOf(listening.interface, provider)
       if (target === undefined) throw new Error(`cmod serve hears its own ${listening.interface} on a connection.`)
-      return target.listeners.listen(target.link, { ...listening, ...(target.provider === undefined ? {} : { provider: target.provider }) }, (payload) => heard(payload))
+      const registering = target.listeners.listen(target.link, { ...listening, ...(target.provider === undefined ? {} : { provider: target.provider }) }, (payload) => heard(payload))
+      await registering.ready
+      return registering
     },
     unpolled(connection) {
       const end = [...ends.values()].find((each) => each.connection === connection)
@@ -1538,11 +1581,15 @@ export function createProviders({ name, call, changed, after, report }: { readon
       (kind, event, matcher, listener, options) => {
         const id = `${named}#${(nextListener += 1)}`
         heard.set(id, listener)
-        void call(cmodPluginName, interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).catch((error: unknown) => {
-          heard.delete(id)
-          report(error)
-        })
+        const ready = call(cmodPluginName, interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
+          () => undefined,
+          (error: unknown) => {
+            heard.delete(id)
+            report(error)
+          },
+        )
         return {
+          ready,
           remove() {
             if (heard.delete(id)) void call(cmodPluginName, interfaceMethods.unlisten, { id }).catch(report)
           },
@@ -1621,8 +1668,9 @@ export function serveProviders({
     const key = `${caller}\n${id}`
     held.get(key)?.remove()
     const listening = { interface: named, kind, event, ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
-    held.set(key, listeners.listen(serve, listening, (payload: unknown, signal) => tell(caller, { id, payload }, signal)))
-    return null
+    const subscription = listeners.listen(serve, listening, (payload: unknown, signal) => tell(caller, { id, payload }, signal))
+    held.set(key, subscription)
+    return subscription.ready.then(() => null)
   }
   const unlisten = (caller: string | undefined, id: string) => {
     const key = `${caller}\n${id}`

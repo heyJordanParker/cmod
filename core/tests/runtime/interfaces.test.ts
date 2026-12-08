@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
-import { DeviceId, MailId, SessionId } from '../../src/ids.js'
+import { DeviceId, MailId, ProcessId, Sequence, SessionId } from '../../src/ids.js'
 import { claudeCodeHarness } from '../../src/records.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
@@ -1998,7 +1998,7 @@ test("ten connections that listen to one Change of another device's cmod/Session
 
   expect(listened).toBe(1)
   expect(told).toBe(1)
-  expect(listeners.map((each) => each.heard)).toEqual(listeners.map(() => [{ session: 'devbox-1', part: 'goal' }]))
+  expect(listeners.map((each) => each.heard)).toEqual(listeners.map(() => [{ session: 'devbox-1', part: 'goal', sequence: expect.any(String) }]))
   expect(unlistenedByNine).toBe(0)
   expect(linkSent(devices.sent, macDevice.id, unlistenMethod)).toBe(1)
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
@@ -2042,13 +2042,13 @@ test("cmod serve tells a cmod/Sessions listener with no matcher every Change but
   for (const each of [every, transcripts, replayed]) await each.caughtUp()
 
   expect(every.heard).toEqual([
-    { session: 's1', part: 'status' },
-    { session: 's1', part: 'running' },
+    { session: 's1', part: 'status', sequence: expect.any(String) },
+    { session: 's1', part: 'running', sequence: expect.any(String) },
   ])
-  expect(transcripts.heard).toEqual([{ session: 's1', part: 'messages' }])
+  expect(transcripts.heard).toEqual([{ session: 's1', part: 'messages', sequence: expect.any(String) }])
   expect(replayed.heard).toEqual([
-    { session: 's1', part: 'status' },
-    { session: 's1', part: 'running' },
+    { session: 's1', part: 'status', sequence: expect.any(String) },
+    { session: 's1', part: 'running', sequence: expect.any(String) },
   ])
   expect(reported).toEqual([])
   for (const each of [every, transcripts, replayed]) await each.client.close()
@@ -2451,4 +2451,73 @@ test("a programChanged whose instance read fails still closes that program's exi
   expect(reported).toEqual([expect.stringContaining('SyntaxError')])
   await holder.client.close()
   serve.close()
+})
+
+function subscribedSessions() {
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const app = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const subscribe = (...args: unknown[]) => app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker', ...args])
+  const change = (part: SessionsChange['part']) => computer.serve.changed({ session: SessionId.parse('worker'), part })
+  return { app, subscribe, change, close: async () => (await app.close(), computer.serve.close()) }
+}
+
+test('subscribe with no after answers the session as a snapshot with its sequence, and a session this computer does not hold answers not held', async () => {
+  const { app, subscribe, change, close } = subscribedSessions()
+  change('status')
+  change('messages')
+
+  const first = await subscribe()
+
+  expect(first.snapshot?.id).toBe(SessionId.parse('worker'))
+  expect(first.changes).toEqual([])
+  expect(Sequence.countOf(first.sequence)).toBe(2)
+  await expect(app.request(methodName(sessionsInterface, 'subscribe'), ['gone'])).rejects.toThrow('No session gone on this computer.')
+  await close()
+})
+
+test("subscribe with the sequence of this epoch answers only the changes after it, and the sequences rise by one for each change of the session", async () => {
+  const { subscribe, change, close } = subscribedSessions()
+  change('status')
+  const { sequence } = await subscribe()
+  change('messages')
+  change('tasks')
+
+  const missed = await subscribe(sequence)
+
+  expect(missed.snapshot).toBeUndefined()
+  expect(missed.changes.map(({ part }) => part)).toEqual(['messages', 'tasks'])
+  expect(missed.changes.map(({ sequence: each }) => Sequence.countOf(each))).toEqual([2, 3])
+  expect(missed.sequence).toBe(missed.changes[1]!.sequence)
+  await close()
+})
+
+test("subscribe with a sequence of another epoch, or older than the last 256 changes, answers a new snapshot", async () => {
+  const { subscribe, change, close } = subscribedSessions()
+  change('status')
+  const { sequence } = await subscribe()
+  for (let each = 0; each < 300; each += 1) change('messages')
+
+  const another = await subscribe(Sequence.of('another', 1))
+  const old = await subscribe(sequence)
+  const recent = await subscribe(Sequence.of(Sequence.epochOf(sequence), 290))
+
+  expect(another.snapshot?.id).toBe(SessionId.parse('worker'))
+  expect(old.snapshot?.id).toBe(SessionId.parse('worker'))
+  expect(recent.snapshot).toBeUndefined()
+  expect(recent.changes).toHaveLength(11)
+  await close()
+})
+
+test('opening a session tells a running Change, so a stream of the session resumes with it', async () => {
+  const opened = { id: ProcessId.of(7, '2026-11-20T10:00:00.000Z'), pid: 7, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const, hasBackgroundWork: false, runner: { kind: 'detached' as const }, isOwned: true }
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? sessionNamed('worker', false) : undefined), open: async () => opened } })
+  const app = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const { sequence } = await app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker'])
+
+  await app.request(methodName(sessionsInterface, 'open'), ['worker'])
+  const missed = await app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker', sequence])
+
+  expect(missed.changes.map(({ part }) => part)).toEqual(['running'])
+  await app.close()
+  computer.serve.close()
 })

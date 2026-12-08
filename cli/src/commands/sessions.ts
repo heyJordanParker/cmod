@@ -23,6 +23,7 @@ import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, startSession } from '../launch.js'
+import { attach } from '../attach.js'
 import { whenParentEnds } from '../process.js'
 import { withScript, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
@@ -49,6 +50,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
+       cmod sessions attach <session>
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
@@ -181,6 +183,15 @@ prompt to a released session resumes it. update --release takes the policy of
 one session as JSON in milliseconds, such as '{"idleAfterMs":"never"}', with
 idleAfterMs, holdWhileShownMs (or false), and maxBackgroundHoldMs, and null
 removes it.
+
+attach is the program a pane runs for a session's whole life, as tmux attach and
+docker attach are. While the session's process runs in a herdr-core terminal,
+it runs hc attach on that terminal, and a session on another device on that
+device's machine, which hc machine ls names. Detach with ctrl+\\, and attach then
+exits 0 while the process keeps running. Once the process ends, as cmod release
+ends it, attach draws the session's title, Released or its process status, and
+its last reply, and enter opens the session again and attaches to its new
+terminal, as does a send or another app's open. q exits 0.
 
 follow prints each message, turn, context, task, and goal change of this
 computer's sessions named as Claude Code saves them, until stopped. It reads
@@ -471,6 +482,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} releases once it is ready, and a prompt before then keeps it.\n`)
     return 0
   }
+  if (command === 'attach') return attach(script.sessions, await named('attach'))
   if (command === 'compact') {
     const session = await named('compact')
     await act(session, 'compact', values['keep'] === undefined ? {} : { keep: values['keep'] })

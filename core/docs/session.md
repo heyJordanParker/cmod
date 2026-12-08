@@ -162,6 +162,7 @@ type SessionCore = {
   update(changes: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null }): Promise<void>
   open(): Promise<SessionProcess>
   release(): Promise<void>
+  subscribe(options?: { after?: Sequence }): AsyncIterable<SessionEvent>
   compact(options?: { keep?: string }): Promise<{ runs: 'now' | 'afterTurn' }>
   mail(options?: { last?: number }): Promise<Mail[]>
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
@@ -214,6 +215,25 @@ A session's Claude Code process stays alive after its work ends and holds memory
 const session = await sessions.get(id)
 await session.update({ release: { idleAfterMs: 'never' } })
 const { isOwned } = await session.open()
+```
+
+### Follow a session with `subscribe`
+
+`subscribe()` yields one ordered stream of a session's changes that an app can resume after a reconnect, as T3 Code's `subscribeThread({ afterSequence })` does, so an app polls nothing.
+
+- The first event is `{ kind: 'snapshot', sequence, session }`: the session as it reads now. Each later event is `{ kind: 'change', sequence, part }`: `part` says what changed, one of `visit`, `running`, `tasks`, `goal`, `status`, `title`, `deleted`, `messages`, `indexed`, and `mail`, and the app reads that part again.
+- `sequence` is a `Sequence`, written `<epoch>:<n>`. The epoch names one run of `cmod serve`, and `n` counts the session's changes from 1. Keep the `sequence` of the last event you handled.
+- `subscribe({ after })` with the `sequence` you kept yields only the changes after it, with no snapshot, when `cmod serve` still holds all of them: it keeps the last 256 changes of each session. An `after` from another epoch, which a restarted `cmod serve` makes, or older than those 256, yields a new snapshot.
+- A change `cmod serve` tells between the moment `subscribe` starts listening and the moment it answers is yielded once, and none is lost or repeated. Ending the loop removes the listener.
+- `subscribe` hears the changes of the `cmod serve` of this computer. A session that no sessions provider holds fails it with `no session <id> on any of your devices.`.
+
+```ts
+let after: Sequence | undefined
+for await (const event of session.subscribe(after === undefined ? {} : { after })) {
+  after = event.sequence
+  if (event.kind === 'snapshot') draw(event.session)
+  else await refresh(event.part)
+}
 ```
 
 ### Read a record

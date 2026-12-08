@@ -309,7 +309,7 @@ test('a session whose status Change says it waits on a dialog moves to Needs you
     expect(working.html).toContain('Working 1')
     expect(working.html).not.toContain('Needs you')
     expect(waiting.html).toContain('Wants permission to run a tool</span>')
-    expect(heard).toContainEqual({ session: SessionId.parse('s1'), part: 'status' })
+    expect(heard).toContainEqual({ session: SessionId.parse('s1'), part: 'status', sequence: expect.any(String) })
     expect(reported).toEqual([])
   } finally {
     await web.stop()
@@ -397,7 +397,8 @@ type RemoteMessage = { readonly id: string; readonly session: string; readonly t
 
 const otherInstance = '.local/share/cmod/instances/demo/sessions-server.json'
 
-function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSession = true }: { readonly answersSession?: boolean } = {}) {
+function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSession = true, holdsListenTo }: { readonly answersSession?: boolean; readonly holdsListenTo?: string } = {}) {
+  const held = Promise.withResolvers<void>()
   const sent: unknown[] = []
   const received: (readonly [string, unknown])[] = []
   const waiting = new Set<() => void>()
@@ -430,6 +431,10 @@ function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSe
       const handle = server.handler(connection)
       return async (method, params, signal) => {
         received.push([method, params])
+        if (method === listenMethod && holdsListenTo !== undefined && (params as { readonly args?: readonly unknown[] }).args?.[0] === holdsListenTo) {
+          for (const each of waiting) each()
+          await held.promise
+        }
         try {
           return await handle(method, params, signal)
         } finally {
@@ -475,7 +480,7 @@ function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSe
     }
     return [...held.values()].filter((each) => session === undefined || each === session).length
   }
-  return { sent, received, reply, tell, end, when, count, listening, instance: JSON.stringify({ address: `unix:${socket}`, pid: process.pid, started: at(0), provides: ['cmod/Sessions'] }) }
+  return { sent, received, reply, tell, end, when, count, listening, letListen: () => held.resolve(), instance: JSON.stringify({ address: `unix:${socket}`, pid: process.pid, started: at(0), provides: ['cmod/Sessions'] }) }
 }
 
 test.concurrent("a new reply in another provider's session reaches the browser once that provider tells its cmod/Sessions Change, with no look on a timer", async () => {
@@ -487,6 +492,23 @@ test.concurrent("a new reply in another provider's session reaches the browser o
   await browser.showing('build-box-1', 'Deployed it on build box r1.')
 
   other.reply('r1', 'Rolled it back on the build box.')
+  const replied = await browser.showing('Rolled it back on the build box.')
+  browser.close()
+  serving.child.kill()
+
+  expect(replied.html).toContain('Rolled it back on the build box.')
+})
+
+test.concurrent("a reply that lands while another provider still registers the open session's listener reaches the browser", async () => {
+  const home = await homeWith({})
+  const other = anotherStore(home, ['r1'], { holdsListenTo: 'r1' })
+  await writeFiles(home, { [otherInstance]: other.instance })
+  const { base, serving } = await served(home)
+  const browser = await browsed(base, serving.printed)
+  await other.when(() => other.listening('r1') > 0)
+
+  other.reply('r1', 'Rolled it back on the build box.')
+  other.letListen()
   const replied = await browser.showing('Rolled it back on the build box.')
   browser.close()
   serving.child.kill()
