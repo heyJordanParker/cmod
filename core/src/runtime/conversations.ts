@@ -1172,7 +1172,11 @@ export function serveConversations({
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])
-      const subscribed = await firstHolding(await providers(), (client) => client.request<SessionSubscribed>(`${sessionsInterface}.subscribe`, [id, ...(request['after'] === undefined ? [] : [request['after']])])).catch((error: unknown) => {
+      const holders: readonly { readonly peer: Pick<RpcClient, 'request'>; readonly identity?: ProviderIdentity }[] = [{ peer: local.client }, ...(await otherProviders())]
+      const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
+        ...(await peer.request<SessionSubscribed>(`${sessionsInterface}.subscribe`, [id, ...(request['after'] === undefined ? [] : [request['after']])])),
+        ...(identity === undefined ? {} : { provider: identity }),
+      })).catch((error: unknown) => {
         throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error
       })
       return subscribed.snapshot === undefined ? subscribed : { ...subscribed, snapshot: asHeld(subscribed.snapshot) }

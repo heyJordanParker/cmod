@@ -7,7 +7,7 @@ import { SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
 import type { Claude } from '../../src/runtime/claude.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
-import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type SessionComputer } from '../../src/runtime/interfaces.js'
+import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
 import { createRouter } from '../../src/runtime/router.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnection } from '../../src/runtime/rpc.js'
@@ -2270,6 +2270,22 @@ test("cmod/UI lists a released core's mod.sidebar.add page as a view, and its Se
   await close()
 })
 
+test("a mod's subscribe to a session on another device names that device's cmod serve, so its changes are heard there", async () => {
+  const devbox = { mod: 'cmod', program: 'cmod', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'devbox' } }
+  const plugin = await heldByStub({
+    [`${sessionsInterface}.subscribe`]: () => {
+      throw new RpcError(rpcCodes.notHeld, 'No session remote on this computer.')
+    },
+    [providerActs.providers]: () => [devbox],
+    [providerActs.call]: (params) => ((params as ProvidedCall).method === 'subscribe' ? { sequence: 'devbox01:4', changes: [] } : null),
+  })
+
+  const answer = await plugin.served.answer({ to: 'cmod', method: conversationMethods.subscribeSession, input: { session: 'remote', after: 'devbox01:4' }, caller: 'demo' })
+  plugin.close()
+
+  expect(answer).toEqual({ value: { sequence: 'devbox01:4', changes: [], provider: devbox } })
+})
+
 async function heldByStub(answers: Readonly<Record<string, (params: unknown) => unknown>>, configure: (fake: FakeClaude) => void = () => undefined) {
   const asked: { readonly method: string; readonly params: unknown }[] = []
   let holder: RpcConnection | undefined
@@ -2277,8 +2293,9 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
     handle: (connection) => async (method, params) => {
       asked.push({ method, params })
       if (method === sessionActs.register) holder = connection
-      if (method === providerActs.providers) return []
-      return answers[method]?.(params) ?? null
+      const answered = answers[method]
+      if (answered !== undefined) return (await answered(params)) ?? null
+      return method === providerActs.providers ? [] : null
     },
     now: () => Date.now(),
   })

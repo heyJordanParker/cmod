@@ -225,7 +225,7 @@ const { isOwned } = await session.open()
 - `sequence` is a `Sequence`, written `<epoch>:<n>`. The epoch names one run of `cmod serve`, and `n` counts the session's changes from 1. Keep the `sequence` of the last event you handled.
 - `subscribe({ after })` with the `sequence` you kept yields only the changes after it, with no snapshot, when `cmod serve` still holds all of them: it keeps the last 256 changes of each session. An `after` from another epoch, which a restarted `cmod serve` makes, or older than those 256, yields a new snapshot.
 - A change `cmod serve` tells between the moment `subscribe` starts listening and the moment it answers is yielded once, and none is lost or repeated. Ending the loop removes the listener.
-- `subscribe` hears the changes of the `cmod serve` of this computer. A session that no sessions provider holds fails it with `no session <id> on any of your devices.`.
+- `subscribe` hears the changes of the `cmod serve` that holds the session, on this computer or on another of your devices. A session that no sessions provider holds fails it with `no session <id> on any of your devices.`.
 
 ```ts
 let after: Sequence | undefined

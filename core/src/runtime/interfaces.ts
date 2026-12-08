@@ -88,7 +88,7 @@ export type SessionsChange = { readonly session: SessionId; readonly part: Sessi
 
 export type SequencedChange = SessionsChange & { readonly sequence: Sequence }
 
-export type SessionSubscribed = { readonly sequence: Sequence; readonly changes: readonly SequencedChange[]; readonly snapshot?: SessionData }
+export type SessionSubscribed = { readonly sequence: Sequence; readonly changes: readonly SequencedChange[]; readonly snapshot?: SessionData; readonly provider?: ProviderIdentity }
 
 export const keptChanges = 256
 
@@ -1553,7 +1553,7 @@ export type Providers = {
   provided(): readonly string[]
   provide(name: string, methods: Implementation): Provided
   providers(name: string): Promise<Readonly<Record<string, unknown>>[]>
-  serveProvider(name: string): Readonly<Record<string, unknown>>
+  serveProvider(name: string, at?: ProviderIdentity): Readonly<Record<string, unknown>>
   answer(method: string, input: unknown, caller: string, signal: AbortSignal): Promise<unknown> | undefined
 }
 
@@ -1615,7 +1615,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
       const listed = (await call(cmodPluginName, interfaceMethods.providers, { name: named })) as ProviderList
       return [...listed.mods.map((mod) => client(named, { mod, device: listed.device })), ...listed.programs.map((identity) => client(named, identity))]
     },
-    serveProvider: (named) => client(named, { mod: cmodPluginName, program: cmodPluginName }),
+    serveProvider: (named, at) => client(named, at ?? { mod: cmodPluginName, program: cmodPluginName }),
     answer,
   }
 }

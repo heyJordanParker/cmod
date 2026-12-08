@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.2.1] - 2026-12-08
+
+### Fixed
+
+- `session.subscribe()` on a session that runs on another of your devices yields its changes as they happen. Before, it yielded the snapshot and the missed changes, then nothing, because it listened only to this computer's `cmod serve`.
+
 ## [16.2.0] - 2026-12-08
 
 ### Added

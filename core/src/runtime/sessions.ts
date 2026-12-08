@@ -24,7 +24,7 @@ import { messageOf } from '../utils/text.js'
 import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
 import { callFiles, type HomeFolders, type HookFields } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
-import type { Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
+import type { ProviderIdentity, Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
 
 export type Listened = { readonly event: RecordEvent; readonly matcher: SentMatcher | undefined; readonly onFailure?: 'refuse'; readonly scope?: Scope; readonly timeoutMs?: number }
 
@@ -169,7 +169,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
-export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
+export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
   const call = <Answer>(method: string, input: unknown) => claude.cmod.call({ to: cmodPluginName, method, input }) as Promise<Answer>
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
@@ -435,18 +435,28 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       if (hearChanges === undefined) throw new Error(`${name}: subscribe needs a connection to cmod serve, which this code lacks.`)
       const heard: SequencedChange[] = []
       let wake: (() => void) | undefined
-      const listening = hearChanges(session, (change) => {
+      const subscribed = (since: Sequence | undefined) => call<SessionSubscribed>(conversationMethods.subscribeSession, { session, ...(since === undefined ? {} : { after: since }) })
+      const first = await subscribed(after)
+      const listening = hearChanges(session, first.provider, (change) => {
         heard.push(change)
         wake?.()
       })
       try {
         await listening.ready
-        const answer = await call<SessionSubscribed>(conversationMethods.subscribeSession, { session, ...(after === undefined ? {} : { after }) })
-        let last = answer.sequence
-        if (answer.snapshot !== undefined) {
-          const snapshot = answer.snapshot
-          yield { kind: 'snapshot', sequence: answer.sequence, session: sessionOf(() => snapshot, undefined, false, false) as unknown as Session }
-        } else for (const { sequence, part } of answer.changes) yield { kind: 'change', sequence, part }
+        const caught = await subscribed(first.sequence)
+        let last = first.sequence
+        for (const answer of [first, caught]) {
+          if (answer.snapshot !== undefined) {
+            const snapshot = answer.snapshot
+            yield { kind: 'snapshot', sequence: answer.sequence, session: sessionOf(() => snapshot, undefined, false, false) as unknown as Session }
+            last = answer.sequence
+          } else
+            for (const { sequence, part } of answer.changes) {
+              if (!isPast(sequence, last) && answer === caught) continue
+              yield { kind: 'change', sequence, part }
+              last = sequence
+            }
+        }
         for (;;) {
           const next = heard.shift()
           if (next === undefined) {
