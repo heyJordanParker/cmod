@@ -230,13 +230,17 @@ export type LaunchSpec = { readonly program: string; readonly args: readonly str
 
 export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
 
-export type TaskStartArgs<H extends HarnessName = 'claude-code'> = {
+type StartFields<H extends HarnessName> = {
   readonly prompt: string
   readonly title: string
   readonly model?: string
   readonly metadata?: JsonValue
   readonly color?: string
-} & Harnesses[H]['settings'] &
+} & Harnesses[H]['settings']
+
+export type SessionStart<H extends HarnessName = 'claude-code'> = StartFields<H> & { readonly harness?: H; readonly cwd?: string; readonly device?: string }
+
+export type TaskStartArgs<H extends HarnessName = 'claude-code'> = StartFields<H> &
   ({ readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly fork?: never } | { readonly fork: true | { readonly at: string }; readonly harness?: never; readonly cwd?: never; readonly device?: never })
 
 export type ToolCallArgs = {
@@ -469,6 +473,7 @@ export type Sessions = {
   readonly current: CurrentSession
   list(options?: ListOptions): Promise<Session[]>
   harnesses(): Promise<string[]>
+  start<H extends HarnessName = 'claude-code'>(start: SessionStart<H>): Promise<Session>
   get(id: SessionId): Promise<Session>
   search(text: string, matcher?: Matcher<Message>, options?: SearchOptions): AsyncIterable<Message>
 }

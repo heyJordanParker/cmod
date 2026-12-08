@@ -1,11 +1,11 @@
-import { instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
-import { DeviceId, MailId, Sequence, SessionId } from '../ids.js'
+import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
+import { DeviceId, HarnessId, MailId, Sequence, SessionId } from '../ids.js'
 import type { Device } from '../session/context/turn/device.js'
-import type { SessionData } from '../session/conversation.js'
+import type { SessionData, TaskData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { ListOptions, SendReceipt, SessionPart, SessionProcess } from '../session/session.js'
+import type { HarnessName, ListOptions, SendReceipt, SessionPart, SessionProcess, TaskStartArgs } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -410,6 +410,7 @@ export type SessionComputer = {
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId): Promise<boolean>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<SessionProcess>
+  start(task: TaskStartArgs): Promise<TaskData>
   release(session: SessionId): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
@@ -652,6 +653,30 @@ export function routeSessions({
     }
   }
 
+  const start = async (task: unknown): Promise<SessionData> => {
+    if (!isObject(task) || typeof task['title'] !== 'string' || task['title'].trim() === '' || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task with a title and a prompt.`)
+    if (task['fork'] !== undefined) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start begins a new conversation, so it takes no fork. A session's fork copies its conversation.`)
+    const { device: named, ...here } = task
+    const mine = await device()
+    if (named === undefined || named === mine.name || named === mine.id) {
+      const given = here as TaskStartArgs<HarnessName>
+      const started = await computer.start(given)
+      const session = SessionId.parse(started.id)
+      changed({ session, part: 'running' })
+      const cwd = given.cwd ?? ''
+      return { id: session, title: started.title, project: cwd, cwd, model: given.model ?? '', harness: HarnessId.parse(given.harness ?? claudeCodeHarness), isHeadless: false, metadata: isObject(given.metadata) ? given.metadata : {}, startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, device: mine }
+    }
+    const runners = (await providers.list(sessionsInterface)).filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
+    for (const runner of runners) {
+      try {
+        return (await providers.call({ interface: sessionsInterface, method: 'start', args: [here], ...runner })) as SessionData
+      } catch (error) {
+        if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound))) throw error
+      }
+    }
+    throw new RpcError(rpcCodes.notHeld, `No cmod serve on ${String(named)} starts sessions, so the session did not start. Leave device out to start it on ${mine.name}.`)
+  }
+
   const harnesses = async () => {
     const here = await device()
     const local = (await providers.list(harnessInterface)).filter((other) => other.device === undefined || other.device.id === here.id)
@@ -776,6 +801,7 @@ export function routeSessions({
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     harnesses,
+    start,
     subscribe: async (session: SessionId, after?: unknown): Promise<SessionSubscribed> => {
       const before = latestOf(session)
       const found = await computer.session(session, registeredSession, toldAt())
@@ -840,10 +866,11 @@ export function routeSessions({
     if (typeof client !== 'string' || client === '') throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the client that shows the parts, a name its app picks.`)
     if (!Array.isArray(parts) || !parts.every((each) => isObject(each) && typeof each['mod'] === 'string' && typeof each['id'] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the parts it shows as { mod, id }[].`)
     const isHost = isObject(options) && options['isHost'] === true
-    if (parts.length > 0 || isHost) shownAt.set(session as SessionId, now())
+    const isVisible = parts.length > 0 || isHost || (isObject(options) && options['isVisible'] === true)
+    if (isVisible) shownAt.set(session as SessionId, now())
     const sets = shownSets.get(session) ?? new Map<string, ShownSet>()
     shownSets.set(session, sets)
-    if (parts.length === 0 && !isHost) sets.delete(client)
+    if (!isVisible) sets.delete(client)
     else sets.set(client, { parts: (parts as readonly ShownPart[]).map(({ mod, id }) => ({ mod, id })), isHost, until: now() + showLeaseMs })
     after(showLeaseMs, () => tellShown(session))
     tellShown(session)

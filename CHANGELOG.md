@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.3.0] - 2026-12-08
+
+### Added
+
+- `sessions.start({ title, prompt })` starts a session that no session owns and answers it. `cwd` picks its folder, the session's project by default, `device` the device it runs on, and `harness`, `model`, and the harness's settings how it runs. cmod releases its Claude Code once it idles. A `cmod/Sessions` provider answers the new method `start(task)` with the started session.
+- `cmod sessions start` outside Claude Code starts a session of its own in `--cwd` or the folder the command runs in, on `--device` or this computer. Before, it refused to start anything outside a session.
+- A session cmod starts in a folder Claude Code has never trusted starts at once. The Claude Code harness marks the folder trusted in Claude Code's `.claude.json`, unless it or a folder above it already is. Before, the session stopped on Claude Code's trust question in a terminal nobody watched.
+- `cmod ui show <session> <client> --visible`, and `show(session, client, [], { isVisible: true })` on `cmod/UI`, say an app shows the session's screen with no view or page, such as a terminal tab, so cmod holds off releasing its Claude Code.
+
+### Fixed
+
+- A running session cmod did not open, such as one a person started in a Herdr tab, names its herdr-core terminal as its process's `runner`, so an app can attach to it. Before, only a session cmod started named its terminal.
+
 ## [16.2.1] - 2026-12-08
 
 ### Fixed

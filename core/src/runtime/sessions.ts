@@ -50,6 +50,7 @@ export const conversationMethods = {
   sessionColor: 'cmod:sessionColor',
   sessionMetadata: 'cmod:sessionMetadata',
   harnesses: 'cmod:harnesses',
+  start: 'cmod:start',
 } as const
 
 export type ToldMetadata = SessionMetadata & { readonly session: SessionId }
@@ -751,6 +752,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       },
       list: async (options: ListOptions = {}) => (await call<SessionData[]>(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call<string[]>(conversationMethods.harnesses, {}),
+      start: async (start) => listed(await call<SessionData>(conversationMethods.start, start.metadata === undefined ? start : { ...start, metadata: withMetadataEntry({}, name, start.metadata) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
       get: async (id: string) => (id === current.id ? currentSession : listed(await call<SessionData>(conversationMethods.session, { session: id }))),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher),
     },

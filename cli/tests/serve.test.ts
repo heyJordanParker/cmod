@@ -437,6 +437,25 @@ esac
   expect([(ended as RpcError).message, (ended as RpcError).code]).toEqual(['No session ended runs in a herdr-core terminal on this computer.', rpcCodes.notHeld])
 })
 
+test.concurrent("a running session cmod did not open names the herdr-core terminal that runs it, so an app can attach to it", async () => {
+  const home = await servedFiles(await temporaryHome(), { procStart: await startOf(process.pid), startedAt: Date.parse('2026-12-08T09:00:00.000Z') })
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+[ "$1" = connect ] || exit 2
+read -r line
+case "$line" in
+  *terminal.list*) echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t4","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
+esac
+`,
+  })
+  const { client, stop } = await servedHome({}, home)
+
+  const found = await client.request<{ readonly process?: { readonly runner?: unknown; readonly isOwned?: boolean } }>('cmod/Sessions.session', ['older'])
+  stop()
+
+  expect([found.process?.runner, found.process?.isOwned]).toEqual([{ kind: 'terminal', terminal: 't4' }, false])
+})
+
 test.concurrent('a failure cmod serve reports reaches the Log from its own file, counted on each repeat, and still reaches standard error', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { '.local/share/cmod/visited.json': '{ not json' })

@@ -151,6 +151,37 @@ esac
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
+test('cmod sessions start outside Claude Code starts a session no session owns in a herdr-core terminal of its own, and Claude Code trusts its folder and every folder inside it from the start', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, {
+    'work/api/.keep': '',
+    '.claude.json': JSON.stringify({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'] } } }),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade every dependency.', '--title', 'Upgrade', '--model', 'haiku', '--cwd', work, '--json')
+  const trusted = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as unknown
+  const inside = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade the API.', '--title', 'API', '--cwd', join(work, 'api'), '--json')
+  const after = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as unknown
+  const args = await lines(home, 'hc-args')
+  const claudeAt = args.indexOf('--') + 1
+  const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
+
+  expect([started.exitCode, started.stderr, inside.exitCode, inside.stderr]).toEqual([0, '', 0, ''])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--cwd', work, '--'])
+  expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku'])
+  expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: '', title: 'Upgrade', model: 'haiku' })
+  expect(trusted).toEqual({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'], hasTrustDialogAccepted: true } } })
+  expect(after).toEqual(trusted)
+})
+
 test("a task cmod starts in a herdr-core terminal runs with the environment the person's login shell sets, though herdr-core runs it in its own", async () => {
   const home = await backgroundHome()
   await writeFiles(home, {

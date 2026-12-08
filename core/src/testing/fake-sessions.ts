@@ -179,6 +179,14 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       return { sequence: Sequence.of(testEpoch, 0), changes: [], snapshot: session.data }
     },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
+    [conversationMethods.start](request) {
+      const title = typeof request['title'] === 'string' ? request['title'] : ''
+      if (title.trim() === '' || typeof request['prompt'] !== 'string') throw new Error('cmod/Sessions.start takes a task with a title and a prompt.')
+      const at = now()
+      const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
+      const started = keep({ id: SessionId.parse(`started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true })
+      return started.data
+    },
     [conversationMethods.search](request) {
       const words = wordsOf(String(request['text']))
       if (words.length === 0) throw new Error('cmod sessions search takes at least one word to find.')

@@ -2453,6 +2453,21 @@ test("a mod lists the sessions whose metadata holds what it names, and the harne
   plugin.close()
 })
 
+test("a mod starts a session no session owns through cmod serve's cmod/Sessions, in its own project unless it names a folder, with its metadata entry, and gets the session back", async () => {
+  const started = { id: 'started-1', title: 'Upgrade', project: '/work/app', cwd: '/work/app', model: 'sonnet', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-12-08T10:00:00.000Z', lastAt: '2026-12-08T10:00:00.000Z', isRunning: true }
+  const plugin = await heldByStub({ [`${sessionsInterface}.start`]: () => started })
+
+  const session = await plugin.sessions.start({ title: 'Upgrade', prompt: 'Upgrade every dependency.', model: 'sonnet', metadata: { effort: 'high' } })
+  await plugin.sessions.start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox' })
+
+  expect([session.id, session.title, session.cwd]).toEqual(['started-1', 'Upgrade', '/work/app'])
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.start`).map(({ params }) => params)).toEqual([
+    [{ cwd: '/work/app', title: 'Upgrade', prompt: 'Upgrade every dependency.', model: 'sonnet', metadata: { demo: { effort: 'high' } } }],
+    [{ cwd: '/srv/app', title: 'Deploy', prompt: 'Deploy it.', device: 'devbox' }],
+  ])
+  plugin.close()
+})
+
 test("a background task or fork starts with the starting mod's metadata entry, and a task of another harness starts in the background on the provider that runs that harness", async () => {
   const ran: string[][] = []
   const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }

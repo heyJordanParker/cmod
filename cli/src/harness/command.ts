@@ -5,7 +5,7 @@ import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { whenParentEnds } from '../process.js'
-import { capabilities, detach, exportSession, followClaudeCode, fork, importSession, launch, snapshot } from './claude-code.js'
+import { capabilities, detach, exportSession, followClaudeCode, fork, importSession, launch, snapshot, trustFolder } from './claude-code.js'
 
 export const summary = "Run the claude-code adapter, which provides cmod/Harness for cmod serve."
 
@@ -35,8 +35,9 @@ export async function run(argv: string[]): Promise<number> {
   followClaudeCode((change) => provided?.tell('Change', change), report)
   provided = provide(harnessInterface, {
     capabilities: () => capabilities,
-    launch: (intent) => {
+    launch: async (intent) => {
       const spec = launch(intent)
+      await trustFolder(spec.cwd)
       return { ...spec, args: [...spec.args], env: { ...spec.env } }
     },
     fork: (source, options) => fork(NativeId.parse(source), options ?? {}),

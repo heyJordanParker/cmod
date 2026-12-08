@@ -35,6 +35,7 @@ const noSessions: Computer = {
   stop: async () => false,
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
+  start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
 }
 
@@ -918,6 +919,33 @@ test("cmod serve tells a session's cmod plugin the parts its apps show, tells no
   serve.close()
 })
 
+test("an app's show with isVisible and no parts counts the session as shown for its release, and tells its cmod plugin nothing", async () => {
+  const { serve, fetch, clock } = servedComputer()
+  const told: unknown[] = []
+  const plugin = connectRpc({
+    call: addressCall(fetch, 'unix:/store/serve.sock'),
+    handle: async (method, params) => {
+      if (method === '$/ui') told.push((params as { readonly args: readonly unknown[] }).args)
+      return null
+    },
+    clock: retriesAtOnce,
+  })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const before = serve.shownAt(SessionId.parse('s1'))
+
+  await app.request(methodName(uiInterface, 'show'), ['s1', 'anyhost:tab-3', [], { isVisible: true }])
+  const shown = serve.shownAt(SessionId.parse('s1'))
+  clock.pass(showLeaseMs)
+
+  expect(before).toBeUndefined()
+  expect(shown).toBe(clock.now() - showLeaseMs)
+  expect(told).toEqual([])
+  await app.close()
+  await plugin.close()
+  serve.close()
+})
+
 test("cmod serve tells a session's cmod plugin it is hosted while one app's show says isHost, even with no parts, until that app's host lapses", async () => {
   const { serve, fetch, clock } = servedComputer()
   const told: unknown[] = []
@@ -1097,6 +1125,35 @@ test("a session lists another device's sessions over the message channel, and a 
   expect(listed?.map((each) => [each.id, each.device])).toEqual([['devbox-1', devboxDevice]])
   expect(started).toEqual([['devbox-1', 'send', { type: 'prompt', text: unsigned(1, 'Run it again') }]])
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await devices.close()
+})
+
+test("cmod serve starts a session no session owns on this computer, or on the device the task names, and refuses a device it reaches no cmod serve on", async () => {
+  const startedOn: unknown[] = []
+  const startOn = (name: string, id: string) => async (task: unknown) => {
+    startedOn.push([name, task])
+    return { id, title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-08T10:00:00.000Z', isBackground: true }
+  }
+  const devices = linkedDevices({ ...noSessions, start: startOn('devbox', 'devbox-new') } as never, { ...noSessions, start: startOn('mac', 'mac-new') } as never)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const start = (task: object) => app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [task])
+
+  const here = await start({ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' })
+  const there = await start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox' })
+  const nowhere = await start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'boat-2' }).catch((error: unknown) => (error as RpcError).message)
+  const untitled = await start({ title: ' ', prompt: 'Deploy it.' }).catch((error: unknown) => (error as RpcError).message)
+
+  expect([here.id, there.id]).toEqual(['mac-new', 'devbox-new'])
+  expect(startedOn).toEqual([
+    ['mac', { title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }],
+    ['devbox', { title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app' }],
+  ])
+  expect(nowhere).toBe('No cmod serve on boat-2 starts sessions, so the session did not start. Leave device out to start it on mac.')
+  expect(untitled).toBe('cmod/Sessions.start takes a task with a title and a prompt.')
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
   await devices.close()
 })
 
