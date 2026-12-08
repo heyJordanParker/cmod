@@ -10,8 +10,8 @@
       "description": "Claude Mod Manager: fetches the cmod program for every mod, runs the uninstall step of each mod Claude Code removes, and carries calls from one mod to another.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/cmod/releases/download/v16.6.2/cmod-16.6.2.zip",
-        "sha256": "0d9bd8340eed01f3095a361853d4443f2a78fe52ed07c148cd992b460f087115"
+        "url": "https://github.com/heyJordanParker/cmod/releases/download/v16.7.0/cmod-16.7.0.zip",
+        "sha256": "6a32a1dd4ff15e7a597f0c618ca3959a04869a39a3dd39306d5f2b154841bd29"
       }
     }
   ]
