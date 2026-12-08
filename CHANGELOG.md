@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.6.2] - 2026-12-09
+
+### Fixed
+
+- Starting a session, and reading or acting on one on this computer, never waits on another device. Before, cmod listed every linked device first and waited up to 30 seconds for one it could not reach, so an app showed "Starting Claude Code…" while a plain `claude` started at once. A list across devices now skips a device not yet reached, as T3 Code skips an environment that is down.
+
 ## [16.6.1] - 2026-12-08
 
 ### Fixed
