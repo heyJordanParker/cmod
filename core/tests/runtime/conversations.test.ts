@@ -1362,7 +1362,7 @@ test('a lookup of one session asks cmod serve for that id and lists no session, 
   expect(lists).toBe(0)
 })
 
-test("a background session's cmod plugin records its task's answer at the session's first stop, the session that started it closes the task, and gets the answer once, as Claude Code's own message from the task, as Claude Code tells a parent its background agent finished", async () => {
+test("a background session's first answer closes its task in the session that started it, and every answer, a follow-up's too, reaches that session as Claude Code's own message from the task, as T3 Code wakes a parent at each delegated task's end", async () => {
   const disk = fakeFiles({})
   const saved = async (session: string) => Promise.all((await disk.list(`/store/data/cmod/tasks/${session}`).catch(ifMissing([]))).map(async (file) => JSON.parse(await disk.read(`/store/data/cmod/tasks/${session}/${file.name}`)) as unknown))
   const serve = fakeServe(() => ({ read: async (session, part) => (part === 'tasks' ? saved(session) : part === 'state' ? null : []) }), { device: async () => testDevice })
@@ -1396,11 +1396,11 @@ test("a background session's cmod plugin records its task's answer at the sessio
   expect(await saved('starter')).toEqual([ended])
   expect(background.fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toHaveLength(1)
   expect((await starter.served.answer({ to: 'cmod', method: conversationMethods.tasks, input: { session: 'starter' }, caller: 'demo' }))?.value).toEqual([ended])
-  expect(background.fake.calls.filter((each) => each.call === 'session.send').map((each) => each.args[0])).toEqual([{ to: { sessionId: 'starter' }, text: 'Upgraded.' }])
+  expect(background.fake.calls.filter((each) => each.call === 'session.send').map((each) => each.args[0])).toEqual([{ to: { sessionId: 'starter' }, text: 'Upgraded.' }, { to: { sessionId: 'starter' }, text: 'Still upgraded.' }])
   expect(starter.fake.calls.filter((each) => each.call === 'prompt.submit')).toEqual([])
 })
 
-test('a fork started outside any session answers at its first stop and writes no task file, because no session owns the task', async () => {
+test('a fork started outside any session writes no task file and mails no answer, because no session owns the task', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -1413,8 +1413,8 @@ test('a fork started outside any session answers at its first stop and writes no
   await router.dispatch('classic.Stop', { session_id: 'test-session', last_assistant_message: 'Parsed.' } as never, async () => ({}))
   await fake.settle()
 
-  expect(await fake.claude.store.get('cmod:task-answered:test-session')).toBe(true)
   expect(fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toEqual([])
+  expect(fake.calls.filter((each) => each.call === 'session.send')).toEqual([])
 })
 
 test("every new session records at its first start whether it runs headless, from Claude Code's isInteractive alone, whatever the apps show it", async () => {

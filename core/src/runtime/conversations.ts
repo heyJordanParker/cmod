@@ -1095,14 +1095,15 @@ export function serveConversations({
     const { env } = await claude.settings.read()
     const asked = isObject(env) ? env[taskVariable] : undefined
     if (typeof asked !== 'string') return
-    const answered = `cmod:task-answered:${session}`
-    if ((await claude.store.get(answered)) === true) return
-    await claude.store.set(answered, true)
     const { session: from, ...task } = JSON.parse(asked) as TaskData & { readonly session: string }
     if (from === '') return
-    const closed: TaskData = { ...task, id: session, closedAt: new Date().toISOString() }
-    await claude.fs.write(`${backgroundTasks}/${from}/${session}.json`, JSON.stringify(closed))
-    local.client.notify(sessionActs.changed, { session: from, part: 'tasks' })
+    const answered = `cmod:task-answered:${session}`
+    if ((await claude.store.get(answered)) !== true) {
+      await claude.store.set(answered, true)
+      const closed: TaskData = { ...task, id: session, closedAt: new Date().toISOString() }
+      await claude.fs.write(`${backgroundTasks}/${from}/${session}.json`, JSON.stringify(closed))
+      local.client.notify(sessionActs.changed, { session: from, part: 'tasks' })
+    }
     if (answer.trim() === '') return
     await actOn(from, 'send', { type: Prompt, text: answer, from: { session, title: task.title } }, { caller: cmodPluginName })
   }
