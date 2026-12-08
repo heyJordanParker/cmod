@@ -467,13 +467,18 @@ export function serveConversations({
 
   const providers = async () => [local.client, ...(await otherProviders()).map((other) => other.peer)]
 
+  async function* serveFirst(): AsyncGenerator<Pick<RpcClient, 'request'>> {
+    yield local.client
+    for (const other of await otherProviders()) yield other.peer
+  }
+
   const isNotHeld = (error: unknown): error is RpcError => error instanceof RpcError && error.code === rpcCodes.notHeld
 
   const sessionsAsk = (client: Pick<RpcClient, 'request'>) => (method: string, args: readonly unknown[]) => client.request(`${sessionsInterface}.${method}`, args)
 
-  const firstHolding = async <Item, Value>(items: readonly Item[], ask: (item: Item) => Promise<Value>): Promise<Value> => {
+  const firstHolding = async <Item, Value>(items: Iterable<Item> | AsyncIterable<Item>, ask: (item: Item) => Promise<Value>): Promise<Value> => {
     let last = new RpcError(rpcCodes.notHeld, 'No sessions provider answers.')
-    for (const item of items) {
+    for await (const item of items) {
       try {
         return await ask(item)
       } catch (error) {
@@ -485,7 +490,7 @@ export function serveConversations({
   }
 
   const read = async <Value>(id: string, part: string, options: Request = {}): Promise<Value> =>
-    firstHolding(await providers(), (client) => client.request<Value>(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error: unknown) => {
+    firstHolding(serveFirst(), (client) => client.request<Value>(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error: unknown) => {
       throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error
     })
 
@@ -495,7 +500,7 @@ export function serveConversations({
     return lists.flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id)))
   }
 
-  const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(await providers(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
+  const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
 
   let color: SessionColor = { session: noSession }
   let onColor: (told: SessionColor) => void = () => undefined

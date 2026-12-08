@@ -561,8 +561,11 @@ async function startProgram(home: string, program: string) {
 }
 
 async function listsDevices(on: DeviceHome, ...devices: readonly DeviceHome[]) {
+  const nextChange = await serveChanges(on.home).listen('cmod/Providers', { interface: 'cmod/Sessions' })
   await writeFiles(on.home, { 'devices.json': JSON.stringify(devices.map(({ device, address }) => ({ ...device, address }))) })
   await startProgram(on.home, 'devices-provider')
+  const unreached = new Set<string>(devices.map(({ device }) => device.id))
+  while (unreached.size > 0) unreached.delete(((await nextChange()) as { readonly device: { readonly id: string } }).device.id)
 }
 
 const transcript = (session: string, folder: string) =>

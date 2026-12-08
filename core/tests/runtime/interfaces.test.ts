@@ -1159,6 +1159,27 @@ test("cmod serve starts a session no session owns on this computer, or on the de
   await devices.close()
 })
 
+test('cmod serve starts a session and lists this computer\'s providers at once while a device the cmod/Devices provider lists never answers, and lists across devices without it', async () => {
+  const silent = { route: () => new Promise<never>(() => undefined) } as unknown as RpcRoutes
+  const started = { id: SessionId.parse('mac-new'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-09T10:00:00.000Z', isBackground: true }
+  const { connect, fetch, serve } = servedComputer({ '/store/studio.sock': silent }, {}, { computer: { ...noSessions, start: async () => started } as never })
+  const anyhost = connect('anyhost', { mod: 'anyhost', program: 'relay' })
+  anyhost.served.provide('cmod/Devices', { devices: () => [{ id: 'studio-id', name: 'studio', address: 'unix:/store/studio.sock' }] })
+  await anyhost.client.request('$/providers', { interface: 'cmod/Devices' })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const session = await app.request<{ readonly id: string }>(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }])
+  const here = await app.request<readonly ProviderIdentity[]>('$/providers', { interface: 'cmod/Devices', device: 'mac-id' })
+  const everywhere = await app.request<readonly ProviderIdentity[]>('$/providers', { interface: 'cmod/Devices' })
+
+  expect(session.id).toBe('mac-new')
+  expect(here.map((each) => [each.mod, each.device?.name])).toEqual([['anyhost', 'mac']])
+  expect(everywhere.map((each) => [each.mod, each.device?.name])).toEqual([['anyhost', 'mac']])
+  await app.close()
+  await anyhost.client.close()
+  serve.close()
+})
+
 test('cmod serve acts on no session it does not hold while another device runs it, so a message never starts a second copy there and is not stored here, and acts on one no device runs', async () => {
   const resumed: unknown[] = []
   const watched = watchedMail()

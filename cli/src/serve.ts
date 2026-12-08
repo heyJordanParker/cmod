@@ -349,10 +349,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
   })
 
-  const localProviders = async () => {
-    const here = (await device).device?.id
-    return (await routing.providers.list(harnessInterface)).filter((provider) => provider.device === undefined || provider.device.id === here)
-  }
+  const localProviders = async () => routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }))
   const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
   const statuses = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor]), name: entry.name }]))

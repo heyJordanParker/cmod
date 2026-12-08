@@ -641,8 +641,7 @@ export function routeSessions({
   }
 
   const providersHere = async (): Promise<ProviderIdentity[]> => {
-    const here = await device()
-    return (await providers.list(sessionsInterface)).filter((other) => other.mod !== cmodPluginName && (other.device === undefined || other.device.id === here.id))
+    return (await providers.list(sessionsInterface, (await device()).id)).filter((other) => other.mod !== cmodPluginName)
   }
 
   const harnessOf = async (provider: ProviderIdentity): Promise<readonly string[]> => {
@@ -710,8 +709,7 @@ export function routeSessions({
   }
 
   const harnesses = async () => {
-    const here = await device()
-    const local = (await providers.list(harnessInterface)).filter((other) => other.device === undefined || other.device.id === here.id)
+    const local = await providers.list(harnessInterface, (await device()).id)
     return [...new Set((await Promise.all(local.map(harnessOf))).flat())].sort()
   }
 
@@ -1075,7 +1073,7 @@ export type ProgramReach = { readonly store: string; readonly files: InstanceFil
 
 export type ProviderRouting = {
   handler(connection: RpcConnection, method: string, params: unknown, signal: AbortSignal): Promise<unknown> | undefined
-  list(name: string): Promise<ProviderIdentity[]>
+  list(name: string, device?: string): Promise<ProviderIdentity[]>
   call(called: ProvidedCall, signal?: AbortSignal): Promise<unknown>
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
@@ -1200,7 +1198,6 @@ export function routeProviders({
     const stamped = (identities: readonly ProviderIdentity[]) => identities.map((identity) => ({ ...identity, device: here }))
     const self = { mod: cmodPluginName, program: cmodPluginName }
     if (asked !== undefined) return asked === here.id ? stamped([...(await ownOf(name)), ...(isOwn(name) && name !== providersInterface ? [self] : [])]) : []
-    await following
     const carried = await Promise.all(
       [...devices.entries()]
         .filter(([, each]) => isReached(each))
@@ -1315,28 +1312,21 @@ export function routeProviders({
       void carry(carrier, id, { jsonrpc: '2.0', id: asked, error: { code: rpcCodes.closed, message: `This cmod serve holds no link to device ${id}, so it answers nothing from it.` } }).catch(report)
   }
 
-  const reachDevice = async ({ id, name, address }: Pick<Device, 'id' | 'name'> & { readonly address: string }, reach: ProgramReach) => {
+  const reachDevice = ({ id, name, address }: Pick<Device, 'id' | 'name'> & { readonly address: string }, reach: ProgramReach) => {
     const listeners = listenersOf(id)
-    let reached: () => void = () => undefined
-    const isReached = new Promise<void>((resolve) => {
-      reached = resolve
-    })
     const client = connectRpc({
       call: addressCall(reach.fetch, address),
       handle: heardBy(listeners, `the cmod serve of ${name}`),
       onConnect: async (connected) => {
-        reached()
         deviceProviders.delete(id)
         changed(undefined, { id, name })
         await listeners.replay(connected)
       },
-      onError: () => reached(),
       clock: reach.clock,
       keepsConnecting: true,
     })
     devices.set(id, { name, address, client, listeners })
     forward(id, client)
-    await isReached
   }
 
   const connectDevices = async () => {
@@ -1360,8 +1350,10 @@ export function routeProviders({
       else if (isLinked(each)) each.name = kept.name
     }
     const added = [...wanted.values()].filter((each) => !devices.has(each.id))
-    for (const each of added) if (each.address === undefined) linkTo(each.id, each.name, each.carrier, undefined)
-    await Promise.all(added.map(({ address, ...each }) => (address === undefined || programs === undefined ? undefined : reachDevice({ ...each, address }, programs))))
+    for (const { address, ...each } of added) {
+      if (address === undefined) linkTo(each.id, each.name, each.carrier, undefined)
+      else if (programs !== undefined) reachDevice({ ...each, address }, programs)
+    }
   }
 
   const followDevices = () => {
@@ -1503,7 +1495,7 @@ export function routeProviders({
       if (method.startsWith('$/') || dot === -1 || isOwn(method.slice(0, dot))) return undefined
       return call(connection, { interface: method.slice(0, dot), method: method.slice(dot + 1), args: Array.isArray(params) ? params : [] }, signal)
     },
-    list: (name) => listed(name, undefined),
+    list: (name, device) => listed(name, device),
     call: (called, signal) => call(undefined, called, signal),
     async hear(listening, provider, heard) {
       const target = await targetOf(listening.interface, provider)
