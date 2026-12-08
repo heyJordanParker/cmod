@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.7.0] - 2026-12-09
+
+### Changed
+- `cmod serve` keeps each session's release policy on the computer that runs it, and `Session.update({ release })` and `cmod sessions update --release` no longer write it into the session's transcript. A policy set before this version is dropped once, so the session falls back to the global policy until it is set again.
+
+### Fixed
+- `Session.update({ release })` now works for a session whose Claude Code still runs an older cmod plugin. Before, that plugin refused it with `update takes title, color, and metadata, not release.`, so most per-session policies never applied.
+
 ## [16.6.2] - 2026-12-09
 
 ### Fixed

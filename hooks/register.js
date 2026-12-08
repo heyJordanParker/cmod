@@ -522,7 +522,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "16.6.2";
+var coreVersion = "16.7.0";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -707,7 +707,7 @@ function sessionMetadataFrom(value) {
   if (!isObject(value) || !HarnessId.is(value["harness"]) || typeof value["isHeadless"] !== "boolean")
     return;
   const metadata = isObject(value["metadata"]) ? value["metadata"] : {};
-  return { harness: value["harness"], ...SessionId.is(value["parent"]) ? { parent: value["parent"] } : {}, ...SessionId.is(value["forkedFrom"]) ? { forkedFrom: value["forkedFrom"] } : {}, isHeadless: value["isHeadless"], metadata, ...isObject(value["settings"]) ? { settings: value["settings"] } : {}, ...isObject(value["release"]) ? { release: releaseOf(value["release"]) } : {} };
+  return { harness: value["harness"], ...SessionId.is(value["parent"]) ? { parent: value["parent"] } : {}, ...SessionId.is(value["forkedFrom"]) ? { forkedFrom: value["forkedFrom"] } : {}, isHeadless: value["isHeadless"], metadata, ...isObject(value["settings"]) ? { settings: value["settings"] } : {} };
 }
 function isTextList(value) {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -6125,7 +6125,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
   let described;
   const ownOnly = (method) => new Error(`${name}: ${method} works only in a mod's own session.`);
   const colored = ({ color: _color, ...data }) => told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data;
-  const describedAs = ({ parent: _parent, release: _release, ...data }, { session: _session, ...metadata }) => ({ ...data, ...metadata });
+  const describedAs = ({ parent: _parent, ...data }, { session: _session, ...metadata }) => ({ ...data, ...metadata });
   const withMetadata = (data) => described?.session === data.id ? describedAs(data, described) : data;
   const relist = (told) => {
     const listed = known.get(told.session);
@@ -6492,6 +6492,8 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
           throw new Error(`${name}: ${messageOf(error)}`);
         }
         const told = await act(id(), "update", changes);
+        if (changes.release !== undefined)
+          listed(await call(conversationMethods.session, { session: id() }));
         if (told === null)
           return;
         if (told.session === current.id)
@@ -6664,7 +6666,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       known.set(data.id, data);
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false);
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...data.settings === undefined ? {} : { settings: data.settings } };
+    current = { ...current, title: current.title || data.title, device: data.device, ...data.settings === undefined ? {} : { settings: data.settings }, ...data.release === undefined ? {} : { release: data.release } };
     return currentSession;
   };
   return {
@@ -6702,7 +6704,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     follow(next) {
       const moved = next.id !== current.id && current.id !== "";
       const previous = current.id;
-      current = withMetadata(colored({ device: current.device, ...next, title: next.title || (next.id === current.id ? current.title : ""), isRunning: true, lastAt: new Date().toISOString() }));
+      current = withMetadata(colored({ device: current.device, ...moved || current.release === undefined ? {} : { release: current.release }, ...next, title: next.title || (next.id === current.id ? current.title : ""), isRunning: true, lastAt: new Date().toISOString() }));
       if (!moved)
         return;
       for (const into of [listening, deciding]) {
@@ -7563,7 +7565,7 @@ ${target}`;
   };
   const update = async (caller, input) => {
     const changes = updateOf(input);
-    const { metadata, release } = changes;
+    const { metadata } = changes;
     if (metadata !== undefined)
       withMetadataEntry((await heldMetadata()).metadata, caller, metadata);
     for (const [setting, command] of Object.entries(settingCommands)) {
@@ -7575,12 +7577,9 @@ ${target}`;
       else
         await claude.command.run({ command, args: value });
     }
-    if (metadata === undefined && release === undefined)
+    if (metadata === undefined)
       return null;
-    return describe(({ release: heldRelease, ...held }) => {
-      const next = release === undefined ? heldRelease : release === null ? undefined : { ...heldRelease, ...release };
-      return { ...held, metadata: metadata === undefined ? held.metadata : withMetadataEntry(held.metadata, caller, metadata), ...next === undefined ? {} : { release: next } };
-    });
+    return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }));
   };
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined);
   const openTask = (id) => openTasks().find((task) => task.id === id);
@@ -12954,7 +12953,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13387,7 +13386,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17345,7 +17344,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17478,7 +17477,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17610,7 +17609,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17726,7 +17725,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17803,7 +17802,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17993,7 +17992,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18279,7 +18278,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18309,7 +18308,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18849,7 +18848,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-0Xspkq/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-Rmeb3t/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
