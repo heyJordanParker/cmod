@@ -689,7 +689,7 @@ export function routeSessions({
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
-      const sent = held === undefined ? here : copiesOn(mine.id) ? { cwd: held.data.project, harness: held.data.harness, ...here } : await forkedStart(here, held)
+      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
       const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart<HarnessName>
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)

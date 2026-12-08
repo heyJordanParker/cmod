@@ -334,16 +334,17 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
-test('cmod sessions start --fork --device of another device outside Claude Code reaches cmod serve start with the fork, which finds no cmod serve there, and starts nothing', async () => {
+test('cmod sessions start --fork --device of another device takes a --cwd that device has, and a fork on the source device refuses one', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')
   await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+  const outside = { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }
 
-  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--device', 'laptop', '--json')
+  const elsewhere = await cmodWith(home, outside, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--device', 'laptop', '--cwd', '/srv/app', '--json')
+  const here = await cmodWith(home, outside, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--cwd', '/srv/app', '--json')
 
-  expect(forked.exitCode).toBe(1)
-  expect(forked.stderr).toContain('No cmod serve on laptop starts sessions, so the session did not start.')
-  expect(forked.stderr).not.toContain('takes no --device')
+  expect(elsewhere.stderr.trim()).toMatch(/^cmod sessions: No cmod serve on laptop starts sessions, so the session did not start\. Leave device out to start it on [^ ]+\.$/)
+  expect(here.stderr.trim()).toBe('cmod sessions: cmod sessions start --fork runs the copy in the folder and harness of the session it copies, so it takes --cwd only with --device, which starts the fork fresh on that device.')
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
