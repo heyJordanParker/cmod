@@ -522,7 +522,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "16.2.0";
+var coreVersion = "16.2.1";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4354,7 +4354,7 @@ function createProviders({ name, call, changed, after, report }) {
       const listed = await call(cmodPluginName, interfaceMethods.providers, { name: named });
       return [...listed.mods.map((mod) => client(named, { mod, device: listed.device })), ...listed.programs.map((identity) => client(named, identity))];
     },
-    serveProvider: (named) => client(named, { mod: cmodPluginName, program: cmodPluginName }),
+    serveProvider: (named, at) => client(named, at ?? { mod: cmodPluginName, program: cmodPluginName }),
     answer
   };
 }
@@ -6360,20 +6360,29 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
         throw new Error(`${name}: subscribe needs a connection to cmod serve, which this code lacks.`);
       const heard = [];
       let wake;
-      const listening = hearChanges(session, (change) => {
+      const subscribed = (since) => call(conversationMethods.subscribeSession, { session, ...since === undefined ? {} : { after: since } });
+      const first = await subscribed(after);
+      const listening = hearChanges(session, first.provider, (change) => {
         heard.push(change);
         wake?.();
       });
       try {
         await listening.ready;
-        const answer = await call(conversationMethods.subscribeSession, { session, ...after === undefined ? {} : { after } });
-        let last = answer.sequence;
-        if (answer.snapshot !== undefined) {
-          const snapshot = answer.snapshot;
-          yield { kind: "snapshot", sequence: answer.sequence, session: sessionOf(() => snapshot, undefined, false, false) };
-        } else
-          for (const { sequence, part } of answer.changes)
-            yield { kind: "change", sequence, part };
+        const caught = await subscribed(first.sequence);
+        let last = first.sequence;
+        for (const answer of [first, caught]) {
+          if (answer.snapshot !== undefined) {
+            const snapshot = answer.snapshot;
+            yield { kind: "snapshot", sequence: answer.sequence, session: sessionOf(() => snapshot, undefined, false, false) };
+            last = answer.sequence;
+          } else
+            for (const { sequence, part } of answer.changes) {
+              if (!isPast(sequence, last) && answer === caught)
+                continue;
+              yield { kind: "change", sequence, part };
+              last = sequence;
+            }
+        }
         for (;; ) {
           const next = heard.shift();
           if (next === undefined) {
@@ -7970,7 +7979,11 @@ ${target}`;
     [conversationMethods.session]: (request) => sessionNamed(String(request["session"])),
     async[conversationMethods.subscribeSession](request) {
       const id = String(request["session"]);
-      const subscribed = await firstHolding(await providers(), (client) => client.request(`${sessionsInterface}.subscribe`, [id, ...request["after"] === undefined ? [] : [request["after"]]])).catch((error) => {
+      const holders = [{ peer: local.client }, ...await otherProviders()];
+      const subscribed = await firstHolding(holders, async ({ peer, identity }) => ({
+        ...await peer.request(`${sessionsInterface}.subscribe`, [id, ...request["after"] === undefined ? [] : [request["after"]]]),
+        ...identity === undefined ? {} : { provider: identity }
+      })).catch((error) => {
         throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error;
       });
       return subscribed.snapshot === undefined ? subscribed : { ...subscribed, snapshot: asHeld(subscribed.snapshot) };
@@ -11973,7 +11986,7 @@ async function createMod(definition, runtime) {
     name: definition.name,
     claude,
     report: (id, message, error) => report({ id, message, error }),
-    hearChanges: (session, heard) => provided.serveProvider(sessionsInterface).onChange({ session }, heard),
+    hearChanges: (session, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange({ session }, heard),
     hookOn: (hook, listener, failed) => hookOn(hook, listener, failed),
     routeOn: (event, hook, failed) => router.add(event, hook, failed),
     permissionRoutes: runtime.permissionRoutes
@@ -12931,7 +12944,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13364,7 +13377,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17322,7 +17335,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17455,7 +17468,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17587,7 +17600,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17703,7 +17716,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17780,7 +17793,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17970,7 +17983,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18256,7 +18269,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18286,7 +18299,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18826,7 +18839,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-kGpDH1/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-G6njaT/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
