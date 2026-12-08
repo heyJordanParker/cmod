@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.5.0] - 2026-12-08
+
+### Added
+
+- `sessions.start` and `cmod sessions start` outside Claude Code take no prompt and no title, and open an empty Claude Code that names itself from the person's first prompt.
+- `sessions.start` takes `parent`, and `cmod sessions start` takes `--parent <session>`, so a session an app starts on any device for an agent belongs to that agent and mails it every answer.
+- `cmod sessions start --attach` outside Claude Code starts a session and attaches the terminal to it, as `docker start --attach` does. A terminal app whose `claude` command runs it, such as Herdr, gets a session cmod releases after it idles and opens again in the same tab on a key, an open, or a message.
+- `cmod sessions attach` labels its herdr-core terminal with the session, so Herdr's dock shows that session's views while the terminal is focused, on this machine or another.
+
 ## [16.4.0] - 2026-12-08
 
 ### Changed

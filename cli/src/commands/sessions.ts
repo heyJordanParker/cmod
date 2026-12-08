@@ -46,7 +46,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start <prompt> --title <title> [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
+       cmod sessions start [<prompt>] [--title <title>] [--parent <session>] [--attach] [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
@@ -149,6 +149,12 @@ goes as reasoningEffort, and the harness refuses a field it does not take. A
 start from inside Claude Code makes this session its parent. Outside Claude
 Code, a start is a session of its own that no session owns, in --cwd or the
 folder the command runs in, and cmod releases its Claude Code once it idles.
+There it takes no prompt and no --title for an empty Claude Code that names
+itself from the person's first prompt, and --parent <session> makes that
+session its parent, which gets every answer as a task's owner does. --attach
+then runs attach on the new session in this terminal, as docker start --attach
+does, so a terminal app's claude command opens a session cmod releases when it
+idles and opens again on a key.
 The Claude Code harness trusts the folder a session starts in. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
@@ -242,6 +248,8 @@ const options = {
   'reply-to': { type: 'string' },
   keep: { type: 'string' },
   title: { type: 'string' },
+  parent: { type: 'string' },
+  attach: { type: 'boolean', default: false },
   fork: { type: 'string' },
   at: { type: 'string' },
   model: { type: 'string' },
@@ -409,10 +417,22 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
-  if (command === 'start' && rest.length === 1) {
+  if (command === 'start' && own === undefined && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
+    const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
+    const parent = values['parent'] === undefined ? {} : { parent: await resolved(String(values['parent'])) }
+    const task = { ...fields, ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
+    if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
+    print(started, () => `${started.id}  ${started.title}\n`)
+    return 0
+  }
+  if (command === 'start' && own !== undefined && rest.length === 1) {
+    if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
+    if (values['parent'] !== undefined) throw new Error('cmod sessions start inside Claude Code makes this session the parent, so it takes no --parent.')
+    if (values['attach'] === true) throw new Error('cmod sessions start --attach runs a pane for the new session, so it runs only outside Claude Code, in the terminal that shows it.')
     const task = { ...fields, prompt: rest[0], title: titleOf(values, 'start'), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
-    const started = (own === undefined ? await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) }) : await act(own, 'startBackgroundTask', { ...task, isBackground: true, ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData
+    const started = (await act(own, 'startBackgroundTask', { ...task, isBackground: true, ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData
     print(started, () => `${started.id}  ${started.title}\n`)
     return 0
   }

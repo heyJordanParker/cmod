@@ -11,7 +11,7 @@ import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeI
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessChange, ReleasePolicy, SessionProcess, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import type { HarnessChange, HarnessName, ReleasePolicy, SessionProcess, SessionStart, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
@@ -159,11 +159,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startOn = async (here: { readonly name: string }, task: TaskStartArgs, cwd: string | undefined, parent?: SessionId) => {
+  const startOn = async (here: { readonly name: string }, task: TaskStartArgs | SessionStart<HarnessName>, cwd: string | undefined, parent?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, title: task.title, prompt: task.prompt, cwd, fields, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
+    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
   }
 
   const stopped = (session: string) =>
@@ -284,7 +284,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       stop: stopped,
-      start: async (task) => startOn((await device).device ?? { name: 'this computer' }, task, task.cwd),
+      start: async (task) => startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent),
       open: async (session, context, registeredSession) => {
         touch(session)
         const project = projectOf(session, context, registeredSession)

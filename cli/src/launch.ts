@@ -17,8 +17,8 @@ export type Harness = {
 
 export type SessionStart = {
   readonly harness: string
-  readonly title: string
-  readonly prompt: string
+  readonly title?: string
+  readonly prompt?: string
   readonly cwd: string
   readonly fields?: Readonly<Record<string, string>>
   readonly metadata?: JsonValue
@@ -68,8 +68,8 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     kind: forked === undefined ? 'start' : 'resume',
     native: forked ?? nativeOf(harnessId, SessionId.parse(randomUUID())).id,
     cwd: start.cwd,
-    prompt: start.prompt,
-    title: start.title,
+    ...(start.prompt === undefined || start.prompt === '' ? {} : { prompt: start.prompt }),
+    ...(start.title === undefined || start.title.trim() === '' ? {} : { title: start.title }),
     ...Object.fromEntries(intentFields.flatMap((field) => (fields[field] === undefined ? [] : [[field, fields[field]]]))),
     ...(Object.keys(options).length === 0 ? {} : { options }),
     ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
@@ -80,7 +80,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   }
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(await run(start.harness, await harness.launch(intent), intent, parentTerminal)) })
   await claimProcess(id)
-  return { id, title: start.title, ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+  return { id, title: start.title ?? '', ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
 export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }): Promise<void> {

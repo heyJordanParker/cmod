@@ -5,7 +5,7 @@ import type { SessionData, TaskData } from '../session/conversation.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { HarnessName, ListOptions, SendReceipt, SessionPart, SessionProcess, TaskStartArgs } from '../session/session.js'
+import type { HarnessName, ListOptions, SendReceipt, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -410,7 +410,7 @@ export type SessionComputer = {
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId): Promise<boolean>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<SessionProcess>
-  start(task: TaskStartArgs): Promise<TaskData>
+  start(task: SessionStart<HarnessName>): Promise<TaskData>
   release(session: SessionId): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
@@ -654,12 +654,12 @@ export function routeSessions({
   }
 
   const start = async (task: unknown): Promise<SessionData> => {
-    if (!isObject(task) || typeof task['title'] !== 'string' || task['title'].trim() === '' || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task with a title and a prompt.`)
+    if (!isObject(task) || !['title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose title, prompt, and parent are text when it gives them.`)
     if (task['fork'] !== undefined) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start begins a new conversation, so it takes no fork. A session's fork copies its conversation.`)
     const { device: named, ...here } = task
     const mine = await device()
     if (named === undefined || named === mine.name || named === mine.id) {
-      const given = here as TaskStartArgs<HarnessName>
+      const given = { ...here, ...(typeof here['parent'] === 'string' ? { parent: SessionId.parse(here['parent']) } : {}) } as SessionStart<HarnessName>
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       changed({ session, part: 'running' })

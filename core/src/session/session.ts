@@ -230,15 +230,15 @@ export type LaunchSpec = { readonly program: string; readonly args: readonly str
 
 export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
 
-type StartFields<H extends HarnessName> = {
-  readonly prompt: string
-  readonly title: string
+type StartSettings<H extends HarnessName> = {
   readonly model?: string
   readonly metadata?: JsonValue
   readonly color?: string
 } & Harnesses[H]['settings']
 
-export type SessionStart<H extends HarnessName = 'claude-code'> = StartFields<H> & { readonly harness?: H; readonly cwd?: string; readonly device?: string }
+type StartFields<H extends HarnessName> = { readonly prompt: string; readonly title: string } & StartSettings<H>
+
+export type SessionStart<H extends HarnessName = 'claude-code'> = StartSettings<H> & { readonly prompt?: string; readonly title?: string; readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId }
 
 export type TaskStartArgs<H extends HarnessName = 'claude-code'> = StartFields<H> &
   ({ readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly fork?: never } | { readonly fork: true | { readonly at: string }; readonly harness?: never; readonly cwd?: never; readonly device?: never })

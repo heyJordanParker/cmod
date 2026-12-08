@@ -4,10 +4,12 @@ import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { readDevice } from '@cmodjs/core/src/runtime/device.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { readFile } from 'node:fs/promises'
-import { attachTerminal, herdrMachines, terminalIsLive } from './herdr.js'
+import { attachTerminal, herdrMachines, labelTerminal, terminalIsLive } from './herdr.js'
 import { capture } from './process.js'
 
 const clearScreen = '\x1b[2J\x1b[H'
+
+export const attachedLabel = 'cmod.session'
 
 async function terminalTarget(session: Session, endedProcess: string | undefined): Promise<string | undefined> {
   const running = session.process
@@ -91,6 +93,17 @@ async function follow(sessions: Sessions, first: Session, endedProcess: string |
 }
 
 export async function attach(sessions: Sessions, id: SessionId): Promise<number> {
+  const own = process.env['HC_TERMINAL_ID']
+  if (own === undefined) return attached(sessions, id)
+  await labelTerminal(own, { [attachedLabel]: id })
+  try {
+    return await attached(sessions, id)
+  } finally {
+    await labelTerminal(own, { [attachedLabel]: '' })
+  }
+}
+
+async function attached(sessions: Sessions, id: SessionId): Promise<number> {
   let endedProcess: string | undefined
   for (;;) {
     const session = await sessions.get(id)

@@ -1,7 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodTyping, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -57,6 +57,34 @@ test('cmod sessions attach on a session whose process runs in a terminal runs hc
 
   expect(attaching.stderr).toBe('')
   expect(await attached(home)).toEqual(['t7'])
+})
+
+test('cmod sessions attach labels its own herdr-core terminal with the session while it runs, so a Herdr dock shows that session, and takes the label off when it exits', async () => {
+  const home = await runningInTerminal()
+
+  const attaching = await startCmodWith(home, { HC_TERMINAL_ID: 't3' }, 'sessions', 'attach', 'owned').done
+
+  expect(attaching.exitCode).toBe(0)
+  expect((await readFile(join(home, 'hc-labels'), 'utf8')).trim().split('\n')).toEqual(['t3 cmod.session=owned', 't3 cmod.session='])
+})
+
+test('cmod sessions start --attach outside Claude Code opens an empty session in a terminal cmod owns and attaches this terminal to it, as a terminal app runs it for its claude command', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'work/.keep': '',
+    'hc-run-effect': `id=; previous=; for word; do [ "$previous" = --session-id ] && id=$word; previous=$word; done
+printf '{"pid":${process.pid},"sessionId":"%s","cwd":"${join(home, 'work')}","kind":"interactive","entrypoint":"cli","status":"idle","startedAt":${Date.now()},"statusUpdatedAt":${Date.now()}}' "$id" > "$HOME/.claude/sessions/1.json"
+cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
+    'hc-terminals-t9.json': terminalsOf('t9', process.pid),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  const attaching = await cmodWith(home, outside, 'sessions', 'start', '--attach', '--cwd', join(home, 'work'))
+  const args = (await readFile(join(home, 'hc-args'), 'utf8')).trim().split('\n')
+
+  expect([attaching.exitCode, attaching.stderr]).toEqual([0, ''])
+  expect(await attached(home)).toEqual(['t9'])
+  expect(args.filter((arg) => arg === '--name')).toEqual([])
 })
 
 test('hc attach returning while the process still runs makes attach exit 0 and attach nothing again', async () => {

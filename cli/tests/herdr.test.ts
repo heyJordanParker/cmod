@@ -236,6 +236,8 @@ async function herdrWith(given: object, answer: Answer, { leftovers = [], tree =
     terminals: () => [
       { address: 't1', pid: 7, foreground: { pid: 42 } },
       { address: 't2', pid: 8, foreground: { pid: 43 } },
+      { address: 't4', pid: 9, foreground: { pid: 44 }, labels: { 'cmod.session': 'attached' } },
+      { address: 'mac-studio/t7', pid: 10, foreground: { pid: 45 }, labels: { 'cmod.session': 'elsewhere' } },
     ],
     focused: () => ({ terminal: focusedTerminal }),
     readTextFile: async (path: string) => {
@@ -542,6 +544,19 @@ test("the dock of cmod's Herdr mod keeps showing the last Claude Code session's 
 
   expect([kept, back]).toEqual([1, 1])
   expect(calledWith(herdr, 'cmod/UI.views')).toEqual([['worker'], ['other'], ['worker']])
+})
+
+test("the dock of cmod's Herdr mod shows the views of the session a terminal's cmod.session label names, as cmod sessions attach labels its terminal, whatever runs in its foreground and on whichever machine", async () => {
+  const herdr = await herdrWith({}, named)
+
+  herdr.focus('t4')
+  herdr.render()
+  await herdr.settled()
+  herdr.focus('mac-studio/t7')
+  herdr.render()
+  await herdr.settled()
+
+  expect(calledWith(herdr, 'cmod/UI.views')).toEqual([['worker'], ['attached'], ['elsewhere']])
 })
 
 test("cmod's Herdr mod keeps text that lays out in cells, block and box-drawing characters or runs of spaces, in the terminal font, never a line whose spaces only sit around a badge, and centers a row's buttons on its field", async () => {

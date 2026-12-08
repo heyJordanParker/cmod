@@ -151,6 +151,31 @@ esac
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
+test('cmod sessions start outside Claude Code with no prompt and no title starts an empty Claude Code that names itself from its first prompt, and --parent makes that session its parent', async () => {
+  const home = await backgroundHome()
+  const parent = '2b3c4d5e-0000-4000-8000-000000000002'
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--parent', parent, '--cwd', join(home, 'work'), '--json')
+  const args = await lines(home, 'hc-args')
+  const claude = args.slice(args.indexOf('--') + 1)
+  const settings = JSON.parse(claude[claude.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
+
+  expect([started.exitCode, started.stderr]).toEqual([0, ''])
+  expect((JSON.parse(started.stdout) as { readonly title: string }).title).toBe('')
+  expect(claude.filter((arg) => arg === '--name' || arg === '--')).toEqual([])
+  expect(claude.at(-2)).toBe('--settings')
+  expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: parent, title: '' })
+})
+
 test('cmod sessions start outside Claude Code starts a session no session owns in a herdr-core terminal of its own, and Claude Code trusts its folder and every folder inside it from the start', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

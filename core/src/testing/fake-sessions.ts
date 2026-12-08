@@ -180,8 +180,8 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
     },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
     [conversationMethods.start](request) {
+      if (!['title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose title, prompt, and parent are text when it gives them.')
       const title = typeof request['title'] === 'string' ? request['title'] : ''
-      if (title.trim() === '' || typeof request['prompt'] !== 'string') throw new Error('cmod/Sessions.start takes a task with a title and a prompt.')
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
       const started = keep({ id: SessionId.parse(`started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true })

@@ -145,6 +145,13 @@ export async function attachTerminal(target: string): Promise<number> {
   return attached.exited
 }
 
+export async function labelTerminal(terminal: string, labels: Readonly<Record<string, string>>): Promise<void> {
+  const hc = installed('hc')
+  if (hc === undefined) return
+  const { exitCode, stderr } = await capture([hc, 'label', terminal, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)])
+  if (exitCode !== 0) throw new Error(`hc label ${terminal} exited ${exitCode}: ${stderr.trim()}`)
+}
+
 export async function terminalIsLive(target: string): Promise<boolean> {
   const hc = installed('hc')
   if (hc === undefined) return false

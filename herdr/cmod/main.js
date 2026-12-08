@@ -308,13 +308,13 @@ export default class Cmod extends View {
     const address = props()?.terminal ?? focused()?.terminal ?? null;
     if (address === null) return null;
     const terminal = terminals().find((each) => each.address === address);
-    return { address, pid: terminal?.foreground?.pid ?? terminal?.pid ?? null };
+    return { address, pid: terminal?.foreground?.pid ?? terminal?.pid ?? null, attached: terminal?.labels?.["cmod.session"] ?? null };
   }
 
   locate(cx) {
     const target = this.target();
     if (target === null) return;
-    const located = `${target.address}:${target.pid}`;
+    const located = `${target.address}:${target.pid}:${target.attached}`;
     if (located === this.located) return;
     this.located = located;
     cx.spawn(async (cx) => {
@@ -330,7 +330,8 @@ export default class Cmod extends View {
     });
   }
 
-  async sessionOf({ address, pid }) {
+  async sessionOf({ address, pid, attached }) {
+    if (attached !== null) return attached;
     if (pid === null || address.includes("/")) return null;
     const record = await readTextFile(`${(await this.homesOf()).claude}/sessions/${pid}.json`);
     return record === null ? null : /"sessionId"\s*:\s*"([^"]+)"/.exec(record)?.[1] ?? null;

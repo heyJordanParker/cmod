@@ -217,6 +217,7 @@ case "$1" in
   attach) printf '%s\\n' "$2" >> "$HOME/hc-attached"; if [ -e "$HOME/hc-attach-effect-$2" ]; then sh "$HOME/hc-attach-effect-$2"; fi ;;
   get) if [ -e "$HOME/hc-finished-$3" ]; then echo "{\\"address\\":\\"$3\\",\\"state\\":\\"finished\\"}"; else echo "{\\"address\\":\\"$3\\",\\"state\\":\\"live\\"}"; fi ;;
   machine) echo '{"machines":[]}' ;;
+  label) shift; printf '%s\\n' "$*" >> "$HOME/hc-labels" ;;
   *) exit 2 ;;
 esac
 `
@@ -337,6 +338,7 @@ export function environment(home: string): Record<string, string | undefined> {
     CMOD_CACHE: undefined,
     CMOD_MOD: undefined,
     CMOD_PROGRAM: undefined,
+    HC_TERMINAL_ID: undefined,
     PATH: `${join(home, 'bin')}:${process.env['PATH']}`,
     CMOD_CORE: `file:${join(import.meta.dir, '..', '..', 'core')}`,
   }
