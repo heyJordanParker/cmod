@@ -204,21 +204,24 @@ test('cmod sessions open on an ended session resumes it, and its process reads i
   await rm(join(home, '.claude/sessions/777.json'))
 })
 
-test('cmod sessions update --release keeps a policy in the session, which list shows merged over the global one, and null drops it', async () => {
+test('cmod sessions update --release keeps a policy in cmod serve across its restart and writes nothing into the transcript, list shows it merged over the global one, and null drops it', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
   expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
-  const serving = startCmod(home, 'serve')
-  await serving.waitForOutput('unix:')
+  const first = startCmod(home, 'serve')
+  await first.waitForOutput('unix:')
   const releaseOf = async () => (JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as { release: unknown }[])[0]?.release
 
   const updated = await cmod(home, 'sessions', 'update', 'ended', '--release', '{"idleAfterMs":"never"}')
-  await cmod(home, 'sessions', 'index')
+  first.child.kill()
+  await first.done
+  await startCmod(home, 'serve').waitForOutput('unix:')
   const kept = await releaseOf()
+  const transcript = await readFile(join(home, transcriptPath(home)), 'utf8')
   await cmod(home, 'sessions', 'update', 'ended', '--release', 'null')
-  await cmod(home, 'sessions', 'index')
 
   expect(updated.exitCode).toBe(0)
   expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+  expect(transcript).toBe(endedTranscript(home))
   expect(await releaseOf()).toEqual({ idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
 })

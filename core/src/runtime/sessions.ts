@@ -186,7 +186,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const colored = ({ color: _color, ...data }: SessionData): SessionData => (told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data)
 
-  const describedAs = ({ parent: _parent, release: _release, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
+  const describedAs = ({ parent: _parent, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
 
   const withMetadata = (data: SessionData): SessionData => (described?.session === data.id ? describedAs(data, described) : data)
 
@@ -560,6 +560,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
           throw new Error(`${name}: ${messageOf(error)}`)
         }
         const told = await act<ToldMetadata | null>(id(), 'update', changes)
+        if (changes.release !== undefined) listed(await call<SessionData>(conversationMethods.session, { session: id() }))
         if (told === null) return
         if (told.session === current.id) redescribe(told)
         else relist(told)
@@ -742,7 +743,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...(data.settings === undefined ? {} : { settings: data.settings }) }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.settings === undefined ? {} : { settings: data.settings }), ...(data.release === undefined ? {} : { release: data.release }) }
     return currentSession
   }
 
@@ -781,7 +782,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     follow(next) {
       const moved = next.id !== current.id && current.id !== ''
       const previous = current.id
-      current = withMetadata(colored({ device: current.device, ...next, title: next.title || (next.id === current.id ? current.title : ''), isRunning: true, lastAt: new Date().toISOString() }))
+      current = withMetadata(colored({ device: current.device, ...(moved || current.release === undefined ? {} : { release: current.release }), ...next, title: next.title || (next.id === current.id ? current.title : ''), isRunning: true, lastAt: new Date().toISOString() }))
       if (!moved) return
       for (const into of [listening, deciding]) {
         const kept = into.get(previous)

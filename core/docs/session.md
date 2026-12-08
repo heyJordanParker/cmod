@@ -211,7 +211,7 @@ A session's Claude Code process stays alive after its work ends and holds memory
 - `release()` ends the process of a session cmod opened the next time its `status` is `ready`, as soon as it is already. A prompt sent to the session before then cancels it. It fails for a process `isOwned` says is not cmod's.
 - `releasePolicy` says when `cmod serve` releases the session by itself: `idleAfterMs` is how long the process stays `ready` with no open, send, or show before release, or `'never'`, `holdWhileShownMs` is how long after an app last showed the session its process stays, or `false` for no hold, and `maxBackgroundHoldMs` is how long a `ready` process with `hasBackgroundWork` stays. It never releases a `running` or `waiting` process.
 - The global policy is three options of the cmod plugin, which `/config` and `cmod options set cmod <option> <value>` set: `releaseIdleAfter` (`2m`, or `never`), `releaseHoldWhileShown` (`90s`, or `off`), and `releaseMaxBackgroundHold` (`4h`). Each is a duration such as `30s`, `5m`, or `24h`. `cmod serve` reads them every 30 seconds.
-- `update({ release })` keeps a policy for one session in its metadata row, as milliseconds, and replaces only the fields it names. `update({ release: null })` removes it. `releasePolicy` is the global policy with the session's own fields over it.
+- `update({ release })` keeps a policy for one session, as milliseconds, and replaces only the fields it names. `update({ release: null })` removes it. The `cmod serve` of the computer that runs the session keeps it, never the transcript, so it holds for a session whose Claude Code runs an older cmod plugin too. `releasePolicy` is the global policy with the session's own fields over it.
 
 ```ts
 const session = await sessions.get(id)

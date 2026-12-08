@@ -545,7 +545,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '16.6.2'
+export const coreVersion = '16.7.0'
 
 export const oldestCmodVersion = '10.0.0'
 
@@ -695,7 +695,6 @@ export type SessionMetadata = {
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly settings?: Metadata
-  readonly release?: Partial<ReleasePolicy>
 }
 
 const durationUnits: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
@@ -790,7 +789,7 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
   if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}), ...(isObject(value['release']) ? { release: releaseOf(value['release']) } : {}) }
+  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
 }
 
 function isTextList(value: unknown): value is string[] {

@@ -89,6 +89,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   stop: async () => false,
   open: (session) => Promise.reject(notHere(session)),
   release: (session) => Promise.reject(notHere(session)),
+  keepRelease: (session) => Promise.reject(notHere(session)),
   start: () => Promise.reject(new Error('This fake computer starts no session.')),
   ended: async () => ({ isRunning: false }),
 }
@@ -133,6 +134,7 @@ export function fakeServe(
       search: (...args) => answer('search')(...args),
       read: (...args) => answer('read')(...args),
       unheld: (...args) => answer('unheld')(...args),
+      keepRelease: (...args) => answer('keepRelease')(...args),
       visit: (...args) => answer('visit')(...args),
       remove: (...args) => answer('remove')(...args),
       stop: (...args) => answer('stop')(...args),

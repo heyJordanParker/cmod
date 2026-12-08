@@ -1,4 +1,4 @@
-import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag } from '../records.js'
+import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
 import { DeviceId, HarnessId, MailId, Sequence, SessionId } from '../ids.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -6,7 +6,7 @@ import type { Message } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { HarnessName, ListOptions, SendReceipt, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
+import type { HarnessName, ListOptions, ReleasePolicy, SendReceipt, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
@@ -414,6 +414,7 @@ export type SessionComputer = {
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<SessionProcess>
   start(task: SessionStart<HarnessName>): Promise<TaskData>
   release(session: SessionId): Promise<void>
+  keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<MailId>
@@ -550,6 +551,7 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
+    if (action === 'update' && isObject(input) && input['release'] !== undefined) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -569,6 +571,16 @@ export function routeSessions({
     const ending = await computer.ended(session, askedAt)
     if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
     return { ...answer, ...ending }
+  }
+
+  const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
+    const { release, ...rest } = updateOf(input)
+    if (registrationOf(session) === undefined) {
+      const runner = await runnerElsewhere(session)
+      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no release policy for it.`)
+    }
+    await computer.keepRelease(session, release ?? null, registeredSession)
+    return Object.keys(rest).length > 0 ? acted(session, 'update', rest, context) : null
   }
 
   const acted = async (session: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {

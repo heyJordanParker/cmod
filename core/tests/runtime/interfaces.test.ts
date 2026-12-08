@@ -35,6 +35,7 @@ const noSessions: Computer = {
   stop: async () => false,
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
+  keepRelease: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
 }
@@ -1425,6 +1426,25 @@ test('a cmod plugin from before 12.0.0 registers its session with $/hold', async
   expect(released.acted).toEqual([['send', { type: 'prompt', text: unsigned(1, 'Ship it.') }]])
   await app.close()
   await released.plugin.close()
+  serve.close()
+})
+
+test("cmod serve keeps a session's release policy itself, and hands the session's cmod plugin only the title, color, or metadata of the same update", async () => {
+  const kept: unknown[] = []
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepRelease: async (session, release) => void kept.push([session, release]) } })
+  const worker = heldBy(fetch, 'worker')
+  const { app } = appOn(fetch)
+  await worker.hold(true)
+  const update = (changes: object) => app.request('cmod/Sessions.update', ['worker', changes, { caller: 'anyhost' }])
+
+  const released = await update({ release: { idleAfterMs: 'never' } })
+  await update({ title: 'Ship', release: null })
+
+  expect(released).toBeNull()
+  expect(kept).toEqual([['worker', { idleAfterMs: 'never' }], ['worker', null]])
+  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  await app.close()
+  await worker.plugin.close()
   serve.close()
 })
 

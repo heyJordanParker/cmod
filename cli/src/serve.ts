@@ -98,9 +98,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const path = found.transcriptPath
     const rows: Record<string, unknown>[] = []
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
-    if (changes.metadata !== undefined || changes.release !== undefined) {
-      const release = changes.release === null ? undefined : changes.release === undefined ? found.release : { ...found.release, ...changes.release }
-      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(release === undefined ? {} : { release }) }
+    if (changes.metadata !== undefined) {
+      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
@@ -142,7 +141,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         ...session,
         ...here,
         isRunning: session.isRunning || told.has(session.id),
-        release: withRelease(policy, session.release),
+        release: withRelease(policy, mail.releaseOf(session.id)),
         ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
         ...statusOf(records.get(session.id), told, session.id),
       },
@@ -319,6 +318,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         pendingRelease.add(session)
         await releasePending()
       },
+      async keepRelease(session, release, registeredSession) {
+        if (registeredSession(session) === undefined && !runningEntries().some((entry) => entry.session === session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        mail.keepRelease(session, release)
+      },
       olderProcess(session, pid) {
         const records = runningEntries().filter((entry) => entry.session === session)
         const own = records.find((entry) => entry.pid === pid)
@@ -335,6 +338,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           await rm(join(folder, session), { recursive: true, force: true })
         }
         await rm(join(cmod, 'goals', `${session}.txt`), { force: true })
+        mail.keepRelease(session, null)
         await rm(join(cmod, 'tasks', session), { recursive: true, force: true })
         await index.removeSession(session)
         await writeVisits((visits) => {
@@ -648,12 +652,20 @@ pragma user_version = 1;`
 const mailFailures = `alter table mail add column failure text;
 pragma user_version = 2;`
 
-function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail'>; close(): void } {
+const mailReleases = `create table releases (session text primary key, release text not null);
+pragma user_version = 3;`
+
+function openMail(path: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
   if (version() === 0) db.transaction(() => db.exec(mailSchema))()
   if (version() === 1) db.transaction(() => db.exec(mailFailures))()
+  if (version() === 2) db.transaction(() => db.exec(mailReleases))()
+  const releaseOf = (session: SessionId): Partial<ReleasePolicy> | undefined => {
+    const row = db.query<{ release: string }, [string]>('select release from releases where session = ?').get(session)
+    return row === null ? undefined : (JSON.parse(row.release) as Partial<ReleasePolicy>)
+  }
   const mailOf = (row: MailRow): Mail => ({
     id: MailId.parse(row.id),
     session: SessionId.parse(row.session),
@@ -682,6 +694,12 @@ function openMail(path: string): { readonly computer: Pick<SessionComputer, 'que
       failed: async (id, failure) => void db.query('update mail set failure = ? where id = ?').run(failure, id),
       mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from mail where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),
     },
+    releaseOf,
+    keepRelease: (session, release) =>
+      db.transaction(() => {
+        if (release === null) db.query('delete from releases where session = ?').run(session)
+        else db.query('insert into releases (session, release) values (?, ?) on conflict (session) do update set release = excluded.release').run(session, JSON.stringify({ ...releaseOf(session), ...release }))
+      })(),
     close: () => db.close(),
   }
 }

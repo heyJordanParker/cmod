@@ -135,7 +135,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
 
-  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, settings, release } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(release === undefined ? {} : { release }) })
+  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, settings } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }) })
 
   const place = (): Place => {
     const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
@@ -270,7 +270,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
         session.data = { ...(release === undefined ? session.data : withOverride(session.data, release)), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
-        return metadata === undefined && release === undefined ? null : metadataOf(session)
+        return metadata === undefined ? null : metadataOf(session)
       }
       if (action === 'open') {
         session.data = { ...session.data, isRunning: true }

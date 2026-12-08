@@ -783,7 +783,7 @@ export function serveConversations({
 
   const update = async (caller: string, input: unknown) => {
     const changes = updateOf(input)
-    const { metadata, release } = changes
+    const { metadata } = changes
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {
       const value = changes[setting as keyof typeof settingCommands]
@@ -791,11 +791,8 @@ export function serveConversations({
       if (engineTurns.has('')) settingsAfterTurn.set(command, value)
       else await claude.command.run({ command, args: value })
     }
-    if (metadata === undefined && release === undefined) return null
-    return describe(({ release: heldRelease, ...held }) => {
-      const next = release === undefined ? heldRelease : release === null ? undefined : { ...heldRelease, ...release }
-      return { ...held, metadata: metadata === undefined ? held.metadata : withMetadataEntry(held.metadata, caller, metadata), ...(next === undefined ? {} : { release: next }) }
-    })
+    if (metadata === undefined) return null
+    return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
   }
 
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
