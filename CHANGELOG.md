@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.6.1] - 2026-12-08
+
+### Fixed
+
+- `cmod sessions start --fork <session> --device <name>` takes `--cwd` and `--harness`, so a session in a folder the other device lacks forks onto it. Before, a fork refused both, and its start failed on that device for want of the source's folder.
+
 ## [16.6.0] - 2026-12-08
 
 ### Added
