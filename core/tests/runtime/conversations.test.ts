@@ -1910,6 +1910,20 @@ test('a session that starts a background task on the devbox listens there for th
   pi.close()
 })
 
+test("a fork of a session onto the devbox sends the devbox the fork's source and message, so the devbox starts a fresh session on the conversation's text, and the task names the source", async () => {
+  const devbox = devboxProvider()
+  const opener = await connected(devbox.serve(), 'test-session')
+  const call = (method: string, input: unknown) => opener.served.answer({ to: 'cmod', method, input, caller: 'demo' })
+
+  const answer = await call(conversationMethods.act, { session: 'test-session', action: 'fork', input: { ...devboxTask, isBackground: true, at: 'm3' } })
+  await settled(opener)
+
+  expect(answer).toMatchObject({ value: { id: 'bg-devbox', forkedFrom: 'test-session' } })
+  expect(devbox.started).toMatchObject([{ session: 'test-session', task: { title: 'Upgrade the dependencies', device: 'devbox', fork: { source: 'test-session', at: 'm3' } } }])
+  expect(opener.reported).toEqual([])
+  devbox.close()
+})
+
 test('a background task whose devbox session stops running between the start and the watch closes in the session that started it, with no reconnect', async () => {
   const devbox = sessionsProvider('devbox', { stopsAtStart: true })
   const told: unknown[] = []

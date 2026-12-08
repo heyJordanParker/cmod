@@ -544,9 +544,10 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       startTask: (task: TaskStartArgs): Promise<Task> => {
         if (task.fork !== undefined) {
           const { fork, ...rest } = task
-          const forked = fork === true ? rest : { ...rest, at: fork.at }
-          if (isHere() && task.isBackground !== true && fork === true) return started(spawnTask(claude, rest, current.id))
-          if (!isHere() && task.isBackground === true && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...named(forked), source: id() }))
+          const isBackground = task.isBackground === true || task.device !== undefined
+          const forked = { ...(fork === true ? rest : { ...rest, at: fork.at }), ...(isBackground ? { isBackground: true } : {}) }
+          if (isHere() && !isBackground && fork === true) return started(spawnTask(claude, rest, current.id))
+          if (!isHere() && isBackground && current.id !== '') return startedBy(current.id, act<TaskData>(current.id, 'forkSession', { ...named(forked), source: id() }))
           return started(act<TaskData>(id(), 'fork', named(forked)))
         }
         return started(task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness ? act<TaskData>(id(), 'startBackgroundTask', named(task)) : isHere() ? spawnTask(claude, task) : act<TaskData>(id(), 'startTask', task))

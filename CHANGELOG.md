@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.6.0] - 2026-12-08
+
+### Added
+
+- A fork onto another device, `cmod sessions start --fork <session> --device <name>` or `startTask({ fork: true, device })`, starts a fresh session there whose first prompt carries the source's prompts and replies as text, as T3 Code's thread move does, so the source's device can be off. The history keeps the newest prompt, the newest reply, the first prompt, and then the newest messages up to 100,000 bytes, and says how many it left out. The copy runs in the source's folder and model unless the fork names its own, and the new session is `forkedFrom` the source. A fork on the source's own device still copies the conversation as `claude --resume --fork-session` does.
+
 ## [16.5.0] - 2026-12-08
 
 ### Added

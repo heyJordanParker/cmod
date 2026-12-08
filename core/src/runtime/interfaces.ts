@@ -2,6 +2,7 @@ import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag } f
 import { DeviceId, HarnessId, MailId, Sequence, SessionId } from '../ids.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
+import type { Message } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
@@ -13,6 +14,7 @@ import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
 import { claudeCodeProcess } from './claude-code-process.js'
+import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcMessage, type RpcRoutes } from './rpc.js'
 
@@ -558,6 +560,7 @@ export function routeSessions({
     }
     if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
       const { fork, ...task } = input
+      if (isObject(fork) && fork['source'] !== undefined) return computer.unheld(session, action, await forkedStart(input, await sourceOf(SessionId.parse(fork['source']))), context, registeredSession)
       return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
     }
     const askedAt = now()
@@ -653,13 +656,41 @@ export function routeSessions({
     }
   }
 
+  type HeldSource = { readonly data: SessionData; readonly messages: () => Promise<unknown> }
+
+  const sourceOf = async (source: SessionId): Promise<HeldSource> => {
+    const here = await computer.session(source, registeredSession, toldAt())
+    if (here !== undefined) return { data: here, messages: async () => computer.read(source, 'messages', {}, registeredSession) }
+    for (const other of await providers.list(sessionsInterface)) {
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
+      const found = await findSession(ask, source).catch((error: unknown) => {
+        report(new Error(`cmod could not ask ${nameOf(other)} whether it holds session ${source}, so a fork reads its conversation from another device: ${messageOf(error)}`))
+        return undefined
+      })
+      if (found !== undefined) return { data: found, messages: () => ask('read', [source, 'messages', {}]) }
+    }
+    throw new RpcError(rpcCodes.notHeld, `No device holds session ${source}, so its fork starts nowhere. cmod sessions list names each session's device.`)
+  }
+
+  const forkedStart = async (task: Record<string, unknown>, held: HeldSource): Promise<Record<string, unknown>> => {
+    const { fork, ...rest } = task
+    if (!isObject(fork) || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a prompt with a fork, because the fork's first prompt carries the conversation.`)
+    const source = SessionId.parse(fork['source'])
+    const spoken = spokenIn((await held.messages()) as Message[], typeof fork['at'] === 'string' ? fork['at'] : undefined)
+    return { ...(held.data.model === '' ? {} : { model: held.data.model }), harness: held.data.harness, cwd: held.data.cwd, ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
+  }
+
   const start = async (task: unknown): Promise<SessionData> => {
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
-    if (task['fork'] !== undefined) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start begins a new conversation, so it takes no fork. A session's fork copies its conversation.`)
+    const fork = task['fork']
+    if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
     const { device: named, ...here } = task
     const mine = await device()
+    const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
+    const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
-      const given = { ...here, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof here[field] === 'string' ? [[field, SessionId.parse(here[field])]] : []))) } as SessionStart<HarnessName>
+      const sent = held === undefined ? here : copiesOn(mine.id) ? { cwd: held.data.project, harness: held.data.harness, ...here } : await forkedStart(here, held)
+      const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart<HarnessName>
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       changed({ session, part: 'running' })
@@ -669,7 +700,8 @@ export function routeSessions({
     const runners = (await providers.list(sessionsInterface)).filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
     for (const runner of runners) {
       try {
-        return (await providers.call({ interface: sessionsInterface, method: 'start', args: [here], ...runner })) as SessionData
+        const sent = held === undefined || copiesOn(String(runner.device?.id)) ? here : await forkedStart(here, held)
+        return (await providers.call({ interface: sessionsInterface, method: 'start', args: [sent], ...runner })) as SessionData
       } catch (error) {
         if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound))) throw error
       }

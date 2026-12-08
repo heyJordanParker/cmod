@@ -26,6 +26,7 @@ export type SessionStart = {
   readonly color?: string
   readonly parent?: SessionId
   readonly fork?: { readonly source: SessionId; readonly at?: string }
+  readonly forkedFrom?: SessionId
 }
 
 const intentFields = ['model', 'effort', 'agentType'] as const
@@ -64,6 +65,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const fields = start.fields ?? {}
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
   const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, start.fork.at === undefined ? {} : { at: start.fork.at }))
+  const forkedFrom = start.fork?.source ?? start.forkedFrom
   const parentTerminal = start.parent === undefined ? undefined : await terminalRunning(start.parent)
   const intent: LaunchIntent = {
     kind: forked === undefined ? 'start' : 'resume',
@@ -76,12 +78,12 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
     ...(start.color === undefined ? {} : { color: start.color }),
     ...(start.parent === undefined ? {} : { parent: start.parent }),
-    ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }),
+    ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(await run(start.harness, await harness.launch(intent), intent, parentTerminal)) })
   await claimProcess(id)
-  return { id, title: start.title ?? '', ...(start.fork === undefined ? {} : { forkedFrom: start.fork.source }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+  return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
 export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }): Promise<void> {

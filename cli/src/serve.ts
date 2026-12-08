@@ -11,7 +11,7 @@ import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeI
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessChange, HarnessName, ReleasePolicy, SessionProcess, SessionStart, TaskStartArgs } from '@cmodjs/core/src/session/session.js'
+import type { HarnessChange, HarnessName, ReleasePolicy, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
@@ -100,7 +100,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
     if (changes.metadata !== undefined || changes.release !== undefined) {
       const release = changes.release === null ? undefined : changes.release === undefined ? found.release : { ...found.release, ...changes.release }
-      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(release === undefined ? {} : { release }) }
+      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(release === undefined ? {} : { release }) }
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
@@ -159,11 +159,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startOn = async (here: { readonly name: string }, task: TaskStartArgs | SessionStart<HarnessName>, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
+  const startOn = async (here: { readonly name: string }, task: SessionStart<HarnessName>, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
+    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }) })
   }
 
   const stopped = (session: string) =>
@@ -265,7 +265,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       },
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
-        if (named !== undefined) return startOn(named, input as TaskStartArgs, (input as TaskStartArgs).cwd ?? projectOf(session, context, registeredSession), session)
+        if (named !== undefined) return startOn(named, input as SessionStart<HarnessName>, (input as SessionStart<HarnessName>).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session))) return { ends: 'now' }
         if (runningEntries().some((entry) => entry.session === session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)

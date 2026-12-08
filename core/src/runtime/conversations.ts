@@ -1051,7 +1051,7 @@ export function serveConversations({
     if (task.device !== undefined) {
       const here = await claude.device.read()
       if (task.device !== here.name && task.device !== here.id) {
-        const elsewhere: TaskStartArgs = { ...task, ...owner, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt }
+        const elsewhere = { ...task, ...owner, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(forkedFrom === undefined ? {} : { fork: { source: forkedFrom, ...(at === undefined ? {} : { at }) } }) }
         const others = await otherProviders()
         const onDevice = others.filter(({ identity }) => identity.device !== undefined && (identity.device.name === task.device || identity.device.id === task.device))
         const candidates = (onDevice.length > 0 ? onDevice : others).toSorted((a, b) => Number(b.identity.mod === cmodPluginName) - Number(a.identity.mod === cmodPluginName))
@@ -1341,7 +1341,7 @@ export function serveConversations({
 
 function taskStartArgsOf(sent: unknown): TaskStartArgs {
   const { machine, ...task } = sent as TaskStartArgs & { readonly machine?: string }
-  return machine === undefined || task.device !== undefined ? task : ({ ...task, device: machine } as TaskStartArgs)
+  return machine === undefined || task.device !== undefined ? task : { ...task, device: machine }
 }
 
 function textArg(flag: string, value: unknown): string[] {

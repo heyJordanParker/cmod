@@ -46,7 +46,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
+       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
@@ -136,8 +136,11 @@ claude -p runs one, whose mail bounces to the Log as a warning.
 start starts a background session on a task, and prints the task, as one line
 of JSON with --json. With --fork <session> it starts on a copy of that
 session's conversation, whole or through the message --at names, as claude
---resume --fork-session does, in the folder, harness, and device of the
-session it copies. A start belongs to this session, which hears when the task
+--resume --fork-session does, in the folder and harness of the session it
+copies, and on the device that holds it. With --device <name> of another
+device, the new session is a fresh one there, and its first prompt carries the
+source's prompts and replies as text, newest first up to 100,000 bytes, ahead
+of your prompt, so the source's device can be off. A start belongs to this session, which hears when the task
 ends, and the session a fork copies is only its source. Outside Claude Code, a
 start with --fork is a session of its own that no session owns, on the
 computer that holds the conversation it copies.
@@ -413,11 +416,12 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     return 0
   }
   if (command === 'start' && rest.length === 1 && typeof values['fork'] === 'string') {
-    const elsewhere = ['harness', 'cwd', 'device'].filter((key) => values[key] !== undefined)
-    if (elsewhere.length > 0) throw new Error(`cmod sessions start --fork runs the copy in the folder, harness, and device of the session it copies, so it takes no --${elsewhere.join(', --')}.`)
+    const elsewhere = ['harness', 'cwd'].filter((key) => values[key] !== undefined)
+    if (elsewhere.length > 0) throw new Error(`cmod sessions start --fork runs the copy in the folder and harness of the session it copies, so it takes no --${elsewhere.join(', --')}.`)
     const source = await resolved(values['fork'])
-    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color']), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...givenMetadata('start') }
-    const forked = own === undefined ? await forkHere(source, fork) : ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData)
+    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device']), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...givenMetadata('start') }
+    const forkedOnDevice = Object.fromEntries(Object.entries(fork).filter(([field]) => field !== 'at'))
+    const forked = own !== undefined ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere(source, fork) : await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...forkedOnDevice, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }

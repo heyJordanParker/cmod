@@ -334,6 +334,19 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
+test('cmod sessions start --fork --device of another device outside Claude Code reaches cmod serve start with the fork, which finds no cmod serve there, and starts nothing', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Go on.', '--title', 'Next', '--fork', 'starter', '--device', 'laptop', '--json')
+
+  expect(forked.exitCode).toBe(1)
+  expect(forked.stderr).toContain('No cmod serve on laptop starts sessions, so the session did not start.')
+  expect(forked.stderr).not.toContain('takes no --device')
+  expect(existsSync(join(home, 'bg-args'))).toBe(false)
+})
+
 test('cmod sessions start --fork --metadata outside Claude Code hands the entries to the fork in CMOD_TASK, with no parent', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

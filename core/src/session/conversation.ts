@@ -119,8 +119,8 @@ export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadle
 
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
-  const { session, metadata, settings } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly metadata?: unknown; readonly settings?: unknown }
-  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}) }
+  const { session, forkedFrom, metadata, settings } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly forkedFrom?: unknown; readonly metadata?: unknown; readonly settings?: unknown }
+  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), ...(SessionId.is(forkedFrom) ? { forkedFrom } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}) }
 }
 
 export function startedColor(env: unknown): string | undefined {
