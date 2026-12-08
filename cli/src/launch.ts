@@ -16,6 +16,7 @@ export type Harness = {
 }
 
 export type SessionStart = {
+  readonly id?: SessionId
   readonly harness: string
   readonly title?: string
   readonly prompt?: string
@@ -66,7 +67,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const parentTerminal = start.parent === undefined ? undefined : await terminalRunning(start.parent)
   const intent: LaunchIntent = {
     kind: forked === undefined ? 'start' : 'resume',
-    native: forked ?? nativeOf(harnessId, SessionId.parse(randomUUID())).id,
+    native: forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id,
     cwd: start.cwd,
     ...(start.prompt === undefined || start.prompt === '' ? {} : { prompt: start.prompt }),
     ...(start.title === undefined || start.title.trim() === '' ? {} : { title: start.title }),

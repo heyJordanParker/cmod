@@ -176,6 +176,31 @@ esac
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: parent, title: '' })
 })
 
+test('cmod sessions start --id starts the session under the id its caller recorded, and a retry of a start whose session runs starts no second copy, as T3 Code answers a retried import with its thread', async () => {
+  const home = await backgroundHome()
+  const id = '3c4d5e6f-0000-4000-8000-000000000003'
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"${id}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/1.json"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const retried = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const refused = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', 'worker-1', '--cwd', join(home, 'work'))
+  const args = await lines(home, 'hc-args')
+
+  expect([started.stderr, retried.stderr]).toEqual(['', ''])
+  expect([JSON.parse(started.stdout).id, JSON.parse(retried.stdout).id]).toEqual([id, id])
+  expect(args.filter((arg) => arg === 'run')).toEqual(['run'])
+  expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 2)).toEqual(['--session-id', id])
+  expect(refused.stderr).toContain('Claude Code starts a session only under a lowercase UUID, not worker-1.')
+})
+
 test('cmod sessions start outside Claude Code starts a session no session owns in a herdr-core terminal of its own, and Claude Code trusts its folder and every folder inside it from the start', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

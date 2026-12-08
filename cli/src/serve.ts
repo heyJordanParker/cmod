@@ -159,11 +159,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const startOn = async (here: { readonly name: string }, task: TaskStartArgs | SessionStart<HarnessName>, cwd: string | undefined, parent?: SessionId) => {
+  const startOn = async (here: { readonly name: string }, task: TaskStartArgs | SessionStart<HarnessName>, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = Object.fromEntries(Object.entries({ agentType: task.agentType, model: task.model, effort: task.effort, compactAt: task.compactAt === undefined ? undefined : String(task.compactAt) }).filter((entry): entry is [string, string] => entry[1] !== undefined))
-    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
+    return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }) })
   }
 
   const stopped = (session: string) =>
@@ -284,7 +284,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       stop: stopped,
-      start: async (task) => startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent),
+      start: async (task) => {
+        if (task.id !== undefined && (runningEntries().some((entry) => entry.session === task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+        return startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
+      },
       open: async (session, context, registeredSession) => {
         touch(session)
         const project = projectOf(session, context, registeredSession)

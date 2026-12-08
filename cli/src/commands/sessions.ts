@@ -46,7 +46,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start [<prompt>] [--title <title>] [--parent <session>] [--attach] [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
+       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
@@ -151,7 +151,10 @@ Code, a start is a session of its own that no session owns, in --cwd or the
 folder the command runs in, and cmod releases its Claude Code once it idles.
 There it takes no prompt and no --title for an empty Claude Code that names
 itself from the person's first prompt, and --parent <session> makes that
-session its parent, which gets every answer as a task's owner does. --attach
+session its parent, which gets every answer as a task's owner does. --id
+<session> starts it under that id, a UUID for Claude Code, and a start whose id
+already runs or has a conversation answers that session and starts nothing, so
+a caller that records the id first can retry. --attach
 then runs attach on the new session in this terminal, as docker start --attach
 does, so a terminal app's claude command opens a session cmod releases when it
 idles and opens again on a key.
@@ -249,6 +252,7 @@ const options = {
   keep: { type: 'string' },
   title: { type: 'string' },
   parent: { type: 'string' },
+  id: { type: 'string' },
   attach: { type: 'boolean', default: false },
   fork: { type: 'string' },
   at: { type: 'string' },
@@ -421,7 +425,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? {} : { parent: await resolved(String(values['parent'])) }
-    const task = { ...fields, ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
     if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
     print(started, () => `${started.id}  ${started.title}\n`)
@@ -430,6 +434,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'start' && own !== undefined && rest.length === 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     if (values['parent'] !== undefined) throw new Error('cmod sessions start inside Claude Code makes this session the parent, so it takes no --parent.')
+    if (values['id'] !== undefined) throw new Error('cmod sessions start inside Claude Code starts a task this session owns under an id Claude Code picks, so it takes no --id.')
     if (values['attach'] === true) throw new Error('cmod sessions start --attach runs a pane for the new session, so it runs only outside Claude Code, in the terminal that shows it.')
     const task = { ...fields, prompt: rest[0], title: titleOf(values, 'start'), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = (await act(own, 'startBackgroundTask', { ...task, isBackground: true, ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData

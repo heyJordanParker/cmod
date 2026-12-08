@@ -1128,7 +1128,7 @@ test("a session lists another device's sessions over the message channel, and a 
   await devices.close()
 })
 
-test("cmod serve starts a session no session owns on this computer, or on the device the task names, and refuses a device it reaches no cmod serve on", async () => {
+test("cmod serve starts a session no session owns on this computer, or on the device the task names, empty or for the parent it names, and refuses a device it reaches no cmod serve on", async () => {
   const startedOn: unknown[] = []
   const startOn = (name: string, id: string) => async (task: unknown) => {
     startedOn.push([name, task])
@@ -1143,15 +1143,17 @@ test("cmod serve starts a session no session owns on this computer, or on the de
   const here = await start({ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' })
   const there = await start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox' })
   const nowhere = await start({ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'boat-2' }).catch((error: unknown) => (error as RpcError).message)
-  const untitled = await start({ title: ' ', prompt: 'Deploy it.' }).catch((error: unknown) => (error as RpcError).message)
+  const empty = await start({ cwd: '/work/app', parent: 'caller' })
+  const unreadable = await start({ title: 7 }).catch((error: unknown) => (error as RpcError).message)
 
-  expect([here.id, there.id]).toEqual(['mac-new', 'devbox-new'])
+  expect([here.id, there.id, empty.id]).toEqual(['mac-new', 'devbox-new', 'mac-new'])
   expect(startedOn).toEqual([
     ['mac', { title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app' }],
     ['devbox', { title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app' }],
+    ['mac', { cwd: '/work/app', parent: 'caller' }],
   ])
   expect(nowhere).toBe('No cmod serve on boat-2 starts sessions, so the session did not start. Leave device out to start it on mac.')
-  expect(untitled).toBe('cmod/Sessions.start takes a task with a title and a prompt.')
+  expect(unreadable).toBe('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await app.close()
   await devices.close()

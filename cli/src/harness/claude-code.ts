@@ -21,6 +21,7 @@ const options = ['compactAt'] as const
 export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec {
   const refused = Object.keys(intent.options ?? {}).find((option) => !(options as readonly string[]).includes(option))
   if (refused !== undefined) throw new Error(`Claude Code takes no field ${refused}. It takes model, effort, agentType, and ${options.join(', ')}.`)
+  if (intent.kind === 'start' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(intent.native)) throw new Error(`Claude Code starts a session only under a lowercase UUID, not ${intent.native}.`)
   const compactAt = intent.options?.['compactAt']
   if (compactAt !== undefined && !/^[1-9]\d*$/.test(compactAt)) throw new Error(`Claude Code takes compactAt as a whole number of tokens, not ${compactAt}.`)
   const owned = [

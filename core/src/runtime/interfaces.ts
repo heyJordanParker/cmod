@@ -654,12 +654,12 @@ export function routeSessions({
   }
 
   const start = async (task: unknown): Promise<SessionData> => {
-    if (!isObject(task) || !['title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose title, prompt, and parent are text when it gives them.`)
+    if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     if (task['fork'] !== undefined) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start begins a new conversation, so it takes no fork. A session's fork copies its conversation.`)
     const { device: named, ...here } = task
     const mine = await device()
     if (named === undefined || named === mine.name || named === mine.id) {
-      const given = { ...here, ...(typeof here['parent'] === 'string' ? { parent: SessionId.parse(here['parent']) } : {}) } as SessionStart<HarnessName>
+      const given = { ...here, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof here[field] === 'string' ? [[field, SessionId.parse(here[field])]] : []))) } as SessionStart<HarnessName>
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       changed({ session, part: 'running' })

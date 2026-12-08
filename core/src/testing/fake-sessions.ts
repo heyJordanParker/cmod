@@ -180,11 +180,11 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
     },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
     [conversationMethods.start](request) {
-      if (!['title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose title, prompt, and parent are text when it gives them.')
+      if (!['id', 'title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
       const title = typeof request['title'] === 'string' ? request['title'] : ''
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
-      const started = keep({ id: SessionId.parse(`started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true })
+      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true })
       return started.data
     },
     [conversationMethods.search](request) {
