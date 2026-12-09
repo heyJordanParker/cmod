@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.13.0] - 2026-12-09
+
+### Added
+- A reply's `<details><summary>Evidence</summary> … </details>` draws as one closed line `▸ Evidence` that opens to its Markdown body when pressed and closes when pressed again, as GitHub draws it, and `<details open>` starts open. The browser app draws a real `<details>`. A mod styles it with the new `Details` block kind.
+
 ## [16.12.2] - 2026-12-09
 
 ### Fixed

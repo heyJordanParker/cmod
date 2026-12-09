@@ -8,7 +8,7 @@ import { calledAnswer, fakeClaude } from '../../src/testing/fake-claude.js'
 import { checkKeys, elements, findElement, textOf } from '../../src/testing/fake-elements.js'
 import * as vendorMarkdown from '../../src/vendor-markdown.js'
 import { Box, Button, Input, Markdown, Text } from '../../src/ui/elements.js'
-import { BlockQuote, CodeBlock, Heading, HtmlBlock, List, markdownBlocks, Paragraph, Table, ThematicBreak } from '../../src/ui/markdown.js'
+import { BlockQuote, CodeBlock, Details, Heading, HtmlBlock, List, markdownBlocks, Paragraph, Table, ThematicBreak } from '../../src/ui/markdown.js'
 
 const markdownPlaces = { Heading, Paragraph, CodeBlock, BlockQuote, List, Table, ThematicBreak, HtmlBlock } as const
 
@@ -964,3 +964,29 @@ function loadsVendorMarkdown(render: string, place: string, props: string): stri
   const run = Bun.spawnSync([process.execPath, '-e', script])
   return `${run.stdout.toString().trim()}${run.stderr.toString().trim()}`
 }
+
+test('a details block joins its html, body, and closing tag across blank lines into one block', () => {
+  const reply = 'Done.\n\n<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n</details>\n\nAfter.'
+
+  expect(markdownBlocks(reply, Details)).toEqual([{ text: '- a\n\n- b', source: '<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n</details>', summary: 'Evidence', body: '- a\n\n- b', isOpen: false }])
+  expect(markdownBlocks('<details open><summary>Evidence</summary>\nproof\n</details>', Details).map(({ isOpen, body }) => [isOpen, body])).toEqual([[true, 'proof']])
+})
+
+test('a details block still streaming is drawn by Default until its closing tag arrives', async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        mod.styles.add({ kind: Details, render: (_mod, { summary, body }) => <Text>{`${summary}: ${body}`}</Text> })
+      },
+    }),
+  )
+  await tested.lines(Reply, { text: 'Done.\n\n<details>\n<summary>Evidence</summary>', isFirstOfReply: true }, 'msg_1')
+
+  const open = await tested.lines(Reply, { text: 'Done.\n\n<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n', isFirstOfReply: true }, 'msg_1')
+  expect(open.join('\n')).not.toContain('Evidence: ')
+  const closing = { text: 'Done.\n\n<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n</details>', isFirstOfReply: true }
+  expect((await tested.lines(Reply, closing, 'msg_1')).join('\n')).not.toContain('Evidence: ')
+  const closed = await tested.lines(Reply, closing, 'msg_1')
+  expect(closed.join('\n')).toContain('Evidence: - a')
+})

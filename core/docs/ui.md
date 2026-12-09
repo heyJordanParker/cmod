@@ -480,6 +480,7 @@ Each kind of markdown block of a reply is a kind of its own. `ui/markdown.js` ex
 - `Table`: a table, with `align`.
 - `ThematicBreak`: a `---` line.
 - `HtmlBlock`: an HTML block, with `value`.
+- `Details`: a `<details>` block joined across blank lines up to its `</details>`, with `summary`, `body` as Markdown, and `isOpen`. A block with no `</details>` yet is still streaming, so Claude Code draws it.
 
 Every block's props hold `text`, its plain text, one line per list item, table row, or quoted line, and `source`, its markdown. `Default` draws the block as Claude Code would, and `<Default source="…" />` draws other markdown in its place. A style may call `Default` once per part, such as once per list item, quoted line, or table cell. Each part, and each `Markdown` a style draws itself, keeps the `dimColor`, `onLinkPress`, and `pressableLinks` of the `Markdown` element that holds the block unless it sets them itself, so a dim element stays dim and its links still run its `onLinkPress`, in a pane, a view, a page, or a widget, whichever mod's style draws it. When that element has a `key`, the first of them without a key of its own takes that key and each later one takes it with `:1`, `:2`, and so on, because Claude Code refuses two `Markdown` elements with one key and needs a key on each one with `onLinkPress`. While a reply streams in, Claude Code draws a block that is not finished yet, and the mod draws it once it is.
 

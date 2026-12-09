@@ -10,6 +10,7 @@ type BlockFields = {
   list: { readonly ordered: boolean; readonly start: number | undefined; readonly spread: boolean }
   table: { readonly align: readonly ('left' | 'right' | 'center' | null)[] }
   html: { readonly value: string }
+  details: { readonly summary: string; readonly body: string; readonly isOpen: boolean }
 }
 
 export type BlockProps<Type extends string> = Type extends keyof BlockFields ? BlockText & BlockFields[Type] : BlockText
@@ -36,6 +37,7 @@ export const List = blockKind('List', 'list')
 export const Table = blockKind('Table', 'table')
 export const ThematicBreak = blockKind('ThematicBreak', 'thematicBreak')
 export const HtmlBlock = blockKind('HtmlBlock', 'html')
+export const Details = blockKind('Details', 'details')
 
 type Parsed = {
   readonly type: string
@@ -62,6 +64,14 @@ const definitions: ReadonlySet<string> = new Set(['definition', 'footnoteDefinit
 const blankLine = /\n[^\S\n]*\n/
 
 const fence = /^ {0,3}(`{3}|~{3})/
+
+const detailsOpen = /^<details\b([^>]*)>/i
+
+const detailsTags = /<(\/?)details\b/gi
+
+const detailsSummary = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i
+
+const detailsEnd = /<\/details\s*>\s*$/i
 
 export function createReader(): MarkdownReader {
   const replies: Reply[] = []
@@ -127,12 +137,23 @@ function isFinished(block: Parsed, below: Parsed | undefined, text: string): boo
 }
 
 function parsed(text: string, offset: number): Parsed[] {
-  return fromMarkdown(text, { extensions, mdastExtensions }).children.map((node) => {
+  const nodes = fromMarkdown(text, { extensions, mdastExtensions }).children
+  const blocks: Parsed[] = []
+  for (let index = 0; index < nodes.length; index++) {
+    const node = nodes[index] as RootContent
+    const closing = detailsClosing(nodes, index)
+    const last = nodes[closing ?? nodes.length - 1] as RootContent
+    const isDetails = closing !== undefined || isDetailsOpening(node)
     const start = node.position?.start.offset ?? 0
-    const end = node.position?.end.offset ?? text.length
+    const end = isDetails ? (last.position?.end.offset ?? text.length) : (node.position?.end.offset ?? text.length)
     const source = text.slice(start, end)
+    if (isDetails) {
+      blocks.push({ type: 'details', start: offset + start, end: offset + end, isClosed: closing !== undefined, canSpanBlankLines: false, hasDefinition: nodes.slice(index, (closing ?? nodes.length - 1) + 1).some(containsDefinition), props: detailsProps(source) })
+      index = closing ?? nodes.length
+      continue
+    }
     const isFenced = node.type === 'code' && fence.test(source)
-    return {
+    blocks.push({
       type: node.type,
       start: offset + start,
       end: offset + end,
@@ -140,8 +161,33 @@ function parsed(text: string, offset: number): Parsed[] {
       canSpanBlankLines: node.type === 'list' || (node.type === 'code' && !isFenced),
       hasDefinition: containsDefinition(node),
       props: propsOf(node, source),
-    }
-  })
+    })
+  }
+  return blocks
+}
+
+function isDetailsOpening(node: RootContent): boolean {
+  return node.type === 'html' && detailsOpen.test(node.value)
+}
+
+function detailsClosing(nodes: readonly RootContent[], from: number): number | undefined {
+  if (!isDetailsOpening(nodes[from] as RootContent)) return undefined
+  let depth = 0
+  for (let index = from; index < nodes.length; index++) {
+    const node = nodes[index] as RootContent
+    if (node.type !== 'html') continue
+    for (const tag of node.value.matchAll(detailsTags)) depth += tag[1] === '/' ? -1 : 1
+    if (depth <= 0) return index
+  }
+  return undefined
+}
+
+function detailsProps(source: string): BlockProps<'details'> {
+  const [open = '', attributes = ''] = detailsOpen.exec(source) ?? []
+  const rest = source.slice(open.length)
+  const summary = detailsSummary.exec(rest)
+  const body = rest.slice(summary?.[0].length ?? 0).replace(detailsEnd, '').trim()
+  return { text: body, source, summary: summary?.[1]?.trim() ?? '', body, isOpen: /\bopen\b/i.test(attributes) }
 }
 
 function containsDefinition(node: Nodes): boolean {
@@ -166,4 +212,10 @@ function plainText(node: Nodes): string {
 export function markdownBlocks<K extends Block>(text: string, kind: K): KindProps<K>[] {
   const blocks = parsed(text, 0).filter((block) => block.type === kind.markdown)
   return blocks.map((block) => block.props) as unknown as KindProps<K>[]
+}
+
+export function closedDetails(text: string): readonly { readonly start: number; readonly end: number; readonly summary: string; readonly body: string; readonly isOpen: boolean }[] {
+  return parsed(text, 0)
+    .filter((block) => block.type === 'details' && block.isClosed)
+    .map(({ start, end, props }) => ({ start, end, ...(props as BlockProps<'details'>) }))
 }

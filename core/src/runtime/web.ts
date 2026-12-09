@@ -1,5 +1,6 @@
 import type { ListItem, PhrasingContent, RootContent, TableCell } from 'mdast'
 import { fromMarkdown, gfm, gfmFromMarkdown } from '../vendor-markdown.js'
+import { closedDetails } from '../ui/markdown.js'
 
 const elementKey = '$cmodElement'
 
@@ -105,7 +106,7 @@ const elements: Readonly<Record<string, (props: Props, drawing: Drawing) => stri
   Markdown: (props) => {
     const text = typeof props['text'] === 'string' ? props['text'] : ''
     const pressable = Array.isArray(props['pressableLinks']) ? props['pressableLinks'].filter((href): href is string => typeof href === 'string') : undefined
-    const blocks = fromMarkdown(text, markdownOptions).children.map((node) => blockHtml(node, { link: handlerOf(props['onLinkPress']), pressable })).join('')
+    const blocks = markdownHtml(text, { link: handlerOf(props['onLinkPress']), pressable })
     return `<div class="${props['dimColor'] === true ? 'markdown dim' : 'markdown'}"${attribute('data-key', keyOf(props))}>${blocks}</div>`
   },
   Input: (props) => {
@@ -471,6 +472,17 @@ function itemHtml(item: ListItem, markdown: Markdown): string {
 
 function cellHtml(cell: TableCell, tag: 'th' | 'td', align: string | null | undefined, markdown: Markdown): string {
   return `<${tag}${align === null || align === undefined ? '' : ` style="text-align:${align}"`}>${cell.children.map((child) => inlineHtml(child, markdown)).join('')}</${tag}>`
+}
+
+function markdownHtml(text: string, markdown: Markdown): string {
+  const plain = (part: string) => fromMarkdown(part, markdownOptions).children.map((node) => blockHtml(node, markdown)).join('')
+  let at = 0
+  let html = ''
+  for (const { start, end, summary, body, isOpen } of closedDetails(text)) {
+    html += `${plain(text.slice(at, start))}<details${isOpen ? ' open' : ''}><summary>${escaped(summary)}</summary>${markdownHtml(body, markdown)}</details>`
+    at = end
+  }
+  return html + plain(text.slice(at))
 }
 
 function blockHtml(node: RootContent, markdown: Markdown): string {

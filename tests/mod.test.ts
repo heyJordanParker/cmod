@@ -205,7 +205,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
 
 const settled = () => Bun.sleep(0)
 
-const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
+const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of Details, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
 
 const uninstalled = { type: 'success', message: 'four-step is uninstalled' } as const
 
@@ -3190,4 +3190,23 @@ test('a table with a tag draws through Claude Code with the tag turned into mark
 
   expect(asMarkdown('| Step | State |\n| --- | --- |\n| Deploy | <mark>Done</mark> |')).toBe('| Step | State |\n| --- | --- |\n| Deploy | **Done** |')
   expect(asMarkdown('Press <kbd>ctrl+o</kbd>, <del>not</del> <ins>this</ins> `<mark>kept</mark>` <small>aside</small>')).toBe('Press `ctrl+o`, ~~not~~ this `<mark>kept</mark>` aside')
+})
+
+async function pressDetails(tested: ReturnType<typeof testMod>, props: object, label: string) {
+  const drawn = await tested.fire('ui.render', { surface: 'terminal', component: 'AssistantMessage', requestId: 'msg_1', props, viewport: { columns: 80, rows: 24 } } as never, { type: 'Text', children: ['x'] } as never)
+  const button = findElement(drawn, 'Button', (key) => key.endsWith('details'))
+  if (button === undefined || button['label'] !== label) throw new Error(`The reply draws no ${label} button.`)
+  await (button['onPress'] as () => unknown)()
+}
+
+test('a details block draws its summary closed, opens to its body when pressed, and closes when pressed again, and an open one starts open', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const reply = { text: 'Done.\n\n<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n</details>' }
+
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Evidence'])
+  await pressDetails(tested, reply, '▸ Evidence')
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾ Evidence', '  – a', '  – b'])
+  await pressDetails(tested, reply, '▾ Evidence')
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Evidence'])
+  expect(await tested.lines(Reply, { text: '<details open>\n<summary>Evidence</summary>\n\nproof\n</details>' } as never, 'msg_2')).toEqual(['', '▾ Evidence', '  proof'])
 })

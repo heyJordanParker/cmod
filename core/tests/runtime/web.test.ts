@@ -220,3 +220,11 @@ test("a link opens in the person's BROWSER without waiting for it to close, as a
   expect(browserCommand({ os: 'darwin' }, 'https://claudemodmanager.com')).toEqual(['open', 'https://claudemodmanager.com'])
   expect(browserCommand({ os: 'darwin', browser: 'true' }, 'https://claudemodmanager.com')).toBeUndefined()
 })
+
+test('a details block in Markdown draws as a real details element, open only when its tag says open, and one with no closing tag yet draws as text', () => {
+  const closed = '<details>\n<summary>Evidence</summary>\n\n- a\n\n- b\n</details>'
+
+  expect(drawn(Markdown({ text: `Done.\n\n${closed}` })).html).toBe('<div class="markdown"><p>Done.</p><details><summary>Evidence</summary><ul><li><p>a</p></li><li><p>b</p></li></ul></details></div>')
+  expect(drawn(Markdown({ text: '<details open>\n<summary>Evidence</summary>\n\nproof\n</details>' })).html).toBe('<div class="markdown"><details open><summary>Evidence</summary><p>proof</p></details></div>')
+  expect(drawn(Markdown({ text: '<details>\n<summary>Evidence</summary>\n\nproof' })).html).not.toContain('<details')
+})
