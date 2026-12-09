@@ -19,7 +19,7 @@ import { sessionKeyOf, sessionsWith } from '../node_modules/@cmodjs/core/runtime
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { routeAgents } from './agents.js'
-import { blocks } from './blocks.js'
+import { blocks, blocksSession, type BlocksState } from './blocks.js'
 import { code } from './code.js'
 import { emphasis } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
@@ -29,7 +29,7 @@ import { webUi } from './web.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[]; pluginsCheckedAt: readonly [number | null, number | null] | null }
-  readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session']
+  readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session'] & BlocksState['session']
   readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory']
 }
 
@@ -37,7 +37,7 @@ const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHot
 
 type Listed = { readonly name: string; readonly version: string; readonly state: string; readonly unsatisfied: readonly string[] }
 
-const cmodSession: CmodPluginState['session'] = { tip: null, ...sidebarSession, ...settingsSession, ...historySession }
+const cmodSession: CmodPluginState['session'] = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession }
 
 type InstalledCopy = { readonly version: string; readonly installPath: string; readonly projectPath?: string }
 

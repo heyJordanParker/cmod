@@ -1,7 +1,11 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
-import { BlockQuote, Heading, HtmlBlock, List, ThematicBreak } from '../node_modules/@cmodjs/core/ui/markdown.js'
-import { Box, drawnIn, Markdown, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { BlockQuote, Details, Heading, HtmlBlock, List, ThematicBreak } from '../node_modules/@cmodjs/core/ui/markdown.js'
+import { Box, Button, drawnIn, Markdown, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { paragraphOf, parsed, plainOf, runsOf, segmentsOf, type Look, type Node, type Segment } from './emphasis.js'
+
+export type BlocksState = { readonly session: { openedDetails: Readonly<Record<string, boolean>> } }
+
+export const blocksSession: BlocksState['session'] = { openedDetails: {} }
 
 const header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i
 
@@ -115,7 +119,7 @@ function quoteOf(source: string): JSX.Element {
   return Box({ paddingLeft: 2, flexDirection: 'column', children: [bar, ...drawn, ...(cited === undefined ? [] : [Text({ color: 'inactive', wrap: 'wrap', children: cited.cite })])] })
 }
 
-export function blocks<State extends object>(mod: Mod<State>): void {
+export function blocks<State extends BlocksState>(mod: Mod<State>): void {
   mod.styles.add({ kind: Heading, render: (_current, { source, depth, columns }) => headingOf(source, depth, columns) })
   mod.styles.add({ kind: ThematicBreak, render: (_current, { columns }) => rule('─', columns, 'inactive') })
   mod.styles.add({
@@ -138,5 +142,14 @@ export function blocks<State extends object>(mod: Mod<State>): void {
   mod.styles.add({
     kind: BlockQuote,
     render: (_current, { source }) => calloutOf(source) ?? quoteOf(source),
+  })
+  mod.styles.add({
+    kind: Details,
+    render: (current, { id, source, summary, body, isOpen }) => {
+      const key = `${id ?? ''}\u0000${source}`
+      const isShown = current.state.session.openedDetails[key] ?? isOpen
+      const toggle = Button({ plain: true, key: 'details', label: `${isShown ? '▾' : '▸'} ${summary}`, onPress: () => void (current.state.session.openedDetails = { ...current.state.session.openedDetails, [key]: !isShown }) })
+      return isShown ? Box({ flexDirection: 'column', children: [toggle, Box({ paddingLeft: 2, children: Markdown({ text: body }) })] }) : toggle
+    },
   })
 }

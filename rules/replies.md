@@ -17,3 +17,7 @@ Example: a fence opened with ```` ```diff lang="ts" title="src/messages.ts" ````
 ### Open a release or a milestone with `<header>`, and close a quote with its source in `<cite>`
 Its `style="background: <color>"` takes saddlebrown, the default, maroon, darkolivegreen, darkslategray, midnightblue, indigo, or dimgray.
 Example: `<header style="background: midnightblue">Release 8.14.0</header>`, and `> <cite>you, 11-29</cite>` as a quote's last line.
+
+### Put Evidence in `<details><summary>Evidence</summary>`, so the person opens it only to doubt a claim
+It draws one closed line `▸ Evidence`, and pressing it shows the body as Markdown. `<details open>` starts open. Close it with `</details>`, because a block with no closing tag yet draws as text.
+Example: `<details><summary>Evidence</summary>` then a blank line, `- Ran the suite: 12 passed`, a blank line, and `</details>`.
