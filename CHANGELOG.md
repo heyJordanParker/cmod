@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.11.0] - 2026-12-09
+
+### Added
+- A session cmod did not open sleeps by the release policy kept for it with `cmod sessions update <id> --release`, as a session cmod opened does. The global policy still never ends a session a person started.
+
+### Fixed
+- Sessions cmod opens at the same moment each stay cmod's to release. Before, the claims raced, one open could fail outright, and the others read `isOwned: false` and never slept.
+- A session cmod opened stays cmod's while Claude Code's record of it is missing for a moment.
+- `cmod sessions end` on a session whose last turn was stopped with Esc ends it at once. Before, it waited for a turn that had already ended.
+
 ## [16.10.2] - 2026-12-09
 
 ### Fixed
