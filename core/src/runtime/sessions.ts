@@ -63,13 +63,7 @@ export type SessionColor = { readonly session: SessionId; readonly color?: strin
 
 const resetColors: readonly string[] = ['default', 'reset', 'none', 'gray', 'grey']
 
-export function subagentTranscript(sessionTranscript: string | undefined, task: TaskId): string | undefined {
-  return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
-}
-
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'release' | 'transcriptPath' | 'contextPercent' | 'end'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true }
-
-const claudeCodeFields = ['transcriptPath', 'contextPercent'] as const
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'process' | 'release' | 'end'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true }
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
@@ -482,16 +476,13 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     const where = () => (owned === undefined ? { session: id() } : { session: owned.session, task: owned.task })
     const turnsOf = async (options: { readonly last?: number } = {}): Promise<Turn[]> => (await call<TurnData[]>(conversationMethods.turns, { ...where(), ...options })).map((turn) => turnOf(where(), turn))
     const contextsOf = async (): Promise<Context[]> => (await call<ContextData[]>(conversationMethods.contexts, where())).map((context) => contextOf(where(), context))
-    const isClaudeCode = read().harness === claudeCodeHarness
     const field = (get: () => unknown) => ({ get, enumerable: true, configurable: true })
     const data = Object.defineProperties(
       {},
       {
         ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key as keyof SessionData])])),
-        ...(isClaudeCode ? Object.fromEntries(claudeCodeFields.map((key) => [key, field(() => read()[key])])) : {}),
         native: field(() => nativeOf(read().harness, read().id)),
         process: field(() => processOf(read())),
-        settings: field(() => read().settings ?? {}),
         releasePolicy: field(() => withRelease(defaultReleasePolicy, read().release)),
       },
     ) as Record<string, unknown>
@@ -574,7 +565,8 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         return { runs: isTurning ? 'afterTurn' : 'now' }
       },
       mail: (options: { readonly last?: number } = {}) => call<Mail[]>(conversationMethods.mail, { session: id(), ...options }),
-      ...(isClaudeCode ? { reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null), reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null) } : {}),
+      reloadPlugins: () => act<CommandRunsAt>(id(), 'reloadPlugins', null),
+      reloadSkills: () => act<CommandRunsAt>(id(), 'reloadSkills', null),
       restart: () => act<CommandRunsAt>(id(), 'restart', null),
       callTool: async (toolCall: ToolCallArgs): Promise<ToolResult> => (await withFiles(await act<ToolResult>(id(), 'callTool', toolCall))) as ToolResult,
     }) as unknown as Sessions['current']
@@ -583,7 +575,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
   const ownerOf = (session: SessionId, data: TaskData): TaskOwner => {
     const parent = session === current.id ? current : known.get(session)
     const isBackground = data.isBackground === true
-    const transcriptPath = isBackground ? known.get(data.id)?.transcriptPath : subagentTranscript(parent?.transcriptPath, data.id)
     return sessionOf(
       () => ({
         id: ownedSession(data),
@@ -596,7 +587,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         isHeadless: isBackground ? (known.get(data.id)?.isHeadless ?? false) : (parent?.isHeadless ?? false),
         metadata: (isBackground ? known.get(data.id)?.metadata : undefined) ?? {},
         cwd: parent?.cwd ?? '',
-        ...(transcriptPath === undefined ? {} : { transcriptPath }),
         isRunning: data.closedAt === undefined && (isBackground || (parent?.isRunning ?? true)),
         startedAt: data.openedAt,
         lastAt: data.closedAt ?? data.openedAt,
@@ -743,7 +733,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...(data.settings === undefined ? {} : { settings: data.settings }), ...(data.release === undefined ? {} : { release: data.release }) }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }) }
     return currentSession
   }
 
@@ -889,11 +879,10 @@ const processFields: { readonly [Name in ProcessFieldsName]: (input: HookFields)
 export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartArgs, forkedFrom?: SessionId): Promise<TaskData> {
   if (task.title.trim() === '') throw new Error('a task needs a title.')
   if (task.metadata !== undefined) throw new Error('metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
-  const { name, agentType, model, cwd }: TaskStartArgs = forkedFrom === undefined ? task : { prompt: task.prompt, title: task.title, agentType: forkAgentType }
+  const { agentType, model, cwd }: TaskStartArgs = forkedFrom === undefined ? task : { prompt: task.prompt, title: task.title, agentType: forkAgentType }
   const started = await claude.agent.spawn({
     prompt: task.prompt,
     description: task.title,
-    ...(name === undefined ? {} : { name }),
     ...(agentType === undefined ? {} : { subagentType: agentType }),
     ...(model === undefined ? {} : { model }),
     ...(cwd === undefined ? {} : { cwd }),

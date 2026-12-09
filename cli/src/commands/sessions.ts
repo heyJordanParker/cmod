@@ -12,17 +12,18 @@ import { Skill } from '@cmodjs/core/src/session/context/turn/message/skill.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
-import type { SendReceipt, SessionProcess, Usage } from '@cmodjs/core/src/session/session.js'
+import type { ProcessStatus, SendReceipt, SessionProcess, Usage } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
-import { harnessFieldsOf, startSession } from '../launch.js'
+import { harnessFieldsOf, pidThrough, runningOn, startSession } from '../launch.js'
+import { currentSession } from '../harness/claude-code.js'
+import { runningOf, type Running } from '../running.js'
 import { attach } from '../attach.js'
 import { whenParentEnds } from '../process.js'
 import { withScript, type Script } from '../script.js'
@@ -51,6 +52,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
+       cmod sessions current [--json]
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
@@ -280,13 +282,13 @@ export async function run(argv: string[]): Promise<number> {
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
-  if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state')) return readHere(command, rest, values, project, print)
+  if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
+  if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state')) return readHere(command, rest, project, print)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print))
 }
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void): Promise<number> {
-  const ownId = process.env['CLAUDE_CODE_SESSION_ID']
-  const own = ownId === undefined || ownId === '' ? undefined : SessionId.parse(ownId)
+  const own = currentSession(process.env)
   const act = (session: SessionId, action: string, input: unknown, task?: TaskId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
@@ -306,7 +308,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
     if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
     const fields = Object.fromEntries(Object.entries(given).filter((entry): entry is [string, string] => entry[0] !== 'isBackground' && typeof entry[1] === 'string'))
-    return startSession(() => script.providers(harnessInterface), { harness: reached.harness, title, prompt, cwd: reached.project, fields, ...(metadata === undefined ? {} : { metadata }), ...(typeof color === 'string' ? { color } : {}), fork: { source, ...(typeof at === 'string' ? { at } : {}) } })
+    const harnesses = () => script.providers(harnessInterface)
+    return startSession(harnesses, { harness: reached.harness, title, prompt, cwd: reached.project, fields, ...(metadata === undefined ? {} : { metadata }), ...(typeof color === 'string' ? { color } : {}), fork: { source, ...(typeof at === 'string' ? { at } : {}) } }, pidThrough(harnesses))
   }
   const givenMetadata = (verb: string) => {
     const metadata = givenMetadataOf(values['metadata'] as readonly string[] | undefined, `cmod sessions ${verb}`)
@@ -414,7 +417,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isConnected)
     const named = `session ${session.slice(0, 8)}${reached === undefined || reached.title === '' ? '' : ` (${reached.title})`}${reached === undefined ? '' : ` in ${reached.project}`}${reached?.device === undefined ? '' : ` on ${reached.device.name}`}`
     const message = receipt?.id === undefined ? 'the message' : `message ${receipt.id}`
-    const receiver = reached === undefined ? {} : { session: { id: reached.id, title: reached.title, project: reached.project, isRunning: reached.isRunning, ...(reached.device === undefined ? {} : { device: reached.device }), ...(reached.status === undefined ? {} : { status: reached.status }), ...(reached.waitingFor === undefined ? {} : { waitingFor: reached.waitingFor }) } }
+    const receiver = reached === undefined ? {} : { session: { id: reached.id, title: reached.title, project: reached.project, isRunning: reached.isRunning, ...(reached.device === undefined ? {} : { device: reached.device }), ...(reached.process === undefined ? {} : { process: { status: reached.process.status ?? 'starting' } }), ...(reached.waitingFor === undefined ? {} : { waitingFor: reached.waitingFor }) } }
     print({ ...(receipt === null ? {} : { ...(receipt.id === undefined ? {} : { id: receipt.id }), state: receipt.state, ...(receipt.isConnected === undefined ? {} : { isConnected: receipt.isConnected }) }), ...receiver, ...(arrival?.startsTurn === undefined ? {} : { startsTurn: arrival.startsTurn }) }, () => `Sent ${message} to ${named}. ${arrival?.words ?? 'It arrives as soon as the session can take it.'} cmod sessions read mail ${session.slice(0, 8)} shows when it arrives.\n`)
     return 0
   }
@@ -446,6 +449,12 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const task = { ...fields, prompt: rest[0], title: titleOf(values, 'start'), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = (await act(own, 'startBackgroundTask', { ...task, isBackground: true, ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }) })) as TaskData
     print(started, () => `${started.id}  ${started.title}\n`)
+    return 0
+  }
+  if (command === 'current' && rest.length === 0) {
+    if (own === undefined) throw new Error('cmod sessions current prints the session that runs it, and this command runs in none. Run it inside a session.')
+    if (values['json'] === true) print(await ask<SessionData>(conversationMethods.session, { session: own }), () => '')
+    else process.stdout.write(`${own}\n`)
     return 0
   }
   if (command === 'harnesses' && rest.length === 0) {
@@ -497,7 +506,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'end') {
     const session = await named('end')
-    const answer = (await act(session, 'end', null)) as ({ readonly ends?: 'now' | 'afterTurn' } & Partial<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>) | null
+    const answer = (await act(session, 'end', null)) as ({ readonly ends?: 'now' | 'afterTurn' } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
     if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
     process.stdout.write(`Session ${session} ${answer?.isRunning === false ? 'ended' : answer?.ends === 'now' ? 'ends now' : answer?.ends === 'afterTurn' ? 'ends once its turn ends' : 'ends now, or once its turn ends if one runs'}.\n`)
     return 0
@@ -583,35 +592,15 @@ function followServe(sessions: readonly (string | undefined)[], parts: readonly 
   )
 }
 
-async function readHere(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): Promise<number> {
+async function readHere(command: string, rest: readonly string[], project: string, print: (value: unknown, lines: () => string) => void): Promise<number> {
   const history = openHistory()
   try {
     if (command === 'read') {
-      const given = rest[1] ?? process.env['CLAUDE_CODE_SESSION_ID']
+      const given = rest[1] ?? currentSession(process.env)
       if (rest.length > 2 || given === undefined || given === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
       const session = startingHere(given)
       if (!hasTranscript(session, project)) throw new Error(`cmod sessions read state reads what a conversation on this computer resumes from, and session ${session} has no transcript on this computer. cmod sessions read turns ${session} reads it on any device.`)
       print(readState(history, { session, project }), () => `${JSON.stringify(readState(history, { session, project }))}\n`)
-      return 0
-    }
-    if (command === 'follow' && (rest.length > 0 || values['running'] === true)) {
-      const isEveryRunning = values['running'] === true
-      const sessions = rest.map(startingHere)
-      const follower = followSessions(history, { sessions, isEveryRunning }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
-      const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
-        if (told === undefined || told.part === 'running') follower.look()
-        follower.step(told?.session)
-      })
-      let stopParentCheck = () => undefined as void
-      const stopped = new Promise((resolve) => {
-        process.once('SIGINT', resolve)
-        process.once('SIGTERM', resolve)
-        stopParentCheck = whenParentEnds(() => resolve(undefined))
-      })
-      process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
-      await stopped
-      stopParentCheck()
-      await serve.close()
       return 0
     }
     if (command === 'index' && rest.length === 0) {
@@ -626,6 +615,36 @@ async function readHere(command: string, rest: readonly string[], values: Values
       return 0
     }
     throw new Error(`cmod sessions follow takes a session or --running.\n\n${help}`)
+  } finally {
+    history.close()
+  }
+}
+
+async function followHere(script: Script, rest: readonly string[], values: Values, project: string): Promise<number> {
+  const history = openHistory()
+  try {
+    const isEveryRunning = values['running'] === true
+    const sessions = rest.map(startingHere)
+    let running: readonly Running[] = []
+    const harnesses = () => script.providers(harnessInterface)
+    const refresh = async () => void (running = runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()))
+    await refresh()
+    const follower = followSessions(history, { sessions, isEveryRunning, running: () => running }, project, (session, change, isInProject) => process.stdout.write(values['json'] === true ? `${JSON.stringify({ session, isInProject, change })}\n` : changeLine(session, change)))
+    const serve = followServe(isEveryRunning ? [undefined] : sessions, isEveryRunning ? ['messages', 'running'] : ['messages'], (told) => {
+      if (told === undefined || told.part === 'running') void refresh().then(() => follower.look())
+      follower.step(told?.session)
+    })
+    let stopParentCheck = () => undefined as void
+    const stopped = new Promise((resolve) => {
+      process.once('SIGINT', resolve)
+      process.once('SIGTERM', resolve)
+      stopParentCheck = whenParentEnds(() => resolve(undefined))
+    })
+    process.stderr.write(`Following ${[...sessions, ...(isEveryRunning ? ['every running session of the project'] : [])].join(', ')}. Stop with Ctrl+C.\n`)
+    await stopped
+    stopParentCheck()
+    await serve.close()
+    return 0
   } finally {
     history.close()
   }
@@ -662,7 +681,7 @@ function isSearchCall(message: SessionMessage): boolean {
 
 function sessionLine(session: SessionData): string {
   const forked = session.forkedFrom === undefined ? '' : `  (forked from ${session.forkedFrom})`
-  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${processStatusOf(session).status === 'running' ? 'working' : 'running'}`
+  const state = !session.isRunning ? '' : session.waitingFor !== undefined ? `  waiting for ${session.waitingFor.dialog}` : `  ${session.process?.status === 'running' ? 'working' : 'running'}`
   const device = session.device === undefined ? '' : `  on ${session.device.name}`
   return `${localTime(session.lastAt, true)}  ${session.id}  ${session.title}${forked}${state}${device}\n`
 }
@@ -671,7 +690,7 @@ function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isCo
   if (!session.isRunning) return { startsTurn: true, words: 'It ended, so it resumes on the message.' }
   if (isConnected === false) return { startsTurn: false, words: `No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within ${mailTtlMs / 60_000} minutes.` }
   if (session.waitingFor !== undefined) return { startsTurn: false, words: `It waits for the person to answer ${session.waitingFor.dialog}, so the message waits in its mail until then.` }
-  const status = processStatusOf(session).status
+  const status = session.process?.status
   if (status === 'running') return { startsTurn: false, words: type === Note ? 'It is working, so it reads the note with its next prompt.' : 'It is working, so it reads the message at its next tool call, or once its turn ends.' }
   if (status === 'ready') return type === Note ? { startsTurn: false, words: 'It is idle, so it reads the note with its next prompt.' } : { startsTurn: true, words: 'It is idle, so the message starts a turn now.' }
   return { words: 'It arrives as soon as the session can take it.' }

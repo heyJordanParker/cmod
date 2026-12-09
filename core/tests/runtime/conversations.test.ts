@@ -817,14 +817,14 @@ async function servedHere() {
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.process.spawn = () => printed('[]')
-  fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }]
+  fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: '2026-12-07T10:00:00.000Z' } }]
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'startup' } as never, async () => ({}))
   await fake.settle()
   const listed = async () => {
     await fake.settle()
     const answer = (await served.answer({ to: 'cmod', method: conversationMethods.sessions, input: {}, caller: 'demo' })) as { readonly value: readonly SessionData[] }
-    return answer.value.map(({ status, waitingFor, contextPercent }): unknown => ({ status, waitingFor, contextPercent }))
+    return answer.value.map(({ process, waitingFor, contextPercent }): unknown => ({ status: process?.status, waitingFor, contextPercent }))
   }
   const lastTurn = async () => {
     await fake.settle()
@@ -834,7 +834,7 @@ async function servedHere() {
   const row = async () => {
     await fake.settle()
     const answer = (await served.answer({ to: 'cmod', method: conversationMethods.sessions, input: {}, caller: 'demo' })) as { readonly value: readonly SessionData[] }
-    return answer.value.map(({ status, openCall, lastTurn: ended }): unknown => ({ status, openCall, lastTurn: ended === undefined ? undefined : { ...ended, at: typeof ended.at } }))
+    return answer.value.map(({ process, openCall, lastTurn: ended }): unknown => ({ status: process?.status, openCall, lastTurn: ended === undefined ? undefined : { ...ended, at: typeof ended.at } }))
   }
   return { fake, router, listed, lastTurn, row }
 }
@@ -848,7 +848,7 @@ test("the cmod plugin's turn start and end move its session between busy and idl
   await router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never, async () => ({}) as never)
   const after = await listed()
 
-  expect([before, working, after]).toEqual([[{ status: 'idle' }], [{ status: 'busy' }], [{ status: 'idle' }]])
+  expect([before, working, after]).toEqual([[{ status: 'ready' }], [{ status: 'running' }], [{ status: 'ready' }]])
 })
 
 test('a session lists how its last main turn ended, answered, stopped with Esc, or refused with its explanation, and a new turn takes it away', async () => {
@@ -888,7 +888,7 @@ test('a session whose permission prompt waits on a tool call lists as waiting on
   const ran = await listed()
 
   expect(waiting).toEqual([{ status: 'waiting', waitingFor: { dialog: 'permission prompt', tool: 'Bash', input: { command: 'rm -rf build' } } }])
-  expect(ran).toEqual([{ status: 'busy' }])
+  expect(ran).toEqual([{ status: 'running' }])
 })
 
 test('a session lists the tool call its main agent runs, as its tool and the first line of its command, until the call returns, and the first line of the answer its last turn ended with', async () => {
@@ -905,9 +905,9 @@ test('a session lists the tool call its main agent runs, as its tool and the fir
   await router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'answer', isAborted: false } as never, async () => ({}) as never)
   const answered = await row()
 
-  expect(running).toEqual([{ status: 'busy', openCall: { tool: 'Bash', summary: 'bun test' }, lastTurn: undefined }])
-  expect(returned).toEqual([{ status: 'busy', openCall: undefined, lastTurn: undefined }])
-  expect(answered).toEqual([{ status: 'idle', openCall: undefined, lastTurn: { reason: 'answered', at: 'string', reply: 'All 42 tests pass.' } }])
+  expect(running).toEqual([{ status: 'running', openCall: { tool: 'Bash', summary: 'bun test' }, lastTurn: undefined }])
+  expect(returned).toEqual([{ status: 'running', openCall: undefined, lastTurn: undefined }])
+  expect(answered).toEqual([{ status: 'ready', openCall: undefined, lastTurn: { reason: 'answered', at: 'string', reply: 'All 42 tests pass.' } }])
 })
 
 test('a tool call whose 10,000-character input names no summary key lists a summary of its first 200 characters', async () => {
@@ -920,7 +920,7 @@ test('a tool call whose 10,000-character input names no summary key lists a summ
   finish({} as never)
   await called
 
-  expect(running).toEqual([{ status: 'busy', openCall: { tool: 'Write', summary: `{"content":"${'x'.repeat(188)}` }, lastTurn: undefined }])
+  expect(running).toEqual([{ status: 'running', openCall: { tool: 'Write', summary: `{"content":"${'x'.repeat(188)}` }, lastTurn: undefined }])
 })
 
 test("a session lists the context fill its usage() reads at each measure", async () => {
@@ -929,7 +929,7 @@ test("a session lists the context fill its usage() reads at each measure", async
 
   await router.dispatch('session.measure', { context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [], changed: ['context'] } as never, async () => ({ changed: ['context'] }) as never)
 
-  expect(await listed()).toEqual([{ status: 'idle', contextPercent: 42 }])
+  expect(await listed()).toEqual([{ status: 'ready', contextPercent: 42 }])
 })
 
 test("a goal updated from another session becomes that running session's goal", async () => {
@@ -1356,7 +1356,6 @@ test('a clone starts through cmod serve as a fork of this session with the agent
 
   expect(await act('clone', { title: 'Try SQL', prompt: 'Rebuild this on SQL.', agentType: 'Explore' })).toMatchObject({ value: { id: 'clone-1', forkedFrom: 'test-session', isBackground: true } })
   expect(await act('fork', { title: 'Write the tests', prompt: 'Write tests for it.', agentType: 'Explore' })).toMatchObject({ value: { id: 'agent-3', forkedFrom: 'test-session', model: 'opus' } })
-  expect(await act('startBackgroundTask', { title: 'Upgrade', prompt: 'Upgrade.', name: 'upgrader' })).toEqual({ deny: 'a background task takes no name.' })
 
   expect(asked).toMatchObject([{ title: 'Try SQL', prompt: 'Rebuild this on SQL.', agentType: 'Explore', parent: 'test-session', fork: { source: 'test-session' } }])
   expect(spawned).toEqual([{ prompt: 'Write tests for it.', description: 'Write the tests', subagentType: 'fork' }])
@@ -2538,9 +2537,9 @@ test('a background task hands each harness field to cmod serve with its start', 
   const { starts, answers } = startedOnServe()
   const plugin = await heldByStub(answers)
 
-  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, effort: 'low', compactAt: 300000, agentType: 'Explore' })
+  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, effort: 'low', options: { compactAt: '300000' }, agentType: 'Explore' })
 
-  expect(starts).toMatchObject([{ effort: 'low', compactAt: 300000, agentType: 'Explore', parent: 'test-session' }])
+  expect(starts).toMatchObject([{ effort: 'low', options: { compactAt: '300000' }, agentType: 'Explore', parent: 'test-session' }])
   plugin.close()
 })
 
@@ -2565,12 +2564,13 @@ async function servedWithProcess(recorded: Partial<SessionData>, spawn: (argv: r
 }
 
 test("a session whose Claude Code record says shell after its cmod plugin told idle lists its process as ready with background work, and one whose plugin told busy lists it running", async () => {
-  const idle = await servedWithProcess({ status: 'shell' })
-  const busy = await servedWithProcess({ status: 'shell' })
+  const shell = { pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: true } as const
+  const idle = await servedWithProcess({ process: shell })
+  const busy = await servedWithProcess({ process: shell })
   await busy.router.dispatch('turn.start', { text: 'Deploy', turnId: 'turn-1' }, async () => ({}) as never)
 
   expect((await idle.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'ready', hasBackgroundWork: true })
-  expect((await busy.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: false })
+  expect((await busy.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: true })
 })
 
 test("a session lists its process as running, ready, and waiting from its cmod plugin's turn and permission prompt when Claude Code's record names no status", async () => {

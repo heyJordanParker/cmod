@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, endOf, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, endOf, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -115,6 +115,20 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
     ['worker', 'compact', { keep: 'the parser plan' }],
     ['planner', 'compact', {}],
   ])
+})
+
+test.concurrent('cmod sessions current prints the id of the session it runs in, that session with --json, and fails with a sentence outside any session', async () => {
+  const { home, stop } = await servedSessions({ worker: {} })
+
+  const id = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'worker' }, 'sessions', 'current')
+  const data = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'worker' }, 'sessions', 'current', '--json')
+  const none = await cmodWith(home, outside, 'sessions', 'current')
+  stop()
+
+  expect(id).toEqual({ exitCode: 0, stdout: 'worker\n', stderr: '' })
+  expect(data.exitCode).toBe(0)
+  expect(JSON.parse(data.stdout)).toMatchObject({ id: 'worker', isRunning: true })
+  expect(none).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions current prints the session that runs it, and this command runs in none. Run it inside a session.\n' })
 })
 
 test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach the cmod plugin that holds the session as their actions, and say whether the command runs now or once the turn ends', async () => {
@@ -278,7 +292,7 @@ test.concurrent('cmod sessions takes any unique start of a session id, refuses a
 test.concurrent('a session Claude Code records as running before cmod indexed any transcript of it is listed with every project, and its id start reaches it', async () => {
   const started = 'b2349836-f62a-4c0c-9168-42dfcd23b400'
   const { home, acted, actedTimes, stop } = await servedSessions({ [started]: {} })
-  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: started, cwd: home, procStart: await startOf(process.pid), name: 'Upgrade', status: 'busy', startedAt: Date.parse('2026-11-25T10:00:00.000Z') }) })
+  await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: started, cwd: home, procStart: await startOf(process.pid), name: 'Upgrade', status: 'busy', startedAt: Date.parse('2026-11-25T10:00:00.000Z') }) }, 1)
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')
@@ -286,7 +300,7 @@ test.concurrent('a session Claude Code records as running before cmod indexed an
   await actedTimes(started, 1)
   stop()
 
-  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as readonly { readonly id: string; readonly title: string; readonly cwd: string; readonly startedAt: string; readonly isRunning: boolean; readonly status?: string }[]).map(({ id, title, cwd, startedAt, isRunning, status }) => ({ id, title, cwd, startedAt, isRunning, status }))]).toEqual([0, '', [{ id: started, title: 'Upgrade', cwd: home, startedAt: '2026-11-25T10:00:00.000Z', isRunning: true, status: 'busy' }]])
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as readonly { readonly id: string; readonly title: string; readonly cwd: string; readonly startedAt: string; readonly isRunning: boolean; readonly process?: { readonly status: string } }[]).map(({ id, title, cwd, startedAt, isRunning, process: running }) => ({ id, title, cwd, startedAt, isRunning, status: running?.status }))]).toEqual([0, '', [{ id: started, title: 'Upgrade', cwd: home, startedAt: '2026-11-25T10:00:00.000Z', isRunning: true, status: 'running' }]])
   expect(sent).toEqual({ exitCode: 0, stdout: `Sent message 1 to session b2349836 (Upgrade) in ${home} on ${device.name}. It is working, so it reads the message at its next tool call, or once its turn ends. cmod sessions read mail b2349836 shows when it arrives.\n`, stderr: '' })
   expect(acted).toEqual([[started, 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }]])
 })
@@ -295,12 +309,12 @@ test.concurrent('a send names the title, project, and device of the session it r
   const { home, actedTimes, stop } = await servedSessions({ idle: {}, working: {}, asking: {} })
   const procStart = await startOf(process.pid)
   const record = (session: string, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, name: `The ${session} one`, status, startedAt: Date.parse('2026-11-25T10:00:00.000Z'), ...extra })
-  await writeFiles(home, {
+  await recordedRunning(home, {
     '.claude/sessions/1.json': record('idle', 'idle'),
     '.claude/sessions/2.json': record('working', 'busy'),
     '.claude/sessions/3.json': record('asking', 'waiting', { waitingFor: 'permission prompt' }),
     '.claude/sessions/4.json': record('unheld', 'idle'),
-  })
+  }, 4)
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly id: string; readonly name: string }
 
   const sent = [
@@ -322,13 +336,13 @@ test.concurrent('a send names the title, project, and device of the session it r
     { exitCode: 0, stdout: `Sent message 4 to ${reached('asking')}. It waits for the person to answer permission prompt, so the message waits in its mail until then. cmod sessions read mail asking shows when it arrives.\n`, stderr: '' },
     { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within 10 minutes. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
   ])
-  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isConnected: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
+  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isConnected: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, process: { status: 'ready' } }, startsTurn: true }])
 })
 
 test.concurrent("a Claude Code record that goes away with its process while cmod reads the records fails nothing, and the other sessions still list", async () => {
   const { home, stop } = await servedSessions({})
   const procStart = await startOf(process.pid)
-  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'staying', cwd: home, procStart, startedAt: Date.now() }) })
+  await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'staying', cwd: home, procStart, startedAt: Date.now() }) }, 1)
   await symlink(join(home, '.claude/sessions/gone.json'), join(home, '.claude/sessions/55681.json'))
 
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
@@ -341,10 +355,10 @@ test.concurrent('a running session lists its process and when its status last ch
   const { home, plugins, stop } = await servedSessions({ told: {} })
   const procStart = await startOf(process.pid)
   const record = (session: string, extra: Readonly<Record<string, unknown>>) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, startedAt: Date.parse('2026-12-07T09:00:00.000Z'), ...extra })
-  await writeFiles(home, {
+  await recordedRunning(home, {
     '.claude/sessions/1.json': record('recorded', { status: 'busy', statusUpdatedAt: Date.parse('2026-12-07T09:30:00.000Z') }),
     '.claude/sessions/2.json': record('told', {}),
-  })
+  }, 2)
   const toldFrom = Date.now()
   await plugins[0]?.request('$/status', { session: 'told', status: 'waiting', waitingFor: { dialog: 'permission prompt' } })
   const toldTo = Date.now()
@@ -352,12 +366,12 @@ test.concurrent('a running session lists its process and when its status last ch
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
   stop()
 
-  const rows = JSON.parse(listed.stdout) as { readonly id: string; readonly status?: string; readonly statusSince?: string; readonly process?: unknown }[]
+  const rows = JSON.parse(listed.stdout) as { readonly id: string; readonly process?: { readonly statusSince?: string } }[]
   const told = rows.find((row) => row.id === 'told')
-  expect(rows.find((row) => row.id === 'recorded')).toMatchObject({ status: 'busy', statusSince: '2026-12-07T09:30:00.000Z', process: { pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
-  expect(told).toMatchObject({ status: 'waiting', process: { pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
-  expect(Date.parse(told?.statusSince ?? '')).toBeGreaterThanOrEqual(toldFrom)
-  expect(Date.parse(told?.statusSince ?? '')).toBeLessThanOrEqual(toldTo)
+  expect(rows.find((row) => row.id === 'recorded')).toMatchObject({ process: { status: 'running', statusSince: '2026-12-07T09:30:00.000Z', pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
+  expect(told).toMatchObject({ process: { status: 'waiting', pid: process.pid, startedAt: '2026-12-07T09:00:00.000Z' } })
+  expect(Date.parse(told?.process?.statusSince ?? '')).toBeGreaterThanOrEqual(toldFrom)
+  expect(Date.parse(told?.process?.statusSince ?? '')).toBeLessThanOrEqual(toldTo)
 })
 
 test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, and any other session's Claude Code with SIGTERM, from its own process and outside the session's, and stops no other", async () => {
@@ -475,7 +489,7 @@ test.concurrent('cmod serve tells a cmod plugin whose Claude Code process starte
   const { home, plugins: [plugin], servePid, stop } = await servedSessions({ planner: {} })
   const record = (pid: number, startedAt: number) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt })
   const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
-  await writeFiles(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z')), '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z')) })
+  await recordedRunning(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z')), '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z')) }, 1)
 
   const newer = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: servePid })
   const older = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: process.pid })

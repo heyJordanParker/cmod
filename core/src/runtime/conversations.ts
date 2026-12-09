@@ -15,9 +15,10 @@ import { ifMissing } from '../utils/paths.js'
 import { callSummary, firstLine, messageOf, questionOf } from '../utils/text.js'
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
 import type { Claude } from './claude.js'
+import type { ToldWire } from './claude-code-process.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionStatus, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -132,10 +133,10 @@ export function serveConversations({
     await claude.command.run({ command: devCommands.reloadPlugins })
   }
   let isWorking = false
-  let waitingFor: SessionStatus['waitingFor']
+  let waitingFor: ToldWire['waitingFor']
   let waitingOn: string | undefined
   let contextPercent: number | undefined
-  let endedTurn: SessionStatus['lastTurn']
+  let endedTurn: ToldWire['lastTurn']
   let failedWith: string | undefined
   let repliedWith: string | undefined
   let permissionMode: string | undefined
@@ -154,7 +155,7 @@ export function serveConversations({
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies SessionStatus & { readonly session: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies ToldWire & { readonly session: string })
   }
   const heardMode = (e: { readonly permission_mode?: string; readonly agent_id?: string }) => {
     if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode) return
@@ -1009,7 +1010,6 @@ export function serveConversations({
 
   const startBackground = async (task: TaskStartArgs, forkedFrom?: SessionId, at?: string): Promise<TaskData> => {
     if (task.title.trim() === '') throw new Error('a task needs a title.')
-    if (task.name !== undefined) throw new Error('a background task takes no name.')
     const fresh: Partial<TaskStartArgs> = task
     const asked: TaskData = { id: unsavedTask, title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
     const answer = (await wants(TaskStart)) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined
@@ -1263,7 +1263,7 @@ function taskStartArgsOf(sent: unknown): TaskStartArgs {
 
 const replacedLabel = 'label'
 
-const forkKeys: ReadonlySet<string> = new Set(['fork', 'isBackground', 'name', 'at', 'source'])
+const forkKeys: ReadonlySet<string> = new Set(['fork', 'isBackground', 'at', 'source'])
 
 const fusionK = 60
 

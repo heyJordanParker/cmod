@@ -7,7 +7,7 @@ import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.j
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -183,7 +183,7 @@ test.concurrent('cmod serve measures this computer at each start and writes it t
 
 test.concurrent('cmod serve lists a session Claude Code records as waiting with the dialog it waits on, and tells a Change of its status when the record changes', async () => {
   const { home, client, nextHeard, stopped } = await servedHome({ status: 'waiting', waitingFor: 'permission prompt' })
-  const list = async () => (await client.request<readonly { readonly id: string; readonly status?: string; readonly waitingFor?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home) }])).map(({ id, status, waitingFor }) => ({ id, status, waitingFor }))
+  const list = async () => (await client.request<readonly { readonly id: string; readonly process?: { readonly status?: string }; readonly waitingFor?: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home) }])).map(({ id, process: running, waitingFor }) => ({ id, status: running?.status, waitingFor }))
 
   const waiting = await list()
   await client.request('$/listen', { id: '1', interface: 'cmod/Sessions', event: 'Change', kind: 'on', args: ['older'] })
@@ -198,7 +198,7 @@ test.concurrent('cmod serve lists a session Claude Code records as waiting with 
     { id: 'older', status: 'waiting', waitingFor: { dialog: 'permission prompt' } },
   ])
   expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '1' })
-  expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'busy', waitingFor: undefined })
+  expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'running', waitingFor: undefined })
   expect(stderr).toBe('')
 })
 
@@ -348,15 +348,15 @@ test.concurrent("a message to a running session no cmod plugin holds survives a 
 
 test.concurrent('cmod serve reads a session record Claude Code left with bytes after its JSON, so a running session lists as running, and finds one session by its id', async () => {
   const { home, client, stop } = await servedHome()
-  await writeFiles(home, { '.claude/sessions/1.json': `${olderRecord(home, { status: 'idle' })}}` })
+  await recordedRunning(home, { '.claude/sessions/1.json': `${olderRecord(home, { status: 'idle' })}}` }, 1, 'status')
 
-  const running = await client.request<readonly { readonly id: string; readonly status?: string }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
-  const found = await client.request<{ readonly id: string; readonly isRunning: boolean; readonly status?: string }>('cmod/Sessions.session', ['older'])
+  const running = await client.request<readonly { readonly id: string; readonly process?: { readonly status?: string } }[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
+  const found = await client.request<{ readonly id: string; readonly isRunning: boolean; readonly process?: { readonly status?: string } }>('cmod/Sessions.session', ['older'])
   const missing = await client.request('cmod/Sessions.session', ['gone']).catch((error: unknown) => (error as Error).message)
   stop()
 
-  expect(running.map(({ id, status }) => ({ id, status }))).toEqual([{ id: 'older', status: 'idle' }])
-  expect({ id: found.id, isRunning: found.isRunning, status: found.status }).toEqual({ id: 'older', isRunning: true, status: 'idle' })
+  expect(running.map(({ id, process: each }) => ({ id, status: each?.status }))).toEqual([{ id: 'older', status: 'ready' }])
+  expect({ id: found.id, isRunning: found.isRunning, status: found.process?.status }).toEqual({ id: 'older', isRunning: true, status: 'ready' })
   expect(missing).toBe('No session gone on this computer.')
 })
 
@@ -611,6 +611,66 @@ test.concurrent("cmod/Sessions.harnesses answers the harness of cmod serve's own
   stop()
 
   expect(harnesses).toEqual(['claude-code', 'codex'])
+})
+
+const scriptedProgram = (home: string, running: { readonly isHosted: boolean; readonly pid: number }) => `import { existsSync, writeFileSync } from 'node:fs'
+import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+const stopped = '${home}/scripted-stopped'
+const provided = provide('cmod/Harness', {
+  capabilities: () => ({ harness: 'scripted', canFork: false, canResume: false }),
+  launch: (intent) => ({ program: '/bin/true', args: [], env: {}, cwd: intent.cwd }),
+  stop: (native) => {
+    writeFileSync(stopped, native)
+    provided.tell('Change', { harness: 'scripted', native, part: 'ended' })
+    return { isStopped: true }
+  },
+  list: () => existsSync(stopped) ? [] : [{ native: { harness: 'scripted', id: 'scripted-1' }, pid: ${running.pid}, startedAt: '2026-12-09T10:00:00.000Z', status: 'waiting', hasBackgroundWork: false, waitingFor: { dialog: 'permission prompt' }, cwd: '${home}/work/app', title: 'Scripted', isHosted: ${running.isHosted} }],
+})
+`
+
+type ListedRow = { readonly id: string; readonly harness: string; readonly isRunning: boolean; readonly title: string; readonly waitingFor?: unknown; readonly process?: { readonly status: string; readonly pid: number } }
+
+test.concurrent('a session row holds no status, statusSince, transcriptPath, or settings, and a Claude Code record that says idle lists as process.status ready', async () => {
+  const { home, client, stop } = await servedHome({ status: 'idle', startedAt: Date.now() - 60_000 })
+
+  const [row] = await client.request<readonly Record<string, unknown>[]>('cmod/Sessions.sessions', [{ project: project(home), running: true }])
+  stop()
+
+  expect(Object.keys(row ?? {}).filter((key) => ['status', 'statusSince', 'transcriptPath', 'settings'].includes(key))).toEqual([])
+  expect(row?.['process']).toMatchObject({ status: 'ready' })
+})
+
+test.concurrent('a second cmod/Harness provider whose list() names a session makes cmod sessions list --running --json list it running with its status, with no Claude Code record for it', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'work/app/.keep': '', 'scripted.ts': scriptedProgram(home, { isHosted: false, pid: process.pid }), 'bin/scripted-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/scripted.ts"\n` })
+  const { stop } = await servedHome({}, home)
+  expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
+
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
+  stop()
+
+  expect(listed.exitCode).toBe(0)
+  const rows = JSON.parse(listed.stdout) as readonly ListedRow[]
+  expect(rows.map(({ id, harness, isRunning, title, waitingFor, process: running }) => ({ id, harness, isRunning, title, waitingFor, status: running?.status, pid: running?.pid }))).toEqual([{ id: 'scripted-1', harness: 'scripted', isRunning: true, title: 'Scripted', waitingFor: { dialog: 'permission prompt' }, status: 'waiting', pid: process.pid }])
+})
+
+test.concurrent("cmod sessions end of a session whose listed process the harness hosts runs the harness's stop and signals no process", async () => {
+  const home = await temporaryHome()
+  const hosted = Bun.spawn([process.execPath, '-e', 'setInterval(() => undefined, 1000)'], { stdout: 'ignore', stderr: 'ignore' })
+  await writeFiles(home, { 'work/app/.keep': '', 'scripted.ts': scriptedProgram(home, { isHosted: true, pid: hosted.pid }), 'bin/scripted-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/scripted.ts"\n` })
+  const { stop } = await servedHome({}, home)
+  expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
+
+  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'scripted-1')
+  const isAlive = hosted.exitCode === null
+  hosted.kill()
+  stop()
+
+  expect([ended.exitCode, ended.stderr, ended.stdout]).toEqual([0, '', 'Session scripted-1 ended.\n'])
+  expect(readFileSync(join(home, 'scripted-stopped'), 'utf8')).toBe('scripted-1')
+  expect(isAlive).toBe(true)
 })
 
 test.concurrent('the claude-code adapter keeps its connection under a burst of calls on a computer where cmod serve runs as a cmod program, whose instances/cmod folder holds no instance of the adapter', async () => {

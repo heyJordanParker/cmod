@@ -165,8 +165,6 @@ export type SendReceipt = { readonly id?: MailId; readonly state: 'queued' | 'de
 
 export type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stopped' | 'error'
 
-export type ClaudeCodeStatus = 'busy' | 'shell' | 'idle' | 'waiting'
-
 export type ProcessRunner = { readonly kind: 'terminal'; readonly terminal: string } | { readonly kind: 'detached' }
 
 export type SessionProcess = {
@@ -190,28 +188,6 @@ export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Seque
 
 export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number }
 
-export type ClaudeCodeSession = {
-  readonly transcriptPath?: string
-  readonly contextPercent?: number
-  reloadPlugins(): Promise<CommandRunsAt>
-  reloadSkills(): Promise<CommandRunsAt>
-}
-
-export interface Harnesses {
-  'claude-code': {
-    readonly settings: {
-      readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
-      readonly compactAt?: number
-      readonly agentType?: string
-      readonly name?: string
-      readonly isBackground?: boolean
-    }
-    readonly session: ClaudeCodeSession
-  }
-}
-
-export type HarnessName = keyof Harnesses
-
 export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean }
 
 export type LaunchIntent = {
@@ -233,20 +209,36 @@ export type LaunchIntent = {
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
 
-export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' }
+export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' }
 
-type StartSettings<H extends HarnessName> = {
+export type HarnessRunning = {
+  readonly native: HarnessRef
+  readonly pid: number
+  readonly startedAt: string
+  readonly status: ProcessStatus
+  readonly statusSince?: string
+  readonly hasBackgroundWork: boolean
+  readonly waitingFor?: { readonly dialog: string }
+  readonly cwd: string
+  readonly title?: string
+  readonly isHosted: boolean
+}
+
+type StartSettings = {
   readonly model?: string
+  readonly effort?: string
+  readonly agentType?: string
   readonly metadata?: JsonValue
   readonly color?: string
-} & Harnesses[H]['settings']
+  readonly options?: Readonly<Record<string, string>>
+}
 
-type StartFields<H extends HarnessName> = { readonly prompt: string; readonly title: string } & StartSettings<H>
+export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId }
 
-export type SessionStart<H extends HarnessName = 'claude-code'> = StartSettings<H> & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId }
-
-export type TaskStartArgs<H extends HarnessName = 'claude-code'> = StartFields<H> &
-  ({ readonly harness?: H; readonly cwd?: string; readonly device?: string; readonly fork?: never } | { readonly fork: true | { readonly at: string }; readonly device?: string; readonly harness?: never; readonly cwd?: never })
+export type TaskStartArgs = StartSettings & { readonly prompt: string; readonly title: string; readonly isBackground?: boolean } & (
+    | { readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly fork?: never }
+    | { readonly fork: true | { readonly at: string }; readonly device?: string; readonly harness?: never; readonly cwd?: never }
+  )
 
 export type ToolCallArgs = {
   readonly name: string
@@ -259,6 +251,8 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly color?: string
   readonly project: string
   readonly agentType?: string
+  readonly effort?: string
+  readonly contextPercent?: number
   readonly model: string
   readonly parent?: SessionId
   readonly isHeadless: boolean
@@ -286,7 +280,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   turns(options?: { readonly last?: number }): Promise<Turn[]>
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
-  startTask<H extends HarnessName = 'claude-code'>(task: TaskStartArgs<H>): Promise<Task>
+  startTask(task: TaskStartArgs): Promise<Task>
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
   mail(options?: { readonly last?: number }): Promise<Mail[]>
@@ -297,9 +291,11 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   visit(at?: string): Promise<void>
   delete(): Promise<void>
   restart(): Promise<CommandRunsAt>
+  reloadPlugins(): Promise<CommandRunsAt>
+  reloadSkills(): Promise<CommandRunsAt>
 }
 
-export type Session<H extends HarnessName = HarnessName> = H extends HarnessName ? SessionCore & { readonly native: HarnessRef<H>; readonly settings: Harnesses[H]['settings'] } & Harnesses[H]['session'] : never
+export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
@@ -479,7 +475,7 @@ export type Sessions = {
   readonly current: CurrentSession
   list(options?: ListOptions): Promise<Session[]>
   harnesses(): Promise<string[]>
-  start<H extends HarnessName = 'claude-code'>(start: SessionStart<H>): Promise<Session>
+  start(start: SessionStart): Promise<Session>
   get(id: SessionId): Promise<Session>
   search(text: string, matcher?: Matcher<Message>, options?: SearchOptions): AsyncIterable<Message>
 }

@@ -1,5 +1,6 @@
 import { sessions, type Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { dirname, join } from '../node_modules/@cmodjs/core/path.js'
+import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { readPreferences } from './settings.js'
 
 const forkType = 'fork'
@@ -9,8 +10,9 @@ const builtInType = 'general-purpose'
 export function routeAgents(mod: Mod<object>): void {
   sessions.current.beforeToolCall({ name: 'Agent' }, async (call) => {
     const { input } = call
-    const { transcriptPath, isHeadless } = sessions.current
-    if (isHeadless || input['run_in_background'] === false || input['name'] !== undefined || input['isolation'] !== undefined || transcriptPath === undefined) return undefined
+    const { isHeadless } = sessions.current
+    const { transcriptPath } = await engineOf(mod).claude.session.info()
+    if (isHeadless || input['run_in_background'] === false || input['name'] !== undefined || input['isolation'] !== undefined) return undefined
     if (!(await readPreferences(mod)).runsAgentsAsSessions) return undefined
     const title = typeof input['description'] === 'string' && input['description'].trim() !== '' ? input['description'].trim() : 'Agent'
     const prompt = typeof input['prompt'] === 'string' ? input['prompt'] : ''

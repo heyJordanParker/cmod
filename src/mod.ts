@@ -2,7 +2,6 @@ import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { defineMod, device, fs, longestMs, messageOf, process, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, hasLinkedMods, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
-import { processStatusOf } from '../node_modules/@cmodjs/core/runtime/claude-code-process.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
 import { loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
@@ -237,8 +236,7 @@ export const cmodPlugin = defineMod({
     let isBuildCheckDue = false
     const isBusyByRecord = async () => {
       const session = (await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })) as SessionData
-      const { status } = processStatusOf(session)
-      return status === 'running' || status === 'waiting'
+      return session.process?.status === 'running' || session.process?.status === 'waiting'
     }
     const reloadWhenIdle = (readsRecord: boolean) => {
       reloading = reloading

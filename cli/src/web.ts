@@ -3,7 +3,6 @@ import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
-import { claudeCodeProcess, processStatusOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
 import type { Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
@@ -14,7 +13,7 @@ import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-cal
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import { callSummary, messageOf } from '@cmodjs/core/src/utils/text.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
-import { runningEntries, type RunningEntry } from './history.js'
+import type { Running } from './running.js'
 import type { SessionServer } from './serve.js'
 import { appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
@@ -31,8 +30,6 @@ const feedMessages = 80
 
 const fewestColumns = 40
 
-const sdkEntrypoint = 'sdk-cli'
-
 const browserSurface = 'browser'
 
 const stoppedRunning = 'Stopped, and a command still runs in its terminal'
@@ -41,8 +38,10 @@ const inputKinds: ReadonlySet<unknown> = new Set(['press', 'change', 'submit', '
 
 type Units = { readonly views: readonly UiUnit[]; readonly pages: readonly UiUnit[] }
 
+type Entry = Pick<Running, 'session' | 'cwd'> & Partial<Pick<Running, 'title' | 'status' | 'hasBackgroundWork' | 'waitingFor'>>
+
 type Agent = {
-  entry: RunningEntry
+  entry: Entry
   summary: SessionData | undefined
   messages: SessionMessage[]
   readonly store?: ProviderIdentity
@@ -99,7 +98,7 @@ const feedChanges = { part: 'messages' }
 
 const unitKey = ({ mod, id }: Pick<UiUnit, 'mod' | 'id'>) => `${mod}/${id}`
 
-export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits'> }): WebApp {
+export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'> }): WebApp {
   const agents = new Map<SessionId, Agent>()
   const streams = new Map<string, Stream>()
   const fetched = new Map<string, Fetched>()
@@ -243,7 +242,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       }),
     )
 
-  const processOfAgent = (agent: Agent) => (agent.summary === undefined ? claudeCodeProcess(agent.entry.status) : processStatusOf(agent.summary))
+  const processOfAgent = (agent: Agent) => (agent.summary === undefined ? { status: agent.entry.status ?? 'starting', hasBackgroundWork: agent.entry.hasBackgroundWork === true } : { status: agent.summary.process?.status ?? 'starting', hasBackgroundWork: agent.summary.process?.hasBackgroundWork === true })
   const isWorking = (agent: Agent) => {
     const { status } = processOfAgent(agent)
     return status === 'running' || (status === 'waiting' && agent.summary?.openCall !== undefined)
@@ -254,7 +253,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     const waiting = agent.summary?.waitingFor
     if (waiting?.question !== undefined) return `Asks: ${waiting.question}`
     if (waiting?.tool !== undefined) return `Wants to run ${waiting.tool}: ${callSummary(waiting.input ?? {})}`
-    const dialog = agent.entry.waitingFor ?? waiting?.dialog
+    const dialog = agent.entry.waitingFor?.dialog ?? waiting?.dialog
     return dialog === 'permission prompt' ? 'Wants permission to run a tool' : dialog === 'input needed' ? 'Asks you a question' : `Waits on ${dialog ?? 'you'} in its terminal`
   }
 
@@ -281,7 +280,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     const project = summary?.project || entry.cwd
     return {
       id: entry.session,
-      title: entry.name ?? basename(project),
+      title: entry.title ?? basename(project),
       ...(summary?.color === undefined ? {} : { color: summary.color }),
       project: basename(project),
       group,
@@ -347,7 +346,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
 
   const act = (stream: Stream, agent: Agent, action: 'send' | 'abort', input: object) =>
     void callSessions(agent.store, action, [agent.entry.session, input, { project: agent.entry.cwd }]).catch((error: unknown) => {
-      stream.notice = `${action === 'send' ? 'The prompt did not reach' : 'Stop did not reach'} ${agent.entry.name ?? agent.entry.session}: ${messageOf(error)}`
+      stream.notice = `${action === 'send' ? 'The prompt did not reach' : 'Stop did not reach'} ${agent.entry.title ?? agent.entry.session}: ${messageOf(error)}`
       redrawSoon(stream)
     })
 
@@ -360,7 +359,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     const showUnit = (agent: Agent, key: string, isOpen: boolean) => {
       const [mod = '', id = ''] = key.split('/')
       void callUi(isOpen ? 'open' : 'close', [agent.entry.session, { mod, id }]).catch((error: unknown) => {
-        stream.notice = `${isOpen ? 'That page did not open' : 'That page did not close'} in ${agent.entry.name ?? agent.entry.session}: ${messageOf(error)}`
+        stream.notice = `${isOpen ? 'That page did not open' : 'That page did not close'} in ${agent.entry.title ?? agent.entry.session}: ${messageOf(error)}`
         redrawSoon(stream)
       })
     }
@@ -581,8 +580,8 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
 
   const readRegistry = guarded('kept the sessions it listed last', () => {
     registryTimer = undefined
-    const entries = runningEntries().filter((entry) => entry.entrypoint !== sdkEntrypoint)
-    const running = new Set(entries.map((entry) => entry.session))
+    const entries = sessions.running()
+    const running = new Set<string>(entries.map((entry) => entry.session))
     let isChanged = false
     for (const [id, agent] of agents) {
       if (running.has(id) || agent.store !== undefined) continue
@@ -816,6 +815,6 @@ function pressOf({ kind, key, value, href }: PressInput): object {
   return at
 }
 
-function storedEntry(summary: SessionData): RunningEntry {
-  return { session: summary.id, cwd: summary.cwd, pid: 0, entrypoint: sessionsInterface, name: summary.title }
+function storedEntry(summary: SessionData): Entry {
+  return { session: summary.id, cwd: summary.cwd, title: summary.title }
 }

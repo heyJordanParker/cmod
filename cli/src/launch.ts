@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
-import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
-import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
+import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
+import { runningOf } from './running.js'
 import { capture, inLoginShell } from './process.js'
 import { takeLock } from './store.js'
 
@@ -15,6 +16,22 @@ export type Harness = {
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string }): Promise<string>
   stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
+  list(): Promise<readonly HarnessRunning[]>
+}
+
+export type PidOf = (session: string) => Promise<number | undefined> | number | undefined
+
+export async function runningOn(harness: Harness): Promise<readonly HarnessRunning[]> {
+  try {
+    return await harness.list()
+  } catch (error) {
+    if (isNotHeld(error)) return []
+    throw error
+  }
+}
+
+export function pidThrough(harnesses: () => Promise<readonly Harness[]>): PidOf {
+  return async (session) => runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()).find((each) => each.session === session)?.pid
 }
 
 export type SessionStart = {
@@ -39,6 +56,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[]) 
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     stop: (native) => call('stop', [native]) as Promise<{ readonly isStopped: boolean }>,
+    list: () => call('list', []) as Promise<readonly HarnessRunning[]>,
   }
 }
 
@@ -70,14 +88,14 @@ export async function claimProcess(session: SessionId): Promise<void> {
   await changeProcesses((processes) => void (processes[session] = { openedAt: new Date().toISOString() }))
 }
 
-export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart): Promise<TaskData> {
+export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf): Promise<TaskData> {
   const harness = await harnessNamed(harnesses, start.harness)
   const harnessId = HarnessId.parse(start.harness)
   const fields = start.fields ?? {}
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
   const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, start.fork.at === undefined ? {} : { at: start.fork.at }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
-  const parentTerminal = start.parent === undefined ? undefined : await terminalRunning(start.parent)
+  const parentTerminal = start.parent === undefined ? undefined : await terminalOfPid(await pidOf(start.parent))
   const intent: LaunchIntent = {
     kind: forked === undefined ? 'start' : 'resume',
     native: forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id,
@@ -97,11 +115,11 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }, pidOf: PidOf): Promise<void> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, cwd, prompt, model, agentType, effort, options, owner } = resumed
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
-  await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalRunning(owner))
+  await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   await claimProcess(session)
 }
 

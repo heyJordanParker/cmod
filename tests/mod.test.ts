@@ -2315,7 +2315,7 @@ test('Reload pressed while Claude works says the session reloads when the turn e
 
 test("Reload pressed in a session whose cmod plugin started during the running turn, so it heard no turn start, waits for the turn's end, because Claude Code's own record says the session is busy", async () => {
   const { tested, reloads, tick } = await idleSession()
-  tested.fakes.serve.sessions = () => [{ id: SessionId.parse('test-session'), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, status: 'busy' }]
+  tested.fakes.serve.sessions = () => [{ id: SessionId.parse('test-session'), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 1, startedAt: '', status: 'running', hasBackgroundWork: false } }]
   await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
   await tick()
 

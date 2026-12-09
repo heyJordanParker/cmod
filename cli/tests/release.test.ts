@@ -2,12 +2,12 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
+import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
 import { releaseIdle, type ReleaseWatch } from '../src/serve.js'
-import type { RunningEntry } from '../src/history.js'
+import type { Running } from '../src/running.js'
 import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
@@ -20,7 +20,7 @@ const readyAt = Date.parse('2026-12-07T10:00:00.000Z')
 const startedAt = readyAt - 3_600_000
 const [owned, person] = [SessionId.parse('owned'), SessionId.parse('person')]
 
-const entryOf = (session: SessionId): RunningEntry => ({ session, cwd: '/work', pid: 7, entrypoint: 'cli', startedAt })
+const entryOf = (session: SessionId): Running => ({ session, native: nativeOf(HarnessId.parse(claudeCodeHarness), session), cwd: '/work', pid: 7, startedAt: new Date(startedAt).toISOString(), status: 'ready', hasBackgroundWork: false, isHosted: false })
 
 const dataOf = (session: SessionId): SessionData => ({
   id: session,

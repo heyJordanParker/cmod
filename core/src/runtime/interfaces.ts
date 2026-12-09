@@ -7,14 +7,14 @@ import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { TaskStatus } from '../session/goal/task.js'
-import type { EndReason, HarnessName, ListOptions, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
+import type { EndReason, ListOptions, ProcessStatus, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
-import { claudeCodeProcess } from './claude-code-process.js'
+import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcMessage, type RpcRoutes } from './rpc.js'
@@ -94,7 +94,7 @@ export type SessionRegistered = { readonly olderProcess?: number }
 
 const registerBefore12 = '$/hold'
 
-export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly hasBackgroundWork?: boolean; readonly permissionMode?: string }
+export type SessionStatus = Told
 
 export type VisitedAt = Readonly<Record<string, string>>
 
@@ -424,11 +424,11 @@ export type SessionComputer = {
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId, end: SessionEnd): Promise<boolean>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
-  start(task: SessionStart<HarnessName>): Promise<TaskData>
+  start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
-  ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
+  ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus }>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<MailId>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
@@ -934,7 +934,7 @@ export function routeSessions({
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
       const sent = held === undefined ? here : copiesOn(mine.id) ? { ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
-      const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart<HarnessName>
+      const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
@@ -1147,12 +1147,16 @@ export function routeSessions({
   const toldStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
     if (registration === undefined) return listed
     const { told, toldAt: statusAt } = registration
-    const status = listed.status ?? told.status
-    const statusSince = listed.status !== undefined || told.status === undefined || statusAt === 0 ? listed.statusSince : new Date(statusAt).toISOString()
+    const recordedStatus = listed.process?.status
+    const isRecorded = recordedStatus !== undefined && recordedStatus !== 'starting'
+    const status = isRecorded ? recordedStatus : (told.status ?? recordedStatus)
+    const isShell = isRecorded && recordedStatus === 'running' && listed.process?.hasBackgroundWork === true
+    const settled = isShell && told.status === 'ready' ? 'ready' : status
+    const statusSince = isRecorded || told.status === undefined || statusAt === 0 ? listed.process?.statusSince : new Date(statusAt).toISOString()
     const recorded = listed.waitingFor
-    const waitingFor = status !== 'waiting' || told.waitingFor === undefined ? recorded : { ...told.waitingFor, ...(recorded === undefined ? {} : { dialog: recorded.dialog }) }
-    const process = listed.process === undefined ? {} : { process: { ...listed.process, ...claudeCodeProcess(status, told), ...(statusSince === undefined ? {} : { statusSince }) } }
-    return { ...listed, ...process, ...(status === undefined ? {} : { status }), ...(statusSince === undefined ? {} : { statusSince }), ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || status === 'idle' ? {} : { openCall: told.openCall }) }
+    const waitingFor = settled !== 'waiting' || told.waitingFor === undefined ? recorded : { ...told.waitingFor, ...(recorded === undefined ? {} : { dialog: recorded.dialog }) }
+    const process = listed.process === undefined || settled === undefined ? {} : { process: { ...listed.process, status: settled, hasBackgroundWork: listed.process.hasBackgroundWork === true || told.hasBackgroundWork === true, ...(statusSince === undefined ? {} : { statusSince }) } }
+    return { ...listed, ...process, ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || settled === 'ready' ? {} : { openCall: told.openCall }) }
   }
 
   const implementation: Implementation = {
@@ -1325,11 +1329,12 @@ export function routeSessions({
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
-        const { session, ...told } = (isObject(params) ? params : {}) as SessionStatus & { readonly session?: unknown }
+        const { session, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown }
+        const told = toldOf(wire)
         if (registration === undefined || registration.session !== session || JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
-        if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'idle' })
+        if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })
         return { result: null }
       }
@@ -1423,7 +1428,7 @@ function taskDataOf(task: KeptTask): TaskData {
   return { id: TaskId.parse(task.child), title: task.title, openedBy: '', openedAt: task.openedAt, isBackground: true, status: taskStatusOf[task.status], ...(settledTasks.includes(task.status) ? { closedAt: task.at } : {}) }
 }
 
-function isNotHeld(error: unknown): boolean {
+export function isNotHeld(error: unknown): boolean {
   return error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound)
 }
 
@@ -1433,7 +1438,8 @@ function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
     if (task.pausedWith !== undefined || data.restore !== undefined || !openTasks.includes(task.status)) return undefined
     return data.end?.reason === 'lost' ? woken('lost', 'lost', "Its session's process went away before it answered, and nobody ended it. Message it to resume it.") : woken('ended', 'ended', 'Its session ended before it answered.')
   }
-  const waiting = data.status === 'waiting' ? data.waitingFor : undefined
+  const status = data.process?.status
+  const waiting = status === 'waiting' ? data.waitingFor : undefined
   if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
   if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
@@ -1444,7 +1450,7 @@ function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
     const key = `${task.round}:${settled.status}`
     return task.acknowledged ? { status: settled.status, key } : woken(settled.status, key, settled.body)
   }
-  return data.status === undefined || data.status === 'idle' || task.status === 'running' ? undefined : { status: 'running' }
+  return status === undefined || status === 'starting' || status === 'ready' || task.status === 'running' ? undefined : { status: 'running' }
 }
 
 function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>): { readonly status: 'answered' | 'failed' | 'stopped'; readonly body: string } {

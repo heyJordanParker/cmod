@@ -126,17 +126,6 @@ test("beforePrompt in a task hears the spawn's prompt, with the agent type of th
   expect(tested.shown.notes).toEqual(['You are in read-only mode.'])
 })
 
-test("the session names its transcript file, and a task's agent names its own under the session's subagents folder, as Claude Code writes them", async () => {
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
-
-  expect(sessions.current.transcriptPath).toBe(`/test/transcripts/${sessions.current.id}.jsonl`)
-  expect(task?.owner.transcriptPath).toBe(`/test/transcripts/${sessions.current.id}/subagents/agent-${id}.jsonl`)
-})
-
 test("beforeTurnEnd hears isAfterRefusal on the stop that follows its own refusal, so it can let the agent stop the second time", async () => {
   const heard: (true | undefined)[] = []
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
@@ -967,7 +956,6 @@ test("a background task's owner is a new session whose id is the task's, its bef
   expect((await task.owner.messages()).map((message) => message.type)).toEqual([Prompt, Reply, Prompt])
   expect(await task.owner.goal.text()).toBe('Upgrade every dependency.')
   expect(ended).toEqual([task.id])
-  await expect(sessions.current.startTask({ title: 'Upgrade', prompt: 'Upgrade.', isBackground: true, name: 'upgrader' })).rejects.toThrow('demo: a background task takes no name.')
 })
 
 test("a background fork is a background task whose owner is forked from this session, and its beforeTaskStart refuses it", async () => {

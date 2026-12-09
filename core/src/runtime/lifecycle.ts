@@ -1130,8 +1130,8 @@ async function createMod<State extends object, Declared extends Options>(definit
   }
   const isHeadlessIn = async (id: SessionId) => (followed?.id === id ? followed.isHeadless : !(await claude.session.isInteractive()))
   const followCurrent = async (id: SessionId, title: string | undefined) => {
-    const [model, usage, { transcriptPath }, isHeadless] = await Promise.all([claude.session.model(), claude.session.usage(), claude.session.info(), isHeadlessIn(id)])
-    followed = { id, title: title ?? '', project: modState.root, cwd, ...(transcriptPath === '' ? {} : { transcriptPath }), model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
+    const [model, usage, isHeadless] = await Promise.all([claude.session.model(), claude.session.usage(), isHeadlessIn(id)])
+    followed = { id, title: title ?? '', project: modState.root, cwd, model, harness: claudeCodeHarness, isHeadless, metadata: {}, startedAt: new Date(usage.startedAt).toISOString(), ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(agentType === undefined ? {} : { agentType }) }
     client.follow(followed)
   }
   router.add('classic.SessionStart', async (e, next) => {

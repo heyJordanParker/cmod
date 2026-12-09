@@ -93,6 +93,15 @@ export function whenParentEnds(end: () => void): () => void {
   return () => clearInterval(check)
 }
 
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 export async function readLines(stream: ReadableStream<Uint8Array> | number | undefined, onLine: (text: string) => void): Promise<void> {
   if (!(stream instanceof ReadableStream)) return
   const decoder = new TextDecoder()

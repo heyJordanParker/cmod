@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { isObject } from '@cmodjs/core/src/records.js'
 import type { SessionTerminals } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import { runningEntries } from './history.js'
 import { capture } from './process.js'
 import mainJs from '../../herdr/cmod/main.js' with { type: 'text' }
 import modJson from '../../herdr/cmod/mod.json' with { type: 'json' }
@@ -100,8 +99,7 @@ export function hasHerdrCore(): boolean {
   return installed('hc') !== undefined
 }
 
-export async function terminalRunning(session: string): Promise<string | undefined> {
-  const pid = runningEntries().find((entry) => entry.session === session)?.pid
+export async function terminalOfPid(pid: number | undefined): Promise<string | undefined> {
   const listed = pid === undefined || installed('hc') === undefined ? [] : (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals
   return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
 }
@@ -122,8 +120,8 @@ export async function stopTerminal(pid: number): Promise<boolean> {
   return true
 }
 
-async function terminalOf(session: string): Promise<string> {
-  const found = await terminalRunning(session)
+async function terminalOf(session: string, pidOf: (session: string) => number | undefined): Promise<string> {
+  const found = await terminalOfPid(pidOf(session))
   if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
   return found
 }
@@ -177,11 +175,11 @@ async function herdrApp(...args: string[]): Promise<string> {
   return stdout
 }
 
-export const herdrTerminals: SessionTerminals = {
-  screen: async (session) => (await herdrCore<{ readonly text: string }>('terminal.read', { terminal: await terminalOf(session) })).text,
-  press: async (session, keys) => void (await herdrCore('terminal.keys', { terminal: await terminalOf(session), keys: keyNamesOf(keys) })),
+export const herdrTerminals = (pidOf: (session: string) => number | undefined): SessionTerminals => ({
+  screen: async (session) => (await herdrCore<{ readonly text: string }>('terminal.read', { terminal: await terminalOf(session, pidOf) })).text,
+  press: async (session, keys) => void (await herdrCore('terminal.keys', { terminal: await terminalOf(session, pidOf), keys: keyNamesOf(keys) })),
   async show(session, place) {
-    const terminal = await terminalOf(session)
+    const terminal = await terminalOf(session, pidOf)
     const say = (command: string, args: Readonly<Record<string, unknown>>) => herdrApp('do', command, JSON.stringify(args))
     const shown = JSON.parse(await herdrApp('ls')) as { readonly spaces: readonly { readonly tabs: readonly { readonly terminals: readonly { readonly terminal: string; readonly pane: string | null }[] }[] }[] }
     const pane = shown.spaces.flatMap(({ tabs }) => tabs).flatMap(({ terminals }) => terminals).find((each) => each.terminal === terminal)?.pane ?? null
@@ -190,7 +188,7 @@ export const herdrTerminals: SessionTerminals = {
     if (pane === null) return void (await say('terminal.keep', { terminal, place: place === 'focus' ? 'tab' : place }))
     await say('agent.focus', { terminal })
   },
-}
+})
 
 function hashOf(text: string): string {
   return createHash('sha256').update(text).digest('hex')

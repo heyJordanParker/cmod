@@ -21,6 +21,7 @@ import { firstLine } from '@cmodjs/core/src/utils/text.js'
 import { AgentId, DeviceId, MessageId, noSession, SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
+import { isIn, type Running } from './running.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
 import { storePath } from './store.js'
 
@@ -38,7 +39,9 @@ type Meta = { readonly task: AgentId; readonly title: string; readonly agentType
 
 type Step = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw; readonly changes: readonly SessionChange[] }
 
-export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[] }
+export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
+
+export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata }
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
@@ -266,12 +269,6 @@ export function foldersIn(scope: Pick<Scope, 'project' | 'everyProject'>): strin
   return existsSync(projectsFolder()) ? readdirSync(projectsFolder(), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(projectsFolder(), entry.name)) : []
 }
 
-export function runningFolder(): string {
-  return join(configRoot(), 'sessions')
-}
-
-export type RunningEntry = { readonly session: SessionId; readonly cwd: string; readonly pid: number; readonly entrypoint: string; readonly kind?: string; readonly jobId?: string; readonly name?: string; readonly status?: SessionData['status']; readonly waitingFor?: string; readonly statusAt?: number; readonly startedAt?: number }
-
 export function leadingJson(text: string): unknown {
   let depth = 0
   let isInString = false
@@ -285,102 +282,6 @@ export function leadingJson(text: string): unknown {
     else if ((char === '}' || char === ']') && --depth === 0) return parsedRow(text.slice(0, at + 1))
   }
   return undefined
-}
-
-const recordedStatuses: readonly unknown[] = ['busy', 'shell', 'idle', 'waiting'] satisfies SessionData['status'][]
-
-type RegistryRecord = { readonly changedAt: bigint; readonly size: bigint; readonly entry: RunningEntry | undefined; readonly procStart: string | undefined }
-
-const registryRecords = new Map<string, RegistryRecord>()
-let startedAsRecorded = new Map<string, boolean>()
-
-export function runningEntries(): RunningEntry[] {
-  const folder = runningFolder()
-  if (!existsSync(folder)) return []
-  const files = readdirSync(folder).filter((name) => name.endsWith('.json'))
-  for (const name of registryRecords.keys()) if (!files.includes(name)) registryRecords.delete(name)
-  const alive = files.flatMap((name) => {
-    const record = registryRecordOf(join(folder, name), registryRecords.get(name))
-    if (record === undefined) return []
-    registryRecords.set(name, record)
-    return record.entry !== undefined && isAlive(record.entry.pid) ? [{ entry: record.entry, procStart: record.procStart }] : []
-  })
-  const pairOf = ({ entry, procStart }: { readonly entry: RunningEntry; readonly procStart: string | undefined }) => `${entry.pid} ${procStart}`
-  const started = startTimes(alive.flatMap((record) => (record.procStart === undefined || startedAsRecorded.has(pairOf(record)) ? [] : [record.entry.pid])))
-  const checked = new Map(alive.flatMap((record) => (record.procStart === undefined ? [] : [[pairOf(record), startedAsRecorded.get(pairOf(record)) ?? started.get(record.entry.pid) === record.procStart] as const])))
-  startedAsRecorded = checked
-  return alive.filter((record) => record.procStart === undefined || checked.get(pairOf(record)) === true).map(({ entry }) => entry)
-}
-
-function registryRecordOf(path: string, known: RegistryRecord | undefined): RegistryRecord | undefined {
-  const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-  if (stat === undefined) return undefined
-  const { mtimeNs, size } = stat
-  if (known?.changedAt === mtimeNs && known.size === size) return known
-  const text = readIfPresent(path)
-  if (text === undefined) return undefined
-  const read = leadingJson(text)
-  const row = isObject(read) ? read : undefined
-  if (typeof row?.['pid'] !== 'number' || !SessionId.is(row['sessionId'])) return { changedAt: mtimeNs, size, entry: undefined, procStart: undefined }
-  return {
-    changedAt: mtimeNs,
-    size,
-    entry: {
-      session: row['sessionId'],
-      cwd: typeof row['cwd'] === 'string' ? row['cwd'] : '',
-      pid: row['pid'],
-      entrypoint: typeof row['entrypoint'] === 'string' ? row['entrypoint'] : '',
-      ...(typeof row['kind'] === 'string' ? { kind: row['kind'] } : {}),
-      ...(typeof row['jobId'] === 'string' ? { jobId: row['jobId'] } : {}),
-      ...(typeof row['name'] === 'string' && row['name'] !== '' ? { name: row['name'] } : {}),
-      ...(recordedStatuses.includes(row['status']) ? { status: row['status'] as SessionData['status'] } : {}),
-      ...(typeof row['waitingFor'] === 'string' ? { waitingFor: row['waitingFor'] } : {}),
-      ...(typeof row['statusUpdatedAt'] === 'number' ? { statusAt: row['statusUpdatedAt'] } : {}),
-      ...(typeof row['startedAt'] === 'number' ? { startedAt: row['startedAt'] } : {}),
-    },
-    procStart: typeof row['procStart'] === 'string' ? row['procStart'].replace(/\s+/g, ' ') : undefined,
-  }
-}
-
-function readIfPresent(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw error
-  }
-}
-
-function startTimes(pids: readonly number[]): Map<number, string> {
-  if (pids.length === 0 || !existsSync('/bin/ps')) return new Map()
-  const listed = Bun.spawnSync(['/bin/ps', '-o', 'pid=,lstart=', '-p', [...new Set(pids)].join(',')], { cwd: '/', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } })
-  return new Map(
-    listed.stdout
-      .toString()
-      .split('\n')
-      .flatMap((line) => {
-        const [, pid, started] = /^\s*(\d+)\s+(.+?)\s*$/.exec(line) ?? []
-        return pid === undefined || started === undefined ? [] : [[Number(pid), started.replace(/\s+/g, ' ')] as const]
-      }),
-  )
-}
-
-export function runningSessions(): Set<string> {
-  return new Set(runningEntries().map(({ session }) => session))
-}
-
-function runningIn(project: string): RunningEntry[] {
-  const folder = folderOf(project)
-  return runningEntries().filter(({ session, cwd }) => cwd === project || cwd.startsWith(`${project}${sep}`) || existsSync(join(folder, `${session}.jsonl`)))
-}
-
-export function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
 }
 
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {
@@ -975,16 +876,16 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
     .map((row) => row.id)
 }
 
-function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): SessionData {
+function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): IndexedSession {
   const { harness, parent, forkedFrom, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
-export function listSessions(history: History, scope: Scope): SessionData[] {
+export function listSessions(history: History, scope: Scope): IndexedSession[] {
   const { catalog } = history
   const folders = scope.everyProject ? [] : [folderOf(scope.project)]
   const held = scope.held ?? []
-  const unheld = new Set([...runningSessions()].filter((session) => !held.includes(session)))
+  const unheld = new Set((scope.harnessRunning ?? []).filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
   const inFolder = scope.everyProject ? '' : 'folder = ? and'
   const wanted = scope.metadata ?? {}
@@ -996,10 +897,10 @@ export function listSessions(history: History, scope: Scope): SessionData[] {
   return rows.map((row) => sessionDataOf(row, running, lastTurns.get(SessionId.parse(row.id))))
 }
 
-export function getSession(history: History, request: { readonly session: SessionId; readonly project: string; readonly held: readonly string[] }): SessionData | undefined {
+export function getSession(history: History, request: { readonly session: SessionId; readonly project: string; readonly held: readonly string[]; readonly harnessRunning?: readonly string[] }): IndexedSession | undefined {
   const folder = sessionFolder(request.session, request.project)
   if (folder === undefined) return undefined
-  const unheld = new Set([...runningSessions()].filter((session) => !request.held.includes(session)))
+  const unheld = new Set((request.harnessRunning ?? []).filter((session) => !request.held.includes(session)))
   const running = new Set([...unheld, ...request.held])
   const row = history.catalog.query<SessionRow, [string]>(`select ${sessionColumns} from sessions where id = ?`).get(request.session)
   return row === null ? undefined : sessionDataOf(row, running, answeredTurnsOf(history, unheld.has(row.id) ? [row.id] : []).get(SessionId.parse(row.id)))
@@ -1274,7 +1175,7 @@ export function searchMessages(history: History, text: string, scope: SearchScop
   const record = recordFilter(history, scope.record ?? {})
   const sessionSets = [
     scope.everyProject || session !== undefined ? undefined : catalog.query<{ id: string }, [string]>('select id from sessions where folder = ?').all(folderOf(scope.project)).map((row) => row.id),
-    scope.running === true ? [...runningSessions()] : undefined,
+    scope.running === true ? [...(scope.harnessRunning ?? [])] : undefined,
     Object.keys(scope.metadata ?? {}).length === 0 ? undefined : sessionsHolding(catalog, scope.metadata ?? {}),
   ].filter((each) => each !== undefined)
   const allowed = sessionSets.reduce<string[] | undefined>((kept, each) => (kept === undefined ? each : kept.filter((id) => each.includes(id))), undefined)
@@ -1320,14 +1221,15 @@ export function searchMessages(history: History, text: string, scope: SearchScop
 
 export type SessionsFollower = { look(): void; step(session?: string): void }
 
-export function followSessions(history: History, { sessions, isEveryRunning }: { readonly sessions: readonly SessionId[]; readonly isEveryRunning: boolean }, project: string, onChange: (session: SessionId, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
+export function followSessions(history: History, { sessions, isEveryRunning, running }: { readonly sessions: readonly SessionId[]; readonly isEveryRunning: boolean; readonly running: () => readonly Running[] }, project: string, onChange: (session: SessionId, change: SessionChange, isInProject: boolean) => void): SessionsFollower {
   const own = process.env['CLAUDE_CODE_SESSION_ID']
   const began = Date.now()
-  const runningAtStart = new Set(isEveryRunning ? runningIn(project).map((entry) => entry.session) : [])
+  const runningIn = (folder: string) => running().filter((each) => isIn(each, folder) || existsSync(join(folderOf(folder), `${each.session}.jsonl`)))
+  const runningAtStart = new Set(isEveryRunning ? runningIn(project).map((each) => each.session) : [])
   const followed = new Map<string, () => void>()
   const add = (session: SessionId, since?: number) => {
     if (followed.has(session) || session === own) return
-    const isInProject = runningIn(project).some((entry) => entry.session === session) || existsSync(join(folderOf(project), `${session}.jsonl`))
+    const isInProject = runningIn(project).some((each) => each.session === session) || existsSync(join(folderOf(project), `${session}.jsonl`))
     const step = followSession(history, session, project, (change) => onChange(session, change, isInProject), since)
     followed.set(session, step)
     step()
@@ -1335,7 +1237,7 @@ export function followSessions(history: History, { sessions, isEveryRunning }: {
   for (const session of sessions) add(session)
   return {
     look() {
-      if (isEveryRunning) for (const { session, startedAt } of runningIn(project)) add(session, runningAtStart.has(session) ? undefined : (startedAt ?? began))
+      if (isEveryRunning) for (const { session, startedAt } of runningIn(project)) add(session, runningAtStart.has(session) ? undefined : (Date.parse(startedAt) || began))
     },
     step(session) {
       for (const [each, step] of followed) if (session === undefined || session === each) step()

@@ -1,6 +1,12 @@
 import { ProcessId } from '../ids.js'
 import type { SessionData } from '../session/conversation.js'
-import type { ClaudeCodeStatus, ProcessStatus, SessionProcess } from '../session/session.js'
+import type { ProcessStatus, SessionProcess } from '../session/session.js'
+
+export type ClaudeCodeStatus = 'busy' | 'shell' | 'idle' | 'waiting'
+
+export type ToldWire = Pick<SessionData, 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly status?: ClaudeCodeStatus; readonly hasBackgroundWork?: boolean; readonly permissionMode?: string }
+
+export type Told = Omit<ToldWire, 'status'> & { readonly status?: ProcessStatus }
 
 export type ToldProcess = { readonly status?: ClaudeCodeStatus; readonly hasBackgroundWork?: boolean }
 
@@ -10,17 +16,24 @@ export function claudeCodeProcess(words: ClaudeCodeStatus | undefined, told: Tol
   const hasBackgroundWork = told.hasBackgroundWork === true
   if (words === undefined) return { status: 'starting', hasBackgroundWork }
   if (words !== 'shell') return { status: processOfWords[words], hasBackgroundWork }
-  return told.status === 'idle' ? { status: 'ready', hasBackgroundWork: true } : { status: 'running', hasBackgroundWork }
+  return told.status === 'idle' ? { status: 'ready', hasBackgroundWork: true } : { status: 'running', hasBackgroundWork: true }
 }
 
-export function processStatusOf({ process, status }: SessionData): Pick<SessionProcess, 'status' | 'hasBackgroundWork'> {
-  if (process?.status !== undefined) return { status: process.status, hasBackgroundWork: process.hasBackgroundWork === true }
-  return claudeCodeProcess(status, process?.hasBackgroundWork === undefined ? {} : { hasBackgroundWork: process.hasBackgroundWork })
+export function toldOf({ status, ...rest }: ToldWire): Told {
+  return { ...rest, ...(status === undefined ? {} : { status: claudeCodeProcess(status, rest).status }) }
 }
 
 export function processOf(data: SessionData): SessionProcess | undefined {
   if (data.process === undefined) return undefined
   const { pid, startedAt } = data.process
-  const since = data.process.statusSince ?? data.statusSince
-  return { id: data.process.id ?? ProcessId.of(pid, startedAt), pid, startedAt, ...processStatusOf(data), ...(since === undefined ? {} : { statusSince: since }), runner: data.process.runner ?? { kind: 'detached' }, isOwned: data.process.isOwned === true }
+  return {
+    id: data.process.id ?? ProcessId.of(pid, startedAt),
+    pid,
+    startedAt,
+    status: data.process.status ?? 'starting',
+    ...(data.process.statusSince === undefined ? {} : { statusSince: data.process.statusSince }),
+    hasBackgroundWork: data.process.hasBackgroundWork === true,
+    runner: data.process.runner ?? { kind: 'detached' },
+    isOwned: data.process.isOwned === true,
+  }
 }

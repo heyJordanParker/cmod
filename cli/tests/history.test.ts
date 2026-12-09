@@ -4,8 +4,10 @@ import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
-import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, runningEntries, type History } from '../src/history.js'
+import { HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
+import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, type History } from '../src/history.js'
+import { list } from '../src/harness/claude-code.js'
+import { runningOf, type Running } from '../src/running.js'
 import { openShards, weekOf } from '../src/shards.js'
 import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -505,7 +507,7 @@ test('follow reads a session again only when told to, as cmod serve tells it eac
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const heard: unknown[] = []
   try {
-    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [s1], isEveryRunning: false }, project, (_session, change) => void heard.push(change))
+    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [s1], isEveryRunning: false, running: () => [] }, project, (_session, change) => void heard.push(change))
 
     appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: at(41), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
     const beforeTold = heard.length
@@ -526,9 +528,10 @@ test('follow --running prints every row a session added since it started when it
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const heard: string[] = []
   try {
-    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [], isEveryRunning: true }, project, (session, change) => void heard.push(`${session} ${change.type}`))
+    let running: Running[] = []
+    const follower = followSessions(openHistory({ isInMemory: true }), { sessions: [], isEveryRunning: true, running: () => running }, project, (session, change) => void heard.push(`${session} ${change.type}`))
     const startedAt = Date.now() - 1000
-    await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: project, startedAt }) })
+    running = runningOf([{ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('s1') }, pid: process.pid, startedAt: new Date(startedAt).toISOString(), status: 'running', hasBackgroundWork: false, cwd: project, isHosted: false }])
     appendFileSync(join(folderOf(project), 's1.jsonl'), lines([{ type: 'user', uuid: 'n1', timestamp: new Date(startedAt + 500).toISOString(), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
 
     follower.look()
@@ -594,8 +597,8 @@ test("list lists the project's conversations newest first, and --every-project, 
   await indexed(home)
 
   expect(await json(home, 'list', '--project', project)).toEqual([
-    { id: 's1', title: 'Tree pane rename', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's1.jsonl'), model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0), lastAt: at(6), isRunning: true, device: expect.any(Object), release: defaultRelease },
-    { id: 's0', title: 'Add the tree pane', project, cwd: project, transcriptPath: join(home, projectFolder(project), 's0.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object), release: defaultRelease },
+    { id: 's1', title: 'Tree pane rename', project, cwd: project, model: 'claude-opus-5-5', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0), lastAt: at(6), isRunning: true, process: expect.any(Object), device: expect.any(Object), release: defaultRelease },
+    { id: 's0', title: 'Add the tree pane', project, cwd: project, model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(0, 1), lastAt: at(0, 1), isRunning: false, device: expect.any(Object), release: defaultRelease },
   ])
   expect(ids(await json(home, 'list', '--project', project, '--every-project'))).toEqual(['s9', 's1', 's0'])
   expect(ids(await json(home, 'list', '--project', other, '--since', '2026-10-05'))).toEqual(['s9'])
@@ -626,7 +629,7 @@ test('a registry write that changes only a status starts no process, and only a 
     const configRoot = process.env['CLAUDE_CONFIG_DIR']
     process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
     try {
-      return runningEntries().map(({ session, status }) => `${session} ${status}`)
+      return list().map(({ native, status }) => `${native.id} ${status}`)
     } finally {
       if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
       else process.env['CLAUDE_CONFIG_DIR'] = configRoot
@@ -636,11 +639,11 @@ test('a registry write that changes only a status starts no process, and only a 
   const psRuns: unknown[] = []
   try {
     await writeFiles(home, { '.claude/sessions/1.json': record('s1', process.pid, ownStart, 'busy') })
-    expect(listed()).toEqual(['s1 busy'])
+    expect(listed()).toEqual(['s1 running'])
     await writeFiles(home, { '.claude/sessions/1.json': record('s1', process.pid, ownStart, 'idle') })
-    expect(listed()).toEqual(['s1 idle'])
+    expect(listed()).toEqual(['s1 ready'])
     await writeFiles(home, { '.claude/sessions/2.json': record('s2', other.pid, otherStart, 'busy') })
-    expect(listed().sort()).toEqual(['s1 idle', 's2 busy'])
+    expect(listed().sort()).toEqual(['s1 ready', 's2 running'])
     for (const [command] of spawnedSync.mock.calls) if (Array.isArray(command) && command[0] === '/bin/ps') psRuns.push(command.at(-1))
   } finally {
     spawnedSync.mockRestore()
@@ -755,7 +758,7 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
     [`${projectFolder(project)}/late.jsonl`]: lines([hook('h2', 2), hook('h3', 3), { type: 'user', uuid: 'u9', timestamp: at(4), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the late session' } }]),
   })
   await indexed(home)
-  const late = { id: 'late', title: 'Start the late session', project, cwd: project, transcriptPath: join(home, projectFolder(project), 'late.jsonl'), model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object), release: defaultRelease }
+  const late = { id: 'late', title: 'Start the late session', project, cwd: project, model: '', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: at(4), lastAt: at(4), isRunning: false, device: expect.any(Object), release: defaultRelease }
 
   expect(await json(home, 'list', '--project', project)).toEqual([late])
   await cmod(home, 'sessions', 'index')

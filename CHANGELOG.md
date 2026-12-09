@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [17.0.0] - 2026-12-09
+
+### Added
+- `cmod sessions current [--json]` prints the id of the session that runs it, and with `--json` that session's data, and outside a session it fails with a plain sentence. A `cmod/Harness` provider answers `list()` with the processes it runs, `HarnessRunning`, and tells a `running` `Change`, so `cmod serve` reads no harness's files and a provider of any harness shows its sessions as running.
+
+### Changed
+- BREAKING: a mod's `Session` is the same for every harness. `HarnessName`, `Harnesses`, and `ClaudeCodeSession` are gone, `Session` is `SessionCore & { native }`, and `effort`, `contextPercent`, `reloadPlugins()`, and `reloadSkills()` are on every session, where a harness that cannot reload refuses with an error naming it. Instead of `session.settings`, read `session.effort`, and pass every other launch field to `startTask` in `options`, as `options: { compactAt: '300000' }`, and `startTask` takes no `name`. Instead of `session.transcriptPath`, a mod in a session reads `$.session.info()` through its own Claude Code, and `cmod/Sessions` data no longer carries `transcriptPath`, `settings`, `status`, or `statusSince`: read `process.status` and `process.statusSince`, where `busy` is `running`, `idle` is `ready`, and `shell` is `running` with `hasBackgroundWork`.
+
 ## [16.13.0] - 2026-12-09
 
 ### Added

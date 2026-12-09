@@ -7,7 +7,7 @@ import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
-import { openIndex, runningEntries } from '../history.js'
+import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
 import { isNewerCmodInstalled, readSecret, storeSecret } from '../store.js'
@@ -150,7 +150,6 @@ export async function serve(): Promise<number> {
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
-  await forgetEndedBefores(store)
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
@@ -212,6 +211,7 @@ export async function serve(): Promise<number> {
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()
   await waitForHarnesses(sessions.harnessesStarted, report)
+  await forgetEndedBefores(store, new Set<string>(sessions.running().map((each) => each.session)))
   process.stdout.write(`unix:${socket}\n`)
   try {
     if (!ending.signal.aborted) await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
@@ -253,9 +253,8 @@ async function openPage(web: ReturnType<typeof webApp>, store: string, report: (
   return port
 }
 
-async function forgetEndedBefores(store: string): Promise<void> {
+async function forgetEndedBefores(store: string, running: ReadonlySet<string>): Promise<void> {
   const folder = join(dataFolder(store, 'cmod'), 'before')
-  const running = new Set<string>(runningEntries().map((entry) => entry.session))
   const files = await readdir(folder).catch(ifMissing([]))
   for (const name of files) if (!running.has(name.replace(/\.json$/, ''))) await rm(join(folder, name), { force: true })
   if (files.length > 0) await rmdir(folder).catch((error: unknown) => {

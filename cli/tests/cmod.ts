@@ -490,6 +490,12 @@ export function serveChanges(home: string) {
   }
 }
 
+export async function recordedRunning(home: string, files: Record<string, string>, sessions: number, part: 'running' | 'status' = 'running'): Promise<void> {
+  const changed = await serveChanges(home).listen('cmod/Sessions', { part })
+  await writeFiles(home, files)
+  for (let each = 0; each < sessions; each += 1) await changed()
+}
+
 export async function until(isDone: () => boolean): Promise<void> {
   while (!isDone()) await Bun.sleep(100)
 }

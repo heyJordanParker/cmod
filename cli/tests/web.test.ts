@@ -1,16 +1,14 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
-import { readFile, rename } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { interfaceServer, listenMethod, unlistenMethod, type Heard, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { interfaceServer, listenMethod, unlistenMethod } from '@cmodjs/core/src/runtime/interfaces.js'
 import { connectRpc, rpcRoutes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { ifMissing } from '../src/files.js'
-import { openIndex } from '../src/history.js'
-import { answered as answeredRpc, serveSessions, type SessionServer } from '../src/serve.js'
+import { answered as answeredRpc, type SessionServer } from '../src/serve.js'
 import { webApp } from '../src/web.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const store = (home: string, file: string) => join(home, '.local/share/cmod', file)
@@ -285,43 +283,6 @@ test.concurrent('a session moves to Needs you once Claude Code records it waits 
   expect(both.html).toContain('Wants permission to run a tool</span>')
 })
 
-test('a session whose status Change says it waits on a dialog moves to Needs you in the browser', async () => {
-  const running = { project: 'work/app', prompt: 'Run the suite', reply: 'Running it.', isTurnOpen: true }
-  const home = await homeWith({ s1: { ...running, status: 'busy' } })
-  const before = { CLAUDE_CONFIG_DIR: process.env['CLAUDE_CONFIG_DIR'], XDG_DATA_HOME: process.env['XDG_DATA_HOME'] }
-  Object.assign(process.env, { CLAUDE_CONFIG_DIR: join(home, '.claude'), XDG_DATA_HOME: join(home, '.local/share') })
-  const index = openIndex()
-  const reported: string[] = []
-  const sessions = serveSessions({ index, adapters: [], report: (doing) => void reported.push(doing) })
-  const web = webApp({ sessions })
-  const heard: SessionsChange[] = []
-  const listener = sessions.interfaces.handler({ request: () => Promise.reject(new Error('The test answers no request.')), notify: (_method, params) => void heard.push((params as Heard).payload as SessionsChange) })
-  try {
-    await listener(listenMethod, { id: 'test', interface: 'cmod/Sessions', event: 'Change', kind: 'on' }, AbortSignal.timeout(5000))
-    const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
-    const working = await browser.showing('Working 1', 'Running it.')
-    await writeFiles(home, { 'tmp/1.json': registryEntry(home, 's1', { ...running, status: 'waiting', waitingFor: 'permission prompt' }) })
-    await rename(join(home, 'tmp/1.json'), join(home, '.claude/sessions/1.json'))
-    sessions.changed({ session: SessionId.parse('s1'), part: 'status' })
-    const waiting = await browser.showing('Needs you 1', 'Wants permission to run a tool</span>')
-    browser.close()
-
-    expect(working.html).toContain('Working 1')
-    expect(working.html).not.toContain('Needs you')
-    expect(waiting.html).toContain('Wants permission to run a tool</span>')
-    expect(heard).toContainEqual({ session: SessionId.parse('s1'), part: 'status', sequence: expect.any(String) })
-    expect(reported).toEqual([])
-  } finally {
-    await web.stop()
-    sessions.close()
-    await index.close()
-    for (const [name, value] of Object.entries(before)) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    }
-  }
-})
-
 test.concurrent("a turn stopped while its command keeps running says so on its row and in its header, because Claude Code moved the command to the session's background", async () => {
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Ping the host', reply: 'Pinging.', status: 'shell' } })
   const { base, serving, hold } = await served(home)
@@ -395,6 +356,10 @@ type RemoteStatus = { readonly status: string; readonly isRunning?: boolean; rea
 
 type RemoteMessage = { readonly id: string; readonly session: string; readonly type: string; readonly at: string; readonly context: number; readonly turn: string; readonly text: string }
 
+const neutralStatus: Readonly<Record<string, string>> = { idle: 'ready', busy: 'running', waiting: 'waiting' }
+
+const withoutStatus = (given: Partial<RemoteStatus> = {}) => Object.fromEntries(Object.entries(given).filter(([key]) => key !== 'status'))
+
 const otherInstance = '.local/share/cmod/instances/demo/sessions-server.json'
 
 function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSession = true, holdsListenTo }: { readonly answersSession?: boolean; readonly holdsListenTo?: string } = {}) {
@@ -404,7 +369,7 @@ function anotherStore(home: string, ids: readonly string[] = ['r1'], { answersSe
   const waiting = new Set<() => void>()
   const messages = new Map<string, RemoteMessage[]>(ids.map((id) => [id, [{ id: `${id}-a`, session: id, type: 'reply', at: at(2), context: 1, turn: `${id}-u`, text: `Deployed it on build box ${id}.` }]]))
   const statuses = new Map<string, RemoteStatus>(ids.map((id, index) => [id, index === 0 ? { status: 'idle', lastTurn: { reason: 'answered', at: at(3), reply: `Deployed it on build box ${id}.` } } : { status: 'idle' }]))
-  const summary = (id: string) => ({ id, title: `build-box-${id.slice(1)}`, project: '/srv/app', cwd: '/srv/app', model: 'claude-opus-5-5', startedAt: at(0), lastAt: at(3), isRunning: true, device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'build-box' }, ...statuses.get(id) })
+  const summary = (id: string) => ({ id, title: `build-box-${id.slice(1)}`, project: '/srv/app', cwd: '/srv/app', model: 'claude-opus-5-5', startedAt: at(0), lastAt: at(3), isRunning: true, device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'build-box' }, ...withoutStatus(statuses.get(id)), process: { pid: 1, startedAt: at(0), status: neutralStatus[statuses.get(id)?.status ?? 'idle'] ?? 'ready', hasBackgroundWork: false } })
   const changed = (session: string, part: string) => server.emit('cmod/Sessions', 'Change', { session, part }, [session])
   const server = interfaceServer({
     implementations: {
@@ -818,7 +783,7 @@ test('a sessions provider whose first listener failed is followed again at the n
   const before = process.env['CLAUDE_CONFIG_DIR']
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const store = { mod: 'demo', program: 'sessions-server' }
-  let status: object = { status: 'idle' }
+  let status: object = { process: { pid: 1, startedAt: at(0), status: 'ready', hasBackgroundWork: false } }
   const summary = () => ({ id: 'r1', title: 'build-box-1', project: '/srv/app', cwd: '/srv/app', model: 'claude-opus-5-5', startedAt: at(0), lastAt: at(3), isRunning: true, ...status })
   const listedOn: object[] = []
   const relistened = Promise.withResolvers<(payload: unknown) => void>()
@@ -838,14 +803,15 @@ test('a sessions provider whose first listener failed is followed again at the n
     },
     call: () => Promise.reject(new Error('The test takes no session action.')),
     visits: () => Promise.resolve({}),
-  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits'>
+    running: () => [],
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>
   const web = webApp({ sessions })
   try {
     const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
     await browser.showing('build-box-1')
     interfaces.emit('cmod/Providers', 'Change', { interface: 'cmod/Sessions' })
     const heard = await relistened.promise
-    status = { status: 'busy', openCall: { tool: 'Bash', summary: 'bun run deploy' } }
+    status = { process: { pid: 1, startedAt: at(0), status: 'running', hasBackgroundWork: false }, openCall: { tool: 'Bash', summary: 'bun run deploy' } }
     heard({ session: 'r1', part: 'status' })
     const working = await browser.showing('Working 1', 'Bash: bun run deploy</span>')
     browser.close()

@@ -45,6 +45,15 @@ test('the name Claude Code gives a session is its title', async () => {
   expect(seen[0]?.current).toBe('Login fix')
 })
 
+test("a mod's Session has effort, contextPercent, reloadPlugins, and reloadSkills, and no transcriptPath or settings", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'worker', effort: 'high', contextPercent: 40 }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  const worker = await sessions.get(SessionId.parse('worker'))
+
+  expect({ effort: worker.effort, contextPercent: worker.contextPercent, reloadPlugins: typeof worker.reloadPlugins, reloadSkills: typeof worker.reloadSkills, keys: Object.keys(worker).filter((key) => key === 'transcriptPath' || key === 'settings') }).toEqual({ effort: 'high', contextPercent: 40, reloadPlugins: 'function', reloadSkills: 'function', keys: [] })
+})
+
 function colors(isListing: boolean) {
   const seen: { readonly current: string | undefined; readonly listed?: Readonly<Record<string, string | undefined>> }[] = []
   const mod = defineMod({
@@ -214,21 +223,15 @@ async function listedSession(given: object) {
   return sessions.get(SessionId.parse('worker'))
 }
 
-test("a session reads Claude Code's busy, idle, and waiting as the running, ready, and waiting process status every harness answers in", async () => {
+test('a session reads the running, ready, and waiting process status its provider answers, and starting for a process that names none', async () => {
   const statuses: (string | undefined)[] = []
-  for (const status of ['busy', 'idle', 'waiting'] as const) statuses.push((await listedSession({ status, process: { pid: 7, startedAt: processStart } })).process?.status)
+  for (const status of ['running', 'ready', 'waiting', undefined] as const) statuses.push((await listedSession({ process: { pid: 7, startedAt: processStart, ...(status === undefined ? {} : { status }) } })).process?.status)
 
-  expect(statuses).toEqual(['running', 'ready', 'waiting'])
-})
-
-test('a session from a provider that sends status busy and a process with no status reads the process as running, with no background work', async () => {
-  const session = await listedSession({ status: 'busy', statusSince: '2026-12-07T10:05:00.000Z', process: { pid: 7, startedAt: processStart } })
-
-  expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'running', statusSince: '2026-12-07T10:05:00.000Z', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: false })
+  expect(statuses).toEqual(['running', 'ready', 'waiting', 'starting'])
 })
 
 test('a session whose process says its status and background work reads them as they are', async () => {
-  const session = await listedSession({ status: 'shell', process: { pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true } })
+  const session = await listedSession({ process: { pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true } })
 
   expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true, runner: { kind: 'detached' }, isOwned: false })
 })
@@ -268,9 +271,9 @@ test('update refuses a release that is no policy', async () => {
   await expect(session.update({ release: { idleAfterMs: -1 } })).rejects.toThrow('release.idleAfterMs takes milliseconds')
 })
 
-test("a session started with effort high reads its settings, and one nobody launched reads none", async () => {
-  const launched = await listedSession({ settings: { effort: 'high' } })
+test("a session started with effort high reads its effort, and one nobody launched reads none", async () => {
+  const launched = await listedSession({ effort: 'high' })
   const unlaunched = await listedSession({})
 
-  expect([launched.settings, unlaunched.settings]).toEqual([{ effort: 'high' }, {}])
+  expect([launched.effort, unlaunched.effort]).toEqual(['high', undefined])
 })

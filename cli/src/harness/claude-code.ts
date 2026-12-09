@@ -4,17 +4,129 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
-import { NativeId, sessionOfNative, type SessionId } from '@cmodjs/core/src/ids.js'
+import { NativeId, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
+import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessCapabilities, HarnessChange, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
+import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
-import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, refreshSession, runningEntries, runningFolder, sessionTranscripts, transcriptPaths } from '../history.js'
+import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, transcriptPaths } from '../history.js'
 import { observe } from '../observer.js'
 import { writeAtomically } from '../files.js'
-import { capture, cmodArgv } from '../process.js'
+import { capture, cmodArgv, isAlive } from '../process.js'
 import { configRoot } from '../settings.js'
 
 export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, canFork: true, canResume: true }
+
+const sdkEntrypoint = 'sdk-cli'
+
+export function currentSession(env: Readonly<Record<string, string | undefined>>): SessionId | undefined {
+  const id = env['CLAUDE_CODE_SESSION_ID']
+  return id === undefined || id === '' ? undefined : SessionId.parse(id)
+}
+
+export function runningFolder(): string {
+  return join(configRoot(), 'sessions')
+}
+
+type RunningEntry = { readonly session: SessionId; readonly cwd: string; readonly pid: number; readonly entrypoint: string; readonly kind?: string; readonly jobId?: string; readonly name?: string; readonly status?: ClaudeCodeStatus; readonly waitingFor?: string; readonly statusAt?: number; readonly startedAt?: number }
+
+const recordedStatuses: readonly unknown[] = ['busy', 'shell', 'idle', 'waiting'] satisfies ClaudeCodeStatus[]
+
+type RegistryRecord = { readonly changedAt: bigint; readonly size: bigint; readonly entry: RunningEntry | undefined; readonly procStart: string | undefined }
+
+const registryRecords = new Map<string, RegistryRecord>()
+let startedAsRecorded = new Map<string, boolean>()
+
+function runningEntries(): RunningEntry[] {
+  const folder = runningFolder()
+  if (!existsSync(folder)) return []
+  const files = readdirSync(folder).filter((name) => name.endsWith('.json'))
+  for (const name of registryRecords.keys()) if (!files.includes(name)) registryRecords.delete(name)
+  const alive = files.flatMap((name) => {
+    const record = registryRecordOf(join(folder, name), registryRecords.get(name))
+    if (record === undefined) return []
+    registryRecords.set(name, record)
+    return record.entry !== undefined && isAlive(record.entry.pid) ? [{ entry: record.entry, procStart: record.procStart }] : []
+  })
+  const pairOf = ({ entry, procStart }: { readonly entry: RunningEntry; readonly procStart: string | undefined }) => `${entry.pid} ${procStart}`
+  const started = startTimes(alive.flatMap((record) => (record.procStart === undefined || startedAsRecorded.has(pairOf(record)) ? [] : [record.entry.pid])))
+  const checked = new Map(alive.flatMap((record) => (record.procStart === undefined ? [] : [[pairOf(record), startedAsRecorded.get(pairOf(record)) ?? started.get(record.entry.pid) === record.procStart] as const])))
+  startedAsRecorded = checked
+  return alive.filter((record) => record.procStart === undefined || checked.get(pairOf(record)) === true).map(({ entry }) => entry)
+}
+
+function registryRecordOf(path: string, known: RegistryRecord | undefined): RegistryRecord | undefined {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
+  if (stat === undefined) return undefined
+  const { mtimeNs, size } = stat
+  if (known?.changedAt === mtimeNs && known.size === size) return known
+  const text = readIfPresent(path)
+  if (text === undefined) return undefined
+  const read = leadingJson(text)
+  const row = isObject(read) ? read : undefined
+  if (typeof row?.['pid'] !== 'number' || !SessionId.is(row['sessionId'])) return { changedAt: mtimeNs, size, entry: undefined, procStart: undefined }
+  return {
+    changedAt: mtimeNs,
+    size,
+    entry: {
+      session: row['sessionId'],
+      cwd: typeof row['cwd'] === 'string' ? row['cwd'] : '',
+      pid: row['pid'],
+      entrypoint: typeof row['entrypoint'] === 'string' ? row['entrypoint'] : '',
+      ...(typeof row['kind'] === 'string' ? { kind: row['kind'] } : {}),
+      ...(typeof row['jobId'] === 'string' ? { jobId: row['jobId'] } : {}),
+      ...(typeof row['name'] === 'string' && row['name'] !== '' ? { name: row['name'] } : {}),
+      ...(recordedStatuses.includes(row['status']) ? { status: row['status'] as ClaudeCodeStatus } : {}),
+      ...(typeof row['waitingFor'] === 'string' ? { waitingFor: row['waitingFor'] } : {}),
+      ...(typeof row['statusUpdatedAt'] === 'number' ? { statusAt: row['statusUpdatedAt'] } : {}),
+      ...(typeof row['startedAt'] === 'number' ? { startedAt: row['startedAt'] } : {}),
+    },
+    procStart: typeof row['procStart'] === 'string' ? row['procStart'].replace(/\s+/g, ' ') : undefined,
+  }
+}
+
+function readIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+function startTimes(pids: readonly number[]): Map<number, string> {
+  if (pids.length === 0 || !existsSync('/bin/ps')) return new Map()
+  const listed = Bun.spawnSync(['/bin/ps', '-o', 'pid=,lstart=', '-p', [...new Set(pids)].join(',')], { cwd: '/', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } })
+  return new Map(
+    listed.stdout
+      .toString()
+      .split('\n')
+      .flatMap((line) => {
+        const [, pid, started] = /^\s*(\d+)\s+(.+?)\s*$/.exec(line) ?? []
+        return pid === undefined || started === undefined ? [] : [[Number(pid), started.replace(/\s+/g, ' ')] as const]
+      }),
+  )
+}
+
+export function list(): HarnessRunning[] {
+  return runningEntries()
+    .filter((entry) => entry.entrypoint !== sdkEntrypoint)
+    .map((entry): HarnessRunning => {
+      const { status, hasBackgroundWork } = claudeCodeProcess(entry.status)
+      return {
+        native: { harness: claudeCodeHarness, id: NativeId.parse(entry.session) },
+        pid: entry.pid,
+        startedAt: new Date(entry.startedAt ?? entry.statusAt ?? 0).toISOString(),
+        status,
+        ...(entry.statusAt === undefined ? {} : { statusSince: new Date(entry.statusAt).toISOString() }),
+        hasBackgroundWork,
+        ...(status === 'waiting' && entry.waitingFor !== undefined ? { waitingFor: { dialog: entry.waitingFor } } : {}),
+        cwd: entry.cwd,
+        ...(entry.name === undefined ? {} : { title: entry.name }),
+        isHosted: entry.kind === 'bg',
+      }
+    })
+}
 
 const options = ['compactAt', 'permissionMode'] as const
 const permissionModes = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']

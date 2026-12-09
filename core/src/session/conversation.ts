@@ -9,7 +9,7 @@ import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
-import type { ClaudeCodeStatus, ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
+import type { ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type TaskId } from '../ids.js'
 
 export type SessionData = {
@@ -18,7 +18,6 @@ export type SessionData = {
   readonly color?: string
   readonly project: string
   readonly cwd: string
-  readonly transcriptPath?: string
   readonly model: string
   readonly harness: HarnessId
   readonly parent?: SessionId
@@ -31,10 +30,8 @@ export type SessionData = {
   readonly agentType?: string
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
-  readonly status?: ClaudeCodeStatus
-  readonly statusSince?: string
+  readonly effort?: string
   readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
-  readonly settings?: Metadata
   readonly release?: Partial<ReleasePolicy>
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number

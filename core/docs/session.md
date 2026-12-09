@@ -93,8 +93,10 @@ type Harness = {
   exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
   importSession(from: { path: string }): { native: string }
   snapshot(of: { native: string } | { exports: string[] }): Snapshot
-  events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'ended' } }
+  list(): HarnessRunning[]
+  events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
+type HarnessRunning = { native: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; waitingFor?: { dialog: string }; cwd: string; title?: string; isHosted: boolean }
 type LaunchIntent = { kind: 'start' | 'resume'; native: string; cwd: string; prompt?: string; title?: string; model?: string; effort?: string; agentType?: string; parent?: string; forkedFrom?: string; metadata?: JsonValue; color?: string; options?: Record<string, string>; isBackground?: boolean }
 type LaunchSpec = { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
 ```
@@ -103,28 +105,13 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 - `launch` answers the command that starts or resumes the session the intent names, and `cmod serve` runs it: in a herdr-core terminal, under the starting session's terminal when it runs in one, or, with `isDetached`, as a program that exits once its session runs and prints that session's id as its last line. `isBackground` asks for a detached command, on a computer without herdr-core.
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`.
+- `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `stop`, never by signal.
 - `exportSession` writes the session's files to `path`, only what changed after `since` when given, and answers the cursor of the next export. `importSession` places an export on this computer. `snapshot` reads a session, or a chain of exports, as `cmod sessions read` reads it.
 
 ## Session
 
 ```ts
-type Session<H extends HarnessName = HarnessName> = SessionCore & { readonly native: HarnessRef<H>; readonly settings: Harnesses[H]['settings'] } & Harnesses[H]['session']
-
-type HarnessName = keyof Harnesses
-
-type Harnesses = {
-  'claude-code': {
-    settings: { effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; compactAt?: number; agentType?: string; name?: string; isBackground?: boolean }
-    session: ClaudeCodeSession
-  }
-}
-
-type ClaudeCodeSession = {
-  readonly transcriptPath?: string
-  readonly contextPercent?: number
-  reloadPlugins(): Promise<{ runs: 'now' | 'afterTurn' }>
-  reloadSkills(): Promise<{ runs: 'now' | 'afterTurn' }>
-}
+type Session = SessionCore & { readonly native: HarnessRef }
 
 type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stopped' | 'error'
 
@@ -137,6 +124,8 @@ type SessionCore = {
   readonly project: string
   readonly agentType?: string
   readonly model: string
+  readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+  readonly contextPercent?: number
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Readonly<Record<string, JsonValue>>
@@ -160,7 +149,7 @@ type SessionCore = {
   messages(options?: { after?: string; last?: number }): Promise<Message[]>
   search(text: string, matcher?: Matcher<Message>): AsyncIterable<Message>
   send(message: { type: Prompt | Note; text: string; as?: Person | Session }): Promise<SendReceipt>
-  startTask(task: { prompt: string; title: string; fork?: true | { at: string }; harness?: string; agentType?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; compactAt?: number; name?: string; cwd?: string; isBackground?: boolean; device?: string; metadata?: JsonValue; color?: string }): Promise<Task>
+  startTask(task: { prompt: string; title: string; fork?: true | { at: string }; harness?: string; agentType?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; options?: Record<string, string>; cwd?: string; isBackground?: boolean; device?: string; metadata?: JsonValue; color?: string }): Promise<Task>
   update(changes: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null }): Promise<void>
   open(): Promise<SessionProcess>
   release(): Promise<void>
@@ -174,10 +163,12 @@ type SessionCore = {
   visit(at?: string): Promise<void>
   delete(): Promise<void>
   restart(): Promise<{ runs: 'now' | 'afterTurn' }>
+  reloadPlugins(): Promise<{ runs: 'now' | 'afterTurn' }>
+  reloadSkills(): Promise<{ runs: 'now' | 'afterTurn' }>
 }
 ```
 
-- `Session` is the union of `Session<H>` over every harness in `Harnesses`, so with Claude Code the only harness, `Session` is `Session<'claude-code'>`. A session carries the members of its own harness's `session` and no other's: `reloadPlugins`, `reloadSkills`, `transcriptPath`, and `contextPercent` belong to a Claude Code session, and a session of another harness has none of the four.
+- A mod never learns which harness runs a session. Every session has the same members, and a harness that cannot do one refuses it with an error naming the harness, as `reloadPlugins` on a harness that has no plugins does.
 - `reloadPlugins`, `reloadSkills`, and `restart` run Claude Code's `/reload-plugins`, `/reload-skills`, and `/restart` in the session, at once when no turn runs, or once its running turn ends, and answer which. One asked during the turn then prompts Claude to carry on, also after the plugins reload or Claude Code restarts. Claude Code restarts a session only for a `/restart` typed at its prompt, so `restart` types it in the session's terminal through `cmod/Terminal`, and fails for a session no terminal runs, as one `claude --bg` started. A command Claude Code refuses fails the call when it runs at once, and lands in the Log when it runs after the turn. A task's owner has none of the three.
 
 - `id` is Claude Code's session id, and a task owner's `id` is its task's id. `title` is the name the person gave it with `/rename`, or the first line of its first prompt. A resumed or forked session with no name, and a session the mod started in after its first prompt, has an empty `sessions.current.title` until `sessions.list()` reads it. `sessions.current.device` is empty until `sessions.list()` reads the current session from `cmod serve`, which names this computer, and holds from then on.
@@ -185,20 +176,19 @@ type SessionCore = {
 - `project` is the project the session works in, and `cwd` is its working folder. For the current session both follow `/cd`, and `cwd` follows a `cd` in a Bash or PowerShell call.
 - `agentType` is the agent definition the session runs, such as `Explore` for a task's owner, or the agent a session started with `claude --agent` runs. A plain session has none.
 - `model` is the model the session runs on. `startedAt` and `lastAt` are ISO times.
-- `settings` are the harness settings the session was launched with, such as `{ effort: 'high' }` for a session started with `effort: 'high'`, from the `startTask` or `cmod sessions start` that launched it. A session nobody launched through cmod has `{}`.
+- `effort` is the effort level the session was launched with, from the `startTask` or `cmod sessions start` that launched it, and is absent for a session nobody launched through cmod. `startTask` takes every other launch field the harness reads in `options`, as strings, such as `{ compactAt: '300000' }`.
 - `native` names the session to its harness: `native.harness` is the program the session runs in, `claude-code` for every Claude Code session, and `native.id` the harness's own id for it ([Ids](#ids)). A sessions provider names the harness of each session it lists.
 - `parent` names the session that started this one, through `startTask` with `isBackground: true` or `cmod sessions start`, or by running `claude` from its own shell, such as a `claude -p` an agent runs to test something. A session the person started from a terminal has none.
 - `isHeadless` is true for a session Claude Code started with no person at its prompt, a `claude -p` run or the Claude Agent SDK, as Claude Code's `isInteractive` says at the session's start. Such a session takes no mail that wakes it, and the cmod plugin leaves its background Agent calls to Claude Code.
 - `metadata` holds one JSON value per mod, under the mod's name, as VS Code's `NotebookDocument.metadata` holds one entry per tool. A mod sets only its own entry, with `update({ metadata })`, and reads every mod's. A session has none until a mod sets one. `harness`, `parent`, `isHeadless`, and `metadata` come from the newest metadata row of the session's transcript, which the cmod plugin writes at every session's first start, a fork's included, so a resumed session, or one moved to another computer, reads them as it left them.
 - `forkedFrom` names the session a `/branch` or a fork copied it from, and for a task's owner the session whose `startTask` with `fork` started it. A background fork names this session as both its `forkedFrom` and its `parent`.
 - `visitedAt` is when the person last opened the session's reply, in the browser app or in a mod that calls `visit`, as an ISO time. A reply after it is unread. A session nobody visited has none.
-- `transcriptPath` (a Claude Code session) is the file Claude Code writes the session's conversation to. A task's owner names its own file, `subagents/agent-<task>.jsonl` in the folder beside the session's file, and a background task names the file of the session that runs it.
 - `isRunning` is true while the session is open in a Claude Code window, and for a task's owner while its task runs.
 - `device` is the computer the session runs on, its `id` and `name` as `device.read()` answers them ([mod.md](mod.md#device-the-computer-the-session-runs-on)). A listed session's is the one its sessions provider names ([Sessions providers](#sessions-providers)). A session of a computer without a machine id has none, and so does a task's `owner`. `sessions.get(task.id)` reads a background task's session with the device its store names.
 - `process` is the harness process the session runs in, as every harness answers it: its `pid`, when it started as an ISO time (`startedAt`), its `status`, when the status last changed (`statusSince`), and `hasBackgroundWork`. An ended session, a session whose harness records no start, and a task's `owner` have none. `status` is `starting` before the process says anything, `running` while a turn runs, `waiting` while a dialog waits on the person, and `ready` between turns, and the process is `stopped` or `error` once it ends. `hasBackgroundWork` is true while a command a stopped turn left runs in the session's terminal, and while one of its background tasks has no `closedAt`. A `ready` process with no background work can be released. Its `id` is `<pid>@<startedAt>`, a `ProcessId`, `runner` is `{ kind: 'terminal', terminal }` for a process that runs in a terminal and `{ kind: 'detached' }` for any other, and `isOwned` is true for a process cmod opened, which [release](#release-an-idle-process) reaches, and false for one a person started in their own terminal.
-- A Claude Code session maps its own words into `process.status`: `busy` is `running`, `waiting` is `waiting`, `idle` is `ready`, and `shell`, a command a stopped turn left running, is `ready` with `hasBackgroundWork` once the cmod plugin hears the turn end, and `running` until then.
+- A harness maps its own words into `process.status` before `cmod serve` hears them, so no client reads them. Claude Code's `busy` is `running`, `waiting` is `waiting`, `idle` is `ready`, and `shell`, a command a stopped turn left running, is `running` with `hasBackgroundWork`, and `ready` with it once the cmod plugin hears the turn end.
 - `waitingFor` is what a `waiting` session waits on. `dialog` is Claude Code's name for it, such as `permission prompt`, `input needed`, or `dialog open`. A permission prompt for a tool call adds the call's `tool` and `input`, and an `AskUserQuestion` call adds its first `question`.
-- `contextPercent` (a Claude Code session) is how full the session's context window is, in percent, from its `usage()` after each turn. A session before its first answer has none.
+- `contextPercent` is how full the session's context window is, in percent, from its `usage()` after each turn. A session before its first answer has none.
 - `lastTurn` is how the session's last main turn ended, as its cmod plugin hears it: `answered`, `stopped` when the person stopped it with Esc or an app's `abort`, or `failed` with the `failure` text Claude Code gave, and `at`, the ISO time it ended. An `answered` turn adds `reply`, the first line of Claude's last answer in it. A running session no cmod plugin holds takes it from its transcript: `answered`, with `reply`, once its last main turn ended. A turn stopped with Esc has no ending in its transcript until the next prompt, so only the cmod plugin's hooks hear it. A running turn and an ended session have none.
 - `openCall` is the tool call the session's main agent runs now, as its cmod plugin hears it: its `tool`, such as `Bash`, and `summary`, the first line of its command, file, pattern, URL, query, question, description, or prompt. It goes away once the call returns. A `ready` session, a session between calls, and an ended session have none.
 - `restore` is present on a session `cmod serve` keeps open and finds running nowhere: `cmod serve` brings it back at its next start, or when the session it is `pausedWith` registers. `continuesTurn` is true when its turn was open when it was lost, and its return continues that turn, so a list shows it working, not done. `pausedWith` names the parent whose end paused it, as a task. A running session, a released one, and one that ended on purpose have none.

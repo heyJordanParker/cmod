@@ -13,6 +13,8 @@
 - A mod author can build a mod's release, tag it, and publish it on GitHub (`cmod publish`).
 - A mod author can run one copy of the mod's program for every session, or as a service of the computer (`cmod program`).
 - An agent can list, search, and read the sessions, messages, turns, contexts, tasks, goal, usage, and mail of this computer and of every device a `cmod/Sessions` provider serves, through `cmod serve` (`cmod sessions list`, `cmod sessions search`, `cmod sessions read`).
+- An agent can read which session it runs in, and that session's data, without knowing which harness runs it (`cmod sessions current`).
+- Every client reads a session's process, status, and the dialog it waits on from `cmod serve`, which asks each harness's `cmod/Harness` provider, so a harness other than Claude Code lists, ends, and shows its sessions the same way (`cmod sessions list --running`).
 - An agent can send a prompt or a note to a session on any device cmod reaches, and a session that ended resumes on the prompt (`cmod sessions send`).
 - An agent can start a background session on a task with its model, effort, and agent type, in any harness a `cmod/Harness` provider runs, on another device with `--device`, or fork one from a conversation, onto another device too, where it starts fresh on the conversation's text (`cmod sessions start`, with `--fork`).
 - A person or an app can start a session in any folder on any device, empty or on a prompt, owned by no session or by the session `--parent` names, and Claude Code trusts that folder from the start, and attach the terminal it runs in to it, so a terminal app's tab keeps a session cmod releases when it idles (`cmod sessions start` outside Claude Code, `--attach`).
