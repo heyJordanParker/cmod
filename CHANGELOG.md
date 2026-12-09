@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.10.0] - 2026-12-09
+
+### Added
+- After a computer restarts, cmod serve brings back every session that was open on it, parents and tasks alike. An idle session reopens idle, and a session whose turn the restart cut goes on with that turn. A session ends only when someone ends it: cmod's end, release, or delete, or the person leaving it in Claude Code.
+- A session that cmod will bring back has no process and carries `restore`, which says whether it continues a cut turn and which parent a paused task waits for, so an app never starts a second copy of it.
+
+### Changed
+- Ending a session pauses the tasks it started instead of stopping them, and the session's return brings them back, a cut turn continued. Deleting the ended session still ends its tasks for good.
+
 ## [16.9.1] - 2026-12-09
 
 ### Fixed
