@@ -784,9 +784,12 @@ export function routeSessions({
 
   const keptRows = async (): Promise<ReadonlyMap<SessionId, KeptSession>> => new Map((await computer.keptSessions()).map((row) => [row.session, row]))
 
+  const waking = new Set<SessionId>()
+
   const restoreOf = (data: SessionData, rows: ReadonlyMap<SessionId, KeptSession>): SessionData => {
     const row = rows.get(data.id)
-    if (row === undefined || data.isRunning || registrationOf(data.id) !== undefined) return data
+    if (data.isRunning || registrationOf(data.id) !== undefined) return data
+    if (row === undefined) return waking.has(data.id) ? { ...data, restore: { continuesTurn: false } } : data
     return { ...data, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
@@ -848,6 +851,7 @@ export function routeSessions({
 
   const bounce = async (mail: Mail, failure: string) => {
     await computer.failed(mail.id, failure)
+    waking.delete(mail.session)
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
     if (mail.from === undefined) return
@@ -1065,7 +1069,10 @@ export function routeSessions({
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         const sender = route.to === 'registration' ? senderOf(mail) : undefined
         try {
-          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
+          if (route.to === 'wake') {
+            await computer.unheld(session, 'send', sent, context, registeredSession)
+            waking.delete(session)
+          }
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
         } catch (error) {
@@ -1096,9 +1103,11 @@ export function routeSessions({
 
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
     const sent = sentMail(input)
-    if (sent.type === Prompt) await startRound(session)
     const isConnected = registrationOf(session) !== undefined
-    if (!isConnected && (await computer.session(session, registeredSession, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt())
+    if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+    if (found?.isRunning === false && !found.isHeadless) waking.add(session)
+    if (sent.type === Prompt) await startRound(session)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
     changed({ session, part: 'mail' })
@@ -1280,6 +1289,7 @@ export function routeSessions({
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
         registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        waking.delete(session)
         changed({ session, part: 'running' })
         relisted(session)
         toldShown.delete(session)

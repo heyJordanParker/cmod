@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.10.2] - 2026-12-09
+
+### Fixed
+- A message to a task whose session ended starts the task's next round with no `[ended]` wake to its parent while the session resumes, and the session carries `restore` until it runs again, so no app starts a second copy.
+
 ## [16.10.1] - 2026-12-09
 
 ### Fixed

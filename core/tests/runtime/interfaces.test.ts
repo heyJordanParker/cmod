@@ -3448,6 +3448,55 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   serve.close()
 })
 
+test('a prompt to an ended task starts its next round while its resume runs, so the task never reads ended and the session reads as coming back', async () => {
+  const watched = watchedMail()
+  let isWorkerRunning = true
+  let wake: () => void = () => undefined
+  const waking = new Promise<void>((resolve) => (wake = resolve))
+  let resumed: () => void = () => undefined
+  const resumes = new Promise<void>((resolve) => (resumed = resolve))
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: {
+      ...noSessions,
+      ...watched.mailbox,
+      session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorkerRunning) : undefined),
+      start: startsWorker,
+      unheld: async (_session: string, action: string) => {
+        if (action !== 'send') return null
+        wake()
+        await resumes
+        isWorkerRunning = true
+        return { session: 'worker' }
+      },
+    } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app, send } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await watched.deliveredTimes(1)
+  await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'prompt_input_exit' })
+  isWorkerRunning = false
+  await worker.plugin.close()
+
+  await send('worker', { type: 'prompt', text: 'Upgrade the dev packages too.' })
+  await waking
+  const during = (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => task.status)
+  const read = await readOf(app, 'worker')
+  resumed()
+
+  expect(during).toEqual(['running'])
+  expect(read.restore).toEqual({ continuesTurn: false })
+  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual(['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
 test('deleting the ended parent ends its paused tasks for good, so the parent registering again reopens neither', async () => {
   const { devices, app, opens, statuses, reported } = await pausedParent()
 
