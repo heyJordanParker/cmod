@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.12.2] - 2026-12-09
+
+### Fixed
+- A `cmod` command a mod runs that its session's end, a closed terminal, or a shutdown stops with SIGTERM, SIGHUP, or SIGINT goes to the Log as a warning and shows no toast, where it read as an error. A command something kills with SIGKILL stays an error.
+
 ## [16.12.1] - 2026-12-09
 
 ### Fixed
