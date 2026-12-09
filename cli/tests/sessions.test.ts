@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { chmod, mkdir, readFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, symlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -323,6 +323,18 @@ test.concurrent('a send names the title, project, and device of the session it r
     { exitCode: 0, stdout: `Sent message 5 to ${reached('unheld')}. No cmod plugin in it reaches cmod serve, so the message waits in its mail until one does, and fails if none takes it within 10 minutes. cmod sessions read mail unheld shows when it arrives.\n`, stderr: '' },
   ])
   expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toEqual([0, '', { id: 6, state: 'queued', isConnected: true, session: { id: 'idle', title: 'The idle one', project: home, isRunning: true, device: { id: device.id, name: device.name }, status: 'idle' }, startsTurn: true }])
+})
+
+test.concurrent("a Claude Code record that goes away with its process while cmod reads the records fails nothing, and the other sessions still list", async () => {
+  const { home, stop } = await servedSessions({})
+  const procStart = await startOf(process.pid)
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'staying', cwd: home, procStart, startedAt: Date.now() }) })
+  await symlink(join(home, '.claude/sessions/gone.json'), join(home, '.claude/sessions/55681.json'))
+
+  const listed = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
+  stop()
+
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as { readonly id: string }[]).map((row) => row.id)]).toEqual([0, '', ['staying']])
 })
 
 test.concurrent('a running session lists its process and when its status last changed, from Claude Code\'s record or from what its cmod plugin told', async () => {

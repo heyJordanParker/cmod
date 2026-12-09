@@ -301,6 +301,7 @@ export function runningEntries(): RunningEntry[] {
   for (const name of registryRecords.keys()) if (!files.includes(name)) registryRecords.delete(name)
   const alive = files.flatMap((name) => {
     const record = registryRecordOf(join(folder, name), registryRecords.get(name))
+    if (record === undefined) return []
     registryRecords.set(name, record)
     return record.entry !== undefined && isAlive(record.entry.pid) ? [{ entry: record.entry, procStart: record.procStart }] : []
   })
@@ -311,10 +312,14 @@ export function runningEntries(): RunningEntry[] {
   return alive.filter((record) => record.procStart === undefined || checked.get(pairOf(record)) === true).map(({ entry }) => entry)
 }
 
-function registryRecordOf(path: string, known: RegistryRecord | undefined): RegistryRecord {
-  const { mtimeNs, size } = statSync(path, { bigint: true })
+function registryRecordOf(path: string, known: RegistryRecord | undefined): RegistryRecord | undefined {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
+  if (stat === undefined) return undefined
+  const { mtimeNs, size } = stat
   if (known?.changedAt === mtimeNs && known.size === size) return known
-  const read = leadingJson(readFileSync(path, 'utf8'))
+  const text = readIfPresent(path)
+  if (text === undefined) return undefined
+  const read = leadingJson(text)
   const row = isObject(read) ? read : undefined
   if (typeof row?.['pid'] !== 'number' || !SessionId.is(row['sessionId'])) return { changedAt: mtimeNs, size, entry: undefined, procStart: undefined }
   return {
@@ -334,6 +339,15 @@ function registryRecordOf(path: string, known: RegistryRecord | undefined): Regi
       ...(typeof row['startedAt'] === 'number' ? { startedAt: row['startedAt'] } : {}),
     },
     procStart: typeof row['procStart'] === 'string' ? row['procStart'].replace(/\s+/g, ' ') : undefined,
+  }
+}
+
+function readIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
 }
 

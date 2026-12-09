@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.11.1] - 2026-12-09
+
+### Fixed
+- Listing, reading, or attaching to sessions no longer fails with `ENOENT` when a session's Claude Code record goes away with its process while cmod reads the records, as when a session is released.
+
 ## [16.11.0] - 2026-12-09
 
 ### Added
