@@ -549,6 +549,12 @@ export const cmodPlugin = defineMod({
         return undefined
       }
     })
+    sessions.current.beforeSessionStart(async () => {
+      const asked = ((await claude.settings.read())['env'] as Readonly<Record<string, unknown>> | undefined)?.['CMOD_TASK']
+      const { session } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown }
+      if (typeof session !== 'string' || session === '') return undefined
+      return { note: `Session ${session} started this session as a task, and your last reply each turn goes to it as the task's answer, so end each turn with what it needs. Start no background sessions or tasks unless your task says to.` }
+    })
     sessions.current.beforeSessionStart(rulesNote)
     sessions.current.beforePrompt(rulesNote, { timeoutMs: 60_000 })
 

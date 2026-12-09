@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.9.0] - 2026-12-09
+
+### Added
+- A background session wakes the session that started it only once its own background work and tasks end, so a parent hears the finished answer instead of a progress report.
+- Tasks that finish while a wake still waits reach the parent as one message.
+- A message to a finished task starts a new round, which wakes the parent again with its answer. A second answer in the same round wakes nothing new.
+- Reading a finished task's answer with `cmod sessions read messages <id>` from the session that started it cancels its waiting wake.
+- Ending a session with `cmod sessions end` ends every task it still runs, on any device, and ending a task's session wakes no one.
+- A task's session runs in the permission mode of the session that started it, never a broader one.
+- A task's session starts with a note saying its last reply goes to the session that started it, and that it starts no tasks unless its task says to.
+- The /cmod:sessions Skill says to wait for a task's wake and never poll it.
+
 ## [16.8.1] - 2026-12-09
 
 ### Fixed

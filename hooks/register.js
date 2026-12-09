@@ -522,7 +522,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "16.8.1";
+var coreVersion = "16.9.0";
 var oldestCmodVersion = "10.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6770,6 +6770,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   let endedTurn;
   let failedWith;
   let repliedWith;
+  let permissionMode;
   const openCalls = new Map;
   const intoTurn = [];
   const submitMail = async (text) => {
@@ -6787,8 +6788,18 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       return;
     const open = [...openCalls.values()].at(-1);
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) };
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: openTasks().length > 0, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall } });
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: openTasks().length > 0, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode } });
   };
+  const heardMode = (e) => {
+    if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode)
+      return;
+    permissionMode = e.permission_mode;
+    tellStatus();
+  };
+  router.add("classic.UserPromptSubmit", async (e, next) => {
+    heardMode(e);
+    return next(e);
+  });
   const waitFor = (callId) => {
     const call = openCalls.get(callId);
     if (call === undefined)
@@ -6855,6 +6866,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     }
   });
   router.add("classic.Notification", async (e, next) => {
+    heardMode(e);
     const last = [...openCalls.keys()].at(-1);
     if (e.notification_type === "permission_prompt" && last !== undefined)
       waitFor(last);
@@ -7770,7 +7782,7 @@ ${target}`;
     },
     async[conversationMethods.messages](request) {
       const id = String(request["session"]);
-      const saved = () => read(id, "messages", fields(request, ["turn", "task", "after", "last", "around", "surrounding"]));
+      const saved = () => read(id, "messages", fields(request, ["turn", "task", "after", "last", "around", "surrounding", "reader"]));
       if (id !== session || request["around"] !== undefined)
         return saved();
       await starting;
@@ -7783,7 +7795,7 @@ ${target}`;
     },
     async[conversationMethods.turns](request) {
       const id = String(request["session"]);
-      const saved = () => read(id, "turns", fields(request, ["task", "context", "last"]));
+      const saved = () => read(id, "turns", fields(request, ["task", "context", "last", "reader"]));
       if (id !== session)
         return saved();
       await starting;
@@ -12838,7 +12850,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13271,7 +13283,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17229,7 +17241,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17362,7 +17374,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/blocks.ts
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
 var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
@@ -17494,7 +17506,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17610,7 +17622,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17687,7 +17699,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17877,7 +17889,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18163,7 +18175,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18193,7 +18205,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf2 = (id) => id.replace(/@[^@]*$/, "");
@@ -18706,6 +18718,13 @@ var cmodPlugin = defineMod({
         return;
       }
     });
+    sessions.current.beforeSessionStart(async () => {
+      const asked = (await claude.settings.read())["env"]?.["CMOD_TASK"];
+      const { session } = typeof asked === "string" ? JSON.parse(asked) : {};
+      if (typeof session !== "string" || session === "")
+        return;
+      return { note: `Session ${session} started this session as a task, and your last reply each turn goes to it as the task's answer, so end each turn with what it needs. Start no background sessions or tasks unless your task says to.` };
+    });
     sessions.current.beforeSessionStart(rulesNote);
     sessions.current.beforePrompt(rulesNote, { timeoutMs: 60000 });
     sessions.current.onTurnEnd(async () => {
@@ -18733,7 +18752,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-KqcdRj/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-wutYuY/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
