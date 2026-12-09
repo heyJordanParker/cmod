@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [17.2.0] - 2026-12-09
+
+### Added
+- `cmod harness fake`, a `cmod/Harness` provider for the harness `fake` that keeps each session as `harness-fake/<native>.json` in the cmod store, so a test of `cmod serve` or an app on its sessions scripts a session by writing that file and needs no Claude Code. `cmod serve` runs one adapter for each name in the new `CMOD_HARNESSES`, a comma-separated list that is `claude-code` by default, as `dockerd --add-runtime` adds a runtime, and prints its address once every one provides. `core/docs/testing.md` shows how to test against `cmod serve` with the fake.
+
 ## [17.1.0] - 2026-12-09
 
 ### Added

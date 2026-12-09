@@ -1,5 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
@@ -11,7 +12,7 @@ import type { Running } from '../src/running.js'
 import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, endOf, isGone, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -169,25 +170,16 @@ esac
   expect(stopped).toEqual([])
 })
 
-const stoppingClaude = `#!/bin/sh
-case "$1" in
-  stop) echo "$2" >> "$HOME/stopped.log" ;;
-  *) exec "$HOME/bin/claude-listing" "$@" ;;
-esac
-`
-
-const recordOf = (home: string, status: string) => JSON.stringify({ pid: process.pid, sessionId: 'owned', cwd: join(home, 'work'), kind: 'bg', jobId: 'job1', entrypoint: 'cli', status, startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })
+const ownedFile = (home: string) => join(home, '.local/share/cmod/harness-fake/owned.json')
 
 async function ownedHome() {
   const home = await temporaryHome()
+  await fakeSession(home, 'owned', { status: 'running', startedAt: new Date(Date.now() - 5_000).toISOString() })
   await writeFiles(home, {
-    'bin/claude': stoppingClaude,
-    'bin/claude-listing': claudeAnswering(cmodPluginListed),
     'work/.keep': '',
-    '.claude/sessions/1.json': recordOf(home, 'busy'),
     '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
   })
-  const serving = startCmod(home, 'serve')
+  const serving = startCmodWith(home, fakeHarness, 'serve')
   await serving.waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
   return { home, endings: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' }), statuses: await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'status' }) }
@@ -195,19 +187,19 @@ async function ownedHome() {
 
 test('cmod sessions release on a session cmod opened ends it once its status is ready, and refuses a session cmod did not open', async () => {
   const { home, endings } = await ownedHome()
-  await writeFiles(home, { '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'person', cwd: join(home, 'work'), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000 }) })
+  await fakeSession(home, 'person', { status: 'ready', pid: process.pid, startedAt: new Date(Date.now() - 5_000).toISOString() })
 
   const refused = await cmod(home, 'sessions', 'release', 'person')
   const released = await cmod(home, 'sessions', 'release', 'owned')
 
   expect(refused.stderr).toContain('runs in a process cmod did not open')
   expect(released.stdout).toContain('releases once it is ready')
-  expect(await isGone(join(home, 'stopped.log'))).toBe(true)
+  expect(existsSync(ownedFile(home))).toBe(true)
 
-  await writeFile(join(home, '.claude/sessions/1.json'), recordOf(home, 'idle'))
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
   await endings()
 
-  expect((await readFile(join(home, 'stopped.log'), 'utf8')).trim().split('\n')).toEqual(['job1'])
+  expect(existsSync(ownedFile(home))).toBe(false)
 })
 
 test("cmod sessions release records the end reason release with the caller once the session's process is stopped, and not before", async () => {
@@ -227,7 +219,7 @@ test("cmod sessions release records the end reason release with the caller once 
 
   await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'release', 'owned')
   const before = endOf(home, 'owned')
-  await writeFile(join(home, '.claude/sessions/1.json'), recordOf(home, 'idle'))
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
   await stopped()
   const after = endOf(home, 'owned')
   await plugin.close()
@@ -258,12 +250,14 @@ test('a prompt sent to a session after release asked for it keeps the process, a
 
   await cmod(home, 'sessions', 'release', 'owned')
   expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
-  await writeFile(join(home, '.claude/sessions/1.json'), recordOf(home, 'idle'))
+  expect(existsSync(ownedFile(home))).toBe(true)
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
   await statuses()
   await cmod(home, 'sessions', 'release', 'owned')
   await endings()
 
-  expect((await readFile(join(home, 'stopped.log'), 'utf8')).trim().split('\n')).toEqual(['job1'])
+  expect(existsSync(ownedFile(home))).toBe(false)
+  expect(endOf(home, 'owned')).toMatchObject({ endReason: 'release', endedBy: 'sessions' })
 })
 
 const hcResuming = (home: string) => `#!/bin/sh

@@ -469,6 +469,25 @@ test('a machine change on devbox is kept with its device', async () => {
 })
 ```
 
+## Test against cmod serve with the fake harness
+
+`testMod` fakes `cmod serve`. A test of a program that talks to the real `cmod serve`, such as an app that lists, waits for, and ends sessions, runs the real one with the `fake` harness, which keeps each session as one file and reads no Claude Code file. It is a `cmod/Harness` provider like Claude Code's, as an OCI runtime that a test controls is for `dockerd`.
+
+Start `cmod serve` with `CMOD_HARNESSES=claude-code,fake`. `CMOD_HARNESSES` is a comma-separated list of harness names, `claude-code` by default, and `cmod serve` runs one adapter for each and prints its address once every one provides. `cmod sessions harnesses` then lists `fake` too.
+
+A test scripts a session by writing `harness-fake/<native>.json` in the cmod store, as Claude Code writes its own record, and changes or removes the file to change or end the session:
+
+```json
+{ "native": "worker", "cwd": "/work", "status": "running", "startedAt": "2026-12-09T10:00:00.000Z" }
+```
+
+- `native` and `cwd` are the session's id and its folder, and `startedAt` is an ISO time. The file is called `<native>.json`.
+- `status` is a `process.status`: `starting`, `ready`, `running`, `waiting`, `stopped`, or `error`.
+- `title`, `waitingFor`, and `hasBackgroundWork` are optional. `waitingFor` is the dialog a `waiting` session waits on.
+- `pid` is optional. A file that names a pid lists only while that process runs, and `cmod sessions end` sends it SIGTERM. A file with no pid lists until the file goes, and `cmod sessions end` deletes the file.
+
+`cmod serve` tells a `status` `Change` when the file changes and an `ended` one when it goes, so a test moves a session from `running` to `ready` by writing the file again, and `cmod sessions wait worker --condition ready` returns. `cmod sessions start --harness fake` runs `cmod harness fake run <native>` in the folder, which writes the file for its own process with the status `ready` and deletes it on SIGTERM. The fake does not fork, and its exports hold the header and the file, and read as `{ session }` for `state` and as empty lists for every other part.
+
 ## Run the tests
 
 Run `bun test` in the mod's folder. `cmod check` runs the test files the same way, all but those that import `claude-code/testing`. A test file that imports `claude-code/testing` is for Claude Code's own test kit, and `cmod check` runs those with `claude plugin test` instead. `testMod` tests import neither.

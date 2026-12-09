@@ -6,7 +6,9 @@ import { claudeCode } from '../src/claude.js'
 import type { HarnessChange } from '@cmodjs/core/src/session/session.js'
 import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
-import { deleteTemporaryHomes, spawningTestLimitMs, startOf, temporaryHome, writeFiles } from './cmod.js'
+import * as fake from '../src/harness/fake.js'
+import { cmodBinary } from './cmod-binary.js'
+import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -250,4 +252,128 @@ test('the claude-code adapter tells when a session starts, when its status chang
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = before
   }
+})
+
+async function inFakeStore<Result>(home: string, run: () => Promise<Result> | Result): Promise<Result> {
+  const before = process.env['XDG_DATA_HOME']
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  try {
+    return await run()
+  } finally {
+    if (before === undefined) delete process.env['XDG_DATA_HOME']
+    else process.env['XDG_DATA_HOME'] = before
+  }
+}
+
+function followingFake(home: string) {
+  const told: HarnessChange[] = []
+  const waiting: { part: HarnessChange['part']; heard: () => void }[] = []
+  const before = process.env['XDG_DATA_HOME']
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  const following = fake.followFake(
+    (change) => {
+      told.push(change)
+      for (const each of waiting.filter((one) => one.part === change.part)) each.heard()
+    },
+    (error) => {
+      throw error
+    },
+  )
+  return {
+    told: () => [...new Set(told.map((change) => `${change.native} ${change.part}`))],
+    heard: (part: HarnessChange['part']) => (told.some((change) => change.part === part) ? Promise.resolve() : new Promise<void>((resolve) => waiting.push({ part, heard: resolve }))),
+    close: () => {
+      following.close()
+      if (before === undefined) delete process.env['XDG_DATA_HOME']
+      else process.env['XDG_DATA_HOME'] = before
+    },
+  }
+}
+
+test('the fake harness lists each session a test scripted with its status and what it waits on, and skips one whose pid ended', async () => {
+  const home = await temporaryHome()
+  await fakeSession(home, 'idle-one', { title: 'Idle one', startedAt: '2026-12-09T10:00:00.000Z' })
+  await fakeSession(home, 'asking', { status: 'waiting', waitingFor: 'permission prompt', pid: process.pid, hasBackgroundWork: true })
+  await fakeSession(home, 'dead', { pid: await goneProcessId() })
+
+  const listed = await inFakeStore(home, () => fake.list())
+
+  expect({ ...fake.capabilities, harness: String(fake.capabilities.harness) }).toEqual({ harness: 'fake', canFork: false, canResume: true })
+  expect(listed.map(({ native, status, title, waitingFor, hasBackgroundWork, pid, cwd, startedAt }) => ({ harness: String(native.harness), id: String(native.id), status, title, waitingFor, hasBackgroundWork, pid, cwd, startedAt })).toSorted((one, other) => one.id.localeCompare(other.id))).toEqual([
+    { harness: 'fake', id: 'asking', status: 'waiting', title: undefined, waitingFor: { dialog: 'permission prompt' }, hasBackgroundWork: true, pid: process.pid, cwd: join(home, 'work'), startedAt: expect.any(String) },
+    { harness: 'fake', id: 'idle-one', status: 'ready', title: 'Idle one', waitingFor: undefined, hasBackgroundWork: false, pid: process.pid, cwd: join(home, 'work'), startedAt: '2026-12-09T10:00:00.000Z' },
+  ])
+})
+
+test('the fake harness tells discovered when a scripted session appears, status when its file changes, and ended when it goes away', async () => {
+  const home = await temporaryHome()
+  const following = followingFake(home)
+  try {
+    await fakeSession(home, 'scripted', { status: 'running' })
+    await following.heard('discovered')
+    await fakeSession(home, 'scripted', { status: 'ready' })
+    await following.heard('status')
+    await rm(join(home, '.local/share/cmod/harness-fake/scripted.json'))
+    await following.heard('ended')
+
+    expect(following.told()).toEqual(['scripted discovered', 'scripted status', 'scripted ended'])
+  } finally {
+    following.close()
+  }
+})
+
+test('a fake harness launch runs cmod harness fake run in the folder it names, that process lists its session as ready, and stop ends it and tells ended', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'work/.keep': '' })
+  const native = NativeId.parse('launched')
+  const file = join(home, '.local/share/cmod/harness-fake/launched.json')
+  const following = followingFake(home)
+  try {
+    const spec = fake.launch({ kind: 'start', native, cwd: join(home, 'work'), title: 'Launched' })
+    const running = spawned([cmodBinary, ...spec.args.slice(-4)], { cwd: spec.cwd, env: environment(home), stdout: 'ignore', stderr: 'inherit' })
+    await following.heard('discovered')
+    const listed = await inFakeStore(home, () => fake.list())
+    const stopped = await inFakeStore(home, () => fake.stop(native))
+    await following.heard('ended')
+    await running.exited
+
+    expect([spec.cwd, spec.args.slice(-4)]).toEqual([join(home, 'work'), ['harness', 'fake', 'run', 'launched']])
+    expect(listed.map(({ native: each, status, pid, cwd }) => ({ id: String(each.id), status, pid, cwd }))).toEqual([{ id: 'launched', status: 'ready', pid: running.pid, cwd: join(home, 'work') }])
+    expect([stopped, running.signalCode, existsSync(file)]).toEqual([{ isStopped: true }, null, false])
+    expect(following.told()).toEqual(['launched discovered', 'launched ended'])
+  } finally {
+    following.close()
+  }
+})
+
+test('the fake harness stops a session with SIGTERM to its pid, or by deleting its file when it names no pid, and answers that it stopped nothing for one it does not hold', async () => {
+  const home = await temporaryHome()
+  const worker = spawned(['sleep', '60'])
+  await fakeSession(home, 'with-pid', { pid: worker.pid })
+  await fakeSession(home, 'no-pid')
+
+  const [withPid, noPid, unknown] = await inFakeStore(home, () => Promise.all([fake.stop(NativeId.parse('with-pid')), fake.stop(NativeId.parse('no-pid')), fake.stop(NativeId.parse('unknown'))]))
+  await worker.exited
+
+  expect([withPid, noPid, unknown, worker.signalCode]).toEqual([{ isStopped: true }, { isStopped: true }, { isStopped: false }, 'SIGTERM'])
+  expect(existsSync(join(home, '.local/share/cmod/harness-fake/no-pid.json'))).toBe(false)
+})
+
+test('the fake harness does not fork, exports a session as its header and its file, imports it under another id and folder, and reads only its state from an export', async () => {
+  const [source, target] = [await temporaryHome(), await temporaryHome()]
+  await fakeSession(source, 'moved', { title: 'Moved', startedAt: '2026-12-09T10:00:00.000Z' })
+  const path = join(source, 'moved.export')
+
+  const exported = await inFakeStore(source, () => fake.exportSession(NativeId.parse('moved'), { path }))
+  const [header, body] = readFileSync(path, 'utf8').trimEnd().split('\n')
+  const imported = await inFakeStore(target, () => fake.importSession({ paths: [path], native: 'copy', title: 'Copy', cwd: '/elsewhere' }))
+  const read = await inFakeStore(target, () => [fake.readExports([path], 'state'), fake.readExports([path], 'messages'), fake.readExports([path], 'tasks')])
+
+  await expect(fake.fork()).rejects.toThrow('The fake harness does not fork.')
+  expect(typeof exported.cursor).toBe('string')
+  expect(JSON.parse(header as string)).toMatchObject({ format: 'cmod-export', harness: 'fake', session: 'moved' })
+  expect(JSON.parse(body as string)).toMatchObject({ native: 'moved', title: 'Moved', status: 'ready' })
+  expect(String(imported.native)).toBe('copy')
+  expect(JSON.parse(readFileSync(join(target, '.local/share/cmod/harness-fake/copy.json'), 'utf8'))).toMatchObject({ native: 'copy', title: 'Copy', cwd: '/elsewhere', status: 'ready' })
+  expect(read).toEqual([{ session: 'moved' }, [], []])
 })

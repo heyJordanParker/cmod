@@ -496,6 +496,18 @@ export async function recordedRunning(home: string, files: Record<string, string
   for (let each = 0; each < sessions; each += 1) await changed()
 }
 
+export const fakeHarness = { CMOD_HARNESSES: 'claude-code,fake' }
+
+export async function fakeSession(home: string, native: string, fields: Readonly<Record<string, unknown>> = {}): Promise<void> {
+  await writeFiles(home, { [`.local/share/cmod/harness-fake/${native}.json`]: JSON.stringify({ native, cwd: join(home, 'work'), status: 'ready', startedAt: new Date().toISOString(), ...fields }) })
+}
+
+export async function fakeRunning(home: string, sessions: Readonly<Record<string, Readonly<Record<string, unknown>>>>, part: 'running' | 'status' = 'running'): Promise<void> {
+  const changed = await serveChanges(home).listen('cmod/Sessions', { part })
+  for (const [native, fields] of Object.entries(sessions)) await fakeSession(home, native, fields)
+  for (let each = 0; each < Object.keys(sessions).length; each += 1) await changed()
+}
+
 export async function until(isDone: () => boolean): Promise<void> {
   while (!isDone()) await Bun.sleep(100)
 }

@@ -24,6 +24,8 @@ export type Harness = {
 
 export const exportFormat = 'cmod-export'
 
+export const exportVersion = 2
+
 export async function harnessOfExport(path: string): Promise<string> {
   const header = await Bun.file(path)
     .slice(0, 65_536)

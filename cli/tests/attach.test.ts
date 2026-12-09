@@ -1,7 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -38,6 +38,18 @@ async function runningInTerminal() {
   return home
 }
 
+async function fakeRunningInTerminal() {
+  const home = await temporaryHome()
+  await fakeSession(home, 'owned', { pid: process.pid, cwd: join(home, 'work'), startedAt: new Date(Date.now() - 5_000).toISOString() })
+  await writeFiles(home, {
+    'work/.keep': '',
+    'hc-terminals.json': terminalsOf('t7', process.pid),
+    '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
+  })
+  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
+  return home
+}
+
 async function releasedInTerminal() {
   const home = await runningInTerminal()
   await writeFiles(home, {
@@ -51,7 +63,7 @@ async function releasedInTerminal() {
 const attached = async (home: string) => (await readFile(join(home, 'hc-attached'), 'utf8')).trim().split('\n')
 
 test('cmod sessions attach on a session whose process runs in a terminal runs hc attach on that terminal', async () => {
-  const home = await runningInTerminal()
+  const home = await fakeRunningInTerminal()
 
   const attaching = await cmod(home, 'sessions', 'attach', 'owned')
 
@@ -60,7 +72,7 @@ test('cmod sessions attach on a session whose process runs in a terminal runs hc
 })
 
 test('cmod sessions attach labels its own herdr-core terminal with the session while it runs, so a Herdr dock shows that session, and takes the label off when it exits', async () => {
-  const home = await runningInTerminal()
+  const home = await fakeRunningInTerminal()
 
   const attaching = await startCmodWith(home, { HC_TERMINAL_ID: 't3' }, 'sessions', 'attach', 'owned').done
 
@@ -88,7 +100,7 @@ cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
 })
 
 test('hc attach returning while the process still runs makes attach exit 0 and attach nothing again', async () => {
-  const home = await runningInTerminal()
+  const home = await fakeRunningInTerminal()
 
   const attaching = await cmod(home, 'sessions', 'attach', 'owned')
 

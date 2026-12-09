@@ -147,6 +147,7 @@ function serveLog(store: string): (doing: string, error: unknown, level?: LogLev
 }
 
 export async function serve(): Promise<number> {
+  const harnesses = harnessesOf(process.env['CMOD_HARNESSES'])
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
@@ -154,7 +155,7 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
-  const sessions = serveSessions({ index, adapters: [{ program: `harness-${claudeCodeHarness}`, argv: [...cmodArgv(), 'harness', claudeCodeHarness] }], report })
+  const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const web = webApp({ sessions })
   await mkdir(dirname(socket), { recursive: true })
   await rm(socket, { force: true })
@@ -210,7 +211,7 @@ export async function serve(): Promise<number> {
   const own = { request: () => Promise.reject(new Error('cmod serve hears its own cmod/Store and answers no request.')), notify: check }
   await sessions.interfaces.handler(own)(listenMethod, { id: 'serve', interface: storeInterface, event: 'Change', kind: 'on', matcher: { part: ['preferences', 'plugins'] } }, ending.signal)
   check()
-  await waitForHarnesses(sessions.harnessesStarted, report)
+  await waitForHarnesses(sessions.harnessesStarted, harnesses, report)
   await forgetEndedBefores(store, new Set<string>(sessions.running().map((each) => each.session)))
   process.stdout.write(`unix:${socket}\n`)
   try {
@@ -234,12 +235,18 @@ export async function serve(): Promise<number> {
 
 const harnessWaitMs = 15_000
 
-async function waitForHarnesses(started: Promise<void>, report: (doing: string, error: unknown) => void): Promise<void> {
+function harnessesOf(listed: string | undefined): string[] {
+  const names = (listed ?? claudeCodeHarness).split(',').map((name) => name.trim())
+  if (names.some((name) => name === '') || new Set(names).size !== names.length) throw new Error(`CMOD_HARNESSES is a comma-separated list of distinct harness names, such as ${claudeCodeHarness}, not "${listed ?? ''}".`)
+  return names
+}
+
+async function waitForHarnesses(started: Promise<void>, harnesses: readonly string[], report: (doing: string, error: unknown) => void): Promise<void> {
   let timer: Timer | undefined
   const late = new Promise<'late'>((resolve) => {
     timer = setTimeout(() => resolve('late'), harnessWaitMs)
   })
-  if ((await Promise.race([started, late])) === 'late') report(`starts sessions only once cmod harness ${claudeCodeHarness} provides cmod/Harness`, new Error(`it did not within ${harnessWaitMs / 1000} seconds`))
+  if ((await Promise.race([started, late])) === 'late') report(`starts sessions only once ${harnesses.map((name) => `cmod harness ${name}`).join(' and ')} provide cmod/Harness`, new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
   clearTimeout(timer)
 }
 

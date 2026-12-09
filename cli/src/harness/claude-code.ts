@@ -10,7 +10,7 @@ import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
 import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths } from '../history.js'
-import { exportFormat } from '../launch.js'
+import { exportFormat, exportVersion } from '../launch.js'
 import { observe } from '../observer.js'
 import { writeAtomically } from '../files.js'
 import { capture, cmodArgv, isAlive } from '../process.js'
@@ -300,8 +300,6 @@ function readImported(session: SessionId, part: string, options: Readonly<Record
 export type Roots = Relocated & { readonly cmod: string }
 
 export type Machine = Omit<Roots, 'checkout'>
-
-const exportVersion = 2
 
 const chunkBytes = 8 * 1024 * 1024
 

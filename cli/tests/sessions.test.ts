@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, endOf, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeRunning, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -38,9 +38,9 @@ type Answers = Readonly<Record<string, (input: unknown) => unknown>>
 
 const outside = { CLAUDE_CODE_SESSION_ID: '' }
 
-async function servedSessions(held: Readonly<Record<string, Answers>>) {
+async function servedSessions(held: Readonly<Record<string, Answers>>, { isFake = false }: { readonly isFake?: boolean } = {}) {
   const home = await temporaryHome()
-  const serving = startCmod(home, 'serve')
+  const serving = startCmodWith(home, isFake ? fakeHarness : {}, 'serve')
   expect(await serving.firstLine()).toBe(`unix:${join(home, '.local/share/cmod/serve.sock')}`)
   const socket = join(home, '.local/share/cmod/serve.sock')
   const acted: Acted[] = []
@@ -323,15 +323,14 @@ test.concurrent('a session Claude Code records as running before cmod indexed an
 })
 
 test.concurrent('a send names the title, project, and device of the session it reached, and whether the message starts a turn now or waits in its mail', async () => {
-  const { home, actedTimes, stop } = await servedSessions({ idle: {}, working: {}, asking: {} })
-  const procStart = await startOf(process.pid)
-  const record = (session: string, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, name: `The ${session} one`, status, startedAt: Date.parse('2026-11-25T10:00:00.000Z'), ...extra })
-  await recordedRunning(home, {
-    '.claude/sessions/1.json': record('idle', 'idle'),
-    '.claude/sessions/2.json': record('working', 'busy'),
-    '.claude/sessions/3.json': record('asking', 'waiting', { waitingFor: 'permission prompt' }),
-    '.claude/sessions/4.json': record('unheld', 'idle'),
-  }, 4)
+  const { home, actedTimes, stop } = await servedSessions({ idle: {}, working: {}, asking: {} }, { isFake: true })
+  const record = (session: string, status: string, extra: Readonly<Record<string, unknown>> = {}) => ({ pid: process.pid, cwd: home, title: `The ${session} one`, status, startedAt: '2026-11-25T10:00:00.000Z', ...extra })
+  await fakeRunning(home, {
+    idle: record('idle', 'ready'),
+    working: record('working', 'running'),
+    asking: record('asking', 'waiting', { waitingFor: 'permission prompt' }),
+    unheld: record('unheld', 'ready'),
+  })
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly id: string; readonly name: string }
 
   const sent = [
@@ -453,14 +452,13 @@ test.concurrent('cmod sessions end stops every copy of a session Claude Code run
 })
 
 test.concurrent('cmod sessions wait --condition ready exits 0 and prints the session and ready once its process reaches ready, prints the session with --json, and exits 1 naming the status when the timeout passes first', async () => {
-  const { home, stop } = await servedSessions({})
-  const procStart = await startOf(process.pid)
-  const record = (status: string) => JSON.stringify({ pid: process.pid, sessionId: 'worker', cwd: home, procStart, kind: 'interactive', status, startedAt: Date.parse('2026-12-09T10:00:00.000Z') })
-  await recordedRunning(home, { '.claude/sessions/1.json': record('busy') }, 1)
+  const { home, stop } = await servedSessions({}, { isFake: true })
+  const record = (status: string) => ({ pid: process.pid, cwd: home, status, startedAt: '2026-12-09T10:00:00.000Z' })
+  await fakeRunning(home, { worker: record('running') })
 
   const timedOut = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '1s')
   const waiting = startCmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '5s')
-  await recordedRunning(home, { '.claude/sessions/1.json': record('idle') }, 1, 'status')
+  await fakeRunning(home, { worker: record('ready') }, 'status')
   const reached = await waiting.done
   const json = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready,waiting', '--json')
   stop()

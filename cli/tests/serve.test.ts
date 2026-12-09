@@ -7,7 +7,7 @@ import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.j
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -438,8 +438,10 @@ esac
 })
 
 test.concurrent("a running session cmod did not open names the herdr-core terminal that runs it, so an app can attach to it", async () => {
-  const home = await servedFiles(await temporaryHome(), { procStart: await startOf(process.pid), startedAt: Date.parse('2026-12-08T09:00:00.000Z') })
+  const home = await temporaryHome()
+  await fakeSession(home, 'older', { pid: process.pid, cwd: project(home), startedAt: '2026-12-08T09:00:00.000Z' })
   await writeFiles(home, {
+    'work/app/.keep': '',
     'bin/hc': `#!/bin/sh
 [ "$1" = connect ] || exit 2
 read -r line
@@ -448,10 +450,11 @@ case "$line" in
 esac
 `,
   })
-  const { client, stop } = await servedHome({}, home)
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  await serving.waitForOutput('unix:')
 
-  const found = await client.request<{ readonly process?: { readonly runner?: unknown; readonly isOwned?: boolean } }>('cmod/Sessions.session', ['older'])
-  stop()
+  const found = (await serveChanges(home).tell('cmod/Sessions', 'session', ['older'])) as { readonly process?: { readonly runner?: unknown; readonly isOwned?: boolean } }
+  serving.child.kill()
 
   expect([found.process?.runner, found.process?.isOwned]).toEqual([{ kind: 'terminal', terminal: 't4' }, false])
 })
@@ -611,6 +614,25 @@ test.concurrent("cmod/Sessions.harnesses answers the harness of cmod serve's own
   stop()
 
   expect(harnesses).toEqual(['claude-code', 'codex'])
+})
+
+test.concurrent('cmod serve runs one adapter for each name in CMOD_HARNESSES and prints its address only once every one provides cmod/Harness, so cmod sessions harnesses lists each at once', async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+
+  expect(await serving.firstLine()).toBe(`unix:${join(home, '.local/share/cmod/serve.sock')}`)
+  const harnesses = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'harnesses', '--json')
+  serving.child.kill()
+
+  expect([harnesses.exitCode, harnesses.stderr, JSON.parse(harnesses.stdout)]).toEqual([0, '', ['claude-code', 'fake']])
+})
+
+test.concurrent('cmod serve refuses a CMOD_HARNESSES that names a harness twice or none, naming what it takes', async () => {
+  const home = await temporaryHome()
+
+  const refused = await cmodWith(home, { CMOD_HARNESSES: 'claude-code,claude-code' }, 'serve')
+
+  expect([refused.exitCode, refused.stderr]).toEqual([1, expect.stringContaining('CMOD_HARNESSES is a comma-separated list of distinct harness names, such as claude-code, not "claude-code,claude-code".')])
 })
 
 const scriptedProgram = (home: string, running: { readonly isHosted: boolean; readonly pid: number }) => `import { existsSync, writeFileSync } from 'node:fs'
