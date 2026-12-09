@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { captured, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -407,7 +407,7 @@ pragma user_version = 4;`)
   await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 6 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
   expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
@@ -415,7 +415,7 @@ pragma user_version = 4;`)
   migrated.close()
 })
 
-test('cmod serve migrates a version 5 mail.sqlite to version 6 in place, keeping each task unpaused and adding an empty sessions table that holds the sessions it restores', async () => {
+test('cmod serve migrates a version 5 mail.sqlite through version 7 in place, keeping each task unpaused and adding an empty sessions table that holds the sessions it restores', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
   await rm(join(home, 'bin/hc'))
@@ -434,28 +434,54 @@ pragma user_version = 5;`)
   await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 6 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
   expect(migrated.query('select child, status, pausedWith from tasks').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
   expect(migrated.query('select count(*) as sessions from sessions').get()).toEqual({ sessions: 0 })
   migrated.close()
 })
 
-test("cmod task stop on a computer without herdr-core stops a session Claude Code records as a background session with claude stop and its job id, and stops no other session", async () => {
+test('cmod serve migrates a version 6 mail.sqlite to version 7 in place, adding the end columns and keeping each kept session', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
+  const path = join(home, '.local/share/cmod/mail.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const old = new Database(path)
+  old.exec(`create table mail (id integer primary key autoincrement, session text not null, "from" text, fromTitle text, caller text, type text not null, text text not null, replyTo integer, asUser integer not null, sentAt text not null, deliveredAt text, failure text, task text);
+create index mail_by_session on mail (session, deliveredAt, id);
+create table releases (session text primary key, release text not null);
+create table tasks (child text primary key, parent text not null, title text not null, openedAt text not null, device text, status text not null, at text not null, key text, wake integer, round integer not null default 1, acknowledged integer not null default 0, wakeText text, pausedWith text);
+create index tasks_by_parent on tasks (parent);
+create table sessions (session text primary key, isTurnOpen integer not null, pausedWith text, continuations integer not null default 0, continuedAt text, at text not null);
+pragma user_version = 6;`)
+  old.query("insert into sessions (session, isTurnOpen, at) values ('cut', 1, '2026-12-09T09:00:00.000Z')").run()
+  old.close()
+
+  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+
+  const migrated = new Database(path, { readonly: true })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
+  expect(migrated.query('select session, isTurnOpen from sessions').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
+  expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).slice(-5)).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal'])
+  migrated.close()
+})
+
+test("cmod task stop on a computer without herdr-core stops a session Claude Code records as a background session with claude stop and its job id, any other session's Claude Code with SIGTERM, and stops no other session", async () => {
   const home = await backgroundHome()
-  const started = await startOf(process.pid)
+  const starter = spawned(['sleep', '60'])
   await writeFiles(home, {
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: started, kind: 'bg', jobId: '1a2b3c4d' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home, procStart: started, kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '1a2b3c4d' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: starter.pid, sessionId: 'starter', cwd: home, procStart: await startOf(starter.pid), kind: 'interactive' }),
   })
 
-  const interactive = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', 'starter', '--json')
-  const leftAlone = existsSync(join(home, 'stop-args'))
   const background = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', sessionId, '--json')
+  const isStarterLeft = starter.exitCode === null && starter.signalCode === null
+  const interactive = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', 'starter', '--json')
+  await starter.exited
 
-  expect(interactive).toEqual({ exitCode: 0, stdout: '{"isStopped":false}\n', stderr: '' })
-  expect(leftAlone).toBe(false)
   expect(background).toEqual({ exitCode: 0, stdout: '{"isStopped":true}\n', stderr: '' })
   expect(await lines(home, 'stop-args')).toEqual(['stop', '1a2b3c4d'])
+  expect([isStarterLeft, interactive, starter.signalCode]).toEqual([true, { exitCode: 0, stdout: '{"isStopped":true}\n', stderr: '' }, 'SIGTERM'])
 })
 
 test('cmod task start outside Claude Code names the session it needs, and starts nothing', async () => {

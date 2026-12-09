@@ -9,7 +9,7 @@ import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
-import type { ClaudeCodeStatus, ReleasePolicy, Session, SessionProcess, UsageChange, Usage } from './session.js'
+import type { ClaudeCodeStatus, ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type TaskId } from '../ids.js'
 
 export type SessionData = {
@@ -41,6 +41,7 @@ export type SessionData = {
   readonly lastTurn?: Session['lastTurn']
   readonly openCall?: Session['openCall']
   readonly restore?: Session['restore']
+  readonly end?: SessionEnd
 }
 
 export type ContextData = Pick<Context, 'number' | 'openedAt' | 'closedAt' | 'task'>

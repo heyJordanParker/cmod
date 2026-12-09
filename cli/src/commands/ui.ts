@@ -2,13 +2,12 @@ import { stat } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { isObject, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { listenMethod, methodName, onMethod, uiEvents, uiInterface, uiParts, type Heard, type Listening } from '@cmodjs/core/src/runtime/interfaces.js'
-import { connectServe } from '@cmodjs/core/src/runtime/bun.js'
-import { RpcError, rpcCodes, RpcUnreached, type RpcClient, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
+import { RpcError, rpcCodes, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
 import { surfaces, type Surface } from '@cmodjs/core/src/session/session.js'
 import { areas, type Area } from '@cmodjs/core/src/ui/areas.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing } from '../files.js'
-import { reachServe, serveUnreached } from '../script.js'
+import { withServe } from '../script.js'
 
 export const summary = "Reach each session's widgets, views, and pages, as an app that draws them does."
 
@@ -90,20 +89,7 @@ function asked(command: string | undefined, named: readonly string[], values: { 
 }
 
 function calledOnServe(method: string, args: readonly unknown[]): Promise<unknown> {
-  return withServe((client) => client.request(methodName(uiInterface, method), args), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod ui answers no ${called}.`)))
-}
-
-async function withServe<Answer>(ask: (client: RpcClient) => Promise<Answer>, handle: RpcHandler): Promise<Answer> {
-  await reachServe('ui')
-  const client = connectServe({ handle })
-  try {
-    return await ask(client)
-  } catch (error) {
-    if (error instanceof RpcUnreached) throw serveUnreached('ui', messageOf(error))
-    throw error
-  } finally {
-    await client.close()
-  }
+  return withServe('ui', (client) => client.request(methodName(uiInterface, method), args), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod ui answers no ${called}.`)))
 }
 
 async function follow(sessions: readonly string[], after: string | undefined): Promise<{ readonly cursor: string; readonly events: readonly object[]; readonly missed: boolean }> {
@@ -129,7 +115,7 @@ async function follow(sessions: readonly string[], after: string | undefined): P
     if (heard.length > 0 || missed) wake()
     return null
   }
-  return withServe(async (client) => {
+  return withServe('ui', async (client) => {
     for (const event of uiEvents) await client.request(listenMethod, { id: event, interface: uiInterface, event, kind: 'on', after: String(last.get(event)) } satisfies Listening)
     if (!missed && heard.length === 0) await within(woken, followMs)
     return { cursor: [started, ...last.values()].join(':'), events: missed ? [] : heard, missed }

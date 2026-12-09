@@ -1199,9 +1199,9 @@ test("cmod serve wakes the session that started a child with each question the c
   expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.session === 'planner').map((mail) => [mail.from, mail.task, mail.text])).toEqual([
     ['worker', 'worker', 'Task worker (Upgrade) [waiting]:\nIt asks the person: Which branch?\nThe person answers it in its terminal, so leave it be.'],
     ['worker', 'worker', 'Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'],
-    ['worker', 'worker', 'Task worker (Upgrade) [ended]:\nIts session ended before it answered.'],
+    ['worker', 'worker', "Task worker (Upgrade) [lost]:\nIts session's process went away before it answered, and nobody ended it. Message it to resume it."],
   ])
-  expect(await computer.tasks({ parent: SessionId.parse('planner') })).toMatchObject([{ child: 'worker', title: 'Upgrade', status: 'ended' }])
+  expect(await computer.tasks({ parent: SessionId.parse('planner') })).toMatchObject([{ child: 'worker', title: 'Upgrade', status: 'lost' }])
   expect(reported).toEqual([])
   await app.close()
   await planner.plugin.close()
@@ -3229,13 +3229,13 @@ function opening() {
   return { opened, open, times: (count: number) => new Promise<void>((resolve) => (opened.length >= count ? resolve() : waiting.push({ count, resolve }))) }
 }
 
-const readOf = (app: { request<Result>(method: string, params?: unknown): Promise<Result> }, session: string) => app.request<{ readonly restore?: unknown }>(methodName(sessionsInterface, 'session'), [session])
+const readOf = (app: { request<Result>(method: string, params?: unknown): Promise<Result> }, session: string) => app.request<{ readonly restore?: unknown; readonly end?: unknown }>(methodName(sessionsInterface, 'session'), [session])
 
 test('cmod serve restores after its restart each session that was open: the one whose turn the restart cut with the continue prompt, an idle one with none, and neither one a deliberate end or a release removed', async () => {
   const mailbox = memoryMail()
   const opens = opening()
   const names = ['cut', 'idle', 'left', 'released']
-  const computer = { ...noSessions, ...mailbox, session: (id: string) => (names.includes(id) ? sessionNamed(id, false) : undefined), open: opens.open('mac'), release: async () => undefined } as never
+  const computer = { ...noSessions, ...mailbox, session: (id: string) => (names.includes(id) ? sessionNamed(id, false) : undefined), open: opens.open('mac'), release: async (session: string, end: unknown) => mailbox.endSession(SessionId.parse(session), end as never) } as never
   const before = servedComputer({}, {}, { computer })
   const held = names.map((name) => heldBy(before.fetch, name))
   for (const each of held) await each.hold(true)
@@ -3286,11 +3286,12 @@ test('a session that is being restored takes no second copy from an open or a se
   serve.close()
 })
 
-test('a session lost past lossGraceMs is forgotten and its task ends with its wake, and until then the task stays open and the session reads as coming back', async () => {
+test('a session lost past lossGraceMs keeps its row with the end lost, its task wakes the parent with status lost, and cmod serve restarting does not reopen it, and until then the task stays open and the session reads as coming back', async () => {
   const watched = watchedMail()
+  const opens = opening()
   let isRunning = true
   const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, {
-    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isRunning) : undefined), start: startsWorker } as never,
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isRunning) : undefined), start: startsWorker, open: opens.open('mac') } as never,
   })
   const planner = heldBy(fetch, 'planner')
   await planner.hold(true)
@@ -3308,11 +3309,15 @@ test('a session lost past lossGraceMs is forgotten and its task ends with its wa
   clock.pass(1)
   await watched.deliveredTimes(1)
   const afterwards = await readOf(app, 'worker')
+  await serve.restore()
 
-  expect([meanwhile.restore, status]).toEqual([{ continuesTurn: true }, ['running']])
+  expect([meanwhile.restore, meanwhile.end, status]).toEqual([{ continuesTurn: true }, undefined, ['running']])
   expect(afterwards.restore).toBeUndefined()
-  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual(['Task worker (Upgrade) [ended]:\nIts session ended before it answered.'])
-  expect(await computer.keptSessions()).toMatchObject([{ session: 'planner' }])
+  expect(afterwards.end).toEqual({ reason: 'lost', at: expect.any(String), exitCode: null, signal: null })
+  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual(["Task worker (Upgrade) [lost]:\nIts session's process went away before it answered, and nobody ended it. Message it to resume it."])
+  expect((await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => task.status)).toEqual(['lost'])
+  expect((await computer.keptSessions()).map((row) => `${row.session} ${row.end?.reason}`)).toEqual(['planner undefined', 'worker lost'])
+  expect(opens.opened).toEqual([])
   expect(reported).toEqual([])
   await app.close()
   await planner.plugin.close()
@@ -3505,8 +3510,9 @@ test('deleting the ended parent ends its paused tasks for good, so the parent re
   await planner.hold(true)
 
   expect(await statuses()).toEqual(['local stopped', 'remote stopped'])
-  expect(await devices.mac.computer.keptSessions()).toEqual([expect.objectContaining({ session: 'planner' })])
-  expect(await devices.devbox.computer.keptSessions()).toEqual([])
+  const kept = async (computer: { keptSessions(): Promise<readonly { readonly session: string; readonly pausedWith?: string; readonly end?: { readonly reason: string } }[]> }) => (await computer.keptSessions()).map((row) => [row.session, row.end?.reason, row.pausedWith])
+  expect(await kept(devices.mac.computer)).toEqual([['planner', undefined, undefined], ['local', 'end', undefined]])
+  expect(await kept(devices.devbox.computer)).toEqual([['remote', 'end', undefined]])
   expect(opens.opened).toEqual([])
   expect(reported()).toEqual([])
   await app.close()
@@ -3560,5 +3566,103 @@ test('a session reads its restore: a lost session with an open turn continues it
   expect(reported).toEqual([])
   await app.close()
   await running.plugin.close()
+  serve.close()
+})
+
+const endOf = async (mailbox: ReturnType<typeof memoryMail>, session: string) => (await mailbox.keptSessions()).find((row) => row.session === session)?.end
+
+test('cmod sessions end records the end reason end with the session that asked before cmod serve stops the process, and the session reads as ended with it', async () => {
+  const mailbox = memoryMail()
+  const recordedAtStop: unknown[] = []
+  const computer = { ...noSessions, ...mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined), stop: async (session: string) => (recordedAtStop.push((await endOf(mailbox, session))?.reason), true) } as never
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer })
+  const worker = heldBy(fetch, 'worker', async () => (await worker.plugin.request('$/stop', {}), { ends: 'now' }))
+  await worker.hold()
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { caller: 'planner' }])
+  const read = await readOf(app, 'worker')
+
+  expect(recordedAtStop).toEqual(['end'])
+  expect(read.end).toEqual({ reason: 'end', at: expect.any(String), by: 'planner', exitCode: null, signal: null })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("a person's quit, $/sessionEnd with prompt_input_exit, records the end reason quit, and cmod serve restarting does not reopen it", async () => {
+  const mailbox = memoryMail()
+  const opens = opening()
+  const computer = { ...noSessions, ...mailbox, session: (id: string) => (id === 'left' ? sessionNamed('left', false) : undefined), open: opens.open('mac') } as never
+  const before = servedComputer({}, {}, { computer })
+  const left = heldBy(before.fetch, 'left')
+  await left.hold(true)
+  await left.plugin.request('$/status', { session: 'left', status: 'busy' })
+  await left.plugin.request('$/sessionEnd', { session: 'left', reason: 'prompt_input_exit' })
+  await left.plugin.close()
+  before.serve.close()
+
+  const after = servedComputer({}, {}, { computer })
+  await after.serve.restore()
+
+  expect(await endOf(mailbox, 'left')).toEqual({ reason: 'quit', at: expect.any(String), exitCode: null, signal: null })
+  expect(opens.opened).toEqual([])
+  expect([...before.reported, ...after.reported]).toEqual([])
+  after.serve.close()
+})
+
+test('cmod sessions release hands cmod serve the end reason release with the session that asked, and the session reads as released with it', async () => {
+  const mailbox = memoryMail()
+  const released: unknown[] = []
+  const computer = { ...noSessions, ...mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', false) : undefined), release: async (session: string, end: unknown) => (released.push([session, end]), mailbox.endSession(SessionId.parse(session), end as never)) } as never
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'release'), ['worker', null, { caller: 'planner' }])
+  await worker.plugin.close()
+  const read = await readOf(app, 'worker')
+
+  expect(released).toEqual([['worker', { reason: 'release', at: expect.any(String), by: 'planner', exitCode: null, signal: null }]])
+  expect(read.end).toEqual({ reason: 'release', at: expect.any(String), by: 'planner', exitCode: null, signal: null })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a row with no end whose process is gone when cmod serve starts records the end reason shutdown and reopens, and the next start reopens it again', async () => {
+  const mailbox = memoryMail()
+  const opens = opening()
+  const { serve, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...mailbox, session: (id: string) => (id === 'cut' ? sessionNamed('cut', false) : undefined), open: opens.open('mac') } })
+  await mailbox.keepSession(SessionId.parse('cut'), '2026-12-09T09:00:00.000Z')
+
+  await serve.restore()
+  await serve.restore()
+
+  expect(await endOf(mailbox, 'cut')).toEqual({ reason: 'shutdown', at: expect.any(String), exitCode: null, signal: null })
+  expect(opens.opened).toEqual([['mac', 'cut', undefined], ['mac', 'cut', undefined]])
+  expect(reported).toEqual([])
+  serve.close()
+})
+
+test("a session's own $/sessionEnd with reason exit after a cmod end keeps the end reason end", async () => {
+  const mailbox = memoryMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null, { caller: 'planner' }])
+  await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'exit' })
+
+  expect(await endOf(mailbox, 'worker')).toEqual({ reason: 'end', at: expect.any(String), by: 'planner', exitCode: null, signal: null })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
   serve.close()
 })

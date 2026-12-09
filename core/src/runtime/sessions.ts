@@ -67,7 +67,7 @@ export function subagentTranscript(sessionTranscript: string | undefined, task: 
   return sessionTranscript?.endsWith('.jsonl') === true ? `${sessionTranscript.slice(0, -'.jsonl'.length)}/subagents/agent-${task}.jsonl` : undefined
 }
 
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'release' | 'transcriptPath' | 'contextPercent'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'status' | 'statusSince' | 'process' | 'settings' | 'release' | 'transcriptPath' | 'contextPercent' | 'end'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true }
 
 const claudeCodeFields = ['transcriptPath', 'contextPercent'] as const
 

@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import { existsSync, writeFileSync } from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -432,6 +433,15 @@ export async function goneProcessId(): Promise<number> {
   const child = spawned(['true'])
   await child.exited
   return child.pid
+}
+
+export function endOf(home: string, session: string) {
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'), { readonly: true })
+  try {
+    return database.query('select endReason, endedBy, exitCode, exitSignal from sessions where session = ?').get(session)
+  } finally {
+    database.close()
+  }
 }
 
 export async function startOf(processId: number): Promise<string> {

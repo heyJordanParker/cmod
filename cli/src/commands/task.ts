@@ -1,11 +1,12 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
-import { sessionsInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { sessionActs, sessionsInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
-import { givenMetadataOf, stopSession } from '../claude.js'
+import { givenMetadataOf } from '../claude.js'
 import { harnessFieldsOf } from '../launch.js'
-import { withScript } from '../script.js'
+import { withScript, withServe } from '../script.js'
 import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
@@ -42,10 +43,11 @@ Code takes effort as --effort, compactAt as CLAUDE_CODE_AUTO_COMPACT_WINDOW in
 the same --settings env, agentType as --agent, and model as --model, and
 refuses any other field.
 
-stop stops the session with claude stop when Claude Code records it as a
-background session, and leaves any other session running. It prints whether it
-stopped the session, as {"isStopped": true or false} with --json, for the cmod
-plugin's end, which ends any other session with /exit.`
+stop asks cmod serve to stop the session, which ends it with claude stop when
+Claude Code records it as a background session, with herdr-core's terminal.kill
+when it runs in a herdr-core terminal, and with SIGTERM to its Claude Code
+otherwise, and records the end as end. It prints whether it stopped the session,
+as {"isStopped": true or false} with --json, for the cmod plugin's end.`
 
 const options = {
   title: { type: 'string' },
@@ -86,7 +88,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function stop(session: string, isJson: boolean): Promise<number> {
-  const isStopped = await stopSession(session)
-  process.stdout.write(isJson ? `${JSON.stringify({ isStopped })}\n` : isStopped ? `Stopped session ${session}.\n` : `Session ${session} runs neither in Claude Code's daemon nor in a herdr-core terminal, so cmod task stop left it running.\n`)
+  const { isStopped } = await withServe('task', (client) => client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session, by: 'cmod task stop' }), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod task answers no ${called}.`)))
+  process.stdout.write(isJson ? `${JSON.stringify({ isStopped })}\n` : isStopped ? `Stopped session ${session}.\n` : `Session ${session} has no process cmod found, so cmod task stop left it alone.\n`)
   return 0
 }

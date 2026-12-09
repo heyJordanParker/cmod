@@ -5,10 +5,13 @@ import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
+import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
 import { releaseIdle, type ReleaseWatch } from '../src/serve.js'
 import type { RunningEntry } from '../src/history.js'
 import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
-import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, isGone, serveChanges, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
+import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
+import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
+import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, endOf, isGone, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -36,6 +39,7 @@ const dataOf = (session: SessionId): SessionData => ({
 
 function watching(options: Record<string, unknown>, claims: Processes) {
   const stopped: string[] = []
+  const ends: SessionEnd[] = []
   let kept = claims
   let now = readyAt
   const watch: ReleaseWatch = {
@@ -53,15 +57,15 @@ function watching(options: Record<string, unknown>, claims: Processes) {
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
     touchedAt: () => undefined,
-    stop: async (session) => void stopped.push(session),
+    stop: async (session, end) => void (stopped.push(session), ends.push(end)),
   }
-  return { watch, stopped, claims: () => kept, claim: (id: string, claim: OwnedClaim) => void (kept = { ...kept, [id]: claim }), advance: (ms: number) => void (now += ms) }
+  return { watch, stopped, ends, claims: () => kept, claim: (id: string, claim: OwnedClaim) => void (kept = { ...kept, [id]: claim }), advance: (ms: number) => void (now += ms) }
 }
 
 const opened = { owned: { openedAt: new Date(startedAt).toISOString() } }
 
-test('releaseIdle ends a process cmod opened once it has been ready for releaseIdleAfter, and leaves one cmod did not open running', async () => {
-  const { watch, stopped, claims, advance } = watching({}, opened)
+test('releaseIdle ends a process cmod opened once it has been ready for releaseIdleAfter with the end reason idle, and leaves one cmod did not open running', async () => {
+  const { watch, stopped, ends, claims, advance } = watching({}, opened)
 
   advance(119_000)
   expect(await releaseIdle(watch)).toEqual([])
@@ -69,6 +73,7 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
   expect(await releaseIdle(watch)).toEqual([owned])
 
   expect(stopped).toEqual([owned])
+  expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
   expect(claims()).toEqual({})
 })
 
@@ -203,6 +208,49 @@ test('cmod sessions release on a session cmod opened ends it once its status is 
   await endings()
 
   expect((await readFile(join(home, 'stopped.log'), 'utf8')).trim().split('\n')).toEqual(['job1'])
+})
+
+test("cmod sessions release records the end reason release with the caller once the session's process is stopped, and not before", async () => {
+  const { home } = await ownedHome()
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const plugin = connectRpc({
+    call: async (path, init) => {
+      const answer = await fetch(`http://localhost${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), unix: socket } as RequestInit)
+      return { status: answer.status, text: await answer.text() }
+    },
+    handle: async () => null,
+    clock: stoppedClock,
+  })
+  await plugin.request('$/registerSession', { session: 'owned', project: home, cwd: join(home, 'work') })
+  await plugin.request('$/status', { session: 'owned', status: 'busy' })
+  const stopped = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
+
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'release', 'owned')
+  const before = endOf(home, 'owned')
+  await writeFile(join(home, '.claude/sessions/1.json'), recordOf(home, 'idle'))
+  await stopped()
+  const after = endOf(home, 'owned')
+  await plugin.close()
+
+  expect(before).toEqual({ endReason: null, endedBy: null, exitCode: null, exitSignal: null })
+  expect(after).toEqual({ endReason: 'release', endedBy: 'sessions', exitCode: null, exitSignal: null })
+})
+
+test('cmod sessions release stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {
+  const home = await temporaryHome()
+  const copies = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  await writeFiles(home, {
+    'work/.keep': '',
+    '.local/share/cmod/processes.json': JSON.stringify({ twin: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
+    ...Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: join(home, 'work'), procStart: await startOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })]))),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+
+  await cmod(home, 'sessions', 'release', 'twin')
+  await Promise.all(copies.map((copy) => copy.exited))
+
+  expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
 test('a prompt sent to a session after release asked for it keeps the process, and a later release ends it once', async () => {

@@ -180,6 +180,10 @@ export type SessionProcess = {
   readonly isOwned: boolean
 }
 
+export type EndReason = 'quit' | 'end' | 'release' | 'idle' | 'lost' | 'shutdown'
+
+export type SessionEnd = { readonly reason: EndReason; readonly at: string; readonly by?: string; readonly exitCode: number | null; readonly signal: string | null }
+
 export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail'
 
 export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart }

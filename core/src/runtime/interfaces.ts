@@ -7,7 +7,7 @@ import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { TaskStatus } from '../session/goal/task.js'
-import type { HarnessName, ListOptions, ReleasePolicy, SendReceipt, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
+import type { EndReason, HarnessName, ListOptions, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, messageOf } from '../utils/text.js'
@@ -422,10 +422,10 @@ export type SessionComputer = {
   unheld(session: SessionId, action: string, input: unknown, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<unknown>
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
-  stop(session: SessionId): Promise<boolean>
+  stop(session: SessionId, end: SessionEnd): Promise<boolean>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStart<HarnessName>): Promise<TaskData>
-  release(session: SessionId): Promise<void>
+  release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'status' | 'waitingFor'>>
@@ -444,15 +444,15 @@ export type SessionComputer = {
   pauseTask(child: SessionId, pausedWith: SessionId | null): Promise<void>
   keepSession(session: SessionId, at: string): Promise<void>
   moveSession(session: SessionId, change: SessionChange): Promise<void>
-  forgetSession(session: SessionId): Promise<void>
+  endSession(session: SessionId, end: SessionEnd): Promise<void>
   keptSessions(): Promise<readonly KeptSession[]>
 }
 
-export type KeptSession = { readonly session: SessionId; readonly isTurnOpen: boolean; readonly pausedWith?: SessionId; readonly continuations: number; readonly continuedAt?: string; readonly at: string }
+export type KeptSession = { readonly session: SessionId; readonly isTurnOpen: boolean; readonly pausedWith?: SessionId; readonly continuations: number; readonly continuedAt?: string; readonly at: string; readonly end?: SessionEnd }
 
 export type SessionChange = { readonly isTurnOpen?: boolean; readonly pausedWith?: SessionId | null; readonly continuations?: number; readonly continuedAt?: string }
 
-export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped' | 'ended'
+export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped' | 'ended' | 'lost'
 
 export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId }
 
@@ -464,7 +464,7 @@ export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; 
 
 export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true } | { readonly isOwed: true }
 
-export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended']
+export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
 const closedTasks: readonly TaskState[] = ['stopped', 'ended']
 
@@ -489,6 +489,10 @@ export type SessionRouting = {
 export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release'] as const
 
 export const showLeaseMs = 16_000
+
+export function sessionEnd(reason: EndReason, at: number, by?: string): SessionEnd {
+  return { reason, at: new Date(at).toISOString(), ...(by === undefined ? {} : { by }), exitCode: null, signal: null }
+}
 
 export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: ListOptions = {}): Promise<SessionData | undefined> {
   const isAnswer = (error: unknown, code: number) => error instanceof RpcError && error.code === code
@@ -587,6 +591,10 @@ export function routeSessions({
 
   const isServed = (name: string) => name === storeInterface || name === programsInterface
 
+  const endOf = (reason: EndReason, by?: string): SessionEnd => sessionEnd(reason, now(), by)
+
+  const callerOf = (context: SessionContext) => (typeof context['caller'] === 'string' ? context['caller'] : undefined)
+
   const call = async (session: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
@@ -598,7 +606,6 @@ export function routeSessions({
       if (registrationOf(session) !== undefined) throw new Error(`session ${session} runs, so it stays. End it first.`)
       const unstopped = await unstoppedTasksOf(session)
       await computer.remove(session, context, registeredSession)
-      await computer.forgetSession(session)
       changed({ session, part: 'deleted' })
       await endTasks(unstopped)
       return null
@@ -608,10 +615,7 @@ export function routeSessions({
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
-      if (action === 'release') {
-        await computer.release(session)
-        return computer.forgetSession(session)
-      }
+      if (action === 'release') return computer.release(session, endOf('release', callerOf(context)))
       return restoreSession(session, context, true)
     }
     if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
@@ -622,14 +626,12 @@ export function routeSessions({
     const askedAt = now()
     const pausedWith = action === 'end' && isObject(input) && SessionId.is(input['pausedWith']) ? SessionId.parse(input['pausedWith']) : undefined
     if (action === 'end') {
+      await computer.endSession(session, endOf('end', callerOf(context)))
       if (pausedWith === undefined) await stopTaskOf(session)
-      else await computer.moveSession(session, { pausedWith })
+      await computer.moveSession(session, { pausedWith: pausedWith ?? null })
     }
     const answer = await acted(session, action, pausedWith === undefined ? input : null, context)
-    if (action === 'end') {
-      if (pausedWith === undefined) await computer.forgetSession(session)
-      await pauseTasks(await unstoppedTasksOf(session), session)
-    }
+    if (action === 'end') await pauseTasks(await unstoppedTasksOf(session), session)
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
     const ending = await computer.ended(session, askedAt)
     if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
@@ -762,9 +764,9 @@ export function routeSessions({
 
   const lost = async (session: SessionId) => {
     const row = (await computer.keptSessions()).find((each) => each.session === session)
-    if (row === undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined || restoring.has(session)) return
+    if (row === undefined || row.end !== undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined || restoring.has(session)) return
     if ((await computer.session(session, registeredSession, toldAt()))?.isRunning === true || (await runnerElsewhere(session)) !== undefined) return
-    await computer.forgetSession(session)
+    await computer.endSession(session, endOf('lost'))
     changed({ session, part: 'running' })
     await moveTaskOf(session)
   }
@@ -773,11 +775,17 @@ export function routeSessions({
     for (const row of await computer.keptSessions()) {
       try {
         if (row.pausedWith !== undefined || registrationOf(row.session) !== undefined) continue
-        if ((await computer.session(row.session, registeredSession, toldAt()))?.isRunning === true || (await runnerElsewhere(row.session)) !== undefined) continue
+        if (row.end !== undefined && row.end.reason !== 'shutdown') continue
+        const found = await computer.session(row.session, registeredSession, toldAt())
+        if (found?.isRunning === true || (await runnerElsewhere(row.session)) !== undefined) continue
+        if (found === undefined) {
+          await computer.endSession(row.session, endOf('lost'))
+          continue
+        }
+        if (row.end === undefined) await computer.endSession(row.session, endOf('shutdown'))
         await restoreSession(row.session, {}, false)
       } catch (error) {
         report(error)
-        if (isNotHeld(error)) await computer.forgetSession(row.session)
       }
     }
   }
@@ -789,8 +797,11 @@ export function routeSessions({
   const restoreOf = (data: SessionData, rows: ReadonlyMap<SessionId, KeptSession>): SessionData => {
     const row = rows.get(data.id)
     if (data.isRunning || registrationOf(data.id) !== undefined) return data
-    if (row === undefined) return waking.has(data.id) ? { ...data, restore: { continuesTurn: false } } : data
-    return { ...data, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
+    const ended = row?.end === undefined ? data : { ...data, end: row.end }
+    if (waking.has(data.id)) return { ...ended, restore: { continuesTurn: false } }
+    if (row === undefined) return data
+    if (row.end !== undefined && row.end.reason !== 'shutdown' && row.pausedWith === undefined) return ended
+    return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
   const viewOf = async (data: SessionData): Promise<SessionData> => restoreOf(withStatus(data, registrationOf(data.id), await waitingParents()), await keptRows())
@@ -1310,7 +1321,7 @@ export function routeSessions({
       if (method === sessionActs.stop) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
-        return { result: { isStopped: await computer.stop(named) } }
+        return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined)) } }
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
@@ -1327,7 +1338,7 @@ export function routeSessions({
         const { session, reason } = (isObject(params) ? params : {}) as Partial<SessionEnded>
         if (registration === undefined || registration.session !== session || typeof reason !== 'string' || reason === 'other') return { result: null }
         const row = (await computer.keptSessions()).find((each) => each.session === session)
-        if (row !== undefined && row.pausedWith === undefined) await computer.forgetSession(session)
+        if (row !== undefined && row.pausedWith === undefined) await computer.endSession(session, endOf('quit'))
         return { result: null }
       }
       return undefined
@@ -1406,7 +1417,7 @@ export function wakeText(task: Pick<KeptTask, 'child' | 'title'>, status: TaskSt
 
 const leaveItBe = 'The person answers it in its terminal, so leave it be.'
 
-const taskStatusOf: Readonly<Record<TaskState, TaskStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed' }
+const taskStatusOf: Readonly<Record<TaskState, TaskStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed', lost: 'killed' }
 
 function taskDataOf(task: KeptTask): TaskData {
   return { id: TaskId.parse(task.child), title: task.title, openedBy: '', openedAt: task.openedAt, isBackground: true, status: taskStatusOf[task.status], ...(settledTasks.includes(task.status) ? { closedAt: task.at } : {}) }
@@ -1418,7 +1429,10 @@ function isNotHeld(error: unknown): boolean {
 
 function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
   const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
-  if (!data.isRunning) return task.pausedWith === undefined && data.restore === undefined && (task.status === 'running' || task.status === 'waiting') ? woken('ended', 'ended', 'Its session ended before it answered.') : undefined
+  if (!data.isRunning) {
+    if (task.pausedWith !== undefined || data.restore !== undefined || !openTasks.includes(task.status)) return undefined
+    return data.end?.reason === 'lost' ? woken('lost', 'lost', "Its session's process went away before it answered, and nobody ended it. Message it to resume it.") : woken('ended', 'ended', 'Its session ended before it answered.')
+  }
   const waiting = data.status === 'waiting' ? data.waitingFor : undefined
   if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)

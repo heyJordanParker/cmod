@@ -7,8 +7,6 @@ import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
-import { stopTerminal } from './herdr.js'
-import { runningEntries } from './history.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
@@ -262,15 +260,6 @@ export function metadataFilterOf(given: readonly string[] | undefined, command: 
     const entry = wanted[name]
     return { ...wanted, [name]: { ...(isObject(entry) ? entry : {}), [path.slice(dot + 1)]: jsonOf(value) } }
   }, {})
-}
-
-export async function stopSession(session: string): Promise<boolean> {
-  const record = runningEntries().find((entry) => entry.session === session)
-  if (record?.kind !== 'bg') return stopTerminal(session)
-  if (record.jobId === undefined) throw new Error(`Claude Code's record of background session ${session} names no jobId, so cmod cannot run claude stop for it.`)
-  const { exitCode, stdout, stderr } = await capture([claudeCode(), 'stop', record.jobId])
-  if (exitCode !== 0) throw new Error(`claude stop ${record.jobId} exited ${exitCode}: ${`${stdout}${stderr}`.trim()}`)
-  return true
 }
 
 async function listAgents(...flags: string[]): Promise<Record<string, unknown>[]> {

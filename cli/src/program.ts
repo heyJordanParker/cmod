@@ -306,14 +306,16 @@ export async function linkDownloaded(name: string, path: string, dataPath: strin
   await stopCopies(name)
 }
 
-export async function stopCopy(pid: number, started: string): Promise<void> {
-  if (!(await isHolding(pid, started))) return
-  send(pid, 'SIGTERM')
+export async function stopCopy(pid: number, started: string): Promise<NodeJS.Signals | undefined> {
+  if (!(await isHolding(pid, started))) return undefined
+  let sent: NodeJS.Signals = 'SIGTERM'
+  send(pid, sent)
   const killAt = Date.now() + killMs
   while (await isHolding(pid, started)) {
-    if (Date.now() >= killAt) send(pid, 'SIGKILL')
+    if (sent === 'SIGTERM' && Date.now() >= killAt) send(pid, (sent = 'SIGKILL'))
     await Bun.sleep(100)
   }
+  return sent
 }
 
 export async function hasExited(mod: string, name: string): Promise<boolean> {

@@ -1,11 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, symlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, endOf, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -360,43 +360,61 @@ test.concurrent('a running session lists its process and when its status last ch
   expect(Date.parse(told?.statusSince ?? '')).toBeLessThanOrEqual(toldTo)
 })
 
-test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, from its own process and outside the session's, and stops no other", async () => {
+test.concurrent("cmod serve stops the background session whose cmod plugin asks it to with claude stop and its job id, and any other session's Claude Code with SIGTERM, from its own process and outside the session's, and stops no other", async () => {
   const background = '515854d9-0c1a-4f2e-9d3b-6a7e8f901234'
-  const { home, plugins: [stopping, staying], servePid, stop } = await servedSessions({ [background]: {}, worker: {} })
-  const started = await startOf(process.pid)
+  const { home, plugins: [stopping, other], servePid, stop } = await servedSessions({ [background]: {}, worker: {} })
+  const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
-    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$PPID" "$@" > "$HOME/stopped"\necho "stopped $2"\n',
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: started, kind: 'bg', jobId: '515854d9' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'worker', cwd: home, procStart: started, kind: 'interactive' }),
+    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\necho "stopped $2"\n',
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '515854d9' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
   })
 
-  const kept = await staying?.request('$/stop', {})
-  const leftAlone = existsSync(join(home, 'stopped'))
   const stopped = await stopping?.request('$/stop', {})
+  const isWorkerLeft = worker.exitCode === null && worker.signalCode === null
+  const ended = await other?.request('$/stop', {})
+  await worker.exited
   stop()
 
-  expect([kept, leftAlone]).toEqual([{ isStopped: false }, false])
-  expect(stopped).toEqual({ isStopped: true })
+  expect([stopped, isWorkerLeft, ended, worker.signalCode]).toEqual([{ isStopped: true }, true, { isStopped: true }, 'SIGTERM'])
   expect((await readFile(join(home, 'stopped'), 'utf8')).trimEnd().split('\n')).toEqual([String(servePid), 'stop', '515854d9'])
+  expect([endOf(home, background), endOf(home, 'worker')]).toEqual([
+    { endReason: 'end', endedBy: null, exitCode: null, exitSignal: null },
+    { endReason: 'end', endedBy: null, exitCode: null, exitSignal: 'SIGTERM' },
+  ])
 })
 
-test.concurrent('cmod sessions end stops a background session no cmod plugin holds yet with claude stop, and refuses any other session no cmod plugin holds', async () => {
+test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a background one with claude stop and any other with SIGTERM to its Claude Code", async () => {
   const background = '515854d9-0c1a-4f2e-9d3b-6a7e8f901234'
   const { home, servePid, stop } = await servedSessions({})
-  const started = await startOf(process.pid)
+  const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
-    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$PPID" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: started, kind: 'bg', jobId: '515854d9' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'worker', cwd: home, procStart: started, kind: 'interactive' }),
+    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '515854d9' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
   })
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', background)
-  const refused = await cmodWith(home, outside, 'sessions', 'end', 'worker')
+  const endedWorker = await cmodWith(home, outside, 'sessions', 'end', 'worker')
+  await worker.exited
   stop()
 
   expect(ended).toEqual({ exitCode: 0, stdout: `Session ${background} ended.\n`, stderr: '' })
   expect((await readFile(join(home, 'stopped'), 'utf8')).trimEnd().split('\n')).toEqual([String(servePid), 'stop', '515854d9'])
-  expect(refused).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: Session worker runs, but no cmod plugin in it reaches cmod serve, so it takes no end, and cmod starts no copy of it. Run /reload-plugins in it.\n' })
+  expect([endedWorker, worker.signalCode]).toEqual([{ exitCode: 0, stdout: 'Session worker ended.\n', stderr: '' }, 'SIGTERM'])
+})
+
+test.concurrent('cmod sessions end stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {
+  const { home, stop } = await servedSessions({})
+  const copies = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  await writeFiles(home, Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: home, procStart: await startOf(copy.pid), kind: 'interactive' })]))))
+
+  const ended = await cmodWith(home, outside, 'sessions', 'end', 'twin')
+  await Promise.all(copies.map((copy) => copy.exited))
+  stop()
+
+  expect(ended.exitCode).toBe(0)
+  expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
 test.concurrent("cmod sessions end stops a session in a herdr-core terminal with terminal.kill, says it ended only once Claude Code's record is gone, and names the dialog a session it could not stop waits on", async () => {
@@ -435,12 +453,16 @@ esac
   const ended = await cmodWith(home, outside, 'sessions', 'end', 'herdr')
   const stopAnswer = await asked.stopped?.catch((error: unknown) => error)
   const running = await cmodWith(home, outside, 'sessions', 'list', '--running', '--json')
+  await plugins[0]?.close()
+  await cmodWith(home, outside, 'sessions', 'index')
+  const listed = JSON.parse((await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly end?: unknown }[]
   const waiting = await cmodWith(home, outside, 'sessions', 'end', 'plain')
   stop()
 
   expect(ended).toEqual({ exitCode: 0, stdout: 'Session herdr ended.\n', stderr: '' })
   expect(stopAnswer).toEqual({ isStopped: true })
   expect((JSON.parse(running.stdout) as readonly { readonly id: string }[]).map(({ id }) => id)).toEqual(['plain'])
+  expect(listed.find((each) => each.id === 'herdr')?.end).toEqual({ reason: 'end', at: expect.any(String), by: 'sessions', exitCode: null, signal: null })
   expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly method: string; readonly params: unknown }).params)).toEqual([{ terminal: 't4' }])
   expect(waiting).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session plain has not ended, because it waits for the person to answer dialog open. cmod terminal screen plain shows it.\n' })
 })

@@ -14,6 +14,7 @@ export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
   launch(intent: LaunchIntent): Promise<LaunchSpec>
   fork(source: NativeId, options: { readonly at?: string }): Promise<string>
+  stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
 }
 
 export type SessionStart = {
@@ -37,6 +38,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[]) 
     capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
+    stop: (native) => call('stop', [native]) as Promise<{ readonly isStopped: boolean }>,
   }
 }
 
@@ -103,7 +105,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   await claimProcess(session)
 }
 
-async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {
+export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {
   const named = await Promise.all((await harnesses()).map(async (harness) => ({ harness, name: (await harness.capabilities()).harness })))
   const found = named.find((each) => each.name === name)
   if (found === undefined) throw new Error(`No ${harnessInterface} provider on this computer runs the harness ${name}. It runs ${named.map((each) => each.name).join(', ') || 'none'}.`)

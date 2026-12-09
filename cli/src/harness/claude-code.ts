@@ -94,6 +94,17 @@ export async function detach(args: readonly string[], cwd: string): Promise<stri
   return found.sessionId
 }
 
+export async function stop(native: NativeId): Promise<{ readonly isStopped: boolean }> {
+  const session = indexedAs(native)
+  const records = runningEntries().filter((entry) => entry.session === session && entry.kind === 'bg')
+  for (const record of records) {
+    if (record.jobId === undefined) throw new Error(`Claude Code's record of background session ${session} names no jobId, so cmod cannot run claude stop for it.`)
+    const { exitCode, stdout, stderr } = await capture([claudeCode(), 'stop', record.jobId])
+    if (exitCode !== 0) throw new Error(`claude stop ${record.jobId} exited ${exitCode}: ${`${stdout}${stderr}`.trim()}`)
+  }
+  return { isStopped: records.length > 0 }
+}
+
 type Row = Readonly<Record<string, unknown>> & { readonly type?: unknown; readonly uuid?: unknown; readonly parentUuid?: unknown; readonly isSidechain?: unknown }
 
 const messageTypes = new Set(['user', 'assistant', 'attachment', 'system', 'progress'])

@@ -7,22 +7,23 @@ import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, run
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
-import type { HarnessChange, HarnessName, ReleasePolicy, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
+import type { EndReason, HarnessChange, HarnessName, ReleasePolicy, SessionEnd, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
-import { activeSessions, stopSession, type InstalledPlugin } from './claude.js'
+import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, terminalsOfPids } from './herdr.js'
-import { changeProcesses, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
+import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
+import { changeProcesses, harnessNamed, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, spawn } from './process.js'
-import { hasExited } from './program.js'
+import { hasExited, stopCopy } from './program.js'
+import { startTime } from './store.js'
 import { foldersIn, hasTranscript, isAlive, readUsage, runningEntries, type HistoryIndex, type RecordScope, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
@@ -168,8 +169,20 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }) })
   }
 
-  const stopped = (session: string) =>
-    stopSession(session).catch((error: unknown) => {
+  const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
+    await mail.computer.endSession(session, end)
+    const copies = runningEntries().filter((entry) => entry.session === session && entry.kind !== 'bg')
+    const { isStopped } = await (await harnessNamed(localHarnesses, claudeCodeHarness)).stop(NativeId.parse(session))
+    let signal: NodeJS.Signals | undefined
+    for (const copy of copies) {
+      if (!(await stopTerminal(copy.pid))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
+    }
+    if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
+    return isStopped || copies.length > 0
+  }
+
+  const stopped = (session: SessionId, end: SessionEnd) =>
+    stopOnce(session, end).catch((error: unknown) => {
       report(`did not stop session ${session}`, error)
       throw error
     })
@@ -268,7 +281,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, input as SessionStart<HarnessName>, (input as SessionStart<HarnessName>).cwd ?? projectOf(session, context, registeredSession), session)
-        if (action === 'end' && (await stopped(session))) return { ends: 'now' }
+        if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined)))) return { ends: 'now' }
         if (runningEntries().some((entry) => entry.session === session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
         if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -318,9 +331,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (opened === undefined) throw new Error(`Session ${session} did not start.`)
         return opened
       },
-      release: async (session) => {
+      release: async (session, end) => {
         if (!ownedBy(runningEntries().find((entry) => entry.session === session))) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
-        pendingRelease.add(session)
+        pendingRelease.set(session, end)
         await releasePending()
       },
       async keepRelease(session, release, registeredSession) {
@@ -345,6 +358,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         await rm(join(cmod, 'goals', `${session}.txt`), { force: true })
         mail.keepRelease(session, null)
         mail.forgetTasks(session)
+        mail.forgetSession(session)
         await index.removeSession(session)
         await writeVisits((visits) => {
           delete visits[session]
@@ -430,7 +444,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   ]
 
   const touched = new Map<SessionId, number>()
-  const pendingRelease = new Set<SessionId>()
+  const pendingRelease = new Map<SessionId, SessionEnd>()
   const touch = (session: SessionId) => {
     touched.set(session, Date.now())
     pendingRelease.delete(session)
@@ -438,14 +452,13 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let releasings = Promise.resolve()
   const releasePending = () =>
     (releasings = releasings.then(async () => {
-      for (const session of pendingRelease) {
+      for (const [session, end] of pendingRelease) {
         const data = await routing.read(session)
         const process = data === undefined ? undefined : processOf(data)
         if (process === undefined) pendingRelease.delete(session)
         if (process?.status !== 'ready') continue
         pendingRelease.delete(session)
-        await stopped(session)
-        await mail.computer.forgetSession(session)
+        await stopped(session, end)
         routing.changed({ session, part: 'running' })
       }
     }))
@@ -482,11 +495,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       touchedAt: (session) => touched.get(session),
       stop: stopped,
     }).then(
-      async (released) => {
-        for (const session of released) {
-          await mail.computer.forgetSession(session)
-          routing.changed({ session, part: 'running' })
-        }
+      (released) => {
+        for (const session of released) routing.changed({ session, part: 'running' })
       },
       (error: unknown) => report('did not release the idle sessions it opened', error),
     )
@@ -540,7 +550,7 @@ export type ReleaseWatch = {
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
-  stop(session: SessionId): Promise<unknown>
+  stop(session: SessionId, end: SessionEnd): Promise<unknown>
 }
 
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
@@ -572,7 +582,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     const shownAt = watch.shownAt(session)
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
     if (!mayRelease(process, withRelease(policy, data?.release), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
-    await watch.stop(session)
+    await watch.stop(session, sessionEnd('idle', now))
     released.push(session)
   }
   const dropped = [...gone, ...released].filter((id) => claims[id] !== undefined)
@@ -660,7 +670,7 @@ type MailRow = { id: number; session: string; from: string | null; fromTitle: st
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null }
 
-type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string }
+type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; exitCode: number | null; exitSignal: string | null }
 
 const mailSchema = `create table mail (
   id integer primary key autoincrement,
@@ -699,6 +709,13 @@ const mailSessions = `create table sessions (session text primary key, isTurnOpe
 alter table tasks add column pausedWith text;
 pragma user_version = 6;`
 
+const mailEnds = `alter table sessions add column endedAt text;
+alter table sessions add column endReason text;
+alter table sessions add column endedBy text;
+alter table sessions add column exitCode integer;
+alter table sessions add column exitSignal text;
+pragma user_version = 7;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -707,6 +724,7 @@ function keptSessionOf(row: SessionRow): KeptSession {
     continuations: row.continuations,
     ...(row.continuedAt === null ? {} : { continuedAt: row.continuedAt }),
     at: row.at,
+    ...(row.endReason === null || row.endedAt === null ? {} : { end: { reason: row.endReason, at: row.endedAt, ...(row.endedBy === null ? {} : { by: row.endedBy }), exitCode: row.exitCode, signal: row.exitSignal } }),
   }
 }
 
@@ -743,7 +761,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'forgetSession' | 'keptSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -759,6 +777,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   }
   if (version() === 4) db.transaction(() => db.exec(mailRounds))()
   if (version() === 5) db.transaction(() => db.exec(mailSessions))()
+  if (version() === 6) db.transaction(() => db.exec(mailEnds))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>('select * from tasks where child = ?').get(child)
   const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>) =>
     MailId.parse(
@@ -847,14 +866,17 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         })(),
       cancelWake: async (child, reason) => db.transaction(() => cancelWake(child, reason))(),
       pauseTask: async (child, pausedWith) => void db.query('update tasks set pausedWith = ? where child = ?').run(pausedWith, child),
-      keepSession: async (session, at) => void db.query('insert into sessions (session, isTurnOpen, at) values (?, 0, ?) on conflict (session) do update set at = excluded.at').run(session, at),
+      keepSession: async (session, at) => void db.query('insert into sessions (session, isTurnOpen, at) values (?, 0, ?) on conflict (session) do update set at = excluded.at, endedAt = null, endReason = null, endedBy = null, exitCode = null, exitSignal = null').run(session, at),
       moveSession: async (session, change) =>
         db.transaction(() => {
           const row = db.query<SessionRow, [string]>('select * from sessions where session = ?').get(session)
           if (row === null) return
           db.query('update sessions set isTurnOpen = ?, pausedWith = ?, continuations = ?, continuedAt = ? where session = ?').run(change.isTurnOpen === undefined ? row.isTurnOpen : change.isTurnOpen ? 1 : 0, change.pausedWith === undefined ? row.pausedWith : change.pausedWith, change.continuations ?? row.continuations, change.continuedAt ?? row.continuedAt, session)
         })(),
-      forgetSession: async (session) => void db.query('delete from sessions where session = ?').run(session),
+      endSession: async (session, end) =>
+        void db
+          .query('update sessions set endedAt = coalesce(endedAt, ?), endReason = coalesce(endReason, ?), endedBy = coalesce(endedBy, ?), exitCode = coalesce(exitCode, ?), exitSignal = coalesce(exitSignal, ?) where session = ?')
+          .run(end.at, end.reason, end.by ?? null, end.exitCode, end.signal, session),
       keptSessions: async () => db.query<SessionRow, []>('select * from sessions order by rowid').all().map(keptSessionOf),
       tasks: async (scope) =>
         ('parent' in scope
@@ -882,6 +904,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       return row === null ? undefined : SessionId.parse(row.parent)
     },
     forgetTasks: (session) => void db.query('delete from tasks where parent = ? or child = ?').run(session, session),
+    forgetSession: (session) => void db.query('delete from sessions where session = ?').run(session),
     keepRelease: (session, release) =>
       db.transaction(() => {
         if (release === null) db.query('delete from releases where session = ?').run(session)

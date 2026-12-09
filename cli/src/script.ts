@@ -2,8 +2,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
-import { isConnectionGone } from '@cmodjs/core/src/runtime/rpc.js'
-import { bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { isConnectionGone, RpcUnreached, type RpcClient, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
+import { bunFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
 import type { Claude } from '@cmodjs/core/src/runtime/claude.js'
 import { serveConversations } from '@cmodjs/core/src/runtime/conversations.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -69,6 +69,19 @@ export async function reachServe(name: string): Promise<void> {
     throw new Error(`cmod ${name} may not open cmod serve's socket ${socket} (${refused}). In Claude Code's sandbox, list the socket in sandbox.network.allowUnixSockets on macOS, turn on sandbox.network.allowAllUnixSockets on Linux, or list cmod in sandbox.excludedCommands.`)
   }
   if (refused !== undefined) throw serveUnreached(name, refused === 'ENOENT' ? 'there is no socket' : refused)
+}
+
+export async function withServe<Answer>(name: string, ask: (client: RpcClient) => Promise<Answer>, handle: RpcHandler): Promise<Answer> {
+  await reachServe(name)
+  const client = connectServe({ handle })
+  try {
+    return await ask(client)
+  } catch (error) {
+    if (error instanceof RpcUnreached) throw serveUnreached(name, messageOf(error))
+    throw error
+  } finally {
+    await client.close()
+  }
 }
 
 export async function withScript<Value>(name: string, project: string, run: (script: Script) => Promise<Value>): Promise<Value> {

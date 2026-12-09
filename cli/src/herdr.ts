@@ -115,8 +115,8 @@ export async function terminalsOfPids(pids: readonly number[]): Promise<Readonly
   }))
 }
 
-export async function stopTerminal(session: string): Promise<boolean> {
-  const terminal = await terminalRunning(session)
+export async function stopTerminal(pid: number): Promise<boolean> {
+  const terminal = (await terminalsOfPids([pid])).get(pid)
   if (terminal === undefined) return false
   await herdrCore('terminal.kill', { terminal })
   return true

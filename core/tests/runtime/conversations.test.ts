@@ -1268,7 +1268,7 @@ test('a turn stopped with Esc ends the turn, so an end waiting on it stops the s
   expect(idle).toEqual({ value: { ends: 'now' } })
 })
 
-test("end stops an idle session now and a busy one at its turn end, asking cmod serve to stop it from outside the session's processes, with /exit only for a session cmod serve did not stop, and answers which", async () => {
+test("end stops an idle session now and a busy one at its turn end, asking cmod serve to stop it from outside the session's processes, types no /exit for a session cmod serve did not stop and reports the failure, and answers which", async () => {
   const ended = async (isBackground: boolean) => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
     const router = createRouter()
@@ -1293,7 +1293,8 @@ test("end stops an idle session now and a busy one at its turn end, asking cmod 
   const stop = ['cmod serve stops', 'test-session']
 
   expect(await ended(true)).toEqual({ idle: { value: { ends: 'now' } }, afterIdle: [stop], busy: { value: { ends: 'afterTurn' } }, duringTurn: [stop], afterTurn: [stop, stop], reported: [] })
-  expect(await ended(false)).toEqual({ idle: { value: { ends: 'now' } }, afterIdle: [stop, ['command.run', 'exit']], busy: { value: { ends: 'afterTurn' } }, duringTurn: [stop, ['command.run', 'exit']], afterTurn: [stop, stop, ['command.run', 'exit'], ['command.run', 'exit']], reported: [] })
+  const failure = 'Could not end session test-session: Error: cmod serve stopped no process of session test-session, so it still runs.'
+  expect(await ended(false)).toEqual({ idle: { value: { ends: 'now' } }, afterIdle: [stop], busy: { value: { ends: 'afterTurn' } }, duringTurn: [stop], afterTurn: [stop, stop], reported: [failure, failure] })
 })
 
 function startsOnServe(fake: FakeClaude, id: string) {
