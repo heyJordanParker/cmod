@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.9.1] - 2026-12-09
+
+### Fixed
+- A task that started a task of its own waits for that task's wake to reach it before it reports, so its parent hears its real answer instead of the reply it gave before its own task answered.
+- Ending a session ends every task it started that still has a running session, an answered or failed one included. Before, an answered task's Claude Code kept running after its parent ended.
+
 ## [16.9.0] - 2026-12-09
 
 ### Added
