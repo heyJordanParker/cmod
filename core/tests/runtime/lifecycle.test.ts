@@ -63,6 +63,7 @@ function controlledStream() {
     print: (text: string) => push({ stream: 'stdout', text: `${text}\n` }),
     printError: (text: string) => push({ stream: 'stderr', text: `${text}\n` }),
     exit: (code: number) => push({ code, signal: null }),
+    stop: (signal: string) => push({ code: null, signal }),
   }
 }
 
@@ -1292,6 +1293,38 @@ test('a listener failure whose cause is a cmod.call cmod did not answer reaches 
 
   expect(lifecycle.toasts).toEqual([])
   expect(logged.map((each) => [(each as { level: string }).level, (each as { message: string }).message])).toEqual(refusals.map((refusal) => ['warning', `demo: The onSessionStart listener failed: ${refusal}`]))
+})
+
+test('a cmod run that SIGTERM, SIGHUP, or SIGINT stopped from outside, as when its session ends, reaches the Log as a warning and shows no toast, and one a SIGKILL stopped stays an error', async () => {
+  const fake = fakeClaude({ name: 'demo', root })
+  installCmod(fake)
+  fake.store.set('cmod:announced', { version: '0.2.0', added: [] })
+  const logged = loggingFailures(fake, { showsToast: true })
+  const signals = ['SIGTERM', 'SIGHUP', 'SIGINT', 'SIGKILL']
+  let runs = 0
+  fake.fakes.process.spawn = () => {
+    const stopped = controlledStream()
+    stopped.stop(signals[runs++] ?? 'SIGKILL')
+    return stopped.stream
+  }
+  const lifecycle = createLifecycle(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        for (const signal of signals) void runCmod(engineOf(mod).claude, ['list', '--json'], 'test-session').catch((error: unknown) => engineOf(mod).report({ id: `list:${signal}`, message: 'Could not list the plugins', error }))
+      },
+    }),
+  )
+  await lifecycle.start(fake.claude, given({ ...pending, name: 'demo', isInstalled: true }))
+  await fake.settle()
+
+  expect(logged.map((each) => [(each as { level: string }).level, (each as { id: string }).id])).toEqual([
+    ['warning', 'list:SIGTERM'],
+    ['warning', 'list:SIGHUP'],
+    ['warning', 'list:SIGINT'],
+    ['error', 'list:SIGKILL'],
+  ])
+  expect(lifecycle.toasts).toEqual([{ type: 'error', message: 'Could not list the plugins', description: 'cmod list --json was stopped by SIGKILL.' }])
 })
 
 test('a failure whose Log call cmod refuses while it installs shows no toast, and reaches the Log once cmod answers', async () => {

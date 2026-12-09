@@ -6,6 +6,7 @@ import { firstLine, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline } from './deadline.js'
 import { cmodPluginName, isUnanswered } from './dependencies.js'
+import { isStoppedFromOutside } from './programs.js'
 
 export type ShownToast = { readonly type: ToastType; readonly message: string; readonly description?: string }
 
@@ -256,7 +257,7 @@ export function createToaster(claude: Claude, name: string, version: () => strin
   }
 
   const fail = ({ id, message, error, description = error === undefined || describe(error) === message ? undefined : describe(error), retry, isCritical = false, root = claude.plugin.root }: Failure): ToastId => {
-    if (!isCritical && isUnanswered(error)) {
+    if (!isCritical && (isUnanswered(error) || isStoppedFromOutside(error))) {
       warn(id, `${name}: ${message}: ${describe(error)}`)
       return id
     }

@@ -1,7 +1,7 @@
 import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from 'claude-code'
 import { readCmodVersion, storeFolder } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
-import { formatExit } from '../utils/text.js'
+import { formatExit, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 
 export type Programs = { readonly claude: Claude; refresh(): Promise<void>; waitFor(download: Promise<void>): void }
@@ -17,7 +17,7 @@ export function cmodError(stderr: string, command: string | undefined): string {
   return line.startsWith(prefix) ? line.slice(prefix.length) : line
 }
 
-export async function readLines(stream: HookStream<ProcessSpawnChunk, ProcessSpawnResult>, onLine: (text: string) => void): Promise<{ code: number | null; lastError: string }> {
+export async function readLines(stream: HookStream<ProcessSpawnChunk, ProcessSpawnResult>, onLine: (text: string) => void): Promise<{ code: number | null; signal: string | null; lastError: string }> {
   let pending = ''
   let lastError = ''
   let piece = await stream.next()
@@ -32,7 +32,18 @@ export async function readLines(stream: HookStream<ProcessSpawnChunk, ProcessSpa
     piece = await stream.next()
   }
   if (pending !== '') onLine(pending)
-  return { code: piece.value.code, lastError }
+  return { code: piece.value.code, signal: piece.value.signal, lastError }
+}
+
+const stopSignals = ['SIGTERM', 'SIGHUP', 'SIGINT']
+
+function stoppedBy(signal: string): string {
+  return `was stopped by ${signal}.`
+}
+
+export function isStoppedFromOutside(error: unknown): boolean {
+  const message = messageOf(error)
+  return stopSignals.some((signal) => message.endsWith(stoppedBy(signal)))
 }
 
 export function spawnCmod(claude: Claude, args: readonly string[], session: string, env: Readonly<Record<string, string>> = {}): HookStream<ProcessSpawnChunk, ProcessSpawnResult> {
@@ -63,8 +74,10 @@ export async function newestCmodVersion(claude: Claude): Promise<string | undefi
 
 export async function runCmod(claude: Claude, args: readonly string[], session: string): Promise<string> {
   const lines: string[] = []
-  const { code, lastError } = await readLines(spawnCmod(claude, args, session), (line) => void lines.push(line))
-  if (code !== 0) throw new Error(cmodError(lastError, args[0]) || `cmod ${args.slice(0, 2).join(' ')} ${formatExit(code, '')}.`)
+  const { code, signal, lastError } = await readLines(spawnCmod(claude, args, session), (line) => void lines.push(line))
+  const command = `cmod ${args.slice(0, 2).join(' ')}`
+  if (signal !== null) throw new Error(`${command} ${stoppedBy(signal)}`)
+  if (code !== 0) throw new Error(cmodError(lastError, args[0]) || `${command} ${formatExit(code, '')}.`)
   return lines.join('\n')
 }
 
