@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [17.1.0] - 2026-12-09
+
+### Added
+- `cmod sessions export <session> --output <file> [--since <cursor>] [--json]`, `cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]`, and `cmod sessions read <part> <session> --exports <file>...` move a session between computers as `docker export` and `docker import` move a container, so an app such as anyhost names a session and a file and never a harness's files. `cmod serve` picks the harness: the one that runs the session for an export, and the one the file's header names for an import and a read. `--since <cursor>` writes only the bytes appended since the export that printed the cursor, the whole of each other file that changed, and each file that went away as a removal that an import deletes, and an export never pauses a running session, so it is cheap to run every few seconds. An import puts the session under this computer's home, `--cwd`, and Claude Code folder, rewrites every path in it to match, and indexes it before it answers, so `cmod sessions open` and `cmod sessions read messages <session>` find it at once. `import --id <session> --title <title>` places the files under a new session id and names it, with no launch, for a conflicted copy of a session. `cmod/Sessions` has `export(session, { path, since? })` and `import({ paths, cwd?, id?, title? })`, and `read` takes `exports`.
+- A Claude Code export holds every file the session owns: its transcript and subagent files, its file history, session environment, and tasks, each plan and pasted text its transcripts name, its lines of `history.jsonl`, and its cmod goal.
+
+### Changed
+- The export file is format `cmod-export` version 2. Its first line names the `harness` and the exporting computer's `roots`, and a version 1 file is refused.
+- A `cmod/Harness` provider answers `exportSession(native, { path, since? })`, `importSession({ paths, cwd?, native?, title? })`, and `readExports(exports, part, options)`, and `snapshot` is gone.
+
 ## [17.0.0] - 2026-12-09
 
 ### Added
