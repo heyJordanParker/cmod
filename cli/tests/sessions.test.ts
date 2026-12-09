@@ -402,6 +402,10 @@ test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a b
   expect(ended).toEqual({ exitCode: 0, stdout: `Session ${background} ended.\n`, stderr: '' })
   expect((await readFile(join(home, 'stopped'), 'utf8')).trimEnd().split('\n')).toEqual([String(servePid), 'stop', '515854d9'])
   expect([endedWorker, worker.signalCode]).toEqual([{ exitCode: 0, stdout: 'Session worker ended.\n', stderr: '' }, 'SIGTERM'])
+  expect([endOf(home, background), endOf(home, 'worker')]).toEqual([
+    { endReason: 'end', endedBy: 'sessions', exitCode: null, exitSignal: null },
+    { endReason: 'end', endedBy: 'sessions', exitCode: null, exitSignal: 'SIGTERM' },
+  ])
 })
 
 test.concurrent('cmod sessions end stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {

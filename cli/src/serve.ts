@@ -875,8 +875,10 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         })(),
       endSession: async (session, end) =>
         void db
-          .query('update sessions set endedAt = coalesce(endedAt, ?), endReason = coalesce(endReason, ?), endedBy = coalesce(endedBy, ?), exitCode = coalesce(exitCode, ?), exitSignal = coalesce(exitSignal, ?) where session = ?')
-          .run(end.at, end.reason, end.by ?? null, end.exitCode, end.signal, session),
+          .query(
+            'insert into sessions (session, isTurnOpen, at, endedAt, endReason, endedBy, exitCode, exitSignal) values (?, 0, ?, ?, ?, ?, ?, ?) on conflict (session) do update set endedAt = coalesce(endedAt, excluded.endedAt), endReason = coalesce(endReason, excluded.endReason), endedBy = coalesce(endedBy, excluded.endedBy), exitCode = coalesce(exitCode, excluded.exitCode), exitSignal = coalesce(exitSignal, excluded.exitSignal)',
+          )
+          .run(session, end.at, end.at, end.reason, end.by ?? null, end.exitCode, end.signal),
       keptSessions: async () => db.query<SessionRow, []>('select * from sessions order by rowid').all().map(keptSessionOf),
       tasks: async (scope) =>
         ('parent' in scope
