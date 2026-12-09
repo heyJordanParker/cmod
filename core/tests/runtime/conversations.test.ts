@@ -1857,7 +1857,7 @@ const taskEnds = (told: unknown[]) => (fake: FakeClaude) => void (fake.fakes.cmo
 
 const devboxTask = { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' }
 
-const runningTask = { args: ['bg-devbox'], matcher: { part: ['running', 'status', 'tasks'] } }
+const runningTask = { args: ['bg-devbox'], matcher: { part: ['running', 'status', 'tasks', 'mail'] } }
 
 test('a session with no background task on another device listens to no Change there, so a change there reaches no listener of it and reads nothing', async () => {
   const devbox = devboxProvider()

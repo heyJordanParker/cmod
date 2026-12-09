@@ -1494,6 +1494,78 @@ test('an answer while the child has background work in a task of its own wakes n
   serve.close()
 })
 
+test('a parent owes the wake of an answered task, so its own parent hears nothing of its placeholder answer and one wake with its reply to that wake', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (['grand', 'planner', 'worker'].includes(id) ? withProcess(id) : undefined), start: startsEach('planner', 'worker') } as never })
+  const { app, send } = appOn(fetch)
+  const grandArrivals = arrivals()
+  const plannerArrivals = arrivals()
+  const grand = heldBy(fetch, 'grand', grandArrivals.take)
+  await grand.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Plan', 'grand'))
+  const planner = heldBy(fetch, 'planner', undefined, grandArrivals.take)
+  await planner.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker', undefined, plannerArrivals.take)
+  await worker.hold(true)
+  clock.pass(Date.parse('2026-12-09T10:06:00.000Z') - clock.now())
+
+  await planner.plugin.request('$/status', { session: 'planner', status: 'idle', lastTurn: answer(answeredAt, 'placeholder') })
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await plannerArrivals.times(1)
+  await watched.deliveredTimes(1)
+  await send('grand', { type: 'note', text: 'between' })
+  await grandArrivals.times(1)
+  await planner.plugin.request('$/status', { session: 'planner', status: 'idle', lastTurn: answer('2026-12-09T10:07:00.000Z', 'Upgrade merged.') })
+  await grandArrivals.times(2)
+  await send('grand', { type: 'note', text: 'after' })
+  await grandArrivals.times(3)
+
+  expect(plannerArrivals.seen).toEqual(['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(grandArrivals.seen).toEqual(['between', 'Task planner (Plan) [answered]:\nUpgrade merged.', 'after'])
+  expect(reported).toEqual([])
+  await app.close()
+  await grand.plugin.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('ending a parent ends its answered task on this computer and on a linked device, with no wake', async () => {
+  const watched = watchedMail()
+  const wakes = countedWakes(watched.mailbox)
+  const devices = linkedDevices(
+    { ...noSessions, session: (id: string) => (id === 'remote' ? { ...sessionNamed('remote', true), device: devboxDevice, lastTurn: answer(answeredAt, 'Deployed.') } : undefined), start: startsEach('remote') } as never,
+    { ...noSessions, ...wakes.mailbox, session: (id: string) => (['planner', 'local'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('local') } as never,
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const local = heldBy(devices.mac.fetch, 'local')
+  const remote = heldBy(devices.devbox.fetch, 'remote')
+
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
+  await local.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await remote.hold(true)
+  await local.plugin.request('$/status', { session: 'local', status: 'idle', lastTurn: answer(answeredAt, 'Built.') })
+  await wakes.wokenTimes(2)
+  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+
+  expect(planner.acted.filter((entry) => (entry as readonly unknown[])[0] === 'end')).toEqual([['end', null]])
+  expect(local.acted).toEqual([['end', null]])
+  expect(remote.acted).toEqual([['end', null]])
+  expect((await devices.mac.computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status}`)).toEqual(['local stopped', 'remote stopped'])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await local.plugin.close()
+  await remote.plugin.close()
+  await devices.close()
+})
+
 test('ending a child wakes no parent, and ending a parent ends its running children on this computer and on a linked device', async () => {
   const watched = watchedMail()
   let isLoneRunning = true

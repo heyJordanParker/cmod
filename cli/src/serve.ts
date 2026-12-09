@@ -637,7 +637,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
 
 type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null }
 
-type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null }
+type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; wakeDeliveredAt?: string | null }
 
 const mailSchema = `create table mail (
   id integer primary key autoincrement,
@@ -686,6 +686,7 @@ function keptTaskOf(row: TaskRow): KeptTask {
     ...(row.key === null ? {} : { key: row.key }),
     ...(row.wake === null ? {} : { wake: MailId.parse(row.wake) }),
     ...(row.wakeText === null ? {} : { wakeText: row.wakeText }),
+    ...(row.wakeDeliveredAt === undefined || row.wakeDeliveredAt === null ? {} : { wakeDeliveredAt: row.wakeDeliveredAt }),
   }
 }
 
@@ -812,7 +813,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
             ? db.query<TaskRow, [string]>('select * from tasks where child = ?').all(scope.child)
             : 'isOpen' in scope
               ? db.query<TaskRow, []>("select * from tasks where status in ('running', 'waiting')").all()
-              : db.query<TaskRow, []>("select * from tasks where device is not null and status != 'ended'").all()
+              : 'isOwed' in scope
+                ? db.query<TaskRow, []>("select tasks.*, mail.deliveredAt as wakeDeliveredAt from tasks join mail on mail.id = tasks.wake where tasks.status in ('answered', 'failed', 'stopped', 'ended') and mail.failure is null").all()
+                : db.query<TaskRow, []>("select * from tasks where device is not null and status != 'ended'").all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from mail where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),

@@ -130,7 +130,15 @@ export function memoryMail(): Mailbox {
       return cancel(child, reason)
     },
     cancelWake: async (child, reason) => cancel(child, reason),
-    tasks: async (scope) => [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'isOpen' in scope ? openTasks.includes(task.status) : task.device !== undefined && task.status !== 'ended')),
+    tasks: async (scope) => {
+      if ('isOwed' in scope) {
+        return [...tasks.values()].flatMap((task) => {
+          const mail = task.wake === undefined ? undefined : kept[task.wake - 1]
+          return mail !== undefined && mail.failure === undefined && settledTasks.includes(task.status) ? [{ ...task, ...(mail.deliveredAt === undefined ? {} : { wakeDeliveredAt: mail.deliveredAt }) }] : []
+        })
+      }
+      return [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'isOpen' in scope ? openTasks.includes(task.status) : task.device !== undefined && task.status !== 'ended'))
+    },
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
