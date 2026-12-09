@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.12.0] - 2026-12-09
+
+### Fixed
+- Ending or releasing a session no longer reads as the person quitting it. cmod stops the session's Claude Code with SIGTERM where it typed `/exit` before, so a mod's `onSessionEnd` hears reason `exit` only when the person quits with `/exit`, ctrl+c, or ctrl+d, and `other` when cmod ends or releases the session.
+- `cmod sessions end` now ends a running session whose cmod plugin does not reach cmod serve, where it refused before.
+- `cmod sessions end` and `cmod sessions release` stop every copy of a session Claude Code runs in two processes, where they stopped one.
+
+### Added
+- A session that runs nowhere reads its `end`: `reason` (`quit`, `end`, `release`, `idle`, `lost`, or `shutdown`), `at`, `by`, `exitCode`, and `signal`, in `cmod sessions read` and `cmod sessions list --json`. cmod records it before it stops the process, so no later event rewrites it, and a restart reopens only a `shutdown` session.
+- A child whose process went away while cmod serve ran wakes its parent with the task status `lost`, and a message to it resumes the task.
+
+### Changed
+- The cmod plugin's `end` types no `/exit`. It asks cmod serve to stop the session, and reports the failure when cmod serve stops no process. `cmod task stop` asks cmod serve too.
+- cmod serve keeps the row of a session that ended, with its `end`, and only `delete` removes it.
+
 ## [16.11.1] - 2026-12-09
 
 ### Fixed
