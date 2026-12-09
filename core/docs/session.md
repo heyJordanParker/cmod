@@ -201,6 +201,7 @@ type SessionCore = {
 - `contextPercent` (a Claude Code session) is how full the session's context window is, in percent, from its `usage()` after each turn. A session before its first answer has none.
 - `lastTurn` is how the session's last main turn ended, as its cmod plugin hears it: `answered`, `stopped` when the person stopped it with Esc or an app's `abort`, or `failed` with the `failure` text Claude Code gave, and `at`, the ISO time it ended. An `answered` turn adds `reply`, the first line of Claude's last answer in it. A running session no cmod plugin holds takes it from its transcript: `answered`, with `reply`, once its last main turn ended. A turn stopped with Esc has no ending in its transcript until the next prompt, so only the cmod plugin's hooks hear it. A running turn and an ended session have none.
 - `openCall` is the tool call the session's main agent runs now, as its cmod plugin hears it: its `tool`, such as `Bash`, and `summary`, the first line of its command, file, pattern, URL, query, question, description, or prompt. It goes away once the call returns. A `ready` session, a session between calls, and an ended session have none.
+- `restore` is present on a session `cmod serve` keeps open and finds running nowhere: `cmod serve` brings it back at its next start, or when the session it is `pausedWith` registers. `continuesTurn` is true when its turn was open when it was lost, and its return continues that turn, so a list shows it working, not done. `pausedWith` names the parent whose end paused it, as a task. A running session, a released one, and one that ended on purpose have none.
 - `cmod/Sessions` tells a `Change` of `part: 'status'` whenever a session's `process.status`, `process.hasBackgroundWork`, `waitingFor`, `contextPercent`, `lastTurn`, or `openCall` changes, and one of `part: 'title'` when the name Claude Code records for a running session changes.
 
 ### Release an idle process
@@ -218,6 +219,15 @@ const session = await sessions.get(id)
 await session.update({ release: { idleAfterMs: 'never' } })
 const { isOwned } = await session.open()
 ```
+
+### What brings a session back
+
+A restart is nobody's decision to end a session, so `cmod serve` keeps each session its cmod plugin registered, and brings it back as T3 Code's restart recovery does. Only a deliberate end removes it: `end`, `release`, `delete`, or the person leaving Claude Code, which the cmod plugin tells as `$/sessionEnd` with a reason other than `other`. A `claude -p` run is never kept.
+
+- At each start, `cmod serve` opens every kept session that runs nowhere, one at a time. A session whose turn was open resumes with a prompt that says its last turn was cut short, and an idle one opens with none. After three such prompts in five minutes it opens with none.
+- A session lost while `cmod serve` keeps running, as with a closed terminal or a crash, is forgotten after 60 seconds, and its task ends as `Its session ended before it answered.`. A task whose child has a `restore` never ends.
+- Ending a parent pauses each of its tasks as one job: the task keeps its status, its child's process ends, and the child's `restore` names the parent in `pausedWith`. The parent registering again reopens each of them, the running one with the prompt that continues its turn. Deleting the ended parent ends them for good.
+- `cmod sessions send` and `open` to a session being restored wait for it, so no second copy starts.
 
 ### Follow a session with `subscribe`
 

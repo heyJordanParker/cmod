@@ -177,6 +177,7 @@ export function registerCmodPlugin<State extends object, Declared extends Option
   addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane', 'UserMessage', 'AssistantMessage'] }, routeToMod).catch(routeFailure)
   addHook('session.append', routeToMod).catch(routeFailure)
   addHook('session.receive', routeToMod).catch(routeFailure)
+  addHook('session.end', routeToMod).catch(routeFailure)
   addHook('agent.spawn', routeToMod).catch(routeFailure)
   addHook('prompt.attachment', routeToMod).catch(routeFailure)
   addHook('turn.start', routeToMod).catch(routeFailure)

@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionStatus, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionStatus, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -189,6 +189,10 @@ export function serveConversations({
     const agent = (e as typeof e & { readonly agentId?: string }).agentId ?? ''
     engineTurns.set(agent, e.turnId)
     if (agent === '') turnMoved(true)
+    return next(e)
+  })
+  router.add('session.end', async (e, next) => {
+    if (session !== '') local.client.notify(sessionActs.end, { session, reason: e.reason } satisfies SessionEnded)
     return next(e)
   })
   router.add('turn.complete', async (e, next) => {
@@ -407,7 +411,8 @@ export function serveConversations({
     if (session === '') return
     const id = session
     const pid = await processId()
-    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    const isHeadless = !(await claude.session.isInteractive())
+    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
   }
 

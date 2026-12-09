@@ -32,6 +32,7 @@ export type RoutedEvent =
   | 'session.append'
   | 'session.compact'
   | 'session.receive'
+  | 'session.end'
   | 'agent.spawn'
   | 'turn.start'
   | 'turn.complete'

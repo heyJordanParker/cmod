@@ -387,7 +387,7 @@ test("cmod serve moves each task file an older cmod wrote into its own keeping, 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
-test('cmod serve migrates a version 4 mail.sqlite to version 5 in place, keeping each task with round 1, nothing acknowledged, and an undelivered wake as the task\'s own text', async () => {
+test('cmod serve migrates a version 4 mail.sqlite in place through version 5, keeping each task with round 1, nothing acknowledged, and an undelivered wake as the task\'s own text', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
   await rm(join(home, 'bin/hc'))
@@ -407,11 +407,36 @@ pragma user_version = 4;`)
   await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 5 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 6 })
   expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
   ])
+  migrated.close()
+})
+
+test('cmod serve migrates a version 5 mail.sqlite to version 6 in place, keeping each task unpaused and adding an empty sessions table that holds the sessions it restores', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
+  const path = join(home, '.local/share/cmod/mail.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const old = new Database(path)
+  old.exec(`create table mail (id integer primary key autoincrement, session text not null, "from" text, fromTitle text, caller text, type text not null, text text not null, replyTo integer, asUser integer not null, sentAt text not null, deliveredAt text, failure text, task text);
+create index mail_by_session on mail (session, deliveredAt, id);
+create table releases (session text primary key, release text not null);
+create table tasks (child text primary key, parent text not null, title text not null, openedAt text not null, device text, status text not null, at text not null, key text, wake integer, round integer not null default 1, acknowledged integer not null default 0, wakeText text);
+create index tasks_by_parent on tasks (parent);
+pragma user_version = 5;`)
+  old.query("insert into tasks (child, parent, title, openedAt, status, at) values ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z')").run()
+  old.close()
+
+  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+
+  const migrated = new Database(path, { readonly: true })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 6 })
+  expect(migrated.query('select child, status, pausedWith from tasks').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
+  expect(migrated.query('select count(*) as sessions from sessions').get()).toEqual({ sessions: 0 })
   migrated.close()
 })
 

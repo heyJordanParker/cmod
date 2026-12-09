@@ -40,6 +40,7 @@ export type SessionData = {
   readonly contextPercent?: number
   readonly lastTurn?: Session['lastTurn']
   readonly openCall?: Session['openCall']
+  readonly restore?: Session['restore']
 }
 
 export type ContextData = Pick<Context, 'number' | 'openedAt' | 'closedAt' | 'task'>

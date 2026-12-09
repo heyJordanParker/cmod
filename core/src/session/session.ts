@@ -270,6 +270,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly waitingFor?: { readonly dialog: string; readonly tool?: string; readonly input?: Readonly<Record<string, unknown>>; readonly question?: string }
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }
   readonly openCall?: { readonly tool: string; readonly summary: string }
+  readonly restore?: { readonly continuesTurn: boolean; readonly pausedWith?: SessionId }
   readonly goal: Goal
   readonly releasePolicy: ReleasePolicy
   open(): Promise<SessionProcess>
