@@ -428,7 +428,7 @@ export type SessionComputer = {
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
-  ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus }>
+  ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
   queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<MailId>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
@@ -490,8 +490,8 @@ export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'cal
 
 export const showLeaseMs = 16_000
 
-export function sessionEnd(reason: EndReason, at: number, by?: string): SessionEnd {
-  return { reason, at: new Date(at).toISOString(), ...(by === undefined ? {} : { by }), exitCode: null, signal: null }
+export function sessionEnd(reason: EndReason, at: number, by?: string, message?: string): SessionEnd {
+  return { reason, at: new Date(at).toISOString(), ...(by === undefined ? {} : { by }), ...(message === undefined ? {} : { message }), exitCode: null, signal: null }
 }
 
 export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: ListOptions = {}): Promise<SessionData | undefined> {
@@ -591,7 +591,9 @@ export function routeSessions({
 
   const isServed = (name: string) => name === storeInterface || name === programsInterface
 
-  const endOf = (reason: EndReason, by?: string): SessionEnd => sessionEnd(reason, now(), by)
+  const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
+
+  const endMessageOf = (input: unknown) => (isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)
 
   const callerOf = (context: SessionContext) => (typeof context['caller'] === 'string' ? context['caller'] : undefined)
 
@@ -626,7 +628,7 @@ export function routeSessions({
     const askedAt = now()
     const pausedWith = action === 'end' && isObject(input) && SessionId.is(input['pausedWith']) ? SessionId.parse(input['pausedWith']) : undefined
     if (action === 'end') {
-      await computer.endSession(session, endOf('end', callerOf(context)))
+      await computer.endSession(session, endOf('end', callerOf(context), endMessageOf(input)))
       if (pausedWith === undefined) await stopTaskOf(session)
       await computer.moveSession(session, { pausedWith: pausedWith ?? null })
     }
@@ -1325,7 +1327,8 @@ export function routeSessions({
       if (method === sessionActs.stop) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
-        return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined)) } }
+        const message = endMessageOf(params) ?? (await computer.keptSessions()).find((row) => row.session === named)?.end?.message
+        return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)

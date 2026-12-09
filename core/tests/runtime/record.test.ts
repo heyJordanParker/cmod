@@ -4,7 +4,8 @@ import { AttachedFile, defineMod, NativeId, Note, Prompt, Reply, SessionId, sess
 import { DeviceId, Sequence } from '../../src/ids.js'
 import type { SequencedChange, SessionSubscribed } from '../../src/runtime/interfaces.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
-import type { SessionEvent } from '../../src/session/session.js'
+import type { ProcessStatus, SessionEvent } from '../../src/session/session.js'
+import type { SessionData } from '../../src/session/conversation.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
@@ -1091,6 +1092,106 @@ test('the test kit answers subscribe with a snapshot of the session', async () =
 
   expect(first?.kind).toBe('snapshot')
   expect(first?.kind === 'snapshot' && first.session.title).toBe('Rename the tree pane')
+})
+
+function waitedSession() {
+  const fake = fakeClaude({ name: 'demo', root: '/work' })
+  const listeners = new Set<(change: SequencedChange) => void>()
+  const timers: { readonly ms: number; readonly run: () => void; isCancelled: boolean }[] = []
+  fake.fakes.clock.after = (ms, run) => {
+    const timer = { ms, run, isCancelled: false }
+    timers.push(timer)
+    return { cancel: () => void (timer.isCancelled = true) }
+  }
+  const processAt = (status: ProcessStatus) => ({ pid: 1, startedAt: '2026-12-09T10:00:00.000Z', status })
+  let data: SessionData = { ...workerData, process: processAt('running') }
+  let count = 1
+  fake.fakes.cmod.call = async (call) => {
+    if (call.method === conversationMethods.session) return data
+    if (call.method !== conversationMethods.subscribeSession) throw new Error(`unexpected ${call.method}`)
+    const after = (call.input as { readonly after?: unknown }).after
+    return { sequence: at(count), changes: [], ...(after === undefined ? { snapshot: data } : {}) }
+  }
+  const client = createSessionsClient({
+    name: 'demo',
+    claude: fake.claude,
+    report: () => {},
+    hearChanges: (_session, _provider, listener) => {
+      listeners.add(listener)
+      return { ready: Promise.resolve(), remove: () => void listeners.delete(listener) }
+    },
+  })
+  client.follow({ id: SessionId.parse('worker'), title: 'Release', project: '/work', cwd: '/work', model: 'test-model', startedAt: '', harness: claudeCodeHarness, isHeadless: false, metadata: {} })
+  const move = async (status: ProcessStatus | 'ended') => {
+    await fake.settle()
+    data = status === 'ended' ? { ...workerData, isRunning: false } : { ...workerData, process: processAt(status) }
+    count += 1
+    listeners.forEach((listener) => listener(changeAt(count)))
+    await fake.settle()
+  }
+  const fire = (ms: number) => timers.filter((timer) => timer.ms === ms && !timer.isCancelled).forEach((timer) => timer.run())
+  return { wait: client.sessions.current.wait, move, fire, listeners, timers }
+}
+
+test('wait resolves with the session once its process reaches a status in the condition', async () => {
+  const { wait, move, listeners } = waitedSession()
+
+  const waiting = wait({ condition: ['ready'] })
+  await move('running')
+  await move('ready')
+  const reached = await waiting
+
+  expect(reached.process?.status).toBe('ready')
+  expect(listeners.size).toBe(0)
+})
+
+test('wait with heldMs ignores a status that changes before the time passes, and resolves on the next one that holds', async () => {
+  const { wait, move, fire } = waitedSession()
+
+  const waiting = wait({ condition: ['ready'], heldMs: 500 })
+  await move('ready')
+  await move('running')
+  fire(500)
+  await move('ready')
+  fire(500)
+  const reached = await waiting
+
+  expect(reached.process?.status).toBe('ready')
+})
+
+test('wait with timeoutMs rejects naming the session, the condition, and the status it stayed in', async () => {
+  const { wait, move, fire, listeners } = waitedSession()
+
+  const waiting = wait({ condition: ['ready'], timeoutMs: 1000 })
+  await move('running')
+  fire(1000)
+
+  await expect(waiting).rejects.toThrow('demo: session worker did not reach ready within 1000 ms, and its status is running.')
+  expect(listeners.size).toBe(0)
+})
+
+test('wait rejects once the session ends while ended is not in the condition, and resolves by default when it ends', async () => {
+  const { wait, move } = waitedSession()
+
+  const waitingForReady = wait({ condition: ['ready'] }).then(() => undefined, (error: Error) => error)
+  const waitingForEnd = wait()
+  await move('ended')
+
+  expect((await waitingForReady)?.message).toBe('demo: session worker ended before it reached ready.')
+  expect((await waitingForEnd).isRunning).toBe(false)
+})
+
+test('the test kit ends a session with its message, and wakes a wait for the end', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'worker', isRunning: true }] })
+  await tested.start()
+  const worker = await sessions.get(SessionId.parse('worker'))
+
+  const waiting = worker.wait({ timeoutMs: 5000 })
+  await tested.settle()
+  await worker.end({ message: 'Moved to devbox' })
+
+  expect((await waiting).isRunning).toBe(false)
+  expect(tested.shown.ended).toEqual([{ session: SessionId.parse('worker'), message: 'Moved to devbox' }])
 })
 
 async function* take<Item>(items: AsyncIterable<Item>, count: number): AsyncIterable<Item> {

@@ -9,7 +9,7 @@ import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, 
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
-import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
+import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
@@ -23,7 +23,7 @@ import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
 import { changeProcesses, harnessNamed, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
-import { capture, isAlive, spawn } from './process.js'
+import { capture, isAlive, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { foldersIn, hasTranscript, readUsage, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
@@ -188,20 +188,40 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     await mail.computer.endSession(session, end)
     await refreshRunning()
     const copies = runningOfSession(session)
+    const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
     const { isStopped } = await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).stop(NativeId.parse(session))
     let signal: NodeJS.Signals | undefined
     for (const copy of copies.filter((each) => !each.isHosted)) {
       if (!(await stopTerminal(copy.pid))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
     }
     if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
+    if (end.message !== undefined) {
+      const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
+      messageShown.set(session, written.includes(true))
+    }
     return isStopped || copies.some((each) => !each.isHosted)
   }
 
-  const stopped = (session: SessionId, end: SessionEnd) =>
-    stopOnce(session, end).catch((error: unknown) => {
+  const messageShown = new Map<SessionId, boolean>()
+  const stopping = new Map<SessionId, Promise<unknown>>()
+
+  const stopped = (session: SessionId, end: SessionEnd) => {
+    const run = stopOnce(session, end).catch((error: unknown) => {
       report(`did not stop session ${session}`, error)
       throw error
     })
+    stopping.set(session, run)
+    const done = () => stopping.get(session) === run && stopping.delete(session)
+    run.then(done, done)
+    return run
+  }
+
+  const shownMessage = async (session: SessionId): Promise<boolean | undefined> => {
+    await Promise.allSettled([stopping.get(session)])
+    const isShown = messageShown.get(session)
+    messageShown.delete(session)
+    return isShown
+  }
 
   const endings = new Set<() => void>()
   const ended: SessionComputer['ended'] = (session, askedAt) =>
@@ -212,7 +232,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (record !== undefined && !isWaitingSince && !isLast) return
         clearTimeout(timer)
         endings.delete(onChange)
-        resolve(record === undefined ? { isRunning: false } : { isRunning: true, ...recordedStatus(record) })
+        resolve(record === undefined ? shownMessage(session).then((isMessageShown) => ({ isRunning: false, ...(isMessageShown === undefined ? {} : { isMessageShown }) })) : { isRunning: true, ...recordedStatus(record) })
       }
       const onChange = () => check(false)
       const timer = setTimeout(() => void refreshRunning().then(() => check(true)), endWaitMs)
@@ -258,6 +278,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         return [...unindexed, ...listed].map((session) => sessionData(session, here, visits, records, told))
       },
       async session(session, registeredSession, told) {
+        await harnessesStarted
         await refreshRunning()
         const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const held = registeredSession(session)
@@ -300,7 +321,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       async unheld(session, action, input, context, registeredSession) {
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, input as SessionStart, (input as SessionStart).cwd ?? projectOf(session, context, registeredSession), session)
-        if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined)))) return { ends: 'now' }
+        if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
         const harness = firstRunning(session)?.native.harness
         if ((action === 'reloadPlugins' || action === 'reloadSkills') && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot ${action === 'reloadPlugins' ? 'reload plugins' : 'reload skills'}.`)
         if (runs(session)) throw runsUnreached(session, action)
@@ -434,7 +455,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const refresh = async () => {
       do {
         isRefreshDue = false
-        const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => (isNotHeld(error) ? [] : (report('lists the sessions a harness runs', error, 'warning'), [])))))
+        const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => (isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided) ? [] : (report('lists the sessions a harness runs', error, 'warning'), [])))))
         readRunning(runningOf(listed.flat()))
       } while (isDue())
     }
@@ -513,6 +534,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     (releasings = releasings.then(async () => {
       for (const [session, end] of pendingRelease) {
         const data = await routing.read(session)
+        if (pendingRelease.get(session) !== end) continue
         const process = data === undefined ? undefined : processOf(data)
         if (process === undefined) pendingRelease.delete(session)
         if (process?.status !== 'ready') continue
@@ -735,7 +757,7 @@ type MailRow = { id: number; session: string; from: string | null; fromTitle: st
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null }
 
-type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; exitCode: number | null; exitSignal: string | null }
+type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; endMessage: string | null; exitCode: number | null; exitSignal: string | null }
 
 const mailSchema = `create table mail (
   id integer primary key autoincrement,
@@ -781,6 +803,9 @@ alter table sessions add column exitCode integer;
 alter table sessions add column exitSignal text;
 pragma user_version = 7;`
 
+const mailEndMessages = `alter table sessions add column endMessage text;
+pragma user_version = 8;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -789,7 +814,7 @@ function keptSessionOf(row: SessionRow): KeptSession {
     continuations: row.continuations,
     ...(row.continuedAt === null ? {} : { continuedAt: row.continuedAt }),
     at: row.at,
-    ...(row.endReason === null || row.endedAt === null ? {} : { end: { reason: row.endReason, at: row.endedAt, ...(row.endedBy === null ? {} : { by: row.endedBy }), exitCode: row.exitCode, signal: row.exitSignal } }),
+    ...(row.endReason === null || row.endedAt === null ? {} : { end: { reason: row.endReason, at: row.endedAt, ...(row.endedBy === null ? {} : { by: row.endedBy }), ...(row.endMessage === null ? {} : { message: row.endMessage }), exitCode: row.exitCode, signal: row.exitSignal } }),
   }
 }
 
@@ -843,6 +868,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 4) db.transaction(() => db.exec(mailRounds))()
   if (version() === 5) db.transaction(() => db.exec(mailSessions))()
   if (version() === 6) db.transaction(() => db.exec(mailEnds))()
+  if (version() === 7) db.transaction(() => db.exec(mailEndMessages))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>('select * from tasks where child = ?').get(child)
   const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>) =>
     MailId.parse(
@@ -931,7 +957,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         })(),
       cancelWake: async (child, reason) => db.transaction(() => cancelWake(child, reason))(),
       pauseTask: async (child, pausedWith) => void db.query('update tasks set pausedWith = ? where child = ?').run(pausedWith, child),
-      keepSession: async (session, at) => void db.query('insert into sessions (session, isTurnOpen, at) values (?, 0, ?) on conflict (session) do update set at = excluded.at, endedAt = null, endReason = null, endedBy = null, exitCode = null, exitSignal = null').run(session, at),
+      keepSession: async (session, at) => void db.query('insert into sessions (session, isTurnOpen, at) values (?, 0, ?) on conflict (session) do update set at = excluded.at, endedAt = null, endReason = null, endedBy = null, endMessage = null, exitCode = null, exitSignal = null').run(session, at),
       moveSession: async (session, change) =>
         db.transaction(() => {
           const row = db.query<SessionRow, [string]>('select * from sessions where session = ?').get(session)
@@ -941,9 +967,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       endSession: async (session, end) =>
         void db
           .query(
-            'insert into sessions (session, isTurnOpen, at, endedAt, endReason, endedBy, exitCode, exitSignal) values (?, 0, ?, ?, ?, ?, ?, ?) on conflict (session) do update set endedAt = coalesce(endedAt, excluded.endedAt), endReason = coalesce(endReason, excluded.endReason), endedBy = coalesce(endedBy, excluded.endedBy), exitCode = coalesce(exitCode, excluded.exitCode), exitSignal = coalesce(exitSignal, excluded.exitSignal)',
+            'insert into sessions (session, isTurnOpen, at, endedAt, endReason, endedBy, endMessage, exitCode, exitSignal) values (?, 0, ?, ?, ?, ?, ?, ?, ?) on conflict (session) do update set endedAt = coalesce(endedAt, excluded.endedAt), endReason = coalesce(endReason, excluded.endReason), endedBy = coalesce(endedBy, excluded.endedBy), endMessage = coalesce(endMessage, excluded.endMessage), exitCode = coalesce(exitCode, excluded.exitCode), exitSignal = coalesce(exitSignal, excluded.exitSignal)',
           )
-          .run(session, end.at, end.at, end.reason, end.by ?? null, end.exitCode, end.signal),
+          .run(session, end.at, end.at, end.reason, end.by ?? null, end.message ?? null, end.exitCode, end.signal),
       keptSessions: async () => db.query<SessionRow, []>('select * from sessions order by rowid').all().map(keptSessionOf),
       tasks: async (scope) =>
         ('parent' in scope

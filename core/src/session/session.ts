@@ -180,7 +180,13 @@ export type SessionProcess = {
 
 export type EndReason = 'quit' | 'end' | 'release' | 'idle' | 'lost' | 'shutdown'
 
-export type SessionEnd = { readonly reason: EndReason; readonly at: string; readonly by?: string; readonly exitCode: number | null; readonly signal: string | null }
+export type SessionEnd = { readonly reason: EndReason; readonly at: string; readonly by?: string; readonly message?: string; readonly exitCode: number | null; readonly signal: string | null }
+
+export type SessionEndRequest = { readonly message?: string }
+
+export type WaitCondition = ProcessStatus | 'ended'
+
+export type WaitOptions = { readonly condition?: readonly WaitCondition[]; readonly heldMs?: number; readonly timeoutMs?: number }
 
 export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail'
 
@@ -287,7 +293,8 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   callTool(call: ToolCallArgs): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
-  end(): Promise<void>
+  end(request?: SessionEndRequest): Promise<void>
+  wait(options?: WaitOptions): Promise<Session>
   visit(at?: string): Promise<void>
   delete(): Promise<void>
   restart(): Promise<CommandRunsAt>
@@ -299,7 +306,7 @@ export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release' | 'subscribe'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

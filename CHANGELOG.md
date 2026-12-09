@@ -7,10 +7,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ## [17.0.0] - 2026-12-09
 
 ### Added
+- `Session.wait({ condition, heldMs, timeoutMs })` and `cmod sessions wait <session> [--condition <status>[,<status>]] [--held <duration>] [--timeout <duration>] [--json]` resolve once a session's process reaches a status, or ends, as `docker wait` does, so an app that moves a session once it settles idle polls nothing. `condition` takes any `process.status` or `ended`, and is `ended` by default.
+- `Session.end({ message })` and `cmod sessions end --message <text>` keep the text in the session's `end` as `message`, and once the process ended write it to the terminal the process ran in, when that terminal still exists, so the person who looks at the terminal sees why it closed. The `cmod/Sessions` `end` input is `{ message? } | null`, so a caller that sends `null` works as before. The test kit lists each end in `shown.ended`.
 - `cmod sessions current [--json]` prints the id of the session that runs it, and with `--json` that session's data, and outside a session it fails with a plain sentence. A `cmod/Harness` provider answers `list()` with the processes it runs, `HarnessRunning`, and tells a `running` `Change`, so `cmod serve` reads no harness's files and a provider of any harness shows its sessions as running.
 
 ### Changed
 - BREAKING: a mod's `Session` is the same for every harness. `HarnessName`, `Harnesses`, and `ClaudeCodeSession` are gone, `Session` is `SessionCore & { native }`, and `effort`, `contextPercent`, `reloadPlugins()`, and `reloadSkills()` are on every session, where a harness that cannot reload refuses with an error naming it. Instead of `session.settings`, read `session.effort`, and pass every other launch field to `startTask` in `options`, as `options: { compactAt: '300000' }`, and `startTask` takes no `name`. Instead of `session.transcriptPath`, a mod in a session reads `$.session.info()` through its own Claude Code, and `cmod/Sessions` data no longer carries `transcriptPath`, `settings`, `status`, or `statusSince`: read `process.status` and `process.statusSince`, where `busy` is `running`, `idle` is `ready`, and `shell` is `running` with `hasBackgroundWork`.
+
+### Fixed
+- A prompt sent to a session while a `cmod sessions release` check is in flight keeps the session, where the check could still stop it.
 
 ## [16.13.0] - 2026-12-09
 

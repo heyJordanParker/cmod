@@ -1268,6 +1268,22 @@ test('a turn stopped with Esc ends the turn, so an end waiting on it stops the s
   expect(idle).toEqual({ value: { ends: 'now' } })
 })
 
+test('an end with a message asks cmod serve to stop the session with that message, which it prints in the terminal once the process ended', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const stops: string[] = []
+  fake.fakes.serve.stop = async (session, end) => (stops.push(`${session}: ${end.message}`), true)
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+
+  const ended = await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'end', input: { message: 'Moved to devbox' } }, caller: 'anyhost' })
+  await fake.settle()
+
+  expect(ended).toEqual({ value: { ends: 'now' } })
+  expect(stops).toEqual(['test-session: Moved to devbox'])
+})
+
 test("end stops an idle session now and a busy one at its turn end, asking cmod serve to stop it from outside the session's processes, types no /exit for a session cmod serve did not stop and reports the failure, and answers which", async () => {
   const ended = async (isBackground: boolean) => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })

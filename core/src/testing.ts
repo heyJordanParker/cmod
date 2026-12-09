@@ -87,7 +87,7 @@ export type ShownPart = {
   focusedKey(): Promise<string | undefined>
 }
 
-export type Shown = ShownByClaude & { readonly toasts: readonly ShownToast[]; readonly sent: FakeSessions['sent']; readonly pane: ShownPart; readonly view: ShownPart; readonly page: ShownPart }
+export type Shown = ShownByClaude & { readonly toasts: readonly ShownToast[]; readonly sent: FakeSessions['sent']; readonly ended: FakeSessions['ended']; readonly pane: ShownPart; readonly view: ShownPart; readonly page: ShownPart }
 
 export type FakeProvider = {
   readonly [Name in InterfaceName]: { readonly name: Name; readonly mod: string; readonly program?: string; readonly device?: { readonly id: string; readonly name: string }; readonly isStarted?: false; readonly methods: InterfaceMethods<Name> }
@@ -206,6 +206,7 @@ export function testMod<State extends object, Declared extends Options = Options
     cwd: () => cwd,
     given: options.sessions ?? [],
     decide: (event, change) => decide()(event, change),
+    changed: (session, part) => fake.serve.routing.changed({ session, part }),
     push: (mod, session, change) => {
       if (mod !== name) return
       const pushed = { to: mod, method: conversationMethods.changed, input: { session, change }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
@@ -940,6 +941,7 @@ export function testMod<State extends object, Declared extends Options = Options
         return lifecycle.toasts
       },
       sent: conversations.sent,
+  ended: conversations.ended,
       pane: shownPart('pane'),
       view: shownPart('view'),
       page: shownPart('page'),

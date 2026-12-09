@@ -1,3 +1,4 @@
+import { closeSync, constants, openSync, writeSync } from 'node:fs'
 import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
 
 type Line = { stream: 'stdout' | 'stderr'; text: string }
@@ -26,6 +27,29 @@ export async function capture(argv: string[], options: RunOptions = {}): Promise
   const child = spawn(argv, { ...options, stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   return { exitCode, stdout, stderr }
+}
+
+export async function terminalOf(processId: number): Promise<string | undefined> {
+  const { stdout } = await capture(['/bin/ps', '-o', 'tty=', '-p', String(processId)], { cwd: '/', env: { ...process.env, LC_ALL: 'C' } })
+  const terminal = stdout.trim()
+  return terminal === '' || terminal.startsWith('?') ? undefined : `/dev/${terminal}`
+}
+
+const closedTerminal: readonly string[] = ['ENOENT', 'ENXIO', 'EIO', 'EACCES', 'EAGAIN']
+
+export function writeToTerminal(path: string, text: string): boolean {
+  try {
+    const terminal = openSync(path, constants.O_WRONLY | constants.O_NOCTTY | constants.O_NONBLOCK)
+    try {
+      writeSync(terminal, text)
+    } finally {
+      closeSync(terminal)
+    }
+    return true
+  } catch (error) {
+    if (closedTerminal.includes((error as NodeJS.ErrnoException).code ?? '')) return false
+    throw error
+  }
 }
 
 export async function run(argv: string[], options: RunOptions = {}): Promise<string> {

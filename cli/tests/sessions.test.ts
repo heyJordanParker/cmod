@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, endOf, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, endOf, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -14,6 +14,23 @@ afterAll(async () => {
   for (const client of clients.splice(0)) await client.close()
   await deleteTemporaryHomes()
 })
+
+const terminalHolder = `
+import os, pty, select, sys
+pid, master = pty.fork()
+if pid == 0:
+    os.execvp('sh', ['sh', '-c', "sh -c 'echo $$; exec cat'; read line"])
+while True:
+    try:
+        data = os.read(master, 1024)
+    except OSError:
+        data = b''
+    if data:
+        sys.stdout.buffer.write(data)
+        sys.stdout.flush()
+    else:
+        select.select([], [], [], 0.05)
+`
 
 type Acted = readonly [session: string, action: string, input: unknown]
 
@@ -433,6 +450,69 @@ test.concurrent('cmod sessions end stops every copy of a session Claude Code run
 
   expect(ended.exitCode).toBe(0)
   expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
+})
+
+test.concurrent('cmod sessions wait --condition ready exits 0 and prints the session and ready once its process reaches ready, prints the session with --json, and exits 1 naming the status when the timeout passes first', async () => {
+  const { home, stop } = await servedSessions({})
+  const procStart = await startOf(process.pid)
+  const record = (status: string) => JSON.stringify({ pid: process.pid, sessionId: 'worker', cwd: home, procStart, kind: 'interactive', status, startedAt: Date.parse('2026-12-09T10:00:00.000Z') })
+  await recordedRunning(home, { '.claude/sessions/1.json': record('busy') }, 1)
+
+  const timedOut = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '1s')
+  const waiting = startCmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '5s')
+  await recordedRunning(home, { '.claude/sessions/1.json': record('idle') }, 1, 'status')
+  const reached = await waiting.done
+  const json = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready,waiting', '--json')
+  stop()
+
+  expect(timedOut).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session worker did not reach ready within 1000 ms, and its status is running.\n' })
+  expect(reached).toEqual({ exitCode: 0, stdout: 'Session worker reached ready.\n', stderr: '' })
+  expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toMatchObject([0, '', { id: 'worker', isRunning: true, process: { status: 'ready' } }])
+})
+
+test.concurrent('cmod sessions end --message records the message in the end of the session, and list --json shows it, and says its terminal closed with it when the process had none', async () => {
+  const { home, stop } = await servedSessions({})
+  const worker = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
+    [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'worker-u1', sessionId: 'worker', timestamp: '2026-12-03T00:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Serve the docs' } })}\n`,
+  })
+
+  const ended = await cmodWith(home, outside, 'sessions', 'end', 'worker', '--message', 'Moved to devbox')
+  await worker.exited
+  await cmodWith(home, outside, 'sessions', 'index')
+  const listed = JSON.parse((await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')).stdout) as readonly { readonly id: string; readonly end?: unknown }[]
+  stop()
+
+  expect(ended).toEqual({ exitCode: 0, stdout: 'Ended worker. Its terminal closed with it, so the message is only in its end.\n', stderr: '' })
+  expect(listed.find((each) => each.id === 'worker')?.end).toEqual({ reason: 'end', at: expect.any(String), by: 'sessions', message: 'Moved to devbox', exitCode: null, signal: 'SIGTERM' })
+})
+
+test.concurrent("cmod sessions end --message writes the message to the terminal of the session's process once the process ended, when that terminal outlives it", async () => {
+  const { home, stop } = await servedSessions({})
+  const terminal = spawned(['python3', '-I', '-c', terminalHolder], { stdout: 'pipe' })
+  const reader = terminal.stdout.getReader()
+  const decoder = new TextDecoder()
+  let screen = ''
+  const readUntil = async (done: () => boolean) => {
+    while (!done()) {
+      const { value, done: isClosed } = await reader.read()
+      if (isClosed) throw new Error(`the pty holder closed before the screen showed what the test waits for: ${JSON.stringify(screen)}`)
+      screen += decoder.decode(value)
+    }
+  }
+  await readUntil(() => screen.includes('\n'))
+  const pid = Number(screen.trim())
+  screen = ''
+  expect(Number.isInteger(pid)).toBe(true)
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid, sessionId: 'worker', cwd: home, procStart: await startOf(pid), kind: 'interactive' }) })
+
+  const ended = await cmodWith(home, outside, 'sessions', 'end', 'worker', '--message', 'Moved to devbox')
+  await readUntil(() => screen.includes('Moved to devbox'))
+  stop()
+
+  expect(ended).toEqual({ exitCode: 0, stdout: 'Ended worker. Its terminal shows the message.\n', stderr: '' })
+  expect(screen).toContain('\nMoved to devbox')
 })
 
 test.concurrent("cmod sessions end stops a session in a herdr-core terminal with terminal.kill, says it ended only once Claude Code's record is gone, and names the dialog a session it could not stop waits on", async () => {

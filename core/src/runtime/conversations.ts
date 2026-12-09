@@ -915,9 +915,10 @@ export function serveConversations({
     }
   }
 
+  let endMessage: string | undefined
   const exitNow = async () => {
     endsAfterTurn = false
-    const { isStopped } = await local.client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session })
+    const { isStopped } = await local.client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session, ...(endMessage === undefined ? {} : { message: endMessage }) })
     if (!isStopped) throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`)
   }
   const endSoon = () => claude.clock.after(0, () => void exitNow().catch((error: unknown) => report('end', `Could not end session ${session}`, error)))
@@ -930,6 +931,7 @@ export function serveConversations({
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
     if (action === 'update') return update(caller, input)
     if (action === 'end') {
+      endMessage = isObject(input) && typeof input['message'] === 'string' ? input['message'] : undefined
       if (engineTurns.has('')) {
         endsAfterTurn = true
         return { ends: 'afterTurn' }

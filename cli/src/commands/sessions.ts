@@ -12,7 +12,7 @@ import { Skill } from '@cmodjs/core/src/session/context/turn/message/skill.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
-import type { ProcessStatus, SendReceipt, SessionProcess, Usage } from '@cmodjs/core/src/session/session.js'
+import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -57,7 +57,8 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions call-tool <session> <tool> <json>
        cmod sessions visit <session> [--at <time>]
        cmod sessions stop <session>
-       cmod sessions end <session>
+       cmod sessions end <session> [--message <text>]
+       cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--json]
        cmod sessions compact [<session>] [--keep <text>]
        cmod sessions reload-plugins [<session>]
        cmod sessions reload-skills [<session>]
@@ -178,7 +179,17 @@ metadata back.
 stop stops the session's running turn, as Esc does. end ends the session's
 Claude Code now between turns, or once its running turn ends, and says which,
 through claude stop for a background session and /exit for any other, and its
-conversation stays. compact compacts
+conversation stays. With --message <text> the end keeps the text, which list --json
+shows as end.message, and once the process ended cmod writes the text to the
+terminal it ran in, if that terminal still exists, and says so. A terminal that
+closed with the process gets nothing. wait waits, as docker wait does, until the
+session's process reaches a status in --condition, which takes starting, ready,
+running, waiting, stopped, or error, or ended, that the session runs no process,
+separated by commas, ended by default. --held keeps waiting until the condition has
+held that long without a break, and --timeout fails once that long passes. Both
+take 30s, 5m, 6h, 2d, or 1w. wait prints the session and the status it reached,
+or the session with --json, and exits 0. A timeout, or an end it did not wait
+for, prints why and exits 1. compact compacts
 the conversation once its turn ends, keeping what --keep names, and then
 prompts Claude to carry on. reload-plugins, reload-skills, and restart run
 Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
@@ -272,6 +283,10 @@ const options = {
   color: { type: 'string' },
   goal: { type: 'string' },
   release: { type: 'string' },
+  message: { type: 'string' },
+  condition: { type: 'string' },
+  held: { type: 'string' },
+  timeout: { type: 'string' },
 } as const
 
 export async function run(argv: string[]): Promise<number> {
@@ -506,9 +521,24 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'end') {
     const session = await named('end')
-    const answer = (await act(session, 'end', null)) as ({ readonly ends?: 'now' | 'afterTurn' } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
+    const message = typeof values['message'] === 'string' ? values['message'] : undefined
+    if (message?.trim() === '') throw new Error('cmod sessions end takes a --message with text.')
+    const answer = (await act(session, 'end', message === undefined ? null : { message })) as ({ readonly ends?: 'now' | 'afterTurn'; readonly isMessageShown?: boolean } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
     if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
+    if (message !== undefined && answer?.isRunning === false) {
+      process.stdout.write(answer.isMessageShown === true ? `Ended ${session}. Its terminal shows the message.\n` : `Ended ${session}. Its terminal closed with it, so the message is only in its end.\n`)
+      return 0
+    }
     process.stdout.write(`Session ${session} ${answer?.isRunning === false ? 'ended' : answer?.ends === 'now' ? 'ends now' : answer?.ends === 'afterTurn' ? 'ends once its turn ends' : 'ends now, or once its turn ends if one runs'}.\n`)
+    return 0
+  }
+  if (command === 'wait') {
+    const session = await named('wait')
+    const condition = waitConditionOf(values['condition'])
+    const heldMs = values['held'] === undefined ? undefined : durationOf('--held', String(values['held']))
+    const timeoutMs = values['timeout'] === undefined ? undefined : durationOf('--timeout', String(values['timeout']))
+    const reached = await (await script.sessions.get(session)).wait({ ...(condition === undefined ? {} : { condition }), ...(heldMs === undefined ? {} : { heldMs }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).catch((error: unknown) => Promise.reject(new Error(messageOf(error).replace(/^sessions: /, ''))))
+    print({ ...reached, goal: undefined }, () => `Session ${session} reached ${reached.isRunning ? (reached.process?.status ?? 'starting') : 'ended'}.\n`)
     return 0
   }
   if (command === 'open') {
@@ -543,7 +573,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {
@@ -791,13 +821,33 @@ function cursorOf(value: string): { session: string; id: string } {
   return { session, id }
 }
 
+const spanUnitMs = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }
+
+function spanOf(value: string): number | undefined {
+  const span = /^(\d+)([smhdw])$/.exec(value)
+  return span === null ? undefined : spanUnitMs[span[2] as keyof typeof spanUnitMs] * Number(span[1])
+}
+
+function durationOf(flag: string, value: string): number {
+  const span = spanOf(value)
+  if (span === undefined) throw new Error(`${flag} takes 30s, 5m, 6h, 2d, or 1w, not ${value}.`)
+  return span
+}
+
+const waitConditions: readonly WaitCondition[] = ['starting', 'ready', 'running', 'waiting', 'stopped', 'error', 'ended']
+
+function waitConditionOf(value: unknown): readonly WaitCondition[] | undefined {
+  if (value === undefined) return undefined
+  const given = String(value).split(',')
+  const unknown = given.find((each): boolean => !(waitConditions as readonly string[]).includes(each))
+  if (unknown !== undefined) throw new Error(`--condition takes ${waitConditions.join(', ')}, separated by commas, not ${unknown}.`)
+  return given as WaitCondition[]
+}
+
 function sinceOf(value: unknown): { readonly since?: string } {
   if (typeof value !== 'string') return {}
-  const span = /^(\d+)([mhdw])$/.exec(value)
-  if (span !== null) {
-    const minutes = { m: 1, h: 60, d: 1440, w: 10_080 }[span[2] as 'm' | 'h' | 'd' | 'w'] * Number(span[1])
-    return { since: new Date(Date.now() - minutes * 60_000).toISOString() }
-  }
+  const span = spanOf(value)
+  if (span !== undefined) return { since: new Date(Date.now() - span).toISOString() }
   if (Number.isNaN(Date.parse(value))) throw new Error(`--since takes 30m, 6h, 2d, 1w, or a date such as 2026-10-01, not ${value}.`)
   return { since: new Date(value).toISOString() }
 }

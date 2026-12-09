@@ -18,13 +18,15 @@ import { claudeCodeHarness, updateOf, withMetadataEntry, type JsonValue, type Se
 import type { Claude } from './claude.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy, withRelease } from './release-policy.js'
-import type { SessionProcess } from '../session/session.js'
+import type { SessionEndRequest, SessionProcess, WaitOptions } from '../session/session.js'
 import { cmodPluginName } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
 import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
 import { callFiles, type HomeFolders, type HookFields } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
 import type { ProviderIdentity, Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
+
+type Timer = ReturnType<Claude['clock']['after']>
 
 export type Listened = { readonly event: RecordEvent; readonly matcher: SentMatcher | undefined; readonly onFailure?: 'refuse'; readonly scope?: Scope; readonly timeoutMs?: number }
 
@@ -425,11 +427,12 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const isPast = (sequence: Sequence, last: Sequence) => Sequence.epochOf(sequence) !== Sequence.epochOf(last) || Sequence.countOf(sequence) > Sequence.countOf(last)
 
-  const subscribeTo = (session: SessionId, after: Sequence | undefined): AsyncIterable<SessionEvent> => ({
+  const subscribeTo = (session: SessionId, after: Sequence | undefined, stop?: AbortSignal): AsyncIterable<SessionEvent> => ({
     async *[Symbol.asyncIterator]() {
       if (hearChanges === undefined) throw new Error(`${name}: subscribe needs a connection to cmod serve, which this code lacks.`)
       const heard: SequencedChange[] = []
       let wake: (() => void) | undefined
+      stop?.addEventListener('abort', () => wake?.(), { once: true })
       const subscribed = (since: Sequence | undefined) => call<SessionSubscribed>(conversationMethods.subscribeSession, { session, ...(since === undefined ? {} : { after: since }) })
       const first = await subscribed(after)
       const listening = hearChanges(session, first.provider, (change) => {
@@ -453,6 +456,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
             }
         }
         for (;;) {
+          if (stop?.aborted === true) return
           const next = heard.shift()
           if (next === undefined) {
             await new Promise<void>((resolve) => (wake = resolve))
@@ -515,8 +519,45 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         }
         return (await act<SendReceipt | null>(id(), 'send', message, owned)) ?? { state: 'delivered' }
       },
-      async end() {
-        await act(id(), 'end', null, owned)
+      async end(request: SessionEndRequest = {}) {
+        await act(id(), 'end', request.message === undefined ? null : { message: request.message }, owned)
+      },
+      async wait({ condition = ['ended'], heldMs = 0, timeoutMs }: WaitOptions = {}): Promise<Session> {
+        const goal = condition.join(' or ')
+        const fixed = (data: SessionData) => sessionOf(() => data, undefined, false, false) as unknown as Session
+        const stop = new AbortController()
+        const timers: Timer[] = []
+        let status = 'unread'
+        let reached: Session | Error | undefined
+        let matched: Session | undefined
+        let held: Timer | undefined
+        const finish = (result: Session | Error) => {
+          reached ??= result
+          stop.abort()
+        }
+        if (timeoutMs !== undefined) timers.push(claude.clock.after(timeoutMs, () => finish(new Error(`${name}: session ${id()} did not reach ${goal} within ${timeoutMs} ms, and its status is ${status}.`))))
+        try {
+          for await (const event of subscribeTo(id(), undefined, stop.signal)) {
+            const read = event.kind === 'snapshot' ? event.session : fixed(await call<SessionData>(conversationMethods.session, { session: id() }))
+            if (stop.signal.aborted) break
+            status = read.isRunning ? (read.process?.status ?? 'starting') : 'ended'
+            if (!(condition as readonly string[]).includes(status)) {
+              held?.cancel()
+              held = undefined
+              if (status === 'ended') finish(new Error(`${name}: session ${id()} ended before it reached ${goal}.`))
+              continue
+            }
+            matched = read
+            if (held !== undefined) continue
+            if (heldMs === 0) finish(read)
+            else timers.push((held = claude.clock.after(heldMs, () => finish(matched ?? read))))
+          }
+        } finally {
+          for (const timer of timers) timer.cancel()
+        }
+        if (reached instanceof Error) throw reached
+        if (reached === undefined) throw new Error(`${name}: waiting on session ${id()} ended with no answer.`)
+        return reached
       },
       open: () => act<SessionProcess>(id(), 'open', null, owned),
       subscribe: (options: { readonly after?: Sequence } = {}) => subscribeTo(id(), options.after),

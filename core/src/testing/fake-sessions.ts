@@ -72,10 +72,12 @@ export type FakeSessions = {
   recolor(color: string | undefined): SessionColor
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: SessionId; readonly task?: TaskId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
+  readonly ended: { readonly session: SessionId; readonly message?: string }[]
 }
 
-export function fakeSessions({ project, cwd, given, push, callTool, listAgents, decide }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly callTool: Claude['tool']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide }): FakeSessions {
+export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['tool']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide }): FakeSessions {
   const kept = new Map<string, Kept>()
+  const ended: FakeSessions['ended'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const watches = new Map<string, Map<string, readonly string[]>>()
   const goals = new Map<string, string>()
@@ -274,6 +276,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
       }
       if (action === 'open') {
         session.data = { ...session.data, isRunning: true }
+        changed(session.data.id, 'running')
         return { id: ProcessId.of(1, session.data.startedAt), pid: 1, startedAt: session.data.startedAt, status: 'ready', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: true } satisfies SessionProcess
       }
       if (!isLive) throw new Error(`session ${task ?? session.data.id} has ended`)
@@ -283,11 +286,15 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
         return null
       }
       if (action === 'end') {
-        session.data = { ...session.data, isRunning: false }
+        const message = typeof input['message'] === 'string' ? input['message'] : undefined
+        session.data = { ...session.data, isRunning: false, end: { reason: 'end', at: now(), by: caller, ...(message === undefined ? {} : { message }), exitCode: null, signal: null } }
+        ended.push({ session: session.data.id, ...(message === undefined ? {} : { message }) })
+        changed(session.data.id, 'running')
         return { ends: 'now' }
       }
       if (action === 'release') {
         session.data = { ...session.data, isRunning: false }
+        changed(session.data.id, 'running')
         return null
       }
       if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'now' }
@@ -382,6 +389,7 @@ export function fakeSessions({ project, cwd, given, push, callTool, listAgents, 
     },
     lastTurn: () => [...currentSession().turns.values()].filter((turn) => turn.prompt.task === undefined).at(-1),
     sent,
+    ended,
   }
 }
 

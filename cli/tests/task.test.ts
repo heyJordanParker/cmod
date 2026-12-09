@@ -410,7 +410,7 @@ pragma user_version = 4;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
   expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
@@ -440,7 +440,7 @@ pragma user_version = 5;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
   expect(migrated.query('select child, status, pausedWith from tasks').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
   expect(migrated.query('select count(*) as sessions from sessions').get()).toEqual({ sessions: 0 })
   migrated.close()
@@ -469,9 +469,9 @@ pragma user_version = 6;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
   expect(migrated.query('select session, isTurnOpen from sessions').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
-  expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).slice(-5)).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal'])
+  expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).slice(-6)).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal', 'endMessage'])
   migrated.close()
 })
 

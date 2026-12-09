@@ -159,7 +159,8 @@ type SessionCore = {
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
-  end(): Promise<void>
+  end(request?: { message?: string }): Promise<void>
+  wait(options?: { condition?: WaitCondition[]; heldMs?: number; timeoutMs?: number }): Promise<Session>
   visit(at?: string): Promise<void>
   delete(): Promise<void>
   restart(): Promise<{ runs: 'now' | 'afterTurn' }>
@@ -192,7 +193,7 @@ type SessionCore = {
 - `lastTurn` is how the session's last main turn ended, as its cmod plugin hears it: `answered`, `stopped` when the person stopped it with Esc or an app's `abort`, or `failed` with the `failure` text Claude Code gave, and `at`, the ISO time it ended. An `answered` turn adds `reply`, the first line of Claude's last answer in it. A running session no cmod plugin holds takes it from its transcript: `answered`, with `reply`, once its last main turn ended. A turn stopped with Esc has no ending in its transcript until the next prompt, so only the cmod plugin's hooks hear it. A running turn and an ended session have none.
 - `openCall` is the tool call the session's main agent runs now, as its cmod plugin hears it: its `tool`, such as `Bash`, and `summary`, the first line of its command, file, pattern, URL, query, question, description, or prompt. It goes away once the call returns. A `ready` session, a session between calls, and an ended session have none.
 - `restore` is present on a session `cmod serve` keeps open and finds running nowhere: `cmod serve` brings it back at its next start, or when the session it is `pausedWith` registers. `continuesTurn` is true when its turn was open when it was lost, and its return continues that turn, so a list shows it working, not done. `pausedWith` names the parent whose end paused it, as a task. A running session, a released one, and one that ended on purpose have none.
-- `end` is present in the data `cmod/Sessions` answers for a session that runs nowhere and that `cmod serve` kept: why it stopped running, as `reason`, `at` when, `by` the mod or command that asked for it, and `exitCode` and `signal` of its process, each `null` when cmod does not know. The `reason` is `quit` when the person quit inside Claude Code with `/exit`, ctrl+c, ctrl+d, logout, `/clear`, or `/resume`, `end` when cmod ended it through `end`, `cmod sessions end`, `cmod task stop`, or a parent's `delete`, `release` when `release` or `cmod sessions release` released it, `idle` when the release policy released it, `lost` when its process went away while `cmod serve` ran and nobody asked through cmod, such as a closed terminal, a crash, or a kill, and `shutdown` when its process went away while `cmod serve` did not run, as a restart, a shutdown, or a logout does. Read `quit` and `end` as done, `release` and `idle` as asleep, and `lost` and `shutdown` as interrupted. The first end of a run is the one kept, so the `$/sessionEnd` that follows a cmod end never turns it into `quit`, and the session registering again clears it.
+- `end` is present in the data `cmod/Sessions` answers for a session that runs nowhere and that `cmod serve` kept: why it stopped running, as `reason`, `at` when, `by` the mod or command that asked for it, the `message` an `end({ message })` gave, and `exitCode` and `signal` of its process, each `null` when cmod does not know. The `reason` is `quit` when the person quit inside Claude Code with `/exit`, ctrl+c, ctrl+d, logout, `/clear`, or `/resume`, `end` when cmod ended it through `end`, `cmod sessions end`, `cmod task stop`, or a parent's `delete`, `release` when `release` or `cmod sessions release` released it, `idle` when the release policy released it, `lost` when its process went away while `cmod serve` ran and nobody asked through cmod, such as a closed terminal, a crash, or a kill, and `shutdown` when its process went away while `cmod serve` did not run, as a restart, a shutdown, or a logout does. Read `quit` and `end` as done, `release` and `idle` as asleep, and `lost` and `shutdown` as interrupted. The first end of a run is the one kept, so the `$/sessionEnd` that follows a cmod end never turns it into `quit`, and the session registering again clears it.
 - `cmod/Sessions` tells a `Change` of `part: 'status'` whenever a session's `process.status`, `process.hasBackgroundWork`, `waitingFor`, `contextPercent`, `lastTurn`, or `openCall` changes, and one of `part: 'title'` when the name Claude Code records for a running session changes.
 
 ### Release an idle process
@@ -237,6 +238,21 @@ for await (const event of session.subscribe(after === undefined ? {} : { after }
   if (event.kind === 'snapshot') draw(event.session)
   else await refresh(event.part)
 }
+```
+
+### Wait for a status with `wait`
+
+`wait()` resolves once the session's process reaches a status you name, as `docker wait` resolves once a container stops, so an app that moves a session once it settles idle polls nothing.
+
+- `condition` lists the statuses to wait for, each a `process.status` (`starting`, `ready`, `running`, `waiting`, `stopped`, or `error`) or `ended`, which means the session runs no process (`isRunning: false`). It is `['ended']` when left out, as `docker wait` waits for a container that is no longer running.
+- `heldMs` is how long the condition must hold with no break before `wait` resolves, `0` when left out. A status that changes before `heldMs` passes starts the count again at the next one that holds.
+- `timeoutMs` is how long `wait` waits at most. When it passes, `wait` rejects with `<mod>: session <id> did not reach <condition> within <timeoutMs> ms, and its status is <status>.`
+- `wait` rejects with `<mod>: session <id> ended before it reached <condition>.` when the session ends and `ended` is not in the condition.
+- It resolves with the session as read when the condition held. It listens to the session's changes as `subscribe` does and reads the session once per change, and it sets only the `heldMs` and `timeoutMs` timers, so it polls nothing.
+
+```ts
+const settled = await session.wait({ condition: ['ready'], heldMs: 30_000, timeoutMs: 600_000 })
+await settled.end({ message: 'Moved to devbox' })
 ```
 
 ### Read a record
@@ -414,7 +430,7 @@ Every action works on the current session and on every other running session, on
   - The session's cmod plugin writes the metadata that results into its transcript, so it holds after a restart, and tells every mod of the session, so `sessions.current.metadata` in each reads it once the call resolves. `cmod serve` writes it for a session that has ended. A session's whole `metadata`, as JSON, holds at most 262,144 bytes, as Kubernetes bounds a Pod's annotations, so a value past it rejects the call with `<mod>: a session's metadata holds at most 262144 bytes of JSON, and this change makes it <n> bytes.` and changes nothing. A task's owner has no `update`. A mod on a 9.x core calls `label`, which cmod 10.0.0 refuses with `<mod>: cmod 10.0.0 replaced labels with metadata. Call session.update({ metadata }) instead.`
 - `compact` runs Claude Code's `/compact` in the session, with `keep` as what the summary keeps, at once when no turn runs, or once its running turn ends, and answers which. Then it prompts Claude to carry on.
 - `mail` lists the session's mail, the newest `last` when given, as `cmod sessions read mail` prints it: each `Mail` names its `id`, `type`, `text`, `from` and `fromTitle`, `sentAt`, and `deliveredAt` once delivered or `failure` once it bounced. A mail that bounces sends its sender a `Note`, `Mail <id> to session <id> bounced: <why>`, which carries no sender of its own, so a bounce of that note sends nothing further.
-- `end` records the session's `end` as `end` with the mod that asked, then ends the session's Claude Code once its running turn ends, or at once between turns, through `cmod serve`: a background session through `claude stop`, a session in a herdr-core terminal through `terminal.kill`, and any other with SIGTERM to its Claude Code, then SIGKILL after 5 seconds, as `docker stop` does, which records the signal in `end.signal`. Its mods hear `onSessionEnd` with reason `other`, never the person's `exit`, and the plugin types no `/exit`: when `cmod serve` stops no process, `end` reports the failure. Its conversation stays, so a `Prompt` sent to it later resumes it.
+- `end` records the session's `end` as `end` with the mod that asked and the `message`, if one is given, then ends the session's Claude Code once its running turn ends, or at once between turns, through `cmod serve`. Once the process ended, `cmod serve` writes the `message` on a line of its own to the terminal the process ran in, when that terminal still exists, so the person who looks at it sees why it closed, and a terminal that closed with the process gets nothing. `end` stops the process: a background session through `claude stop`, a session in a herdr-core terminal through `terminal.kill`, and any other with SIGTERM to its Claude Code, then SIGKILL after 5 seconds, as `docker stop` does, which records the signal in `end.signal`. Its mods hear `onSessionEnd` with reason `other`, never the person's `exit`, and the plugin types no `/exit`: when `cmod serve` stops no process, `end` reports the failure. Its conversation stays, so a `Prompt` sent to it later resumes it.
 - `visit` marks the session's reply read at `at`, an ISO time, or now, which moves its `visitedAt`.
 - `delete` deletes a session that has ended: its transcripts, its goal, its tasks, and its rows in the index. A running session stays, and the call rejects with `session <id> runs, so it stays. End it first.`
 
