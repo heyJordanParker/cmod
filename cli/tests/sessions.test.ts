@@ -607,6 +607,77 @@ test.concurrent("cmod terminal reads, types into, and shows a session's terminal
   expect([misplaced.exitCode, misplaced.stderr]).toEqual([1, 'cmod terminal: cmod terminal show takes focus, peek, tab, right, down, hide, not sideways.\n'])
 })
 
+test.concurrent("cmod sessions export writes a session's files, read --exports reads them on another computer, and import puts the session there", async () => {
+  const [source, target] = [await temporaryHome(), await temporaryHome()]
+  const session = '7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19'
+  const project = join(source, 'work/app')
+  const at = (minute: number) => `2026-12-09T10:0${minute}:00.000Z`
+  const rows = [
+    { type: 'user', uuid: 'u1', timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } },
+    { type: 'assistant', uuid: 'a1', timestamp: at(1), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'I will find it first.' }] } },
+  ]
+  await writeFiles(source, { [`.claude/projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`]: rows.map((row) => `${JSON.stringify(row)}\n`).join('') })
+  const [serving, receiving] = [startCmod(source, 'serve'), startCmod(target, 'serve')]
+  await Promise.all([serving.firstLine(), receiving.firstLine()])
+  const file = join(source, 'export')
+
+  const exported = await cmodWith(source, outside, 'sessions', 'export', session, '--output', file, '--json')
+  const read = await cmodWith(target, outside, 'sessions', 'read', 'messages', session, '--exports', file, '--json')
+  const unimported = await cmodWith(target, outside, 'sessions', 'read', 'messages', session, '--json')
+  const imported = await cmodWith(target, outside, 'sessions', 'import', file, '--json')
+  const after = await cmodWith(target, outside, 'sessions', 'read', 'messages', session, '--json')
+  serving.child.kill()
+  receiving.child.kill()
+
+  const messages = [
+    { id: 'u1', type: 'prompt', at: at(0), session, context: 1, turn: 'u1', text: 'Rename the tree pane', from: { type: 'person' } },
+    { id: 'a1', type: 'reply', at: at(1), session, context: 1, turn: 'u1', text: 'I will find it first.' },
+  ]
+  expect([exported.exitCode, exported.stderr, (JSON.parse(exported.stdout) as { session: string }).session]).toEqual([0, '', session])
+  expect([read.exitCode, read.stderr, JSON.parse(read.stdout)]).toEqual([0, '', messages])
+  expect(unimported.exitCode).toBe(1)
+  expect([imported.exitCode, imported.stderr, JSON.parse(imported.stdout)]).toEqual([0, '', { session }])
+  expect([after.exitCode, after.stderr, JSON.parse(after.stdout)]).toEqual([0, '', messages])
+})
+
+test.concurrent('an import under a new id and title holds no row of the old id', async () => {
+  const [source, target] = [await temporaryHome(), await temporaryHome()]
+  const [old, renamed] = ['7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19', 'a1b2c3d4-0000-4000-8000-00000000abcd']
+  const project = join(source, 'work/app')
+  const folder = project.replace(/[^A-Za-z0-9]/g, '-')
+  const at = (minute: number) => `2026-12-09T10:0${minute}:00.000Z`
+  const rows = [
+    { type: 'user', uuid: 'u1', sessionId: old, timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } },
+    { type: 'assistant', uuid: 'a1', sessionId: old, timestamp: at(1), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'I will find it first.' }] } },
+  ]
+  await writeFiles(source, {
+    [`.claude/projects/${folder}/${old}.jsonl`]: rows.map((row) => `${JSON.stringify(row)}\n`).join(''),
+    [`.claude/projects/${folder}/${old}/subagents/agent-a1.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'x1', sessionId: old, timestamp: at(2), message: { role: 'user', content: 'find the pane file' } })}\n`,
+    [`.claude/file-history/${old}/abc@v1`]: 'first',
+    [`.claude/tasks/session-${old.slice(0, 8)}/1.json`]: '{"id":"1"}',
+  })
+  const [serving, receiving] = [startCmod(source, 'serve'), startCmod(target, 'serve')]
+  await Promise.all([serving.firstLine(), receiving.firstLine()])
+  const file = join(source, 'export')
+
+  await cmodWith(source, outside, 'sessions', 'export', old, '--output', file)
+  const imported = await cmodWith(target, outside, 'sessions', 'import', file, '--id', renamed, '--title', 'Conflicted copy', '--json')
+  const read = await cmodWith(target, outside, 'sessions', 'read', 'messages', renamed, '--json')
+  const unmoved = await cmodWith(target, outside, 'sessions', 'read', 'messages', old, '--json')
+  serving.child.kill()
+  receiving.child.kill()
+
+  const held = [...new Bun.Glob('**/*').scanSync({ cwd: join(target, '.claude'), onlyFiles: true, dot: true })]
+  const transcript = held.filter((path) => path.endsWith(`${renamed}.jsonl`))
+  const lines = readFileSync(join(target, '.claude', transcript[0] as string), 'utf8').trimEnd().split('\n')
+  expect([imported.exitCode, imported.stderr, JSON.parse(imported.stdout)]).toEqual([0, '', { session: renamed }])
+  expect([read.exitCode, read.stderr, (JSON.parse(read.stdout) as { id: string; session: string }[]).map((message) => [message.id, message.session])]).toEqual([0, '', [['u1', renamed], ['a1', renamed]]])
+  expect(unmoved.exitCode).toBe(1)
+  expect(held.filter((path) => path.includes(old) || path.includes(old.slice(0, 8))).concat(held.filter((path) => readFileSync(join(target, '.claude', path), 'utf8').includes(old)))).toEqual([])
+  expect(JSON.parse(lines.at(-1) as string)).toEqual({ type: 'custom-title', customTitle: 'Conflicted copy', sessionId: renamed })
+  expect(held.some((path) => path === `tasks/session-${renamed.slice(0, 8)}/1.json`)).toBe(true)
+})
+
 test.concurrent('cmod sessions names the fix when no cmod serve answers', async () => {
   const home = await temporaryHome()
 

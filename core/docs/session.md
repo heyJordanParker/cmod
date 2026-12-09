@@ -91,8 +91,8 @@ type Harness = {
   launch(intent: LaunchIntent): LaunchSpec
   fork(source: string, options?: { at?: string }): string
   exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
-  importSession(from: { path: string }): { native: string }
-  snapshot(of: { native: string } | { exports: string[] }): Snapshot
+  importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
+  readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { task?: string; turn?: string; after?: string; around?: string; surrounding?: number; context?: number; last?: number; all?: true }): unknown
   list(): HarnessRunning[]
   events: { Change: { harness: string; native: string; part: 'discovered' | 'messages' | 'status' | 'running' | 'ended' } }
 }
@@ -106,7 +106,8 @@ type LaunchSpec = { program: string; args: string[]; env: Record<string, string>
 - `model`, `effort`, and `agentType` reach every harness. `options` holds every other field of the task, which the harness takes or refuses by name. Claude Code takes `compactAt`.
 - `fork` writes a copy of the session's conversation, whole or through the message `at` names, and answers the copy's id, which `cmod serve` then launches with `kind: 'resume'`.
 - `list` answers every process the harness runs now, as `docker ps` does, with the harness's own words already turned into `status`. `cmod serve` keeps that list in memory and reads it again after each `Change`, so no client reads a harness's files. `isHosted` is true for a process the harness hosts itself, such as a Claude Code background session, which `cmod serve` ends only through the harness's `stop`, never by signal.
-- `exportSession` writes the session's files to `path`, only what changed after `since` when given, and answers the cursor of the next export. `importSession` places an export on this computer. `snapshot` reads a session, or a chain of exports, as `cmod sessions read` reads it.
+- `exportSession` writes the session's files to `path`, only what changed after `since` when given, and answers the cursor of the next export. The file's first line is its header, `{"format":"cmod-export","version":2,"harness":"claude-code","session":…,"roots":{…},"cwd":…}`, and `cmod serve` reads only its `format` and `harness`, so it knows which harness imports the file. Each later line names an entry, `{ name, from, length }` with `kind: 'lines'` for lines of a shared history file, and `length` bytes follow it, or `{ name, isRemoved: true }` for a file that went away since `since`. The harness owns everything after the first line. An export with `since` runs on a running session without pausing it: it writes the bytes appended since the cursor for an appended file, the whole file for a file whose modification time or size changed, and looks for the files a transcript names only in the bytes appended since the cursor, which the cursor remembers. `importSession` imports each file of `paths` in order onto this computer, with every path in the session rewritten from the exporting computer's roots to this computer's, the folder the session ran in set to `cwd` when given, a removal deleting its file, and the session placed under `native` with `title` as its name when given. `readExports` imports the files into a temporary folder, indexes them in memory, and answers what `cmod/Sessions` `read` answers for that part and options.
+- `cmod/Sessions` `export(session, { path, since? })` answers `{ cursor }`, and `import({ paths, cwd?, id?, title? })` answers `{ session }` only once it is indexed, so an `open` or `read` right after it finds the session. `cmod serve` finds the harness: the one that runs the session for an export, and the one each file's header names for an import and for `read` with `exports`. A file is read and written on the computer whose `cmod serve` is asked.
 
 ## Session
 

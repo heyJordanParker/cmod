@@ -1060,6 +1060,18 @@ export function readState(history: History, request: { readonly session: Session
   return goal === undefined ? state : { ...state, goal }
 }
 
+export function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: TaskId } {
+  return options['task'] === undefined ? {} : { task: TaskId.parse(options['task']) }
+}
+
+export function text(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, string>> {
+  return typeof options[key] === 'string' ? { [key]: options[key] } : {}
+}
+
+export function count(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, number>> {
+  return typeof options[key] === 'number' ? { [key]: options[key] } : {}
+}
+
 export function readGoal(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): GoalData {
   if (request.task === undefined) return { text: readState(history, request).goal ?? '' }
   const saved = savedGoal(request.task)

@@ -20,13 +20,13 @@ import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
-import { changeProcesses, harnessNamed, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
+import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, isAlive, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
-import { foldersIn, hasTranscript, readUsage, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
+import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
@@ -302,7 +302,26 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           record: recordScopeOf(options['record']),
         })
       },
+      async export(session, to, context) {
+        const running = firstRunning(session)
+        const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions() }) : undefined
+        const harness = running?.native.harness ?? found?.harness
+        if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        return (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), to)
+      },
+      async import(from) {
+        const harness = await harnessOfExports(from.paths)
+        const { native } = await harness.importSession({ paths: from.paths, ...(from.cwd === undefined ? {} : { cwd: from.cwd }), ...(from.id === undefined ? {} : { native: from.id }), ...(from.title === undefined ? {} : { title: from.title }) })
+        const session = sessionOfNative({ harness: HarnessId.parse((await harness.capabilities()).harness), id: NativeId.parse(native) })
+        await index.indexSessions([session])
+        return { session }
+      },
       async read(session, part, options, registeredSession) {
+        if (options['exports'] !== undefined) {
+          const exports = options['exports']
+          if (!Array.isArray(exports) || exports.length === 0 || !exports.every((path) => typeof path === 'string')) throw new RpcError(rpcCodes.invalidParams, 'read takes exports as the export files to read, a list of paths.')
+          return (await harnessOfExports(exports)).readExports(exports, part, options)
+        }
         const project = typeof options['project'] === 'string' ? options['project'] : (registeredSession(session)?.project ?? '')
         const task = taskOf(options)
         if (!hasTranscript(session, project)) {
@@ -418,6 +437,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const localProviders = async () => routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }))
   const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
+  const harnessOfExports = async (paths: readonly string[]): Promise<Harness> => {
+    const names = [...new Set(await Promise.all(paths.map(harnessOfExport)))]
+    const [name] = names
+    if (names.length !== 1 || name === undefined) throw new Error(`The export files come from ${names.join(' and ')}, and cmod reads the files of one harness at a time.`)
+    return harnessNamed(localHarnesses, name)
+  }
   const summaryOf = (each: Running) => ({ status: JSON.stringify([each.status, each.waitingFor]), name: each.title })
   let known = new Map<SessionId, ReturnType<typeof summaryOf>>()
   const runningListeners = new Set<() => void>()
@@ -1097,10 +1122,6 @@ export function answeredOlderPlugin(request: Request): Promise<Response> | undef
   })
 }
 
-function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: TaskId } {
-  return options['task'] === undefined ? {} : { task: TaskId.parse(options['task']) }
-}
-
 function recordScopeOf(given: unknown): RecordScope {
   if (!isObject(given)) return {}
   const { session, task, turn, context, isAgent } = given
@@ -1111,14 +1132,6 @@ function recordScopeOf(given: unknown): RecordScope {
     ...(typeof context === 'number' ? { context } : {}),
     ...(isAgent === true ? { isAgent } : {}),
   }
-}
-
-function text(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, string>> {
-  return typeof options[key] === 'string' ? { [key]: options[key] } : {}
-}
-
-function count(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, number>> {
-  return typeof options[key] === 'number' ? { [key]: options[key] } : {}
 }
 
 function emptyPart(part: string): unknown {

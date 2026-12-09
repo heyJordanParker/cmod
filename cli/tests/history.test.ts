@@ -228,6 +228,13 @@ test('messages reads a conversation as typed messages placed in their context an
   expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--turn', 'p1'))).toEqual(['p1'])
 })
 
+test('read --exports takes only the parts an export holds, and --exports belongs to read alone', async () => {
+  const home = await temporaryHome()
+
+  expect(await cmod(home, 'sessions', 'list', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions takes --exports only with read <part> <session>.\n' })
+  expect(await cmod(home, 'sessions', 'read', 'mail', 's1', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions read takes --exports only with messages, turns, contexts, tasks, goal, usage, state, not mail.\n' })
+})
+
 test("read --transcripts reads a copied Claude Code folder's conversation through an index of its own, so cmod's index never lists it", async () => {
   const home = await temporaryHome()
   const copied = join(home, 'copied')

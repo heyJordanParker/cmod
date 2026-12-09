@@ -1,19 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { NativeId, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runtime/claude-code-process.js'
-import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
+import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode } from '../claude.js'
-import { folderOf, getSession, indexPaths, leadingJson, openHistory, projectsFolder, readGoal, readMessages, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, transcriptPaths } from '../history.js'
+import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths } from '../history.js'
+import { exportFormat } from '../launch.js'
 import { observe } from '../observer.js'
 import { writeAtomically } from '../files.js'
 import { capture, cmodArgv, isAlive } from '../process.js'
 import { configRoot } from '../settings.js'
+import { relocate, type Roots as Relocated } from './relocate.js'
 
 export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, canFork: true, canResume: true }
 
@@ -255,154 +257,319 @@ export async function fork(source: NativeId, { at }: { readonly at?: string } = 
   return forked
 }
 
-export type Snapshot = { readonly session: SessionData; readonly messages: readonly unknown[]; readonly turns: readonly unknown[]; readonly tasks: readonly unknown[]; readonly goal: string; readonly usage: unknown }
-
-export function snapshot(of: { readonly native: NativeId } | { readonly exports: readonly string[] }): Snapshot {
-  if ('native' in of) return snapshotHere(indexedAs(of.native), false)
-  const [first] = of.exports
-  if (first === undefined) throw new Error('snapshot takes at least one export file.')
-  const folder = mkdtempSync(join(tmpdir(), 'cmod-snapshot-'))
-  const before = process.env['CLAUDE_CONFIG_DIR']
+export function readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): unknown {
+  const folder = mkdtempSync(join(tmpdir(), 'cmod-exports-'))
+  const before = { CLAUDE_CONFIG_DIR: process.env['CLAUDE_CONFIG_DIR'], XDG_DATA_HOME: process.env['XDG_DATA_HOME'] }
   try {
-    const roots: Roots = { claude: join(folder, 'claude'), cmod: join(folder, 'cmod'), home: homedir() }
-    let { native } = importSession({ path: first }, roots)
-    for (const path of of.exports.slice(1)) native = importSession({ path }, roots).native
-    process.env['CLAUDE_CONFIG_DIR'] = roots.claude
-    return snapshotHere(indexedAs(native), true)
+    const machine: Machine = { ...machineHere(), claude: join(folder, 'claude'), cmod: dataFolder(storeFolder({ XDG_DATA_HOME: join(folder, 'share') }), 'cmod') }
+    const { native } = importSession({ paths: exports }, machine)
+    process.env['CLAUDE_CONFIG_DIR'] = machine.claude
+    process.env['XDG_DATA_HOME'] = join(folder, 'share')
+    return readImported(indexedAs(native), part, options)
   } finally {
-    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
-    else process.env['CLAUDE_CONFIG_DIR'] = before
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
     rmSync(folder, { recursive: true, force: true })
   }
 }
 
-function snapshotHere(session: SessionId, isImported: boolean): Snapshot {
+function readImported(session: SessionId, part: string, options: Readonly<Record<string, unknown>>): unknown {
   const [main] = sessionTranscripts(session, '')
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(configRoot(), 'projects')}.`)
   const project = cwdOf(main.path)
-  const history = openHistory({ isInMemory: isImported })
+  const history = openHistory({ isInMemory: true })
   try {
-    if (isImported) indexPaths(history, sessionTranscripts(session, project).map((transcript) => transcript.path))
+    indexPaths(history, sessionTranscripts(session, project).map((transcript) => transcript.path))
     refreshSession(history, session, project)
-    const request = { session, project }
-    const found = getSession(history, { ...request, held: [] })
-    if (found === undefined) throw new Error(`The index holds no session ${session}.`)
-    return { session: found, messages: readMessages(history, request), turns: readTurns(history, request), tasks: readTasks(history, request), goal: readGoal(history, request).text, usage: readUsage(request) }
+    const request = { session, project, ...taskOf(options) }
+    if (part === 'messages') return readMessages(history, { ...request, ...text('turn', options), ...text('after', options), ...count('last', options), ...text('around', options), ...count('surrounding', options) })
+    if (part === 'turns') return readTurns(history, { ...request, ...count('context', options), ...count('last', options) })
+    if (part === 'contexts') return readContexts(history, request)
+    if (part === 'tasks') return readTasks(history, { ...request, ...(options['all'] === true ? { isNested: true } : {}) })
+    if (part === 'goal') return readGoal(history, request)
+    if (part === 'usage') return readUsage(request)
+    if (part === 'state') return readState(history, { session, project })
+    throw new Error(`An export holds no part ${part}. Read messages, turns, contexts, tasks, goal, usage, or state.`)
   } finally {
     history.close()
   }
 }
 
-export const exportFormat = 'claude-code-export'
+export type Roots = Relocated & { readonly cmod: string }
 
-const exportVersion = 1
+export type Machine = Omit<Roots, 'checkout'>
+
+const exportVersion = 2
 
 const chunkBytes = 8 * 1024 * 1024
 
-export type Roots = { readonly claude: string; readonly cmod: string; readonly home: string }
+const tailBytes = 64 * 1024
 
-type Header = { readonly format: string; readonly version: number; readonly session: string; readonly home: string; readonly cwd: string; readonly project: string }
+type Header = { readonly format: string; readonly version: number; readonly harness: string; readonly session: string; readonly roots: Roots; readonly cwd: string }
 
-type Entry = { readonly name: string; readonly from: number; readonly length: number }
+type Copied = { readonly name: string; readonly from: number; readonly length: number; readonly kind?: 'lines' }
+
+type Removed = { readonly name: string; readonly isRemoved: true }
+
+type Entry = Copied | Removed
 
 type Marks = Readonly<Record<string, string>>
 
-type SessionFile = { readonly name: string; readonly path: string; readonly isAppended: boolean }
+type Cursor = { readonly marks: Marks; readonly named: readonly string[]; readonly cwd?: string }
 
-export function rootsHere(): Roots {
-  return { claude: configRoot(), cmod: dataFolder(storeFolder(process.env), 'cmod'), home: homedir() }
+const historyName = 'claude/history.jsonl'
+
+type SessionFile = { readonly name: string; readonly path: string; readonly mode: 'appended' | 'whole' | 'lines' }
+
+export function machineHere(): Machine {
+  return {
+    home: homedir(),
+    claude: configRoot(),
+    claudeTmp: join(realpathSync(process.env['CLAUDE_CODE_TMPDIR'] || '/tmp'), `claude-${process.getuid?.() ?? 0}`),
+    cmod: dataFolder(storeFolder(process.env), 'cmod'),
+  }
 }
 
-export function exportSession(session: NativeId, to: { readonly path: string; readonly since?: string }, roots: Roots = rootsHere()): { readonly cursor: string } {
-  const files = sessionFiles(session, roots)
-  const main = files[0]
-  if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(roots.claude, 'projects')}.`)
-  const before = to.since === undefined ? {} : marksOf(to.since)
+function checkoutOf(cwd: string): string {
+  for (let folder = cwd; ; folder = dirname(folder)) {
+    if (existsSync(join(folder, '.git'))) return folder
+    if (dirname(folder) === folder) return cwd
+  }
+}
+
+export function exportSession(session: NativeId, to: { readonly path: string; readonly since?: string }, given: Roots | Machine = machineHere()): { readonly cursor: string } {
+  const before: Cursor = to.since === undefined ? { marks: {}, named: [] } : cursorOf(to.since)
+  const main = transcriptOf(session, given.claude, before)
+  if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(given.claude, 'projects')}.`)
+  const cwd = before.cwd ?? cwdOf(main)
+  const roots: Roots = 'checkout' in given ? given : { ...given, checkout: checkoutOf(cwd) }
+  const owned = sessionFiles(session, main, roots).flatMap((file) => seen(file, before.marks) ?? [])
+  const appended = owned.filter(({ file, from, end }) => file.mode === 'appended' && end > from)
+  const isScanned = to.since === undefined || appended.length > 0
+  const plans = isScanned ? filesUnder(join(roots.claude, 'plans')) : []
+  const pastes = isScanned ? filesUnder(join(roots.claude, 'paste-cache'), 1) : []
+  const found = namedIn(appended.map(({ file, from, end }) => ({ path: file.path, from, end })), plans, pastes)
+  const whole = (path: string): SessionFile => ({ name: `claude/${relative(roots.claude, path)}`, path, mode: 'whole' })
+  const candidates = isScanned ? [...plans, ...pastes].map(whole).filter((file) => found.has(file.path) || before.named.includes(file.name)) : before.named.map((name) => whole(join(roots.claude, name.slice('claude/'.length))))
+  const named = candidates.flatMap((file) => seen(file, before.marks) ?? [])
   const out = openSync(to.path, 'w')
   const marks: Record<string, string> = {}
   try {
-    const header: Header = { format: exportFormat, version: exportVersion, session, home: roots.home, cwd: cwdOf(main.path), project: relative(join(roots.claude, 'projects'), dirname(main.path)) }
+    const header: Header = { format: exportFormat, version: exportVersion, harness: claudeCodeHarness, session, roots, cwd }
     writeSync(out, `${JSON.stringify(header)}\n`)
-    for (const file of files) {
-      const { size, mtimeMs } = statSync(file.path)
-      if (file.isAppended) {
-        const end = lastLineEnd(file.path, size)
-        const known = Number(before[file.name] ?? 0)
-        const from = known <= end ? known : 0
-        marks[file.name] = String(end)
+    for (const { file, size, mtimeMs, from, end } of [...owned, ...named]) {
+      if (file.mode === 'whole') {
+        const mark = `${mtimeMs}:${size}`
+        marks[file.name] = mark
+        if (before.marks[file.name] !== mark) copyInto(out, { name: file.name, from: 0, length: size }, file.path)
+        continue
+      }
+      marks[file.name] = `${size}:${end}`
+      if (file.mode === 'appended') {
         if (end > from) copyInto(out, { name: file.name, from, length: end - from }, file.path)
         continue
       }
-      const mark = `${mtimeMs}:${size}`
-      marks[file.name] = mark
-      if (before[file.name] !== mark) copyInto(out, { name: file.name, from: 0, length: size }, file.path)
+      const lines = end > from ? linesOf(file.path, from, end, session) : Buffer.alloc(0)
+      if (lines.length === 0) continue
+      writeSync(out, `${JSON.stringify({ name: file.name, from, length: lines.length, kind: 'lines' } satisfies Entry)}\n`)
+      writeSync(out, lines)
+    }
+    for (const name of Object.keys(before.marks)) {
+      if (name !== historyName && marks[name] === undefined) writeSync(out, `${JSON.stringify({ name, isRemoved: true } satisfies Entry)}\n`)
     }
   } finally {
     closeSync(out)
   }
-  return { cursor: Buffer.from(JSON.stringify(marks)).toString('base64url') }
+  return { cursor: Buffer.from(JSON.stringify({ marks, named: named.map(({ file }) => file.name), cwd } satisfies Cursor)).toString('base64url') }
 }
 
-export function importSession(from: { readonly path: string }, roots: Roots = rootsHere()): { readonly native: NativeId } {
-  const input = openSync(from.path, 'r')
+function transcriptOf(session: string, claude: string, before: Cursor): string | undefined {
+  const known = Object.keys(before.marks).find((name) => name.startsWith('claude/projects/') && name.endsWith(`/${session}.jsonl`) && name.split('/').length === 4)
+  if (known !== undefined && existsSync(join(claude, known.slice('claude/'.length)))) return join(claude, known.slice('claude/'.length))
+  const projects = join(claude, 'projects')
+  return existsSync(projects) ? readdirSync(projects).map((folder) => join(projects, folder, `${session}.jsonl`)).find((path) => existsSync(path)) : undefined
+}
+
+type Seen = { readonly file: SessionFile; readonly size: number; readonly mtimeMs: number; readonly from: number; readonly end: number }
+
+function seen(file: SessionFile, marks: Marks): Seen | undefined {
+  const stat = statSync(file.path, { throwIfNoEntry: false })
+  if (stat === undefined) return undefined
+  const { size, mtimeMs } = stat
+  if (file.mode === 'whole') return { file, size, mtimeMs, from: 0, end: size }
+  const [markedSize, markedEnd = 0] = (marks[file.name] ?? '').split(':').map(Number)
+  const end = markedSize === size ? markedEnd : lastLineEnd(file.path, size)
+  return { file, size, mtimeMs, from: markedEnd <= end ? markedEnd : 0, end }
+}
+
+export function importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }, machine: Machine = machineHere()): { readonly native: NativeId } {
+  let native: NativeId | undefined
+  for (const path of from.paths) {
+    const imported = importFile(path, from, machine)
+    if (native !== undefined && native !== imported) throw new Error(`${path} holds session ${imported}, and the export before it holds session ${native}.`)
+    native = imported
+  }
+  if (native === undefined) throw new Error('importSession takes at least one export file.')
+  return { native }
+}
+
+const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+function importFile(path: string, given: { readonly cwd?: string; readonly native?: string; readonly title?: string }, machine: Machine): NativeId {
+  if (given.native !== undefined && !sessionIdPattern.test(given.native)) throw new Error(`Claude Code places a session only under a lowercase UUID, not ${given.native}.`)
+  const input = openSync(path, 'r')
   try {
     const reader = lineReader(input)
-    const header = headerOf(reader.line(), from.path)
-    const cwd = movedPath(header.cwd, header.home, roots.home)
-    const project = cwd === header.cwd ? header.project : projectFolderOf(cwd)
-    const recordPath = join(roots.cmod, 'imports', `${header.session}.json`)
+    const header = headerOf(reader.line(), path)
+    const session = NativeId.parse(given.native ?? header.session)
+    const renamed = (text: string): string => (session === header.session ? text : text.replaceAll(header.session, session).replaceAll(`session-${header.session.slice(0, 8)}`, `session-${session.slice(0, 8)}`))
+    const cwd = given.cwd ?? movedPath(header.cwd, header.roots.home, machine.home)
+    const below = relative(header.roots.checkout, header.cwd)
+    const checkout = below !== '' && cwd.endsWith(`/${below}`) ? cwd.slice(0, -below.length - 1) : cwd
+    const to: Roots = { ...machine, checkout }
+    const project = projectFolderOf(cwd)
+    const recordPath = join(machine.cmod, 'imports', `${session}.json`)
     const held: Record<string, number> = existsSync(recordPath) ? (JSON.parse(readFileSync(recordPath, 'utf8')) as Record<string, number>) : {}
     for (let line = reader.line(); line !== undefined; line = reader.line()) {
-      const entry = entryOf(line, from.path)
-      const target = targetOf(entry.name, header.project, project, roots)
-      if (entry.from > 0 && held[entry.name] !== entry.from) throw new Error(`${from.path} continues ${entry.name} from byte ${entry.from}, and this computer holds ${held[entry.name] ?? 0} bytes of it from earlier imports. Import the exports before it first.`)
+      const entry = entryOf(line, path)
+      const name = renamed(entry.name)
+      const { source } = placesOf(entry.name, header.roots, machine, project)
+      const { target } = placesOf(name, header.roots, machine, project)
+      if ('isRemoved' in entry) {
+        rmSync(target, { force: true })
+        delete held[name]
+        continue
+      }
+      const moved = (chunk: Uint8Array): Uint8Array => {
+        const bytes = relocate(chunk, source, header.roots, to).bytes
+        return session === header.session || entry.name.startsWith('claude/file-history/') ? bytes : withSession(bytes, header.session, session)
+      }
+      if (entry.kind === 'lines') {
+        const chunks: Uint8Array[] = []
+        reader.bytes(entry.length, (chunk) => void chunks.push(moved(chunk)))
+        appendNewLines(target, Buffer.concat(chunks).toString('utf8'))
+        continue
+      }
+      if (entry.from > 0 && held[name] !== entry.from) throw new Error(`${path} continues ${name} from byte ${entry.from}, and this computer holds ${held[name] ?? 0} bytes of it from earlier imports. Import the exports before it first.`)
       mkdirSync(dirname(target), { recursive: true })
       const out = openSync(target, entry.from === 0 ? 'w' : 'a')
       try {
-        const isTranscript = entry.name.endsWith('.jsonl')
-        reader.bytes(entry.length, (chunk) => void writeSync(out, isTranscript ? movedRows(chunk, header.home, roots.home) : chunk))
+        reader.bytes(entry.length, (chunk) => void writeSync(out, moved(chunk)))
       } finally {
         closeSync(out)
       }
-      held[entry.name] = entry.from + entry.length
+      held[name] = entry.from + entry.length
     }
+    if (given.title !== undefined) appendFileSync(join(machine.claude, 'projects', project, `${session}.jsonl`), `${JSON.stringify({ type: 'custom-title', customTitle: given.title, sessionId: session })}\n`)
     mkdirSync(dirname(recordPath), { recursive: true })
     writeFileSync(`${recordPath}.next`, JSON.stringify(held))
     renameSync(`${recordPath}.next`, recordPath)
-    return { native: NativeId.parse(header.session) }
+    return session
   } finally {
     closeSync(input)
   }
 }
 
-function sessionFiles(session: string, roots: Roots): SessionFile[] {
-  const projects = join(roots.claude, 'projects')
-  const main = existsSync(projects) ? readdirSync(projects).map((folder) => join(projects, folder, `${session}.jsonl`)).find((path) => existsSync(path)) : undefined
-  if (main === undefined) return []
-  const files: SessionFile[] = [{ name: claudeName(main, roots), path: main, isAppended: true }]
-  const own = join(dirname(main), session)
-  for (const path of filesUnder(own)) files.push({ name: claudeName(path, roots), path, isAppended: path.endsWith('.jsonl') })
-  for (const path of [join(roots.cmod, 'goals', `${session}.txt`)].filter((each) => existsSync(each))) files.push({ name: `cmod/${relative(roots.cmod, path)}`, path, isAppended: false })
-  return files
+function withSession(chunk: Uint8Array, from: string, to: string): Uint8Array {
+  const buffer = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  if (!buffer.includes(from) || buffer.subarray(0, 8000).includes(0)) return chunk
+  return Buffer.from(buffer.toString('utf8').replaceAll(from, to))
 }
 
-function claudeName(path: string, roots: Roots): string {
-  return `claude/${relative(roots.claude, path)}`
+function appendNewLines(target: string, text: string): void {
+  const held = existsSync(target) ? readFileSync(target, 'utf8') : ''
+  const known = new Set(held.split('\n'))
+  const fresh = text.split('\n').filter((line) => line !== '' && !known.has(line))
+  if (fresh.length === 0) return
+  mkdirSync(dirname(target), { recursive: true })
+  appendFileSync(target, `${held === '' || held.endsWith('\n') ? '' : '\n'}${fresh.join('\n')}\n`)
 }
 
-function filesUnder(folder: string): string[] {
+const isTransient = (path: string): boolean => basename(path).startsWith('.') || /\.tmp\.[0-9a-f]+$/.test(path)
+
+function sessionFiles(session: string, main: string, roots: Roots): SessionFile[] {
+  const claude = (path: string, mode: SessionFile['mode']): SessionFile => ({ name: `claude/${relative(roots.claude, path)}`, path, mode })
+  const own = filesUnder(join(dirname(main), session))
+  const folders = [join(roots.claude, 'file-history', session), join(roots.claude, 'session-env', session), join(roots.claude, 'tasks', session), join(roots.claude, 'tasks', `session-${session.slice(0, 8)}`)]
+  const goal = join(roots.cmod, 'goals', `${session}.txt`)
+  return [
+    claude(main, 'appended'),
+    ...own.map((path) => claude(path, path.endsWith('.jsonl') ? 'appended' : 'whole')),
+    ...folders.flatMap((folder) => filesUnder(folder)).map((path) => claude(path, 'whole')),
+    claude(join(roots.claude, 'history.jsonl'), 'lines'),
+    { name: `cmod/${relative(roots.cmod, goal)}`, path: goal, mode: 'whole' },
+  ]
+}
+
+function filesUnder(folder: string, depth = Infinity): string[] {
   if (!existsSync(folder)) return []
-  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? filesUnder(join(folder, entry.name)) : entry.isFile() ? [join(folder, entry.name)] : []))
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(folder, entry.name)
+    if (isTransient(path)) return []
+    return entry.isDirectory() ? (depth > 1 ? filesUnder(path, depth - 1) : []) : entry.isFile() ? [path] : []
+  })
 }
 
-function targetOf(name: string, exported: string, project: string, roots: Roots): string {
+const hashMarks = [Buffer.from('contentHash":"'), Buffer.from('contentHash\\":\\"')]
+
+const markOverlapBytes = 512
+
+function namedIn(appended: readonly { readonly path: string; readonly from: number; readonly end: number }[], plans: readonly string[], pastes: readonly string[]): Set<string> {
+  const named = new Set<string>()
+  const planNames = plans.map((path) => ({ path, name: Buffer.from(basename(path)) }))
+  const pasteOf = new Map(pastes.map((path) => [basename(path).replace(/\.[^.]*$/, ''), path]))
+  const buffer = Buffer.alloc(chunkBytes + markOverlapBytes)
+  for (const { path: transcript, from, end } of appended) {
+    if (end <= from) continue
+    const handle = openSync(transcript, 'r')
+    try {
+      for (let at = from; at < end; at += chunkBytes) {
+        const chunk = buffer.subarray(0, readSync(handle, buffer, 0, Math.min(buffer.length, end - at), at))
+        for (const { path, name } of planNames) if (chunk.includes(name)) named.add(path)
+        for (const mark of hashMarks) {
+          for (let found = chunk.indexOf(mark); found >= 0; found = chunk.indexOf(mark, found + 1)) {
+            const hash = /^[0-9a-f]+/.exec(chunk.toString('latin1', found + mark.length, found + mark.length + 130))?.[0]
+            const paste = hash === undefined ? undefined : pasteOf.get(hash)
+            if (paste !== undefined) named.add(paste)
+          }
+        }
+      }
+    } finally {
+      closeSync(handle)
+    }
+  }
+  return named
+}
+
+function linesOf(path: string, from: number, end: number, session: string): Buffer {
+  const bytes = Buffer.alloc(end - from)
+  const handle = openSync(path, 'r')
+  try {
+    for (let done = 0; done < bytes.length; ) {
+      const read = readSync(handle, bytes, done, bytes.length - done, from + done)
+      if (read === 0) throw new Error(`${path} ended at byte ${from + done} while cmod exported it.`)
+      done += read
+    }
+  } finally {
+    closeSync(handle)
+  }
+  const own = bytes.toString('utf8').split('\n').filter((line) => {
+    const row = line.includes(session) ? leadingJson(line) : undefined
+    return isObject(row) && row['sessionId'] === session
+  })
+  return Buffer.from(own.map((line) => `${line}\n`).join(''))
+}
+
+function placesOf(name: string, from: Roots, machine: Machine, project: string): { readonly source: string; readonly target: string } {
   const [root, ...rest] = name.split('/')
   const inside = rest.join('/')
   if (inside.split('/').includes('..') || rest.length === 0) throw new Error(`The export names ${name}, which is outside a session's files.`)
-  if (root === 'cmod') return join(roots.cmod, inside)
+  if (root === 'cmod') return { source: join(from.cmod, inside), target: join(machine.cmod, inside) }
   if (root !== 'claude') throw new Error(`The export names ${name}, whose root is neither claude nor cmod.`)
-  const projectPrefix = `projects/${exported}/`
-  return join(roots.claude, inside.startsWith(projectPrefix) ? `projects/${project}/${inside.slice(projectPrefix.length)}` : inside)
+  const [folder, , ...below] = rest
+  return { source: join(from.claude, inside), target: join(machine.claude, folder === 'projects' ? join('projects', project, ...below) : inside) }
 }
 
 function projectFolderOf(cwd: string): string {
@@ -411,19 +578,6 @@ function projectFolderOf(cwd: string): string {
 
 function movedPath(path: string, from: string, to: string): string {
   return from === to || (path !== from && !path.startsWith(`${from}/`)) ? path : `${to}${path.slice(from.length)}`
-}
-
-function movedRows(chunk: Uint8Array, from: string, to: string): Uint8Array {
-  if (from === to) return chunk
-  const text = Buffer.from(chunk).toString('utf8')
-  const lines = text.split('\n').map((line) => {
-    if (!line.includes(from)) return line
-    const row = leadingJson(line)
-    if (!isObject(row) || typeof row['cwd'] !== 'string') return line
-    const cwd = movedPath(row['cwd'], from, to)
-    return cwd === row['cwd'] ? line : JSON.stringify({ ...row, cwd })
-  })
-  return Buffer.from(lines.join('\n'))
 }
 
 function cwdOf(transcript: string): string {
@@ -444,7 +598,7 @@ function cwdOf(transcript: string): string {
 function lastLineEnd(path: string, size: number): number {
   const handle = openSync(path, 'r')
   try {
-    const tail = Buffer.alloc(Math.min(size, chunkBytes))
+    const tail = Buffer.alloc(Math.min(size, tailBytes))
     for (let end = size; end > 0; end -= tail.length) {
       const start = Math.max(0, end - tail.length)
       const read = readSync(handle, tail, 0, end - start, start)
@@ -457,7 +611,7 @@ function lastLineEnd(path: string, size: number): number {
   }
 }
 
-function copyInto(out: number, entry: Entry, path: string): void {
+function copyInto(out: number, entry: Copied, path: string): void {
   writeSync(out, `${JSON.stringify(entry)}\n`)
   const handle = openSync(path, 'r')
   try {
@@ -519,20 +673,22 @@ function headerOf(line: string | undefined, path: string): Header {
   const header: unknown = line === undefined ? undefined : JSON.parse(line)
   if (!isObject(header) || header['format'] !== exportFormat) throw new Error(`${path} is not a ${exportFormat} file.`)
   if (header['version'] !== exportVersion) throw new Error(`${path} is version ${String(header['version'])} of ${exportFormat}, and this cmod reads version ${exportVersion}. Update cmod.`)
-  for (const key of ['session', 'home', 'cwd', 'project']) if (typeof header[key] !== 'string') throw new Error(`${path} names no ${key} in its header.`)
+  for (const key of ['harness', 'session', 'cwd']) if (typeof header[key] !== 'string') throw new Error(`${path} names no ${key} in its header.`)
+  const roots = header['roots']
+  for (const key of ['home', 'claude', 'claudeTmp', 'cmod', 'checkout']) if (!isObject(roots) || typeof roots[key] !== 'string') throw new Error(`${path} names no roots.${key} in its header.`)
   return header as Header
 }
 
 function entryOf(line: string, path: string): Entry {
   const entry: unknown = JSON.parse(line)
-  if (!isObject(entry) || typeof entry['name'] !== 'string' || typeof entry['from'] !== 'number' || typeof entry['length'] !== 'number') throw new Error(`${path} holds an entry that names no name, from, and length.`)
+  if (!isObject(entry) || typeof entry['name'] !== 'string' || (entry['isRemoved'] !== true && (typeof entry['from'] !== 'number' || typeof entry['length'] !== 'number'))) throw new Error(`${path} holds an entry that names no name, or no from and length.`)
   return entry as Entry
 }
 
-function marksOf(cursor: string): Marks {
-  const marks: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
-  if (!isObject(marks) || !Object.values(marks).every((mark) => typeof mark === 'string')) throw new Error('since is not a cursor an export of this harness returned.')
-  return marks as Marks
+function cursorOf(cursor: string): Cursor {
+  const read: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))
+  if (!isObject(read) || !isObject(read['marks']) || !Object.values(read['marks']).every((mark) => typeof mark === 'string') || !Array.isArray(read['named']) || !read['named'].every((name) => typeof name === 'string') || (read['cwd'] !== undefined && typeof read['cwd'] !== 'string')) throw new Error('since is not a cursor an export of this harness returned.')
+  return read as Cursor
 }
 
 const tellMs = 200

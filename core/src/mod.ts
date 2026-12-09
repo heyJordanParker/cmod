@@ -124,7 +124,9 @@ declare module 'claude-code' {
         sessions(scope?: { project?: string; everyProject?: boolean; running?: boolean; since?: string; metadata?: Record<string, JsonValue> }):SessionWire[]
         session(session: string): SessionWire
         search(text: string, options?: { project?: string; everyProject?: boolean; running?: boolean; since?: string; metadata?: Record<string, JsonValue>; limit?: number; before?: { session: string; id: string }; record?: { session?: string; task?: string; turn?: string; context?: number; isAgent?: true } }): unknown[]
-        read(session: string, part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state' | 'mail', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; all?: true }): unknown
+        read(session: string, part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state' | 'mail', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; all?: true; exports?: string[] }): unknown
+        export(session: string, to: { path: string; since?: string }, context?: { project?: string; caller?: string }): { cursor: string }
+        import: (from: { paths: string[]; cwd?: string; id?: string; title?: string }, context?: { project?: string; caller?: string }) => { session: string }
         send(session: string, message: { type: 'prompt' | 'note'; text: string; as?: 'person'; from?: { session: string; title: string }; replyTo?: number }, context?: { project?: string; caller?: string; task?: string }): { id?: number; state: 'queued' | 'delivered' }
         abort(session: string, input: { turn?: string } | null, context?: { project?: string; caller?: string; task?: string }): void
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
@@ -149,8 +151,8 @@ declare module 'claude-code' {
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
         fork(source: string, options?: { at?: string }): string
         exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
-        importSession(from: { path: string }): { native: string }
-        snapshot(of: { native: string } | { exports: string[] }): { session: SessionWire; messages: unknown[]; turns: unknown[]; tasks: unknown[]; goal: string; usage: { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } } }
+        importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
+        readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown
       }
       events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' } }
     }

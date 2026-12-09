@@ -46,6 +46,9 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read metadata [<session>] [--json]
        cmod sessions read surfaces [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
+       cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
+       cmod sessions export <session> --output <file> [--since <cursor>] [--json]
+       cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
@@ -121,6 +124,24 @@ read --transcripts reads the conversation from the transcripts in
 <folder>/projects, a Claude Code folder such as one copied from another
 computer, through an index of its own that lives only while the command runs,
 so cmod's own index of this computer's conversations never lists it.
+
+export writes the session's files to --output, as docker export does, through
+the harness that runs the session, and prints the cursor of what it wrote. It
+never pauses a running session. With --since <cursor> it writes only the bytes
+appended since the export that printed that cursor, the whole of each other file
+that changed, and each file that went away as a removal, which import deletes.
+import reads the export files in order, as docker import does, through the
+harness the files name, puts the session on this computer under this computer's
+folders, and indexes it before it answers. --cwd names the folder it ran in
+here, and by default that is the exporting computer's folder moved to this
+home. --id <session> places the files under that new session id and --title
+<title> names it, with no launch. Both read and write files on the computer
+whose cmod serve they ask.
+
+read --exports reads the conversation from export files, in order, through an
+index of its own that lives only while the command runs, so cmod's own index of
+this computer's conversations never lists it. It reads the messages, turns,
+contexts, tasks, goal, usage, and state, with the flags the part takes.
 
 send sends the session a prompt, which it answers as its next turn, or with
 --note a note it reads with its next prompt, and prints the message's id and the
@@ -236,6 +257,14 @@ const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 const parts: readonly string[] = ['messages', 'turns', 'contexts', 'tasks', 'goal', 'usage', 'state', 'mail']
 
+const exportedParts: readonly string[] = ['messages', 'turns', 'contexts', 'tasks', 'goal', 'usage', 'state']
+
+type SessionsServed = {
+  export(session: string, to: { readonly path: string; readonly since?: string }): Promise<{ readonly cursor: string }>
+  import(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }): Promise<{ readonly session: string }>
+  read(session: string, part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
+}
+
 const searchedChars = { before: 60, after: 140 }
 
 const charsPerToken = 4
@@ -265,6 +294,8 @@ const options = {
   surrounding: { type: 'string', short: 'C' },
   json: { type: 'boolean', default: false },
   transcripts: { type: 'string' },
+  exports: { type: 'string', multiple: true },
+  output: { type: 'string' },
   note: { type: 'boolean', default: false },
   'reply-to': { type: 'string' },
   keep: { type: 'string' },
@@ -297,8 +328,9 @@ export async function run(argv: string[]): Promise<number> {
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
+  if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
-  if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state')) return readHere(command, rest, project, print)
+  if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print))
 }
 
@@ -364,6 +396,20 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     print(kept, () => kept.map((message) => foundLine(message, words)).join(''))
     return 0
   }
+  if (command === 'export' && rest.length <= 1) {
+    const output = values['output']
+    if (typeof output !== 'string') throw new Error('cmod sessions export takes --output <file>, where the export is written.')
+    const session = await named('export')
+    const path = resolve(output)
+    const { cursor } = await (script.serve(sessionsInterface) as SessionsServed).export(session, { path, ...(typeof values['since'] === 'string' ? { since: values['since'] } : {}) })
+    print({ session, cursor }, () => `Exported session ${session} to ${path}. Its cursor is ${cursor}.\n`)
+    return 0
+  }
+  if (command === 'import' && rest.length > 0) {
+    const { session } = await (script.serve(sessionsInterface) as SessionsServed).import({ paths: rest.map((file) => resolve(file)), ...(typeof values['cwd'] === 'string' ? { cwd: resolve(values['cwd']) } : {}), ...(typeof values['id'] === 'string' ? { id: values['id'] } : {}), ...(typeof values['title'] === 'string' ? { title: values['title'] } : {}) })
+    print({ session }, () => `Imported session ${session}.\n`)
+    return 0
+  }
   if (command === 'read') {
     const [part, ...ids] = rest
     const session = await (async () => {
@@ -371,37 +417,46 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       if (ids.length > 1 || id === undefined) throw new Error(`cmod sessions read ${part ?? ''} takes a session id outside Claude Code. cmod sessions list lists them.`)
       return resolved(id)
     })()
+    const exports = values['exports'] as readonly string[] | undefined
+    if (exports !== undefined && !exportedParts.includes(part ?? '')) throw new Error(`cmod sessions read takes --exports only with ${exportedParts.join(', ')}, not ${part ?? 'nothing'}.`)
+    const readOf = <Value>(method: string, input: Readonly<Record<string, unknown>>) =>
+      exports === undefined ? ask<Value>(method, input) : (script.serve(sessionsInterface) as SessionsServed).read(session, part as string, { ...Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'session' && key !== 'reader')), exports: exports.map((file) => resolve(file)) }) as Promise<Value>
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     const reader = own === undefined ? {} : { reader: own }
     if (part === 'messages') {
       const around = values['around'] === undefined ? {} : { around: String(values['around']), surrounding: values['surrounding'] === undefined ? 3 : countOf('-C', String(values['surrounding'])) }
-      const messages = await ask<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...reader, ...flags(['turn', 'after']), ...lasts, ...around })
+      const messages = await readOf<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...reader, ...flags(['turn', 'after']), ...lasts, ...around })
       print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
       return 0
     }
     if (part === 'turns') {
-      const turns = await ask<TurnData[]>(conversationMethods.turns, { session, ...task, ...reader, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
+      const turns = await readOf<TurnData[]>(conversationMethods.turns, { session, ...task, ...reader, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
       print(turns, () => turns.map((turn) => `${localTime(turn.openedAt)}  ${turn.closedAt === undefined ? 'open  ' : localTime(turn.closedAt)}  ${firstLine(turn.prompt.text)}\n`).join(''))
       return 0
     }
     if (part === 'contexts') {
-      const contexts = await ask<ContextData[]>(conversationMethods.contexts, { session, ...task })
+      const contexts = await readOf<ContextData[]>(conversationMethods.contexts, { session, ...task })
       print(contexts, () => contexts.map((context) => `${context.number}  ${localTime(context.openedAt, true)}${context.closedAt === undefined ? '' : `  to ${localTime(context.closedAt, true)}`}\n`).join(''))
       return 0
     }
     if (part === 'tasks') {
-      const tasks = await ask<TaskData[]>(conversationMethods.tasks, { session, ...(values['nested'] === true ? { all: true } : task) })
+      const tasks = await readOf<TaskData[]>(conversationMethods.tasks, { session, ...(values['nested'] === true ? { all: true } : task) })
       print(tasks, () => tasks.map(taskLine).join(''))
       return 0
     }
     if (part === 'goal') {
-      const goal = await ask<{ readonly text: string }>(conversationMethods.goal, { session, ...task })
+      const goal = await readOf<{ readonly text: string }>(conversationMethods.goal, { session, ...task })
       print(goal, () => `${goal.text}\n`)
       return 0
     }
     if (part === 'usage') {
-      const usage = (await act(session, 'usage', null, task.task)) as Usage
+      const usage = exports === undefined ? ((await act(session, 'usage', null, task.task)) as Usage) : await readOf<Usage>('usage', { session, ...task })
       print(usage, () => `${usage.model}  ${usage.contextWindow.tokenCount ?? 0} tokens\n`)
+      return 0
+    }
+    if (part === 'state' && exports !== undefined) {
+      const state = await readOf<unknown>('state', { session })
+      print(state, () => `${JSON.stringify(state)}\n`)
       return 0
     }
     if (part === 'mail') {

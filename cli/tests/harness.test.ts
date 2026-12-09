@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
@@ -15,9 +15,9 @@ const session = NativeId.parse('7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19')
 
 const row = (uuid: string, cwd: string, text: string) => `${JSON.stringify({ type: 'user', uuid, sessionId: session, cwd, message: { role: 'user', content: text } })}\n`
 
-async function rootsIn(home: string): Promise<Roots> {
+async function rootsIn(home: string, { checkout = home, claudeTmp = '/tmp/claude-501' }: { checkout?: string; claudeTmp?: string } = {}): Promise<Roots> {
   const folder = await temporaryHome()
-  return { claude: join(folder, 'claude'), cmod: join(folder, 'cmod'), home }
+  return { claude: join(folder, 'claude'), claudeTmp, cmod: join(folder, 'cmod'), home, checkout }
 }
 
 test("a session exports whole, then only what changed after the cursor, and imports onto another computer under that computer's home", async () => {
@@ -31,16 +31,16 @@ test("a session exports whole, then only what changed after the cursor, and impo
   const exports = await temporaryHome()
 
   const whole = exportSession(session, { path: join(exports, 'whole') }, source)
-  importSession({ path: join(exports, 'whole') }, target)
+  importSession({ paths: [join(exports, 'whole')] }, target)
   const moved = join(target.claude, 'projects/-Users-ana-shop', `${session}.jsonl`)
   const afterWhole = readFileSync(moved, 'utf8')
 
   appendFileSync(transcript, `id":"u3","cwd":"/home/ana/shop","message":{"role":"user","content":"Deploy"}}\n${row('u4', '/home/ana/shop', 'Tag it').trimEnd()}`)
   const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
-  importSession({ path: join(exports, 'next') }, target)
+  importSession({ paths: [join(exports, 'next')] }, target)
   const refused = (() => {
     try {
-      return importSession({ path: join(exports, 'next') }, fresh)
+      return importSession({ paths: [join(exports, 'next')] }, fresh)
     } catch (error) {
       return (error as Error).message
     }
@@ -52,6 +52,121 @@ test("a session exports whole, then only what changed after the cursor, and impo
   expect(readFileSync(join(target.cmod, `goals/${session}.txt`), 'utf8')).toBe('Ship the cart fix')
   expect(next.cursor).not.toBe(whole.cursor)
   expect(refused).toBe(`${join(exports, 'next')} continues claude/projects/-home-ana-shop/${session}.jsonl from byte ${Buffer.byteLength(`${row('u1', '/home/ana/shop', 'Fix the cart')}${row('u2', '/home/ana/shop/cart', 'Run the tests')}`)}, and this computer holds 0 bytes of it from earlier imports. Import the exports before it first.`)
+})
+
+test('a session exports every file it owns and imports onto another computer with every root rewritten', async () => {
+  const source = await rootsIn('/home/ana', { checkout: '/home/ana/work/shop', claudeTmp: '/tmp/claude-1000' })
+  const target = await rootsIn('/Users/ana')
+  const cwd = '/home/ana/work/shop/cart'
+  const edge = 8 * 1024 * 1024
+  const marker = '/home/ana/work/shop/cart/edge.ts'
+  const cart = (at: { readonly cwd: string; readonly claude: string; readonly tmp: string }) =>
+    [
+      row('u1', at.cwd, 'Fix the cart'),
+      `${JSON.stringify({ type: 'user', uuid: 'r1', sessionId: session, cwd: at.cwd, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: `${at.cwd}/x.ts` }] } })}\n`,
+      `${JSON.stringify({ type: 'attachment', uuid: 'a1', sessionId: session, cwd: at.cwd, attachment: { type: 'plan_file_reference', planFilePath: `${at.claude}/plans/cart-plan.md`, scratch: `${at.tmp}/out.txt` } })}\n`,
+      `${JSON.stringify({ type: 'user', uuid: 'v1', sessionId: session, cwd: at.cwd, message: { role: 'user', content: '[Pasted text #1 +3 lines]', contentHash: 'c0ffee11' } })}\n`,
+    ].join('')
+  const big = (path: string, filler: number) => `${JSON.stringify({ type: 'user', uuid: 'big', sessionId: session, cwd: path.slice(0, path.lastIndexOf('/')), message: { role: 'user', content: `${'x'.repeat(filler)} ${path} end` } })}\n`
+  const sourceTranscript = `projects/-home-ana-work-shop-cart/${session}.jsonl`
+  await writeFiles(source.claude, {
+    [`projects/-home-ana-work-shop-cart/${session}/subagents/agent-a1.jsonl`]: row('t1', cwd, 'Read the cart'),
+    [`projects/-home-ana-work-shop-cart/${session}/subagents/agent-a1.meta.json`]: '{"agentType":"explorer","description":"Read /home/ana/work/shop/cart/x.ts"}',
+    [`file-history/${session}/abc123@v1`]: 'export const path = "/home/ana/work/shop/cart/x.ts"\n',
+    [`session-env/${session}/hook-1.sh`]: 'export CART=/home/ana/work/shop/cart\n',
+    [`tasks/${session}/1.json`]: '{"id":"1","subject":"Fix /home/ana/work/shop/cart"}',
+    [`tasks/${session}/.lock`]: '',
+    [`tasks/session-7c1f0a52/2.json`]: '{"id":"2","subject":"Tag /home/ana/work/shop"}',
+    'paste-cache/c0ffee11.txt': 'pasted from /home/ana/work/shop/cart\n',
+    'paste-cache/dead0000.txt': 'pasted elsewhere\n',
+    'plans/cart-plan.md': 'Plan for /home/ana/work/shop/cart\n',
+    'plans/other-plan.md': 'Plan for another session\n',
+    'history.jsonl': `${JSON.stringify({ display: 'fix the cart', project: cwd, sessionId: session })}\n${JSON.stringify({ display: 'something else', project: '/home/ana/other', sessionId: 'b0b0b0b0-0000-4000-8000-000000000000' })}\n`,
+  })
+  await writeFiles(source.cmod, { [`goals/${session}.txt`]: 'Ship the cart fix in /home/ana/work/shop' })
+  const exports = await temporaryHome()
+  const file = join(exports, 'cart')
+  const exported = async (filler: number) => {
+    await writeFiles(source.claude, { [sourceTranscript]: `${cart({ cwd, claude: source.claude, tmp: '/tmp/claude-1000/shop' })}${big(marker, filler)}` })
+    exportSession(session, { path: file }, source)
+    return readFileSync(file).indexOf(marker)
+  }
+  const first = await exported(edge)
+  const markedAt = edge - 10
+  expect(await exported(edge + markedAt - first)).toBe(markedAt)
+
+  importSession({ paths: [file], cwd: '/Users/ana/code/shop/cart' }, target)
+
+  const project = join(target.claude, 'projects/-Users-ana-code-shop-cart')
+  const moved = { cwd: '/Users/ana/code/shop/cart', claude: target.claude, tmp: '/tmp/claude-501/shop' }
+  expect(readFileSync(join(project, `${session}.jsonl`), 'utf8')).toBe(`${cart(moved)}${big('/Users/ana/code/shop/cart/edge.ts', edge + markedAt - first)}`)
+  expect(readFileSync(join(project, session, 'subagents/agent-a1.jsonl'), 'utf8')).toBe(row('t1', '/Users/ana/code/shop/cart', 'Read the cart'))
+  expect(readFileSync(join(project, session, 'subagents/agent-a1.meta.json'), 'utf8')).toBe('{"agentType":"explorer","description":"Read /Users/ana/code/shop/cart/x.ts"}')
+  expect(readFileSync(join(target.claude, `file-history/${session}/abc123@v1`), 'utf8')).toBe('export const path = "/home/ana/work/shop/cart/x.ts"\n')
+  expect(readFileSync(join(target.claude, `session-env/${session}/hook-1.sh`), 'utf8')).toBe('export CART=/Users/ana/code/shop/cart\n')
+  expect(readFileSync(join(target.claude, `tasks/${session}/1.json`), 'utf8')).toBe('{"id":"1","subject":"Fix /Users/ana/code/shop/cart"}')
+  expect(readFileSync(join(target.claude, 'tasks/session-7c1f0a52/2.json'), 'utf8')).toBe('{"id":"2","subject":"Tag /Users/ana/code/shop"}')
+  expect(readFileSync(join(target.claude, 'paste-cache/c0ffee11.txt'), 'utf8')).toBe('pasted from /Users/ana/code/shop/cart\n')
+  expect(readFileSync(join(target.claude, 'plans/cart-plan.md'), 'utf8')).toBe('Plan for /Users/ana/code/shop/cart\n')
+  expect(readFileSync(join(target.claude, 'history.jsonl'), 'utf8')).toBe(`${JSON.stringify({ display: 'fix the cart', project: '/Users/ana/code/shop/cart', sessionId: session })}\n`)
+  expect(readFileSync(join(target.cmod, `goals/${session}.txt`), 'utf8')).toBe('Ship the cart fix in /Users/ana/code/shop')
+  expect([existsSync(join(target.claude, `tasks/${session}/.lock`)), existsSync(join(target.claude, 'paste-cache/dead0000.txt')), existsSync(join(target.claude, 'plans/other-plan.md'))]).toEqual([false, false, false])
+})
+
+test('an export after a cursor where nothing changed writes only its header, though a transcript ends inside a line', async () => {
+  const source = await rootsIn('/home/ana')
+  await writeFiles(source.claude, {
+    [`projects/-home-ana-shop/${session}.jsonl`]: `${row('u1', '/home/ana/shop', 'Follow cart-plan.md')}{"type":"user","uu`,
+    [`file-history/${session}/abc@v1`]: 'first',
+    'plans/cart-plan.md': 'Plan one',
+  })
+  await writeFiles(source.cmod, { [`goals/${session}.txt`]: 'Ship it' })
+  await writeFiles(source.claude, { 'history.jsonl': `${JSON.stringify({ display: 'fix', project: '/home/ana/shop', sessionId: session })}\n` })
+  const exports = await temporaryHome()
+  const whole = exportSession(session, { path: join(exports, 'whole') }, source)
+
+  const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
+
+  const lines = readFileSync(join(exports, 'next'), 'utf8').split('\n')
+  expect([lines.length, JSON.parse(lines[0] as string).session, lines[1]]).toEqual([2, session, ''])
+  expect(next.cursor).toBe(whole.cursor)
+})
+
+test('an export after a cursor names a file that went away, and import deletes it', async () => {
+  const [source, target] = [await rootsIn('/home/ana'), await rootsIn('/Users/ana')]
+  const cwd = '/home/ana/shop'
+  const transcript = join(source.claude, 'projects/-home-ana-shop', `${session}.jsonl`)
+  await writeFiles(source.claude, {
+    [`projects/-home-ana-shop/${session}.jsonl`]: row('u1', cwd, 'Follow cart-plan.md'),
+    [`file-history/${session}/abc@v1`]: 'first',
+    [`file-history/${session}/def@v1`]: 'second',
+    'plans/cart-plan.md': 'Plan one',
+  })
+  const exports = await temporaryHome()
+  const whole = exportSession(session, { path: join(exports, 'whole') }, source)
+  importSession({ paths: [join(exports, 'whole')] }, target)
+
+  await rm(join(source.claude, `file-history/${session}/abc@v1`))
+  await writeFiles(source.claude, { 'plans/cart-plan.md': 'Plan two, edited' })
+  appendFileSync(transcript, row('u2', cwd, 'Go on'))
+  const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
+  const afterEdit = readFileSync(join(exports, 'next'), 'utf8')
+  importSession({ paths: [join(exports, 'next')] }, target)
+  const afterRemoval = [existsSync(join(target.claude, `file-history/${session}/abc@v1`)), readFileSync(join(target.claude, `file-history/${session}/def@v1`), 'utf8'), readFileSync(join(target.claude, 'plans/cart-plan.md'), 'utf8')]
+
+  await rm(join(source.claude, 'plans/cart-plan.md'))
+  exportSession(session, { path: join(exports, 'last'), since: next.cursor }, source)
+  const afterPlan = readFileSync(join(exports, 'last'), 'utf8')
+  importSession({ paths: [join(exports, 'last')] }, target)
+
+  expect(afterEdit).toContain(`{"name":"claude/file-history/${session}/abc@v1","isRemoved":true}\n`)
+  expect(afterEdit).toContain('"name":"claude/plans/cart-plan.md"')
+  expect(afterEdit).toContain('Plan two, edited')
+  expect(afterEdit).not.toContain('def@v1')
+  expect(afterEdit).not.toContain('Follow cart-plan.md')
+  expect(afterRemoval).toEqual([false, 'second', 'Plan two, edited'])
+  expect(afterPlan).toContain('{"name":"claude/plans/cart-plan.md","isRemoved":true}\n')
+  expect(existsSync(join(target.claude, 'plans/cart-plan.md'))).toBe(false)
 })
 
 test('a launch starts Claude Code on the id it names, with the model, effort, agent, title, and settings the start asked for', () => {

@@ -419,6 +419,8 @@ export type SessionComputer = {
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   read(session: SessionId, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
+  export(session: SessionId, to: { readonly path: string; readonly since?: string }, context: SessionContext): Promise<{ readonly cursor: string }>
+  import: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, context: SessionContext) => Promise<{ readonly session: SessionId }>
   unheld(session: SessionId, action: string, input: unknown, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<unknown>
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
@@ -1184,10 +1186,20 @@ export function routeSessions({
       if (missed !== undefined) return { sequence: latestOf(session), changes: missed }
       return { sequence: before, changes: [], snapshot: await viewOf(found) }
     },
+    export: async (session: unknown, to: unknown, context?: unknown) => {
+      if (!isObject(to) || typeof to['path'] !== 'string' || (to['since'] !== undefined && typeof to['since'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.export takes where to write the export as { path, since? }.`)
+      return computer.export(SessionId.parse(session), to as { readonly path: string; readonly since?: string }, isObject(context) ? context : {})
+    },
+    import: async (from: unknown, context?: unknown) => {
+      if (!isObject(from) || !Array.isArray(from['paths']) || from['paths'].length === 0 || !from['paths'].every((path) => typeof path === 'string') || ['cwd', 'id', 'title'].some((key) => from[key] !== undefined && typeof from[key] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.import takes the export files to read as { paths, cwd?, id?, title? }.`)
+      const { import: importSession } = computer
+      return importSession(from as { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, isObject(context) ? context : {})
+    },
     read: async (session: SessionId, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
       if ((part === 'messages' || part === 'turns') && typeof options['reader'] === 'string') await acknowledge(session, options['reader'])
       const read = await computer.read(session, part, options, registeredSession)
+      if (options['exports'] !== undefined) return read
       const saved = part === 'tasks' && Array.isArray(read) && (options['task'] === undefined || options['all'] === true) ? [...(read as TaskData[]), ...(await computer.tasks({ parent: session })).map(taskDataOf)].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt)) : read
       const registration = registrationOf(session)
       if (part !== 'tasks' || registration === undefined) return saved
