@@ -3413,6 +3413,41 @@ test('ending a parent pauses its running task and its answered task on this comp
   await devices.close()
 })
 
+test('a task paused while its turn runs still answers, its wake waits for the parent, and the parent registering again reopens the idle child with no prompt', async () => {
+  const watched = watchedMail()
+  const opens = opening()
+  let isWorkerRunning = true
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorkerRunning) : undefined), start: startsWorker, open: opens.open('mac', () => void (isWorkerRunning = true)), unheld: async () => null } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await planner.plugin.close()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  isWorkerRunning = false
+  await worker.plugin.close()
+
+  const tasks = (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status} paused with ${task.pausedWith}`)
+  const back = heldBy(fetch, 'planner')
+  await back.hold(true)
+  await opens.times(1)
+  await watched.deliveredTimes(1)
+
+  expect(tasks).toEqual(['worker answered paused with planner'])
+  expect(opens.opened).toEqual([['mac', 'worker', undefined]])
+  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual(['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(reported).toEqual([])
+  await app.close()
+  await back.plugin.close()
+  serve.close()
+})
+
 test('deleting the ended parent ends its paused tasks for good, so the parent registering again reopens neither', async () => {
   const { devices, app, opens, statuses, reported } = await pausedParent()
 

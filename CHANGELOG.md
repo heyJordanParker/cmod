@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.10.1] - 2026-12-09
+
+### Fixed
+- A task whose parent ended while the task's turn ran still answers when that turn ends, and its answer waits for the parent's return. Before, the answer reached the parent only after the task reopened.
+
 ## [16.10.0] - 2026-12-09
 
 ### Added

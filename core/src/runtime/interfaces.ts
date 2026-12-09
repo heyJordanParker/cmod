@@ -1407,9 +1407,8 @@ function isNotHeld(error: unknown): boolean {
 }
 
 function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
-  if (task.pausedWith !== undefined || data.restore !== undefined) return undefined
   const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
-  if (!data.isRunning) return task.status === 'running' || task.status === 'waiting' ? woken('ended', 'ended', 'Its session ended before it answered.') : undefined
+  if (!data.isRunning) return task.pausedWith === undefined && data.restore === undefined && (task.status === 'running' || task.status === 'waiting') ? woken('ended', 'ended', 'Its session ended before it answered.') : undefined
   const waiting = data.status === 'waiting' ? data.waitingFor : undefined
   if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
