@@ -158,6 +158,7 @@ export type Mail = {
   readonly sentAt: string
   readonly deliveredAt?: string
   readonly failure?: string
+  readonly task?: SessionId
 }
 
 export type SendReceipt = { readonly id?: MailId; readonly state: 'queued' | 'delivered'; readonly isConnected?: boolean }

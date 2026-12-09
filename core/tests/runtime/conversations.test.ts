@@ -15,7 +15,7 @@ import { partMethods } from '../../src/runtime/ui.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { createConversation, emptyConversation, type ConversationState, type SessionData } from '../../src/session/conversation.js'
+import { createConversation, emptyConversation, type SessionData } from '../../src/session/conversation.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -1274,13 +1274,21 @@ test("end stops an idle session now and a busy one at its turn end, asking cmod 
   expect(await ended(false)).toEqual({ idle: { value: { ends: 'now' } }, afterIdle: [stop, ['command.run', 'exit']], busy: { value: { ends: 'afterTurn' } }, duringTurn: [stop, ['command.run', 'exit']], afterTurn: [stop, stop, ['command.run', 'exit'], ['command.run', 'exit']], reported: [] })
 })
 
-test('the cmod plugin asks the before listeners of its session, starts a background task through cmod task start, and closes it when the task’s session relays its answer', async () => {
+function startsOnServe(fake: FakeClaude, id: string) {
+  const asked: Record<string, unknown>[] = []
+  Object.assign(fake.fakes.serve, memoryMail(), {
+    session: (session: string) => (session === 'test-session' ? { id: SessionId.parse(session), title: '', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true } : undefined),
+    start: async (task: Record<string, unknown>) => (asked.push(task), { id: SessionId.parse(id), title: String(task['title'] ?? ''), openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }),
+  })
+  return asked
+}
+
+test('the cmod plugin asks the before listeners of its session, starts a background task as its own through cmod serve, and closes it when cmod serve says the task ended', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
-  const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
-  const ran: string[][] = []
-  fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))
+  fake.fakes.process.spawn = () => printed('[]')
+  const asked = startsOnServe(fake, 'bg-1')
   const heard: unknown[] = []
   fake.fakes.cmod.call = async ({ method, input }) => {
     if (method === conversationMethods.before) return { title: 'Upgrade the dependencies', owner: { model: 'haiku', cwd: 'packages/api' }, isAsync: true }
@@ -1292,27 +1300,31 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
   await call(conversationMethods.watchBefore, { session: 'test-session', subscriptions: [{ event: 'taskStart' }] })
   await call(conversationMethods.subscribe, { session: 'test-session', subscriptions: [{ event: 'taskStart' }, { event: 'taskEnd' }] })
+  const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
 
   expect(await call(conversationMethods.act, { session: 'test-session', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })).toEqual({ value: started })
-  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Upgrade the dependencies', '--model', 'haiku', '--cwd', '/plugins/cmod/packages/api', '--json', '--', 'Upgrade every dependency.']])
+  expect(asked).toEqual([{ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', model: 'haiku', cwd: '/plugins/cmod/packages/api', parent: SessionId.parse('test-session') }])
 
-  const answered = `<cmod-relay>${JSON.stringify({ kind: 'taskEnd', task: { ...started, closedAt: '2026-10-23T10:05:00.000Z' } })}</cmod-relay>`
-  await router.dispatch('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text: answered } as never, async () => ({}) as never)
+  fake.serve.routing.changed({ session: SessionId.parse('test-session'), part: 'tasks' })
+  await fake.settle()
+  const whileRunning = [...heard]
+  await (fake.fakes.serve as ReturnType<typeof memoryMail>).moveTask(SessionId.parse('bg-1'), () => ({ status: 'answered', key: 'k' }), '2026-10-23T10:05:00.000Z')
+  fake.serve.routing.changed({ session: SessionId.parse('test-session'), part: 'tasks' })
   await fake.settle()
 
+  expect(whileRunning).toEqual([{ type: 'taskStart', task: { ...started, context: 1 } }])
   expect(heard).toEqual([
     { type: 'taskStart', task: { ...started, context: 1 } },
     { type: 'taskEnd', task: { ...started, context: 1, closedAt: '2026-10-23T10:05:00.000Z' } },
   ])
-  expect((await call(conversationMethods.tasks, { session: 'test-session' }))?.value).toEqual([{ ...started, closedAt: '2026-10-23T10:05:00.000Z' }])
 })
 
-test('a clone runs cmod task start with --clone, the agent type it asks for, and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
+test('a clone starts through cmod serve as a fork of this session with the agent type it asks for and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
-  const ran: string[][] = []
-  fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify({ id: 'clone-1', title: 'Try SQL', forkedFrom: 'test-session', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) : '[]'))
+  fake.fakes.process.spawn = () => printed('[]')
+  const asked = startsOnServe(fake, 'clone-1')
   const spawned: unknown[] = []
   fake.fakes.agent.spawn = async (args) => (spawned.push(args), { agentId: 'agent-3', model: 'opus' })
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
@@ -1323,22 +1335,24 @@ test('a clone runs cmod task start with --clone, the agent type it asks for, and
   expect(await act('fork', { title: 'Write the tests', prompt: 'Write tests for it.', agentType: 'Explore' })).toMatchObject({ value: { id: 'agent-3', forkedFrom: 'test-session', model: 'opus' } })
   expect(await act('startBackgroundTask', { title: 'Upgrade', prompt: 'Upgrade.', name: 'upgrader' })).toEqual({ deny: 'a background task takes no name.' })
 
-  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--agent-type', 'Explore', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
+  expect(asked).toMatchObject([{ title: 'Try SQL', prompt: 'Rebuild this on SQL.', agentType: 'Explore', parent: 'test-session', fork: { source: 'test-session' } }])
   expect(spawned).toEqual([{ prompt: 'Write tests for it.', description: 'Write the tests', subagentType: 'fork' }])
 })
 
-test('a fork of another session starts as a background task of this session, on a copy of the other session, so the session it copies gets none of its mail', async () => {
+test('a fork of another session starts as a background task of this session, on a copy of the other session through cmod serve, so the session it copies gets none of its mail', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
-  const ran: string[][] = []
-  fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify({ id: 'fork-1', title: 'Try SQL', forkedFrom: 'worker', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) : '[]'))
+  fake.fakes.process.spawn = () => printed('[]')
+  const asked = startsOnServe(fake, 'fork-1')
+  Object.assign(fake.fakes.serve, { session: (session: string) => (session === 'test-session' || session === 'worker' ? { id: SessionId.parse(session), title: '', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true } : undefined) })
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
   await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
 
   expect(await served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'forkSession', input: { title: 'Try SQL', prompt: 'Rebuild this on SQL.', isBackground: true, at: 'm3', source: 'worker' } }, caller: 'cmod' })).toMatchObject({ value: { id: 'fork-1', forkedFrom: 'worker' } })
 
-  expect(ran.filter((argv) => argv[1] === 'task')).toEqual([['cmod', 'task', 'start', '--title', 'Try SQL', '--clone', '--from', 'worker', '--at', 'm3', '--cwd', '/plugins/cmod', '--json', '--', 'Rebuild this on SQL.']])
+  expect(asked).toMatchObject([{ title: 'Try SQL', prompt: 'Rebuild this on SQL.', parent: 'test-session', fork: { source: 'worker', at: 'm3' } }])
+  expect(asked[0]).not.toHaveProperty('at')
 })
 
 test('a lookup of one session asks cmod serve for that id and lists no session, because a list of every session on every device took seconds under load', async () => {
@@ -1360,61 +1374,6 @@ test('a lookup of one session asks cmod serve for that id and lists no session, 
   expect(found).toEqual({ value: worker })
   expect(missing).toEqual({ deny: 'no session gone on any of your devices.' })
   expect(lists).toBe(0)
-})
-
-test("a background session's first answer closes its task in the session that started it, and every answer, a follow-up's too, reaches that session as Claude Code's own message from the task, as T3 Code wakes a parent at each delegated task's end", async () => {
-  const disk = fakeFiles({})
-  const saved = async (session: string) => Promise.all((await disk.list(`/store/data/cmod/tasks/${session}`).catch(ifMissing([]))).map(async (file) => JSON.parse(await disk.read(`/store/data/cmod/tasks/${session}/${file.name}`)) as unknown))
-  const serve = fakeServe(() => ({ read: async (session, part) => (part === 'tasks' ? saved(session) : part === 'state' ? null : []) }), { device: async () => testDevice })
-  const started = { id: 'test-session', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
-  const plugin = async (session: string, configure: (fake: ReturnType<typeof fakeClaude>) => void) => {
-    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
-    const router = createRouter()
-    fake.fakes.fs = disk
-    fake.fakes.http.fetch = serve.fetch
-    configure(fake)
-    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
-    await router.dispatch('classic.SessionStart', { session_id: session, source: 'startup' } as never, async () => ({}))
-    return { fake, router, served }
-  }
-  const starter = await plugin('starter', (fake) => {
-    fake.fakes.process.spawn = () => printed(JSON.stringify(started))
-  })
-  await starter.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'starter', action: 'startBackgroundTask', input: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.' } }, caller: 'demo' })
-  const background = await plugin('test-session', (fake) => {
-    fake.fakes.process.spawn = () => printed('[]')
-    fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: 'starter', ...started, id: '' }) } })
-  })
-
-  await background.router.dispatch('classic.Stop', { session_id: 'test-session', last_assistant_message: 'Upgraded.' } as never, async () => ({}))
-  await background.fake.settle()
-  await background.router.dispatch('classic.Stop', { session_id: 'test-session', last_assistant_message: 'Still upgraded.' } as never, async () => ({}))
-  await background.fake.settle()
-  await starter.fake.settle()
-
-  const ended = { ...started, closedAt: expect.any(String) }
-  expect(await saved('starter')).toEqual([ended])
-  expect(background.fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toHaveLength(1)
-  expect((await starter.served.answer({ to: 'cmod', method: conversationMethods.tasks, input: { session: 'starter' }, caller: 'demo' }))?.value).toEqual([ended])
-  expect(background.fake.calls.filter((each) => each.call === 'session.send').map((each) => each.args[0])).toEqual([{ to: { sessionId: 'starter' }, text: 'Upgraded.' }, { to: { sessionId: 'starter' }, text: 'Still upgraded.' }])
-  expect(starter.fake.calls.filter((each) => each.call === 'prompt.submit')).toEqual([])
-})
-
-test('a fork started outside any session writes no task file and mails no answer, because no session owns the task', async () => {
-  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
-  const router = createRouter()
-  fake.fakes.fs = fakeFiles({})
-  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
-  fake.fakes.process.spawn = () => printed('[]')
-  fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: '', id: '', title: 'Try the other parser', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) } })
-  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
-  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
-
-  await router.dispatch('classic.Stop', { session_id: 'test-session', last_assistant_message: 'Parsed.' } as never, async () => ({}))
-  await fake.settle()
-
-  expect(fake.calls.filter((each) => each.call === 'fs.write' && String(each.args[0]).includes('/tasks/'))).toEqual([])
-  expect(fake.calls.filter((each) => each.call === 'session.send')).toEqual([])
 })
 
 test("every new session records at its first start whether it runs headless, from Claude Code's isInteractive alone, whatever the apps show it", async () => {
@@ -1769,19 +1728,19 @@ function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false
     },
     endQuietly: () => void (isRunning = false),
     tell: (session: string, part: string) => server.emit(sessionsInterface, 'Change', { session, part }, [session]),
-    serve: (here: readonly SessionData[] = []): FakeServe => servingProviders([provider], here),
+    serve: (here: readonly SessionData[] = [], computer: Partial<SessionComputer> = {}): FakeServe => servingProviders([provider], here, computer),
     close: () => routes.close(),
   }
   return provider
 }
 
-function servingProviders(providers: readonly Pick<SessionsProvider, 'socket' | 'instance' | 'route'>[], here: readonly SessionData[] = [], computer: Partial<SessionComputer> = {}): FakeServe {
+function servingProviders(providers: readonly Pick<SessionsProvider, 'socket' | 'instance' | 'route'>[], here: readonly SessionData[] = [], computer: Partial<SessionComputer> = {}, report?: (error: unknown) => void): FakeServe {
   const files = fakeFiles(Object.assign({}, ...providers.map((each) => each.instance)) as Record<string, string>)
   const fetch = async (url: string, init: { readonly method?: string; readonly body?: unknown; readonly socketPath?: string } = {}) => {
     const answered = await providers.find((each) => each.socket === init.socketPath)?.route(url, init)
     return { status: answered?.status ?? 404, ok: answered !== undefined && answered.status < 300, headers: {}, text: answered?.json === undefined ? '' : JSON.stringify(answered.json) }
   }
-  return fakeServe(() => ({ sessions: () => [...here], ...computer }), { device: async () => testDevice, programs: { store: '/store', files: { list: (path) => files.list(path).catch(ifMissing([])), read: (path) => files.read(path).catch(ifMissing(undefined)) }, fetch, clock: retriesAtOnce } })
+  return fakeServe(() => ({ sessions: () => [...here], ...computer }), { device: async () => testDevice, programs: { store: '/store', files: { list: (path) => files.list(path).catch(ifMissing([])), read: (path) => files.read(path).catch(ifMissing(undefined)) }, fetch, clock: retriesAtOnce }, ...(report === undefined ? {} : { report }) })
 }
 
 test("a task started on another device starts through the sessions provider that serves it, and its end there reaches the session that started it", async () => {
@@ -1864,7 +1823,7 @@ const taskEnds = (told: unknown[]) => (fake: FakeClaude) => void (fake.fakes.cmo
 
 const devboxTask = { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' }
 
-const runningTask = { args: ['bg-devbox'], matcher: { part: 'running' } }
+const runningTask = { args: ['bg-devbox'], matcher: { part: ['running', 'status'] } }
 
 test('a session with no background task on another device listens to no Change there, so a change there reaches no listener of it and reads nothing', async () => {
   const devbox = devboxProvider()
@@ -1912,7 +1871,7 @@ test('a session that starts a background task on the devbox listens there for th
 
 test("a fork of a session onto the devbox sends the devbox the fork's source and message, so the devbox starts a fresh session on the conversation's text, and the task names the source", async () => {
   const devbox = devboxProvider()
-  const opener = await connected(devbox.serve(), 'test-session')
+  const opener = await connected(devbox.serve([{ id: SessionId.parse('test-session'), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'opus', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, device: { id: testDevice.id, name: testDevice.name } }]), 'test-session')
   const call = (method: string, input: unknown) => opener.served.answer({ to: 'cmod', method, input, caller: 'demo' })
 
   const answer = await call(conversationMethods.act, { session: 'test-session', action: 'fork', input: { ...devboxTask, isBackground: true, at: 'm3' } })
@@ -1942,14 +1901,15 @@ test('a background task whose devbox session stops running between the start and
 
 test('a background task started on this computer gets no listener on the devbox and no read there, even after the cmod plugin reconnects to cmod serve', async () => {
   const devbox = devboxProvider()
-  const local = { id: SessionId.parse('bg-local'), title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true }
+  const local = { id: SessionId.parse('bg-local'), title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true as const }
   const indexed: SessionData = { id: local.id, title: local.title, project: '/work/app', cwd: '/work/app', model: 'opus', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: local.openedAt, lastAt: local.openedAt, isRunning: true, device: { id: testDevice.id, name: testDevice.name } }
-  const served = await servedThroughRestarts(devbox.serve([indexed]), (fake) => void (fake.fakes.process.spawn = () => printed(JSON.stringify(local))))
+  const mail = { ...memoryMail(), start: async () => local }
+  const served = await servedThroughRestarts(devbox.serve([indexed], mail))
   const answer = await served.plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'here', action: 'startBackgroundTask', input: { title: local.title, prompt: 'Upgrade every dependency.' } }, caller: 'demo' })
   await settled(served.plugin)
 
   await served.stop()
-  served.start(devbox.serve([indexed]))
+  served.start(devbox.serve([indexed], mail))
   await served.retry()
   await settled(served.plugin)
 
@@ -1960,24 +1920,25 @@ test('a background task started on this computer gets no listener on the devbox 
   devbox.close()
 })
 
-test('a cmod plugin that reconnects to cmod serve with a devbox task open listens for that task again, and closes a task whose session ended while it was away', async () => {
+test('a cmod serve that starts again with a devbox task open listens for that task again, and closes a task whose session ended while it was down', async () => {
   const devbox = devboxProvider()
+  const mail = memoryMail()
   const told: unknown[] = []
-  const served = await servedThroughRestarts(devbox.serve(), taskEnds(told))
+  const served = await servedThroughRestarts(devbox.serve([], mail), taskEnds(told))
   const call = (method: string, input: unknown) => served.plugin.served.answer({ to: 'cmod', method, input, caller: 'demo' })
   await call(conversationMethods.subscribe, { session: 'here', subscriptions: [{ event: 'taskEnd' }] })
   await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask })
   await settled(served.plugin)
 
   await served.stop()
-  served.start(devbox.serve())
+  served.start(devbox.serve([], mail))
   await served.retry()
   await settled(served.plugin)
   const listenedAgain = [...devbox.listened]
   const toldWhileOpen = [...told]
   await served.stop()
   devbox.endQuietly()
-  served.start(devbox.serve())
+  served.start(devbox.serve([], mail))
   await served.retry()
   await settled(served.plugin)
 
@@ -1988,26 +1949,30 @@ test('a cmod plugin that reconnects to cmod serve with a devbox task open listen
   devbox.close()
 })
 
-test('a resumed session finds its open background task on the devbox past a sessions provider that fails, watches it there, and closes it when its session stops running', async () => {
+test('a cmod serve that starts again finds its open background task on the devbox past a sessions provider that fails, watches it there, and closes it when its session stops running', async () => {
   const atlas = sessionsProvider('atlas', { isBroken: true })
   const devbox = devboxProvider()
-  const resumed: ConversationState = { session: SessionId.parse('test-session'), context: 1, contextOpenedAt: '2026-11-19T10:00:00.000Z', agentCalls: [], endedCalls: {}, taskTurns: {}, tasks: { 'bg-devbox': { id: SessionId.parse('bg-devbox'), title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true, context: 1 } } }
-  const serve = servingProviders([atlas, devbox], [], { read: async (_session, part) => (part === 'state' ? resumed : part === 'goal' ? { text: '' } : []) })
+  const mail = memoryMail()
+  const reported: string[] = []
   const told: unknown[] = []
-  const opener = await connected(serve, 'other', { configure: taskEnds(told) })
-  await opener.served.answer({ to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'taskEnd' }] }, caller: 'demo' })
+  const served = await servedThroughRestarts(servingProviders([atlas, devbox], [], mail, (error) => void reported.push(messageOf(error))), taskEnds(told))
+  const call = (method: string, input: unknown) => served.plugin.served.answer({ to: 'cmod', method, input, caller: 'demo' })
+  await call(conversationMethods.subscribe, { session: 'here', subscriptions: [{ event: 'taskEnd' }] })
+  await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: devboxTask })
+  await served.stop()
 
-  await opener.router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
-  await settled(opener)
+  served.start(servingProviders([atlas, devbox], [], mail, (error) => void reported.push(messageOf(error))))
+  await served.retry()
+  await settled(served.plugin)
   const whileRunning = devbox.listening()
   devbox.end()
-  await settled(opener)
+  await settled(served.plugin)
 
   expect(atlas.read).toContain('session bg-devbox')
   expect(whileRunning).toEqual([runningTask])
   expect(told).toMatchObject([{ type: 'taskEnd', task: { id: 'bg-devbox', closedAt: expect.any(String) } }])
   expect(devbox.listening()).toEqual([])
-  expect(opener.reported).toEqual(['Could not ask demo whether it runs task bg-devbox: The conversation index on atlas is locked.'])
+  expect(reported).toEqual(['cmod could not ask test-computer whether it runs task bg-devbox: The conversation index on atlas is locked.'])
   atlas.close()
   devbox.close()
 })
@@ -2029,7 +1994,7 @@ test("a call on a session no sessions provider holds rejects with the last provi
   const act = (session: string, action: string, input: unknown) => opener.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session, action, input }, caller: 'demo' })
 
   expect(await act('nowhere', 'surfaces', null)).toEqual({ deny: 'No session nowhere on devbox.' })
-  expect(await act('test-session', 'startBackgroundTask', { title: 'Upgrade', prompt: 'Upgrade.', device: 'pi' })).toEqual({ deny: 'no mod starts sessions on pi, so the task did not start. Leave device out to start it on test-computer.' })
+  expect(await act('test-session', 'startBackgroundTask', { title: 'Upgrade', prompt: 'Upgrade.', device: 'pi' })).toEqual({ deny: 'No cmod serve on pi starts sessions, so the session did not start. Leave device out to start it on test-computer.' })
   devbox.close()
 })
 
@@ -2482,11 +2447,19 @@ test("a mod starts a session no session owns through cmod serve's cmod/Sessions,
   plugin.close()
 })
 
-test("a background task or fork starts with the starting mod's metadata entry, and a task of another harness starts in the background on the provider that runs that harness", async () => {
-  const ran: string[][] = []
-  const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
-  const plugin = await heldByStub({}, (fake) => void (fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))))
-  const metadataFlags = (argv: readonly string[]) => argv.flatMap((arg, index) => (argv[index - 1] === '--metadata' || argv[index - 1] === '--harness' ? [`${argv[index - 1]} ${arg}`] : []))
+function startedOnServe() {
+  const starts: Record<string, unknown>[] = []
+  const start = (params: unknown) => {
+    const [task] = params as readonly Record<string, unknown>[]
+    starts.push(task ?? {})
+    return { id: 'started', title: String(task?.['title'] ?? ''), project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-23T10:00:00.000Z', lastAt: '2026-10-23T10:00:00.000Z', isRunning: true }
+  }
+  return { starts, answers: { [methodName(sessionsInterface, 'start')]: start } }
+}
+
+test("a background task or fork starts with the starting mod's metadata entry, and a task of another harness starts in the background with that harness", async () => {
+  const { starts, answers } = startedOnServe()
+  const plugin = await heldByStub(answers)
 
   await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, metadata: { effort: 'high' } })
   await plugin.sessions.current.startTask({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, metadata: 'nightly', fork: true })
@@ -2494,20 +2467,23 @@ test("a background task or fork starts with the starting mod's metadata entry, a
   await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', metadata: { effort: 'low' } })
   const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', metadata: 1 }).catch((error: unknown) => messageOf(error))
 
-  expect(ran.filter((argv) => argv[1] === 'task').map(metadataFlags)).toEqual([['--metadata demo={"effort":"high"}'], ['--metadata demo="nightly"'], ['--harness codex', '--metadata demo={"effort":"low"}']])
+  expect(starts.map(({ metadata, harness }) => ({ metadata, harness }))).toEqual([
+    { metadata: { demo: { effort: 'high' } }, harness: undefined },
+    { metadata: { demo: 'nightly' }, harness: undefined },
+    { metadata: { demo: { effort: 'low' } }, harness: 'codex' },
+  ])
+  expect(starts[1]).toMatchObject({ fork: { source: 'test-session' } })
   expect(subagent).toBe('demo: metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
   plugin.close()
 })
 
-test('a background task passes each harness field to cmod task start as its kebab-case flag', async () => {
-  const ran: string[][] = []
-  const started = { id: 'started', title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
-  const plugin = await heldByStub({}, (fake) => void (fake.fakes.process.spawn = (request) => (ran.push([...request.argv]), printed(request.argv[1] === 'task' ? JSON.stringify(started) : '[]'))))
+test('a background task hands each harness field to cmod serve with its start', async () => {
+  const { starts, answers } = startedOnServe()
+  const plugin = await heldByStub(answers)
 
   await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, effort: 'low', compactAt: 300000, agentType: 'Explore' })
 
-  const [argv = []] = ran.filter((each) => each[1] === 'task')
-  expect(argv.slice(argv.indexOf('--title') + 2, argv.indexOf('--cwd'))).toEqual(['--effort', 'low', '--compact-at', '300000', '--agent-type', 'Explore'])
+  expect(starts).toMatchObject([{ effort: 'low', compactAt: 300000, agentType: 'Explore', parent: 'test-session' }])
   plugin.close()
 })
 
@@ -2556,14 +2532,15 @@ test("a session lists its process as running, ready, and waiting from its cmod p
 })
 
 test('a session with an open background task lists hasBackgroundWork, and lists none again once the task closes', async () => {
-  const started = { id: 'bg-1', title: 'Upgrade the dependencies', model: 'haiku', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }
-  const { router, call, listed } = await servedWithProcess({}, (argv) => printed(argv[1] === 'task' ? JSON.stringify(started) : '[]'))
+  const { fake, call, listed } = await servedWithProcess({})
+  const mail = memoryMail()
+  Object.assign(fake.fakes.serve, mail, { start: async () => ({ id: SessionId.parse('bg-1'), title: 'Upgrade the dependencies', openedBy: '', openedAt: '2026-10-23T10:00:00.000Z', isBackground: true }) })
 
   const before = (await listed()).process?.hasBackgroundWork
   await call(conversationMethods.act, { session: 'here', action: 'startBackgroundTask', input: { title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true } })
   const during = (await listed()).process?.hasBackgroundWork
-  const answered = `<cmod-relay>${JSON.stringify({ kind: 'taskEnd', task: { ...started, closedAt: '2026-10-23T10:05:00.000Z' } })}</cmod-relay>`
-  await router.dispatch('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text: answered } as never, async () => ({}) as never)
+  await mail.moveTask(SessionId.parse('bg-1'), () => ({ status: 'answered', key: 'k' }), '2026-10-23T10:05:00.000Z')
+  fake.serve.routing.changed({ session: SessionId.parse('here'), part: 'tasks' })
   const after = (await listed()).process?.hasBackgroundWork
 
   expect([before, during, after]).toEqual([false, true, false])

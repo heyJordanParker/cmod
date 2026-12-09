@@ -254,7 +254,7 @@ function sessionFiles(session: string, roots: Roots): SessionFile[] {
   const files: SessionFile[] = [{ name: claudeName(main, roots), path: main, isAppended: true }]
   const own = join(dirname(main), session)
   for (const path of filesUnder(own)) files.push({ name: claudeName(path, roots), path, isAppended: path.endsWith('.jsonl') })
-  for (const path of [...filesUnder(join(roots.cmod, 'tasks', session)), join(roots.cmod, 'goals', `${session}.txt`)].filter((each) => existsSync(each))) files.push({ name: `cmod/${relative(roots.cmod, path)}`, path, isAppended: false })
+  for (const path of [join(roots.cmod, 'goals', `${session}.txt`)].filter((each) => existsSync(each))) files.push({ name: `cmod/${relative(roots.cmod, path)}`, path, isAppended: false })
   return files
 }
 

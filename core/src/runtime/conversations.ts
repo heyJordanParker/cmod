@@ -3,9 +3,8 @@ import type { Args, EventResult, Frozen } from 'claude-code'
 import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
-import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, taskVariable, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
+import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Session, UsageChange, type BeforeEvent, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/goal/goal.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
@@ -19,12 +18,11 @@ import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionStatus, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
-import { runCmod } from './programs.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
-import { conversationMethods, everySession, harnessOf, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
+import { conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
 
 type Request = Readonly<Record<string, unknown>>
 
@@ -112,7 +110,6 @@ export function serveConversations({
 }): Conversations {
   const folder = dataFolder(store, cmodPluginName)
   const goals = `${folder}/goals`
-  const backgroundTasks = `${folder}/tasks`
   const listeners = `${folder}/listeners`
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
@@ -299,7 +296,6 @@ export function serveConversations({
     const below = await next(e)
     if (below.block === undefined && !next.signal.aborted) {
       repliedWith = firstLine(e.last_assistant_message ?? '') || undefined
-      void answerTask(e.last_assistant_message ?? '').catch((error: unknown) => report('task', 'Could not record that this session answered its task', error))
     }
     return below
   })
@@ -419,7 +415,7 @@ export function serveConversations({
         await served.replay()
         await held.replay(client)
         storeChanged(undefined)
-        await reconcileTasks({ atConnect: true })
+        await readEndedTasks()
       },
       onError: (error) => {
         if (!isUnreached) claude.ui.warn('serve:connect', `cmod: this session waits for cmod serve: ${messageOf(error)}`)
@@ -452,18 +448,6 @@ export function serveConversations({
   })
 
   const otherProviders = async (): Promise<OtherProvider[]> => (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: sessionsInterface })).map((identity) => ({ identity, peer: providerPeer(local.client, identity) }))
-
-  const taskWatches = new Map<string, { readonly runner: OtherProvider; readonly watch: Registered }>()
-  const watchTask = (task: string, runner: OtherProvider) => {
-    if (taskWatches.has(task)) return
-    const listening = { ...listeningOf(sessionsInterface, 'on', 'Change', [task], { part: 'running' }), provider: runner.identity }
-    taskWatches.set(task, { runner, watch: held.listen(local.client, listening, () => followTask(runner, task)) })
-    void followTask(runner, task)
-  }
-  const unwatchTask = (task: string) => {
-    taskWatches.get(task)?.watch.remove()
-    taskWatches.delete(task)
-  }
 
   const providers = async () => [local.client, ...(await otherProviders()).map((other) => other.peer)]
 
@@ -538,7 +522,6 @@ export function serveConversations({
       tellStatus()
     }
     for (const change of changes) {
-      if (change.type === TaskEnd) unwatchTask(change.task.id)
       if ((change.type === TurnStart || change.type === TurnEnd) && change.turn.prompt.task === undefined) lastTurn = change.turn
       if (change.type === Message && !liveIds.has(change.message.id)) {
         live.push(change.message)
@@ -693,7 +676,7 @@ export function serveConversations({
   const listenToServe = () => {
     serveChanges?.remove()
     serveChanges = held.listen(local.client, listeningOf(sessionsInterface, 'on', 'Change', [session], { part: ['tasks', 'goal'] }), (change: SessionsChange) => {
-      if (change.part === 'tasks') void reconcileTasks()
+      if (change.part === 'tasks') void readEndedTasks()
       if (change.part === 'goal') void rereadGoal()
     })
   }
@@ -702,7 +685,6 @@ export function serveConversations({
     if (id === session) return
     const previous = session
     session = id
-    for (const task of taskWatches.keys()) unwatchTask(task)
     live = []
     liveIds.clear()
     waitingRows.clear()
@@ -735,7 +717,7 @@ export function serveConversations({
     )
     listening = Promise.all([restored, registering]).then(() => undefined)
     listenToServe()
-    void starting.then(() => reconcileTasks())
+    void readEndedTasks()
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
     void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
@@ -798,46 +780,12 @@ export function serveConversations({
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
   const openTask = (id: string) => openTasks().find((task) => task.id === id)
 
-  const reconcileTasks = async ({ atConnect = false } = {}) => {
+  const readEndedTasks = async () => {
     if (session === '') return
     await starting
     if (openTasks().length === 0) return
     const saved = await read<TaskData[]>(session, 'tasks').catch((error: unknown) => (report('tasks', 'Could not read whether its background tasks ended', error), []))
     for (const task of saved) if (task.closedAt !== undefined && openTask(task.id) !== undefined) dispatch(conversation.endTask(task, task.closedAt))
-    const open = openTasks().filter((task) => atConnect || !taskWatches.has(task.id))
-    const others = open.every((task) => taskWatches.has(task.id)) ? [] : await otherProviders()
-    for (const task of open) {
-      const watched = taskWatches.get(task.id)
-      if (watched !== undefined) await followTask(watched.runner, task.id)
-      else await findTask(task.id, others).catch((error: unknown) => report('tasks', 'Could not read whether its tasks on another device ended', error))
-    }
-  }
-
-  const findTask = async (id: string, others: readonly OtherProvider[]) => {
-    if ((await findSession(sessionsAsk(local.client), id)) !== undefined) return
-    for (const runner of others) {
-      const found = await findSession(sessionsAsk(runner.peer), id).catch((error: unknown) => {
-        report('tasks', `Could not ask ${runner.identity.mod} whether it runs task ${id}`, error)
-        return undefined
-      })
-      if (found !== undefined) return watchTask(id, runner)
-    }
-  }
-
-  const followTask = async (runner: OtherProvider, id: string) => {
-    try {
-      await starting
-      if (openTask(id) === undefined) return
-      const found = await findSession(sessionsAsk(runner.peer), id)
-      if (found === undefined) return unwatchTask(id)
-      const task = openTask(id)
-      if (task === undefined || found.isRunning) return
-      const closedAt = new Date().toISOString()
-      await claude.fs.write(`${backgroundTasks}/${session}/${task.id}.json`, JSON.stringify({ ...task, closedAt } satisfies TaskData))
-      dispatch(conversation.endTask(task, closedAt))
-    } catch (error) {
-      report('tasks', `Could not read whether a task ${runner.identity.mod} runs ended`, error)
-    }
   }
 
   const rereadGoal = async () => {
@@ -1050,64 +998,14 @@ export function serveConversations({
     const answer = (await wants(TaskStart)) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined
     if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
     const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
-    if (task.device !== undefined) {
-      const here = await claude.device.read()
-      if (task.device !== here.name && task.device !== here.id) {
-        const elsewhere = { ...task, ...owner, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(forkedFrom === undefined ? {} : { fork: { source: forkedFrom, ...(at === undefined ? {} : { at }) } }) }
-        const others = await otherProviders()
-        const onDevice = others.filter(({ identity }) => identity.device !== undefined && (identity.device.name === task.device || identity.device.id === task.device))
-        const candidates = (onDevice.length > 0 ? onDevice : others).toSorted((a, b) => Number(b.identity.mod === cmodPluginName) - Number(a.identity.mod === cmodPluginName))
-        const { opened, runner } = await firstHolding(candidates, async (runner) => ({ opened: await runner.peer.request<TaskData>(`${sessionsInterface}.startTask`, [session, elsewhere, { project: project() }]), runner })).catch((error: unknown) => {
-          throw isNotHeld(error) ? new Error(`no mod starts sessions on ${task.device}, so the task did not start. Leave device out to start it on ${here.name}.`) : error
-        })
-        const started: TaskData = { ...asked, id: opened.id, title: elsewhere.title }
-        await claude.fs.write(`${backgroundTasks}/${session}/${started.id}.json`, JSON.stringify(started))
-        dispatch(conversation.startTask(started))
-        watchTask(started.id, runner)
-        return started
-      }
-    }
-    const folder = owner.cwd ?? fresh.cwd
+    const settings: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries({ ...fresh, ...owner }).filter(([key]) => !forkKeys.has(key)))
+    const folder = typeof settings['cwd'] === 'string' ? settings['cwd'] : undefined
     const here = await claude.session.cwd()
-    const args = [
-      'task',
-      'start',
-      '--title',
-      answer?.title ?? task.title,
-      ...(forkedFrom === undefined ? [] : ['--clone']),
-      ...(forkedFrom === undefined || forkedFrom === session ? [] : ['--from', forkedFrom]),
-      ...(at === undefined ? [] : ['--at', at]),
-      ...harnessFlags({ ...fresh, ...owner }),
-      ...textArg('--model', owner.model ?? fresh.model),
-      ...textArg('--color', task.color),
-      ...(harnessOf(task) === claudeCodeHarness ? [] : ['--harness', harnessOf(task)]),
-      ...Object.entries(isObject(task.metadata) ? task.metadata : {}).flatMap(([name, value]) => ['--metadata', `${name}=${JSON.stringify(value)}`]),
-      '--cwd',
-      folder === undefined ? here : resolve(here, folder),
-      '--json',
-      '--',
-      answer?.prompt ?? task.prompt,
-    ]
-    const started = JSON.parse(await runCmod(claude, args, session)) as TaskData
+    const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...(at === undefined ? {} : { at }) }
+    const opened = (await sessionsAsk(local.client)('start', [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
+    const started: TaskData = { ...asked, id: TaskId.parse(opened.id), title: opened.title, ...(opened.model === '' ? {} : { model: opened.model }), ...(opened.startedAt === '' ? {} : { openedAt: opened.startedAt }) }
     dispatch(conversation.startTask(started))
     return started
-  }
-
-  const answerTask = async (answer: string) => {
-    const { env } = await claude.settings.read()
-    const asked = isObject(env) ? env[taskVariable] : undefined
-    if (typeof asked !== 'string') return
-    const { session: from, ...task } = JSON.parse(asked) as TaskData & { readonly session: string }
-    if (from === '') return
-    const answered = `cmod:task-answered:${session}`
-    if ((await claude.store.get(answered)) !== true) {
-      await claude.store.set(answered, true)
-      const closed: TaskData = { ...task, id: session, closedAt: new Date().toISOString() }
-      await claude.fs.write(`${backgroundTasks}/${from}/${session}.json`, JSON.stringify(closed))
-      local.client.notify(sessionActs.changed, { session: from, part: 'tasks' })
-    }
-    if (answer.trim() === '') return
-    await actOn(from, 'send', { type: Prompt, text: answer, from: { session, title: task.title } }, { caller: cmodPluginName })
   }
 
   const merged = <Item>(saved: readonly Item[], kept: readonly Item[], key: (item: Item) => string): Item[] => {
@@ -1346,17 +1244,9 @@ function taskStartArgsOf(sent: unknown): TaskStartArgs {
   return machine === undefined || task.device !== undefined ? task : { ...task, device: machine }
 }
 
-function textArg(flag: string, value: unknown): string[] {
-  return typeof value === 'string' ? [flag, value] : []
-}
-
 const replacedLabel = 'label'
 
-const taskStartKeys: ReadonlySet<string> = new Set(['prompt', 'title', 'harness', 'model', 'cwd', 'device', 'metadata', 'color', 'isBackground', 'name', 'at', 'source'])
-
-function harnessFlags(task: object): string[] {
-  return Object.entries(task).flatMap(([key, value]) => (taskStartKeys.has(key) || value === undefined ? [] : [`--${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`, String(value)]))
-}
+const forkKeys: ReadonlySet<string> = new Set(['fork', 'isBackground', 'name', 'at', 'source'])
 
 const fusionK = 60
 

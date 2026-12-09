@@ -1,15 +1,16 @@
 import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
-import { DeviceId, HarnessId, MailId, Sequence, SessionId } from '../ids.js'
+import { DeviceId, HarnessId, MailId, Sequence, SessionId, TaskId } from '../ids.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
+import type { TaskStatus } from '../session/goal/task.js'
 import type { HarnessName, ListOptions, ReleasePolicy, SendReceipt, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
-import { messageOf } from '../utils/text.js'
+import { callSummary, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
@@ -423,7 +424,24 @@ export type SessionComputer = {
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
   mail(session: SessionId, options: { readonly last?: number }): Promise<readonly Mail[]>
+  keepTask(task: StartedTask): Promise<void>
+  moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
+  tasks(scope: TaskScope): Promise<readonly KeptTask[]>
 }
+
+export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped' | 'ended'
+
+export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId }
+
+export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly key?: string; readonly wake?: MailId }
+
+export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string }
+
+export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
+
+export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly isElsewhere: true }
+
+export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended']
 
 export type SessionRouting = {
   readonly routes: RpcRoutes
@@ -445,7 +463,7 @@ export const showLeaseMs = 16_000
 export async function findSession(ask: (method: string, args: readonly unknown[]) => Promise<unknown>, id: string, scope: ListOptions = {}): Promise<SessionData | undefined> {
   const isAnswer = (error: unknown, code: number) => error instanceof RpcError && error.code === code
   try {
-    return (await ask('session', [id])) as SessionData
+    return ((await ask('session', [id])) as SessionData | null) ?? undefined
   } catch (error) {
     if (isAnswer(error, rpcCodes.notHeld)) return undefined
     if (!isAnswer(error, rpcCodes.methodNotFound)) throw error
@@ -503,6 +521,7 @@ export function routeSessions({
     const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
     kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
+    if (part === 'status' || part === 'running') void moveTaskOf(session).catch(report)
   }
 
   const latestOf = (session: string) => Sequence.of(epoch, counts.get(session) ?? 0)
@@ -695,8 +714,9 @@ export function routeSessions({
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
-    const { device: named, ...here } = task
+    const { device: named, parentDevice, ...here } = task
     const mine = await device()
+    const parent = typeof task['parent'] === 'string' && parentDevice === undefined ? SessionId.parse(task['parent']) : undefined
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
@@ -704,17 +724,36 @@ export function routeSessions({
       const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart<HarnessName>
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
+      if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
       return { id: session, title: started.title, project: cwd, cwd, model: given.model ?? '', harness: HarnessId.parse(given.harness ?? claudeCodeHarness), isHeadless: false, metadata: isObject(given.metadata) ? given.metadata : {}, startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, device: mine }
     }
-    const runners = (await providers.list(sessionsInterface)).filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
+    const listed = await providers.list(sessionsInterface)
+    const runners = listed.filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
+    const keep = async (started: SessionData, runner: ProviderIdentity) => {
+      if (parent === undefined || runner.device === undefined) return started
+      const kept: KeptTask = { child: started.id, parent, title: started.title, openedAt: started.startedAt, device: runner.device.id, status: 'running', at: started.startedAt }
+      await computer.keepTask(kept)
+      await followTask(kept, runner).catch(report)
+      return started
+    }
     for (const runner of runners) {
       try {
         const sent = held === undefined || copiesOn(String(runner.device?.id)) ? here : await forkedStart(here, held)
-        return (await providers.call({ interface: sessionsInterface, method: 'start', args: [sent], ...runner })) as SessionData
+        return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [parent === undefined ? sent : { ...sent, parentDevice: mine.id }], ...runner })) as SessionData, runner)
       } catch (error) {
-        if (!(error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound))) throw error
+        if (!isNotHeld(error)) throw error
+      }
+    }
+    if (parent !== undefined) {
+      for (const runner of listed.filter((other) => other.mod !== cmodPluginName && !runners.includes(other))) {
+        try {
+          const opened = (await providers.call({ interface: sessionsInterface, method: 'startTask', args: [parent, Object.fromEntries(Object.entries(task).filter(([key]) => key !== 'parent' && key !== 'parentDevice'))], ...runner })) as { readonly id: string; readonly title: string; readonly openedAt: string }
+          return await keep({ id: SessionId.parse(opened.id), title: opened.title, project: '', cwd: '', model: '', harness: HarnessId.parse(claudeCodeHarness), isHeadless: false, metadata: {}, startedAt: opened.openedAt, lastAt: opened.openedAt, isRunning: true, ...(runner.device === undefined ? {} : { device: runner.device }) }, runner)
+        } catch (error) {
+          if (!isNotHeld(error)) throw error
+        }
       }
     }
     throw new RpcError(rpcCodes.notHeld, `No cmod serve on ${String(named)} starts sessions, so the session did not start. Leave device out to start it on ${mine.name}.`)
@@ -757,12 +796,59 @@ export function routeSessions({
     return owner === undefined ? { to: 'wake', ended: found } : { to: 'provider', provider: owner }
   }
 
+  const moveTask = async (child: SessionId, data: SessionData) => {
+    const moved = await computer.moveTask(child, (task) => taskMoveOf(task, data), new Date(now()).toISOString())
+    if (moved === undefined) return
+    if (moved.isChanged) changed({ session: moved.task.parent, part: 'tasks' })
+    if (moved.task.status === 'ended') {
+      follows.get(child)?.remove()
+      follows.delete(child)
+    }
+    if (moved.mail === undefined) return
+    changed({ session: moved.task.parent, part: 'mail' })
+    void deliver(moved.task.parent).catch(report)
+  }
+
+  const moveTaskOf = async (child: SessionId) => {
+    const [task] = await computer.tasks({ child })
+    if (task === undefined || task.device !== undefined) return
+    const found = await computer.session(child, registeredSession, toldAt())
+    if (found !== undefined) await moveTask(child, withStatus(found, registrationOf(child)))
+  }
+
+  const follows = new Map<SessionId, Subscription>()
+
+  const followTask = async (task: KeptTask, startedBy?: ProviderIdentity) => {
+    const runners = startedBy !== undefined ? [startedBy] : (await providers.list(sessionsInterface)).filter((other) => other.device?.id === task.device).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
+    for (const runner of runners) {
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...runner })
+      const found = await findSession(ask, task.child).catch((error: unknown) => {
+        report(new Error(`cmod could not ask ${nameOf(runner)} whether it runs task ${task.child}: ${messageOf(error)}`))
+        return undefined
+      })
+      if (found === undefined && startedBy === undefined) continue
+      const check = async () => {
+        const current = await findSession(ask, task.child)
+        if (current !== undefined) await moveTask(task.child, current)
+      }
+      const heard = await providers.hear(listeningOf(sessionsInterface, 'on', 'Change', [task.child], { part: ['running', 'status'] }), runner, () => void check().catch(report))
+      follows.get(task.child)?.remove()
+      follows.set(task.child, heard)
+      if (found !== undefined) await moveTask(task.child, found)
+      return
+    }
+  }
+
+  const followTasksOn = async (on: DeviceId, isRelinked: boolean) => {
+    for (const task of await computer.tasks({ isElsewhere: true })) if ((isRelinked && task.device === on) || !follows.has(task.child)) await followTask(task).catch(report)
+  }
+
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
       const done: MailId[] = []
       let unheld: Unheld | undefined
       for (const mail of await computer.queued(session)) {
-        if (now() - Date.parse(mail.sentAt) > mailTtlMs) {
+        if (mail.task === undefined && now() - Date.parse(mail.sentAt) > mailTtlMs) {
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
           continue
         }
@@ -799,6 +885,7 @@ export function routeSessions({
 
   const expireQueued = async () => {
     for (const session of await computer.queuedSessions()) void deliver(session).catch(report)
+    for (const task of await computer.tasks({ isElsewhere: true })) if (!follows.has(task.child)) await followTask(task).catch(report)
   }
   const sweepQueued = () => {
     void expireQueued().catch(report)
@@ -854,7 +941,8 @@ export function routeSessions({
     },
     read: async (session: SessionId, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
-      const saved = await computer.read(session, part, options, registeredSession)
+      const read = await computer.read(session, part, options, registeredSession)
+      const saved = part === 'tasks' && Array.isArray(read) && (options['task'] === undefined || options['all'] === true) ? [...(read as TaskData[]), ...(await computer.tasks({ parent: session })).map(taskDataOf)].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt)) : read
       const registration = registrationOf(session)
       if (part !== 'tasks' || registration === undefined) return saved
       return registration.connection.request(sessionActs.tasks, { saved, options }).catch((error: unknown) => {
@@ -1010,6 +1098,7 @@ export function routeSessions({
         toldNames.add(each)
         interfaces.emit(providersInterface, 'Change', { interface: each, device: at } satisfies ProvidersChange)
         onProvidersChange(each)
+        if (each === sessionsInterface) void followTasksOn(at.id, from !== undefined).catch(report)
       }
     })().catch(report)
 
@@ -1056,6 +1145,43 @@ function sentMail(input: unknown): Pick<Mail, 'type' | 'text' | 'from' | 'fromTi
   if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string')) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title }, the session that sends it.')
   if (replyTo !== undefined && !MailId.is(replyTo)) throw new RpcError(rpcCodes.invalidParams, 'send takes replyTo as the id of the mail it answers.')
   return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), asUser: as === Person }
+}
+
+export const wakeBytes = 16_384
+
+export function wakeText(task: Pick<KeptTask, 'child' | 'title'>, status: TaskState, body: string): string {
+  const text = `Task ${task.child} (${task.title}) [${status}]:\n${body}`
+  const encoded = new TextEncoder().encode(text)
+  if (encoded.length <= wakeBytes) return text
+  const rest = `\n\nIt goes on past ${wakeBytes / 1024} KB, and cmod sessions read messages ${task.child} holds the rest.`
+  const kept = new TextDecoder().decode(encoded.slice(0, wakeBytes - new TextEncoder().encode(rest).length)).replace(/\uFFFD$/, '')
+  return `${kept}${rest}`
+}
+
+const leaveItBe = 'The person answers it in its terminal, so leave it be.'
+
+const taskStatusOf: Readonly<Record<TaskState, TaskStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed' }
+
+function taskDataOf(task: KeptTask): TaskData {
+  return { id: TaskId.parse(task.child), title: task.title, openedBy: '', openedAt: task.openedAt, isBackground: true, status: taskStatusOf[task.status], ...(settledTasks.includes(task.status) ? { closedAt: task.at } : {}) }
+}
+
+function isNotHeld(error: unknown): boolean {
+  return error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound)
+}
+
+function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
+  const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
+  if (!data.isRunning) return task.status === 'running' || task.status === 'waiting' ? woken('ended', 'ended', 'Its session ended before it answered.') : undefined
+  const waiting = data.status === 'waiting' ? data.waitingFor : undefined
+  if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
+  if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
+  if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
+  const turn = data.lastTurn
+  if (turn?.reason === 'answered') return woken('answered', turn.at, turn.reply ?? 'It answered with no text.')
+  if (turn?.reason === 'failed') return woken('failed', turn.at, turn.failure ?? 'Its turn failed with no error text.')
+  if (turn?.reason === 'stopped') return woken('stopped', turn.at, 'Its turn was stopped before it answered.')
+  return data.status === undefined || data.status === 'idle' || task.status === 'running' ? undefined : { status: 'running' }
 }
 
 function labelledText(mail: Mail): string {

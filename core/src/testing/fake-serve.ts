@@ -1,8 +1,9 @@
-import { MailId } from '../ids.js'
+import { MailId, type SessionId } from '../ids.js'
+import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, interfaceListeners, providerActs, routeSessions, serveProviders, type Implementation, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, interfaceListeners, providerActs, routeSessions, serveProviders, type Implementation, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
 import type { Device } from '../session/context/turn/device.js'
 
@@ -55,7 +56,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'tasks'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -64,8 +65,27 @@ export function memoryMail(): Mailbox {
     if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
+  const tasks = new Map<SessionId, KeptTask>()
+  const queue = (mail: Omit<Mail, 'id'>) => MailId.parse(kept.push({ ...mail, id: MailId.parse(kept.length + 1) }))
   return {
-    queue: async (mail) => MailId.parse(kept.push({ ...mail, id: MailId.parse(kept.length + 1) })),
+    queue: async (mail) => queue(mail),
+    keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, ...task }),
+    moveTask: async (child, decide, sentAt) => {
+      const task = tasks.get(child)
+      const move = task === undefined ? undefined : decide(task)
+      if (task === undefined || move === undefined) return task === undefined ? undefined : { task, isChanged: false }
+      const wake = task.wake === undefined ? undefined : kept[task.wake - 1]
+      if (move.key !== undefined && move.key === task.key) {
+        if (wake !== undefined && move.wake !== undefined && isQueued(wake)) change(wake.id, { text: move.wake })
+        return { task, isChanged: false }
+      }
+      const mail = move.wake === undefined ? undefined : queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
+      const { parent, title, openedAt, device } = task
+      const moved: KeptTask = { child, parent, title, openedAt, ...(device === undefined ? {} : { device }), status: move.status, at: sentAt, ...(move.key === undefined ? {} : { key: move.key }), ...(mail === undefined ? (move.key === undefined || task.wake === undefined ? {} : { wake: task.wake }) : { wake: mail }) }
+      tasks.set(child, moved)
+      return { task: moved, isChanged: moved.status !== task.status, ...(mail === undefined ? {} : { mail }) }
+    },
+    tasks: async (scope) => [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : task.device !== undefined && task.status !== 'ended')),
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
@@ -100,7 +120,15 @@ const socketOf = (device: string) => `/test/devices/${device}/serve.sock`
 
 export function fakeServe(
   fakes: () => Partial<SessionComputer>,
-  { device, programs, clock = realClock, terminals }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals },
+  {
+    device,
+    programs,
+    clock = realClock,
+    terminals,
+    report = (error) => {
+      throw error
+    },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -120,9 +148,7 @@ export function fakeServe(
     },
     now: () => clock.now(),
     after: (ms, run) => clock.after(ms, run),
-    report: (error) => {
-      throw error
-    },
+    report,
     computer: {
       olderProcess: (...args) => answer('olderProcess')(...args),
       sessions: (...args) => answer('sessions')(...args),
@@ -148,6 +174,9 @@ export function fakeServe(
       delivered: (...args) => answer('delivered')(...args),
       failed: (...args) => answer('failed')(...args),
       mail: (...args) => answer('mail')(...args),
+      keepTask: (...args) => answer('keepTask')(...args),
+      moveTask: (...args) => answer('moveTask')(...args),
+      tasks: (...args) => answer('tasks')(...args),
     },
   })
   const serve: FakeServe = {

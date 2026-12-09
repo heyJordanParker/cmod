@@ -1,12 +1,12 @@
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { claudeCodeHarness, dataFolder, storeFolder } from '@cmodjs/core/src/records.js'
-import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
+import { sessionsInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import { givenMetadataOf, stopSession } from '../claude.js'
-import { harnessFieldsOf, startSession } from '../launch.js'
-import { writeAtomically } from '../files.js'
+import { harnessFieldsOf } from '../launch.js'
 import { withScript } from '../script.js'
-import { SessionId } from '@cmodjs/core/src/ids.js'
+import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
@@ -78,9 +78,9 @@ export async function run(argv: string[]): Promise<number> {
   const cwd = resolve(values.cwd ?? process.cwd())
   const metadata = givenMetadataOf(values.metadata, 'cmod task start')
   const fork = values.clone ? { source: values.from === undefined ? session : SessionId.parse(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
-  const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, fields: handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
-  const started = await withScript('task', cwd, (script) => startSession(() => script.providers(harnessInterface), asked))
-  await writeAtomically(join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session, `${started.id}.json`), JSON.stringify(started))
+  const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
+  const opened = await withScript('task', cwd, (script) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked))
+  const started: TaskData = { id: TaskId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }
   process.stdout.write(values.json ? `${JSON.stringify(started)}\n` : `${started.id}  ${started.title}\n`)
   return 0
 }

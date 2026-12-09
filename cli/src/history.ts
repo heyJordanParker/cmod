@@ -1114,7 +1114,7 @@ export function readContexts(history: History, request: { readonly session: Sess
 
 export function readTasks(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly isNested?: boolean }): TaskData[] {
   const under = request.isNested === true ? '' : 'and parent is ?2'
-  const indexed = history.catalog
+  return history.catalog
     .query<{ id: string; title: string; agent_type: string | null; forked_from: string | null; model: string | null; opened_by: string; opened_at: string; closed_at: string | null; status: string | null; parent: string | null }, (string | null)[]>(
       `select id, title, agent_type, forked_from, model, opened_by, opened_at, closed_at, status, parent from tasks where session = ?1 ${under} order by opened_at`,
     )
@@ -1131,29 +1131,6 @@ export function readTasks(history: History, request: { readonly session: Session
       ...(row.status === null ? {} : { status: row.status as TaskStatus }),
       ...(row.parent === null ? {} : { parent: TaskId.parse(row.parent) }),
     }))
-  const background = request.task === undefined || request.isNested === true ? backgroundTasks(request.session) : []
-  return [...indexed, ...background].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt))
-}
-
-export function ownerOfTask(task: string): string | undefined {
-  const folder = join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks')
-  if (!existsSync(folder)) return undefined
-  return readdirSync(folder).find((owner) => existsSync(join(folder, owner, `${task}.json`)))
-}
-
-export function backgroundTasks(session: SessionId): TaskData[] {
-  const folder = join(dataFolder(storeFolder(process.env), 'cmod'), 'tasks', session)
-  if (!existsSync(folder)) return []
-  return readdirSync(folder)
-    .filter((name) => name.endsWith('.json'))
-    .flatMap((name) => {
-      const task: unknown = JSON.parse(readFileSync(join(folder, name), 'utf8'))
-      return isTaskData(task) ? [task] : []
-    })
-}
-
-function isTaskData(value: unknown): value is TaskData {
-  return isObject(value) && ['id', 'title', 'openedBy', 'openedAt'].every((key) => typeof value[key] === 'string')
 }
 
 export function readState(history: History, request: { readonly session: SessionId; readonly project: string }): ConversationState {

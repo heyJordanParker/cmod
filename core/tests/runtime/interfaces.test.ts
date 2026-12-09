@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, TaskId } from '../../src/ids.js'
@@ -1158,6 +1158,135 @@ test("cmod serve starts a session no session owns on this computer, or on the de
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await app.close()
   await devices.close()
+})
+
+const answeredAt = '2026-12-09T10:05:00.000Z'
+
+function startsWorker(task: unknown) {
+  return Promise.resolve({ id: SessionId.parse('worker'), title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-09T10:00:00.000Z', isBackground: true })
+}
+
+test("cmod serve wakes the session that started a child with each question the child waits on, its answer, and its end before an answer, each once, however often the child tells it", async () => {
+  const watched = watchedMail()
+  let isWorking = true
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorking) : undefined), start: startsWorker } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  const tell = (status: object) => worker.plugin.request('$/status', { session: 'worker', ...status })
+
+  await tell({ status: 'busy' })
+  await tell({ status: 'waiting', waitingFor: { dialog: 'permission_prompt', question: 'Which branch?' } })
+  await watched.deliveredTimes(1)
+  await tell({ status: 'busy' })
+  await tell({ status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Upgraded 12 packages.' } })
+  await watched.deliveredTimes(2)
+  await worker.plugin.close()
+  const again = heldBy(fetch, 'worker')
+  await again.hold(true)
+  await again.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Upgraded 12 packages.' } })
+  await again.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  isWorking = false
+  await again.plugin.close()
+  await watched.deliveredTimes(3)
+
+  expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.session === 'planner').map((mail) => [mail.from, mail.task, mail.text])).toEqual([
+    ['worker', 'worker', 'Task worker (Upgrade) [waiting]:\nIt asks the person: Which branch?\nThe person answers it in its terminal, so leave it be.'],
+    ['worker', 'worker', 'Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'],
+    ['worker', 'worker', 'Task worker (Upgrade) [ended]:\nIts session ended before it answered.'],
+  ])
+  expect(await computer.tasks({ parent: SessionId.parse('planner') })).toMatchObject([{ child: 'worker', title: 'Upgrade', status: 'ended' }])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
+test("the parent's cmod serve wakes the parent with the answer of a child it started on another device before that device listed the child", async () => {
+  const watched = watchedMail()
+  let isListed = false
+  const devices = linkedDevices(
+    { ...noSessions, ...memoryMail(), session: (id: string) => (id === 'worker' && isListed ? { ...sessionNamed('worker', true), device: devboxDevice } : undefined), start: startsWorker } as never,
+    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  isListed = true
+  const worker = heldBy(devices.devbox.fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="Deploy" reply="cmod sessions send worker --reply-to 1">\nTask worker (Deploy) [answered]:\nDeployed.\n</cmod-message>' }]])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await devices.close()
+})
+
+test("cmod serve keeps a child's wake past the time other mail expires, until its parent takes it", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' || id === 'worker' ? sessionNamed(id, true) : undefined), start: startsWorker } as never })
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', parent: 'planner' }])
+  await computer.moveTask(SessionId.parse('worker'), () => ({ status: 'answered', key: answeredAt, wake: 'Task worker (Upgrade) [answered]:\nDone.' }), new Date(clock.now()).toISOString())
+
+  clock.pass(mailTtlMs * 2)
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="Upgrade" reply="cmod sessions send worker --reply-to 1">\nTask worker (Upgrade) [answered]:\nDone.\n</cmod-message>' }]])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
+test("the parent's cmod serve follows a child it started on another device and wakes the parent with the child's answer, and that device keeps no task of its own", async () => {
+  const watched = watchedMail()
+  const devbox = memoryMail()
+  const devices = linkedDevices(
+    { ...noSessions, ...devbox, session: (id: string) => (id === 'worker' ? { ...sessionNamed('worker', true), device: devboxDevice } : undefined), start: startsWorker } as never,
+    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  const worker = heldBy(devices.devbox.fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="Deploy" reply="cmod sessions send worker --reply-to 1">\nTask worker (Deploy) [answered]:\nDeployed.\n</cmod-message>' }]])
+  expect(await devbox.tasks({ child: SessionId.parse('worker') })).toEqual([])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await devices.close()
+})
+
+test('a wake longer than 16 KB keeps its first 16 KB and says where the rest is', () => {
+  const text = wakeText({ child: SessionId.parse('worker'), title: 'Upgrade' }, 'answered', 'é'.repeat(20_000))
+
+  expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(16_384)
+  expect(text.startsWith('Task worker (Upgrade) [answered]:\néé')).toBe(true)
+  expect(text.endsWith('éé\n\nIt goes on past 16 KB, and cmod sessions read messages worker holds the rest.')).toBe(true)
 })
 
 test('cmod serve starts a session and lists this computer\'s providers at once while a device the cmod/Devices provider lists never answers, and lists across devices without it', async () => {

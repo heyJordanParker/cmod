@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.8.0] - 2026-12-09
+
+### Added
+- A background task wakes the session that started it whenever it stops: when it answers, asks the person something, fails, or ends. The wake reads `Task <id> (<title>) [<status>]:` and then the answer, the question, or the error, cut at 16 KB, and a `Mail`'s new `task` field names the task it wakes about. A wake waits in `cmod serve` until the session takes it, however long that takes, so a session that was busy, closed, or on a dropped connection still gets every one.
+
+### Changed
+- `cmod serve` keeps every background task and follows its session, on this computer or another device, instead of each session's cmod plugin. A task on another device keeps its status through a restart of either `cmod serve` or a lost link, and its parent hears the end it missed once the link is back. `cmod sessions read tasks` lists the tasks `cmod serve` keeps, with their status.
+- `startTask` with `isBackground` starts through `cmod serve`, as `cmod sessions start` does. A device no provider serves rejects with `No cmod serve on <device> starts sessions, so the session did not start.`
+
 ## [16.7.0] - 2026-12-09
 
 ### Changed
