@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [17.2.1] - 2026-12-10
+
+### Fixed
+- A session that a branch copied no longer lists that branch as the session it was forked from. The branch kept the original's oldest row, so the index took the copy for the original, and two sessions each named the other as their source. A session's `forkedFrom` now names only the session it copied, and the conversation index rebuilds once on each computer to correct the sessions it already holds.
+
 ## [17.2.0] - 2026-12-09
 
 ### Added

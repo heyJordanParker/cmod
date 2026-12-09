@@ -784,7 +784,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(19)
+  expect(version).toBe(20)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -800,12 +800,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 20')
+  newer.exec('pragma user_version = 21')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 20, and this cmod reads version 19. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 21, and this cmod reads version 20. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -1155,6 +1155,30 @@ test("a session list reads each session's parent from the index alone, and index
     expect(listed?.forkedFrom).toBeUndefined()
     indexSessions(db, [s2])
     expect(getSession(db, { session: s2, project, held: [] })?.forkedFrom).toBe(s1)
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+})
+
+test("a session that a branch copied never lists the branch as its own parent, even when the branch's first row is older", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const branch = SessionId.parse('s3')
+  const copied = conversation(project).slice(0, 2).map((row) => ({ ...row, sessionId: branch, forkedFrom: { sessionId: 's1', messageUuid: row.uuid } }))
+  await writeFiles(home, { [`${projectFolder(project)}/s3.jsonl`]: lines([{ type: 'user', uuid: 'h0', timestamp: at(0, 10), cwd: project, sessionId: branch, forkedFrom: { sessionId: 's1', messageUuid: 'h0' }, origin: { kind: 'human' }, message: { role: 'user', content: 'Start the branch' } }, ...copied, { type: 'user', uuid: 'b1', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Try the branch' } }]) })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const db = openHistory({ isInMemory: true })
+    const transcript = (session: SessionId) => ({ path: join(folderOf(project), `${session}.jsonl`), folder: folderOf(project), session, task: undefined })
+    readSession(db, [transcript(s1)])
+    readSession(db, [transcript(branch)])
+
+    indexSessions(db, [s1, branch])
+
+    expect(getSession(db, { session: branch, project, held: [] })?.forkedFrom).toBe(s1)
+    expect(getSession(db, { session: s1, project, held: [] })?.forkedFrom).toBeUndefined()
   } finally {
     if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = configRoot

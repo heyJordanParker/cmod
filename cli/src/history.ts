@@ -56,7 +56,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 19
+const indexVersion = 20
 
 const parseVersion = 1
 
@@ -725,7 +725,7 @@ function saveSummary(db: Database, session: SessionId, summary: Summary): void {
        title = case when title = '' then ?6 else title end,
        custom_title = coalesce(?7, custom_title),
        color = coalesce(?8, color),
-       forked_from = coalesce(forked_from, ?9),
+       forked_from = coalesce(?9, forked_from),
        is_prompted = max(is_prompted, ?10),
        agent_type = coalesce(?12, agent_type)
      where id = ?11`,
@@ -926,7 +926,12 @@ function answeredTurnsOf(history: History, sessions: readonly string[]): Readonl
 }
 
 function parentOf(history: History, session: SessionId, startedAt: string): string | undefined {
-  const earlier = history.catalog.query<{ id: string; started_at: string }, [string, string]>("select id, started_at from sessions where id != ? and started_at != '' and started_at < ?").all(session, startedAt)
+  const earlier = history.catalog
+    .query<{ id: string; started_at: string }, [string, string]>(
+      `with recursive copies(id) as (select id from sessions where forked_from = ?1 union select s.id from sessions s join copies c on s.forked_from = c.id)
+       select id, started_at from sessions where id != ?1 and started_at != '' and started_at < ?2 and id not in (select id from copies)`,
+    )
+    .all(session, startedAt)
   if (earlier.length === 0) return undefined
   const startOf = new Map(earlier.map((row) => [row.id, row.started_at]))
   for (const week of sessionWeeks(history.catalog, session).toReversed()) {

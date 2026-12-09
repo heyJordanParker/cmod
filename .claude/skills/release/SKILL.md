@@ -31,6 +31,9 @@ Example: `- mod.history is gone. Read sessions.current.messages() instead.` unde
 
 Run the /repack-core end gate, commit with /commit, then `git push origin main`.
 
+### Prove the tests got no slower than the last release
+`bun run --cwd cli test:speed v<last version>` runs the last release's suite and the working tree's in turns, 5 rounds each, and exits 1 when the suite's fastest wall time or median CPU time is over 5% slower, or a file's is over 15% and 0.5 s slower. Taking turns gives both the same load, and CPU time does not grow with load, so a busy computer is never the reason for a slower number. Find what made each slower file slower and fix it before the commit.
+
 ### Date the version's section with the day you push
 Set `<date>` in `## [<version>] - <date>` to today's date just before the release commit, even when the section was written on an earlier day.
 
