@@ -1235,6 +1235,32 @@ test("the parent's cmod serve wakes the parent with the answer of a child it sta
   await devices.close()
 })
 
+test("a cmod serve that starts a task through startTask for a parent on another device keeps it and wakes that parent with the child's answer, as a cmod plugin before 16.8.0 asks", async () => {
+  const watched = watchedMail()
+  const devices = linkedDevices(
+    { ...noSessions, ...memoryMail(), session: (id) => (id === 'worker' ? { ...sessionNamed('worker', true), device: devboxDevice } : undefined), unheld: async (_session, _action, task) => startsWorker(task) },
+    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const olderPlugin = connectRpc({ call: addressCall(devices.devbox.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await olderPlugin.request(methodName(sessionsInterface, 'startTask'), ['planner', { title: 'Deploy', prompt: 'Deploy it.', device: 'devbox' }, { project: '/srv/app' }])
+  const worker = heldBy(devices.devbox.fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Deployed.' } })
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="Deploy" reply="cmod sessions send worker --reply-to 1">\nTask worker (Deploy) [answered]:\nDeployed.\n</cmod-message>' }]])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await olderPlugin.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await devices.close()
+})
+
 test("cmod serve keeps a child's wake past the time other mail expires, until its parent takes it", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' || id === 'worker' ? sessionNamed(id, true) : undefined), start: startsWorker } as never })

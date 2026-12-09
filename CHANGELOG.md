@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [16.8.1] - 2026-12-09
+
+### Fixed
+- A background task started on another device from a session that still runs a cmod plugin before 16.8.0 now wakes that session with its answer. Before, that device's `cmod serve` kept no task for it, and the session never heard back.
+- Mail to a session that runs on another device is delivered when `cmod serve` on this computer does not know the session. Before, it stayed queued for good.
+- A task that answers before its parent's `cmod serve` starts to follow it still wakes the parent.
+
 ## [16.8.0] - 2026-12-09
 
 ### Added

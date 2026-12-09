@@ -581,7 +581,7 @@ export function routeSessions({
     }
     if (action === 'startTask' && isObject(input) && input['fork'] !== undefined) {
       const { fork, ...task } = input
-      if (isObject(fork) && fork['source'] !== undefined) return computer.unheld(session, action, await forkedStart(input, await sourceOf(SessionId.parse(fork['source']))), context, registeredSession)
+      if (isObject(fork) && fork['source'] !== undefined) return keptStart(session, await computer.unheld(session, action, await forkedStart(input, await sourceOf(SessionId.parse(fork['source']))), context, registeredSession))
       return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
     }
     const askedAt = now()
@@ -607,7 +607,15 @@ export function routeSessions({
     if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
     if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
-    return computer.unheld(session, action, input, context, registeredSession)
+    const answer = await computer.unheld(session, action, input, context, registeredSession)
+    return action === 'startTask' ? keptStart(session, answer) : answer
+  }
+
+  const keptStart = async (parent: SessionId, started: unknown): Promise<unknown> => {
+    if (!isObject(started) || typeof started['id'] !== 'string') return started
+    const openedAt = typeof started['openedAt'] === 'string' ? started['openedAt'] : new Date(now()).toISOString()
+    await computer.keepTask({ child: SessionId.parse(started['id']), parent, title: typeof started['title'] === 'string' ? started['title'] : '', openedAt })
+    return started
   }
 
   const nameOf = (provider: ProviderIdentity) => provider.device?.name ?? provider.mod
@@ -782,7 +790,7 @@ export function routeSessions({
 
   const unheldRoute = async (session: SessionId): Promise<Unheld> => {
     const found = await computer.session(session, registeredSession, toldAt())
-    if (found?.isRunning !== false) return { to: 'wait' }
+    if (found?.isRunning === true) return { to: 'wait' }
     try {
       const runner = await runnerElsewhere(session)
       unansweredLookups.delete(session)
@@ -793,7 +801,8 @@ export function routeSessions({
       return { to: 'wait' }
     }
     const owner = await ownerHere(session)
-    return owner === undefined ? { to: 'wake', ended: found } : { to: 'provider', provider: owner }
+    if (owner !== undefined) return { to: 'provider', provider: owner }
+    return found === undefined ? { to: 'wait' } : { to: 'wake', ended: found }
   }
 
   const moveTask = async (child: SessionId, data: SessionData) => {
@@ -822,11 +831,12 @@ export function routeSessions({
     const runners = startedBy !== undefined ? [startedBy] : (await providers.list(sessionsInterface)).filter((other) => other.device?.id === task.device).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
     for (const runner of runners) {
       const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...runner })
-      const found = await findSession(ask, task.child).catch((error: unknown) => {
-        report(new Error(`cmod could not ask ${nameOf(runner)} whether it runs task ${task.child}: ${messageOf(error)}`))
-        return undefined
-      })
-      if (found === undefined && startedBy === undefined) continue
+      const isRunner = async () =>
+        (await findSession(ask, task.child).catch((error: unknown) => {
+          report(new Error(`cmod could not ask ${nameOf(runner)} whether it runs task ${task.child}: ${messageOf(error)}`))
+          return undefined
+        })) !== undefined
+      if (startedBy === undefined && !(await isRunner())) continue
       const check = async () => {
         const current = await findSession(ask, task.child)
         if (current !== undefined) await moveTask(task.child, current)
@@ -834,7 +844,7 @@ export function routeSessions({
       const heard = await providers.hear(listeningOf(sessionsInterface, 'on', 'Change', [task.child], { part: ['running', 'status'] }), runner, () => void check().catch(report))
       follows.get(task.child)?.remove()
       follows.set(task.child, heard)
-      if (found !== undefined) await moveTask(task.child, found)
+      await check()
       return
     }
   }
