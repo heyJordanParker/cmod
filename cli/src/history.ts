@@ -360,7 +360,7 @@ function runningIn(project: string): RunningEntry[] {
   return runningEntries().filter(({ session, cwd }) => cwd === project || cwd.startsWith(`${project}${sep}`) || existsSync(join(folder, `${session}.jsonl`)))
 }
 
-function isAlive(pid: number): boolean {
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true

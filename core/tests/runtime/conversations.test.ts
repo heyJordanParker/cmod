@@ -1246,6 +1246,28 @@ test("a running task of the cmod plugin's session holds its status, its teammate
   expect(tasks.map(({ status, name, spawnedBy }) => [status, name, spawnedBy])).toEqual([['waiting', 'scout', 'demo']])
 })
 
+test('a turn stopped with Esc ends the turn, so an end waiting on it stops the session and the next end stops it at once', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const stops: string[] = []
+  fake.fakes.serve.stop = async (session) => (stops.push(session), true)
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const end = () => served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'end', input: null }, caller: 'demo' })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+  await router.dispatch('turn.start', { text: 'Deploy', turnId: 'turn-1' }, async () => ({}) as never)
+
+  const busy = await end()
+  await router.dispatch('turn.complete', { turnId: 'turn-1', reason: 'aborted', isAborted: true } as never, async () => ({}) as never)
+  await fake.settle()
+  const afterEsc = [...stops]
+  const idle = await end()
+
+  expect(busy).toEqual({ value: { ends: 'afterTurn' } })
+  expect(afterEsc).toEqual(['test-session'])
+  expect(idle).toEqual({ value: { ends: 'now' } })
+})
+
 test("end stops an idle session now and a busy one at its turn end, asking cmod serve to stop it from outside the session's processes, with /exit only for a session cmod serve did not stop, and answers which", async () => {
   const ended = async (isBackground: boolean) => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })

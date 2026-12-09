@@ -202,6 +202,7 @@ export function serveConversations({
     const failure = e.reason === 'refusal' ? (e.refusal.explanation ?? e.refusal.category ?? 'Claude refused to answer.') : failedWith
     endedTurn = { reason, at: new Date().toISOString(), ...(reason === 'failed' && failure !== undefined ? { failure } : {}), ...(reason === 'answered' && repliedWith !== undefined ? { reply: repliedWith } : {}) }
     turnMoved(false)
+    if (engineTurns.has('')) endTurn({ reason: 'stopped' })({}, true)
     for (const { text, enter } of intoTurn.splice(0)) enter(submitMail(text))
     return completed
   })

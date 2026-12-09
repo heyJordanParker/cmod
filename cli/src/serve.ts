@@ -19,11 +19,11 @@ import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import { activeSessions, stopSession, type InstalledPlugin } from './claude.js'
 import { ifMissing, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, terminalsOfPids } from './herdr.js'
-import { harnessThrough, readProcesses, resumeSession, startSession, writeProcesses, type Harness, type OwnedClaim, type Processes } from './launch.js'
+import { changeProcesses, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, spawn } from './process.js'
 import { hasExited } from './program.js'
-import { foldersIn, hasTranscript, readUsage, runningEntries, type HistoryIndex, type RecordScope, type RunningEntry } from './history.js'
+import { foldersIn, hasTranscript, isAlive, readUsage, runningEntries, type HistoryIndex, type RecordScope, type RunningEntry } from './history.js'
 import { observe } from './observer.js'
 import { configRoot } from './settings.js'
 
@@ -465,8 +465,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     releaseIdle({
       now: () => Date.now(),
       claims: readProcesses,
-      write: writeProcesses,
+      changeClaims: changeProcesses,
       entries: runningEntries,
+      isAlive,
+      chosen: () => mail.chosenReleases(),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
           cmodCopy = undefined
@@ -530,8 +532,10 @@ export function boundClaim(claim: OwnedClaim, entry: RunningEntry): OwnedClaim |
 export type ReleaseWatch = {
   now(): number
   claims(): Promise<Processes>
-  write(claims: Processes): Promise<void>
+  changeClaims(change: (claims: Record<string, OwnedClaim>) => void): Promise<void>
   entries(): readonly RunningEntry[]
+  isAlive(pid: number): boolean
+  chosen(): readonly SessionId[]
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
@@ -541,31 +545,42 @@ export type ReleaseWatch = {
 
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   const claims = await watch.claims()
-  if (Object.keys(claims).length === 0) return []
+  const entries = watch.entries()
+  const chosen = watch.chosen().filter((session) => claims[session] === undefined && entries.some((entry) => entry.session === session))
+  if (Object.keys(claims).length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
   const now = watch.now()
-  const kept: Record<string, OwnedClaim> = {}
-  const released: SessionId[] = []
+  const bound: Record<string, OwnedClaim> = {}
+  const gone: string[] = []
+  const watched: { readonly session: SessionId; readonly openedAt: number }[] = chosen.map((session) => ({ session, openedAt: 0 }))
   for (const [id, claim] of Object.entries(claims)) {
-    const session = SessionId.parse(id)
-    const entry = watch.entries().find((each) => each.session === session)
-    const bound = entry === undefined ? undefined : boundClaim(claim, entry)
-    if (bound === undefined) {
-      if (claim.pid === undefined && now - Date.parse(claim.openedAt) < claimGraceMs) kept[id] = claim
+    const entry = entries.find((each) => each.session === id)
+    const held = entry === undefined ? undefined : boundClaim(claim, entry)
+    if (held === undefined) {
+      const isKept = claim.pid === undefined ? now - Date.parse(claim.openedAt) < claimGraceMs : entry === undefined && watch.isAlive(claim.pid)
+      if (!isKept) gone.push(id)
       continue
     }
-    kept[id] = bound
+    if (held !== claim) bound[id] = held
+    watched.push({ session: SessionId.parse(id), openedAt: Date.parse(held.openedAt) })
+  }
+  const released: SessionId[] = []
+  for (const { session, openedAt } of watched) {
     const data = await watch.read(session)
     const process = data === undefined ? undefined : processOf(data)
     if (process === undefined) continue
     const shownAt = watch.shownAt(session)
-    const touchedAt = Math.max(Date.parse(bound.openedAt), watch.touchedAt(session) ?? 0)
+    const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
     if (!mayRelease(process, withRelease(policy, data?.release), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
     await watch.stop(session)
     released.push(session)
-    delete kept[id]
   }
-  if (JSON.stringify(kept) !== JSON.stringify(claims)) await watch.write(kept)
+  const dropped = [...gone, ...released].filter((id) => claims[id] !== undefined)
+  if (dropped.length > 0 || Object.keys(bound).length > 0)
+    await watch.changeClaims((current) => {
+      for (const id of dropped) if (current[id]?.openedAt === claims[id]?.openedAt) delete current[id]
+      for (const [id, claim] of Object.entries(bound)) if (current[id]?.openedAt === claim.openedAt) current[id] = claim
+    })
   return released
 }
 
@@ -728,7 +743,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'forgetSession' | 'keptSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'forgetSession' | 'keptSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -861,6 +876,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from mail where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),
     },
     releaseOf,
+    chosenReleases: () => db.query<{ session: string }, []>('select session from releases').all().map((row) => SessionId.parse(row.session)),
     parentOf: (child) => {
       const row = taskRow(child)
       return row === null ? undefined : SessionId.parse(row.parent)

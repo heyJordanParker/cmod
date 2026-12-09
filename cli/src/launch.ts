@@ -8,6 +8,7 @@ import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmod
 import { readJson, writeAtomically } from './files.js'
 import { hasHerdrCore, runInTerminal, terminalRunning } from './herdr.js'
 import { capture, inLoginShell } from './process.js'
+import { takeLock } from './store.js'
 
 export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
@@ -51,12 +52,20 @@ export async function readProcesses(): Promise<Processes> {
   return Object.fromEntries(Object.entries(saved).flatMap(([session, claim]) => (isObject(claim) && typeof claim['openedAt'] === 'string' ? [[session, claim as OwnedClaim]] : [])))
 }
 
-export async function writeProcesses(processes: Processes): Promise<void> {
-  await writeAtomically(processesPath(), `${JSON.stringify(processes, null, 2)}\n`)
+export async function changeProcesses(change: (processes: Record<string, OwnedClaim>) => void): Promise<void> {
+  const lock = await takeLock(`${processesPath()}.lock`)
+  try {
+    const processes = { ...(await readProcesses()) }
+    const before = JSON.stringify(processes)
+    change(processes)
+    if (JSON.stringify(processes) !== before) await writeAtomically(processesPath(), `${JSON.stringify(processes, null, 2)}\n`)
+  } finally {
+    await lock[Symbol.asyncDispose]()
+  }
 }
 
 export async function claimProcess(session: SessionId): Promise<void> {
-  await writeProcesses({ ...(await readProcesses()), [session]: { openedAt: new Date().toISOString() } })
+  await changeProcesses((processes) => void (processes[session] = { openedAt: new Date().toISOString() }))
 }
 
 export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart): Promise<TaskData> {
