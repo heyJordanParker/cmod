@@ -1,7 +1,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { captured, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -77,7 +78,7 @@ test("cmod task start turns each harness field into Claude Code's own control, a
   expect(args.slice(0, 7)).toEqual(['--bg', '--agent', 'Explore', '--effort', 'low', '--name', 'Upgrade'])
   expect(settings.env['CLAUDE_CODE_AUTO_COMPACT_WINDOW']).toBe('300000')
   expect(JSON.parse(settings.env['CMOD_TASK'] ?? '{}')).toEqual({ session: 'starter', title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true, settings: { effort: 'low', compactAt: 300000, agentType: 'Explore', isBackground: true } })
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod task: Claude Code takes no field colour. It takes model, effort, agentType, and compactAt.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod task: Claude Code takes no field colour. It takes model, effort, agentType, compactAt, and permissionMode.\n'])
 })
 
 const coreSource = join(import.meta.dir, '..', '..', 'core', 'src')
@@ -384,6 +385,34 @@ test("cmod serve moves each task file an older cmod wrote into its own keeping, 
 
   expect((await tasksOf(home, 'starter')).map((task) => task.title)).toEqual(['Fix'])
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
+})
+
+test('cmod serve migrates a version 4 mail.sqlite to version 5 in place, keeping each task with round 1, nothing acknowledged, and an undelivered wake as the task\'s own text', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
+  const path = join(home, '.local/share/cmod/mail.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const old = new Database(path)
+  old.exec(`create table mail (id integer primary key autoincrement, session text not null, "from" text, fromTitle text, caller text, type text not null, text text not null, replyTo integer, asUser integer not null, sentAt text not null, deliveredAt text, failure text, task text);
+create index mail_by_session on mail (session, deliveredAt, id);
+create table releases (session text primary key, release text not null);
+create table tasks (child text primary key, parent text not null, title text not null, openedAt text not null, device text, status text not null, at text not null, key text, wake integer);
+create index tasks_by_parent on tasks (parent);
+pragma user_version = 4;`)
+  old.query("insert into mail (session, \"from\", fromTitle, type, text, asUser, sentAt, task) values ('starter', 'api', 'API', 'prompt', 'Task api (API) [answered]:\nDone.', 0, '2026-12-09T10:05:00.000Z', 'api')").run()
+  old.query("insert into tasks (child, parent, title, openedAt, status, at, key, wake) values ('api', 'starter', 'API', '2026-12-09T10:00:00.000Z', 'answered', '2026-12-09T10:05:00.000Z', '2026-12-09T10:05:00.000Z', 1), ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z', null, null)").run()
+  old.close()
+
+  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+
+  const migrated = new Database(path, { readonly: true })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 5 })
+  expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
+    { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
+    { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
+  ])
+  migrated.close()
 })
 
 test("cmod task stop on a computer without herdr-core stops a session Claude Code records as a background session with claude stop and its job id, and stops no other session", async () => {

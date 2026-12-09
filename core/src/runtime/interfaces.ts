@@ -83,7 +83,7 @@ export type SessionRegistered = { readonly olderProcess?: number }
 
 const registerBefore12 = '$/hold'
 
-export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly hasBackgroundWork?: boolean }
+export type SessionStatus = Pick<SessionData, 'status' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> & { readonly hasBackgroundWork?: boolean; readonly permissionMode?: string }
 
 export type VisitedAt = Readonly<Record<string, string>>
 
@@ -426,6 +426,9 @@ export type SessionComputer = {
   mail(session: SessionId, options: { readonly last?: number }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
+  startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
+  acknowledge(child: SessionId, reason: string): Promise<boolean>
+  cancelWake(child: SessionId, reason: string): Promise<boolean>
   tasks(scope: TaskScope): Promise<readonly KeptTask[]>
 }
 
@@ -433,15 +436,19 @@ export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped
 
 export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId }
 
-export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly key?: string; readonly wake?: MailId }
+export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly round: number; readonly acknowledged: boolean; readonly key?: string; readonly wake?: MailId; readonly wakeText?: string }
 
 export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string }
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
-export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly isElsewhere: true }
+export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true }
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended']
+
+export const openTasks: readonly TaskState[] = ['running', 'waiting']
+
+const answeredTasks: readonly TaskState[] = ['answered', 'failed', 'stopped']
 
 export type SessionRouting = {
   readonly routes: RpcRoutes
@@ -521,7 +528,7 @@ export function routeSessions({
     const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
     kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
-    if (part === 'status' || part === 'running') void moveTaskOf(session).catch(report)
+    if (part === 'status' || part === 'running' || part === 'tasks') void moveTaskOf(session).catch(report)
   }
 
   const latestOf = (session: string) => Sequence.of(epoch, counts.get(session) ?? 0)
@@ -565,8 +572,10 @@ export function routeSessions({
     }
     if (action === 'delete') {
       if (registrationOf(session) !== undefined) throw new Error(`session ${session} runs, so it stays. End it first.`)
+      const open = await openTasksOf(session)
       await computer.remove(session, context, registeredSession)
       changed({ session, part: 'deleted' })
+      await endTasks(open)
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
@@ -585,7 +594,9 @@ export function routeSessions({
       return call(session, 'fork', isObject(fork) ? { ...task, at: fork['at'] } : task, context)
     }
     const askedAt = now()
+    if (action === 'end') await stopTaskOf(session)
     const answer = await acted(session, action, input, context)
+    if (action === 'end') await endTasks(await openTasksOf(session))
     if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
     const ending = await computer.ended(session, askedAt)
     if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
@@ -616,6 +627,60 @@ export function routeSessions({
     const openedAt = typeof started['openedAt'] === 'string' ? started['openedAt'] : new Date(now()).toISOString()
     await computer.keepTask({ child: SessionId.parse(started['id']), parent, title: typeof started['title'] === 'string' ? started['title'] : '', openedAt })
     return started
+  }
+
+  const openTasksOf = async (parent: SessionId) => (await computer.tasks({ parent })).filter((task) => openTasks.includes(task.status))
+
+  const stopTaskOf = async (child: SessionId) => {
+    const [task] = await computer.tasks({ child })
+    if (task === undefined || task.status === 'stopped' || task.status === 'ended') return
+    const isCancelled = await computer.cancelWake(child, `Cancelled: task ${child} was ended.`)
+    await computer.moveTask(child, () => ({ status: 'stopped' }), new Date(now()).toISOString())
+    changed({ session: task.parent, part: 'tasks' })
+    if (isCancelled) changed({ session: task.parent, part: 'mail' })
+  }
+
+  const endTask = async (task: KeptTask) => {
+    if (task.device === undefined) {
+      await call(task.child, 'end', null)
+      return
+    }
+    await stopTaskOf(task.child)
+    const runners = (await providers.list(sessionsInterface)).filter((other) => other.device?.id === task.device).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
+    for (const runner of runners) {
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...runner })
+      if ((await findSession(ask, task.child)) === undefined) continue
+      await ask('end', [task.child, null, {}])
+      return
+    }
+    throw new Error(`cmod reached no device that runs task ${task.child}, so it still runs. cmod sessions end ${task.child} ends it.`)
+  }
+
+  const endTasks = async (open: readonly KeptTask[]) => {
+    const failures: unknown[] = []
+    for (const task of open) {
+      try {
+        await endTask(task)
+      } catch (error) {
+        report(error)
+        failures.push(error)
+      }
+    }
+    if (failures.length > 0) throw failures[0]
+  }
+
+  const acknowledge = async (child: SessionId, reader: string) => {
+    const [task] = await computer.tasks({ child })
+    if (task === undefined || task.parent !== reader || task.acknowledged || !answeredTasks.includes(task.status)) return
+    const isCancelled = await computer.acknowledge(child, `Cancelled: session ${reader} read the answer of task ${child} first.`)
+    if (isCancelled) changed({ session: task.parent, part: 'mail' })
+  }
+
+  const startRound = async (child: SessionId) => {
+    const task = await computer.startRound(child, new Date(now()).toISOString())
+    if (task === undefined) return
+    changed({ session: task.parent, part: 'tasks' })
+    if (task.device !== undefined && !follows.has(child)) await followTask(task).catch(report)
   }
 
   const nameOf = (provider: ProviderIdentity) => provider.device?.name ?? provider.mod
@@ -722,9 +787,11 @@ export function routeSessions({
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
-    const { device: named, parentDevice, ...here } = task
+    const { device: named, parentDevice, ...asked } = task
     const mine = await device()
     const parent = typeof task['parent'] === 'string' && parentDevice === undefined ? SessionId.parse(task['parent']) : undefined
+    const inherited = parent === undefined ? undefined : registrationOf(parent)?.told.permissionMode
+    const here = inherited === undefined ? asked : { ...asked, permissionMode: inherited }
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
@@ -741,7 +808,7 @@ export function routeSessions({
     const runners = listed.filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
     const keep = async (started: SessionData, runner: ProviderIdentity) => {
       if (parent === undefined || runner.device === undefined) return started
-      const kept: KeptTask = { child: started.id, parent, title: started.title, openedAt: started.startedAt, device: runner.device.id, status: 'running', at: started.startedAt }
+      const kept: KeptTask = { child: started.id, parent, title: started.title, openedAt: started.startedAt, device: runner.device.id, status: 'running', at: started.startedAt, round: 1, acknowledged: false }
       await computer.keepTask(kept)
       await followTask(kept, runner).catch(report)
       return started
@@ -822,7 +889,7 @@ export function routeSessions({
     const [task] = await computer.tasks({ child })
     if (task === undefined || task.device !== undefined) return
     const found = await computer.session(child, registeredSession, toldAt())
-    if (found !== undefined) await moveTask(child, withStatus(found, registrationOf(child)))
+    if (found !== undefined) await moveTask(child, withStatus(found, registrationOf(child), await openParents()))
   }
 
   const follows = new Map<SessionId, Subscription>()
@@ -841,7 +908,7 @@ export function routeSessions({
         const current = await findSession(ask, task.child)
         if (current !== undefined) await moveTask(task.child, current)
       }
-      const heard = await providers.hear(listeningOf(sessionsInterface, 'on', 'Change', [task.child], { part: ['running', 'status'] }), runner, () => void check().catch(report))
+      const heard = await providers.hear(listeningOf(sessionsInterface, 'on', 'Change', [task.child], { part: ['running', 'status', 'tasks'] }), runner, () => void check().catch(report))
       follows.get(task.child)?.remove()
       follows.set(task.child, heard)
       await check()
@@ -905,6 +972,7 @@ export function routeSessions({
 
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
     const sent = sentMail(input)
+    if (sent.type === Prompt) await startRound(session)
     const isConnected = registrationOf(session) !== undefined
     if (!isConnected && (await computer.session(session, registeredSession, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
@@ -920,7 +988,14 @@ export function routeSessions({
     throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
   }
 
-  const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
+  const openParents = async (): Promise<ReadonlySet<string>> => new Set((await computer.tasks({ isOpen: true })).map((task) => task.parent))
+
+  const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): SessionData => {
+    const told = toldStatus(listed, registration)
+    return parents.has(listed.id) && told.process !== undefined ? { ...told, process: { ...told.process, hasBackgroundWork: true } } : told
+  }
+
+  const toldStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
     if (registration === undefined) return listed
     const { told, toldAt: statusAt } = registration
     const status = listed.status ?? told.status
@@ -932,11 +1007,15 @@ export function routeSessions({
   }
 
   const implementation: Implementation = {
-    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => (await computer.sessions(scope, registeredSession, toldAt())).map((listed) => withStatus(listed, registrationOf(listed.id))),
+    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => {
+      const listed = await computer.sessions(scope, registeredSession, toldAt())
+      const parents = await openParents()
+      return listed.map((each) => withStatus(each, registrationOf(each.id), parents))
+    },
     session: async (session: SessionId) => {
       const found = await computer.session(session, registeredSession, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-      return withStatus(found, registrationOf(session))
+      return withStatus(found, registrationOf(session), await openParents())
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
     harnesses,
@@ -947,10 +1026,11 @@ export function routeSessions({
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       const missed = missedSince(session, after)
       if (missed !== undefined) return { sequence: latestOf(session), changes: missed }
-      return { sequence: before, changes: [], snapshot: withStatus(found, registrationOf(session)) }
+      return { sequence: before, changes: [], snapshot: withStatus(found, registrationOf(session), await openParents()) }
     },
     read: async (session: SessionId, part: string, options: Readonly<Record<string, unknown>> = {}) => {
       if (part === 'mail') return readMail(session, options)
+      if ((part === 'messages' || part === 'turns') && typeof options['reader'] === 'string') await acknowledge(session, options['reader'])
       const read = await computer.read(session, part, options, registeredSession)
       const saved = part === 'tasks' && Array.isArray(read) && (options['task'] === undefined || options['all'] === true) ? [...(read as TaskData[]), ...(await computer.tasks({ parent: session })).map(taskDataOf)].toSorted((first, second) => first.openedAt.localeCompare(second.openedAt)) : read
       const registration = registrationOf(session)
@@ -1137,7 +1217,7 @@ export function routeSessions({
     shownAt: (session) => shownAt.get(session),
     read: async (session) => {
       const found = await computer.session(session, registeredSession, toldAt())
-      return found === undefined ? undefined : withStatus(found, registrationOf(session))
+      return found === undefined ? undefined : withStatus(found, registrationOf(session), await openParents())
     },
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
@@ -1188,10 +1268,19 @@ function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
   if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
   const turn = data.lastTurn
-  if (turn?.reason === 'answered') return woken('answered', turn.at, turn.reply ?? 'It answered with no text.')
-  if (turn?.reason === 'failed') return woken('failed', turn.at, turn.failure ?? 'Its turn failed with no error text.')
-  if (turn?.reason === 'stopped') return woken('stopped', turn.at, 'Its turn was stopped before it answered.')
+  const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn) : undefined
+  if (settled !== undefined) {
+    if (data.process?.hasBackgroundWork === true) return task.status === 'running' ? undefined : { status: 'running' }
+    const key = `${task.round}:${settled.status}`
+    return task.acknowledged ? { status: settled.status, key } : woken(settled.status, key, settled.body)
+  }
   return data.status === undefined || data.status === 'idle' || task.status === 'running' ? undefined : { status: 'running' }
+}
+
+function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>): { readonly status: 'answered' | 'failed' | 'stopped'; readonly body: string } {
+  if (turn.reason === 'answered') return { status: 'answered', body: turn.reply ?? 'It answered with no text.' }
+  if (turn.reason === 'failed') return { status: 'failed', body: turn.failure ?? 'Its turn failed with no error text.' }
+  return { status: 'stopped', body: 'Its turn was stopped before it answered.' }
 }
 
 function labelledText(mail: Mail): string {

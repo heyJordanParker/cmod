@@ -86,7 +86,18 @@ test('a background launch resumes through cmod harness claude-code detach, which
 })
 
 test('a launch refuses a field Claude Code does not take, naming the ones it takes', () => {
-  expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { temperature: '0.2' } })).toThrow('Claude Code takes no field temperature. It takes model, effort, agentType, and compactAt.')
+  expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { temperature: '0.2' } })).toThrow('Claude Code takes no field temperature. It takes model, effort, agentType, compactAt, and permissionMode.')
+})
+
+test('a launch with a permission mode starts Claude Code in it and keeps it in the task settings a resume reads back', () => {
+  const { args } = launch({ kind: 'start', native: session, cwd: '/work/shop', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000'), options: { permissionMode: 'plan' } }, new Date('2026-12-07T10:00:00.000Z'))
+  const settings = JSON.parse(args[args.indexOf('--settings') + 1] as string) as { env: { CMOD_TASK: string } }
+
+  expect([args[args.indexOf('--permission-mode') + 1], (JSON.parse(settings.env.CMOD_TASK) as { settings?: unknown }).settings]).toEqual(['plan', { permissionMode: 'plan' }])
+})
+
+test('a launch refuses a permission mode Claude Code does not have, naming the ones it has', () => {
+  expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { permissionMode: 'yolo' } })).toThrow('Claude Code takes permissionMode as one of default, acceptEdits, plan, auto, dontAsk, bypassPermissions, not yolo.')
 })
 
 test('the claude-code adapter tells when a session starts, when its status changes, when its transcript grows, and when it ends', async () => {

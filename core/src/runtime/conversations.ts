@@ -138,6 +138,7 @@ export function serveConversations({
   let endedTurn: SessionStatus['lastTurn']
   let failedWith: string | undefined
   let repliedWith: string | undefined
+  let permissionMode: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
   type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
   const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
@@ -153,8 +154,17 @@ export function serveConversations({
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }) } satisfies SessionStatus & { readonly session: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies SessionStatus & { readonly session: string })
   }
+  const heardMode = (e: { readonly permission_mode?: string; readonly agent_id?: string }) => {
+    if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode) return
+    permissionMode = e.permission_mode
+    tellStatus()
+  }
+  router.add('classic.UserPromptSubmit', async (e, next) => {
+    heardMode(e)
+    return next(e)
+  })
   const waitFor = (callId: string) => {
     const call = openCalls.get(callId)
     if (call === undefined) return
@@ -212,6 +222,7 @@ export function serveConversations({
     }
   })
   router.add('classic.Notification', async (e, next) => {
+    heardMode(e)
     const last = [...openCalls.keys()].at(-1)
     if (e.notification_type === 'permission_prompt' && last !== undefined) waitFor(last)
     return next(e)
@@ -1092,7 +1103,7 @@ export function serveConversations({
     },
     async [conversationMethods.messages](request) {
       const id = String(request['session'])
-      const saved = () => read<Message[]>(id, 'messages', fields(request, ['turn', 'task', 'after', 'last', 'around', 'surrounding']))
+      const saved = () => read<Message[]>(id, 'messages', fields(request, ['turn', 'task', 'after', 'last', 'around', 'surrounding', 'reader']))
       if (id !== session || request['around'] !== undefined) return saved()
       await starting
       const fits = (message: Message) => (request['turn'] === undefined || message.turn === request['turn']) && message.task === request['task']
@@ -1103,7 +1114,7 @@ export function serveConversations({
     },
     async [conversationMethods.turns](request) {
       const id = String(request['session'])
-      const saved = () => read<TurnData[]>(id, 'turns', fields(request, ['task', 'context', 'last']))
+      const saved = () => read<TurnData[]>(id, 'turns', fields(request, ['task', 'context', 'last', 'reader']))
       if (id !== session) return saved()
       await starting
       const kept = liveTurns(request['task']).filter((turn) => request['context'] === undefined || turn.context === request['context'])

@@ -7,7 +7,7 @@ import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, run
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, routeSessions, sessionsInterface, storeInterface, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -296,8 +296,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (!runningEntries().some((entry) => entry.session === session)) {
           const found = await index.getSession({ session, project, held: [] })
           if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-          const { effort, agentType: launchedAs, compactAt } = found.settings ?? {}
+          const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
           const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
+          const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
           const owner = mail.parentOf(session)
           await resumeSession(localHarnesses, {
             harness: found.harness,
@@ -306,7 +307,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
             ...(found.model ? { model: found.model } : {}),
             ...(agentType === undefined ? {} : { agentType }),
             ...(typeof effort === 'string' ? { effort } : {}),
-            ...(typeof compactAt === 'number' ? { options: { compactAt: String(compactAt) } } : {}),
+            ...(Object.keys(options).length > 0 ? { options } : {}),
             ...(owner === undefined ? {} : { owner }),
           })
           await recorded(session)
@@ -636,7 +637,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
 
 type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null }
 
-type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null }
+type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null }
 
 const mailSchema = `create table mail (
   id integer primary key autoincrement,
@@ -665,6 +666,12 @@ create index tasks_by_parent on tasks (parent);
 alter table mail add column task text;
 pragma user_version = 4;`
 
+const mailRounds = `alter table tasks add column round integer not null default 1;
+alter table tasks add column acknowledged integer not null default 0;
+alter table tasks add column wakeText text;
+update tasks set wakeText = (select text from mail where mail.id = tasks.wake) where wake is not null;
+pragma user_version = 5;`
+
 function keptTaskOf(row: TaskRow): KeptTask {
   return {
     child: SessionId.parse(row.child),
@@ -674,8 +681,11 @@ function keptTaskOf(row: TaskRow): KeptTask {
     ...(row.device === null ? {} : { device: DeviceId.parse(row.device) }),
     status: row.status,
     at: row.at,
+    round: row.round,
+    acknowledged: row.acknowledged === 1,
     ...(row.key === null ? {} : { key: row.key }),
     ...(row.wake === null ? {} : { wake: MailId.parse(row.wake) }),
+    ...(row.wakeText === null ? {} : { wakeText: row.wakeText }),
   }
 }
 
@@ -693,7 +703,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'tasks'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -707,6 +717,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     })()
     rmSync(tasksFolder, { recursive: true, force: true })
   }
+  if (version() === 4) db.transaction(() => db.exec(mailRounds))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>('select * from tasks where child = ?').get(child)
   const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>) =>
     MailId.parse(
@@ -714,6 +725,23 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         .query('insert into mail (session, "from", fromTitle, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
     )
+  const isQueued = (mail: MailId) => db.query('select 1 from mail where id = ? and deliveredAt is null and failure is null').get(mail) !== null
+  const render = (mail: MailId) => {
+    const texts = db.query<{ wakeText: string }, [number]>('select wakeText from tasks where wake = ? and wakeText is not null order by at, rowid').all(mail).map((row) => row.wakeText)
+    if (texts.length > 0) db.query('update mail set text = ? where id = ?').run(texts.join('\n\n'), mail)
+  }
+  const cancelWake = (child: SessionId, reason: string): boolean => {
+    const row = taskRow(child)
+    if (row === null || row.wake === null || !isQueued(MailId.parse(row.wake))) return false
+    db.query('update tasks set wake = null, wakeText = null where child = ?').run(child)
+    const left = db.query<{ child: string }, [number]>('select child from tasks where wake = ? order by at, rowid').all(row.wake)[0]
+    if (left === undefined) db.query('update mail set failure = ? where id = ?').run(reason, row.wake)
+    else {
+      db.query('update mail set task = ? where id = ?').run(left.child, row.wake)
+      render(MailId.parse(row.wake))
+    }
+    return true
+  }
   const releaseOf = (session: SessionId): Partial<ReleasePolicy> | undefined => {
     const row = db.query<{ release: string }, [string]>('select release from releases where session = ?').get(session)
     return row === null ? undefined : (JSON.parse(row.release) as Partial<ReleasePolicy>)
@@ -745,20 +773,46 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
           const move = decide(task)
           if (move === undefined) return { task, isChanged: false }
           if (move.key !== undefined && move.key === task.key) {
-            if (move.wake !== undefined && task.wake !== undefined) db.query('update mail set text = ? where id = ? and deliveredAt is null and failure is null').run(move.wake, task.wake)
+            if (move.wake !== undefined && task.wake !== undefined && isQueued(task.wake)) {
+              db.query('update tasks set wakeText = ? where child = ?').run(move.wake, child)
+              render(task.wake)
+            }
             return { task, isChanged: false }
           }
-          const mail = move.wake === undefined ? undefined : queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
-          db.query('update tasks set status = ?, at = ?, key = ?, wake = ? where child = ?').run(move.status, sentAt, move.key ?? null, mail ?? (move.key === undefined ? null : (task.wake ?? null)), child)
+          if (move.wake === undefined) {
+            const key = move.key ?? (task.key?.startsWith('waiting:') ? null : (task.key ?? null))
+            db.query('update tasks set status = ?, at = ?, key = ? where child = ?').run(move.status, move.status === 'running' ? task.at : sentAt, key, child)
+            const moved = keptTaskOf(taskRow(child) as TaskRow)
+            return { task: moved, isChanged: moved.status !== task.status }
+          }
+          const open = db.query<{ id: number }, [string]>('select id from mail where session = ? and task is not null and deliveredAt is null and failure is null order by id limit 1').get(task.parent)
+          const mail = open === null ? queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child }) : MailId.parse(open.id)
+          db.query('update tasks set status = ?, at = ?, key = ?, wake = ?, wakeText = ? where child = ?').run(move.status, sentAt, move.key ?? null, mail, move.wake, child)
+          if (open !== null) render(mail)
           const moved = keptTaskOf(taskRow(child) as TaskRow)
-          return { task: moved, isChanged: moved.status !== task.status, ...(mail === undefined ? {} : { mail }) }
+          return { task: moved, isChanged: moved.status !== task.status, mail }
         })(),
+      startRound: async (child, sentAt) =>
+        db.transaction((): KeptTask | undefined => {
+          const row = taskRow(child)
+          if (row === null || !settledTasks.includes(row.status)) return undefined
+          db.query("update tasks set status = 'running', at = ?, round = round + 1, acknowledged = 0, key = null, wake = null, wakeText = null where child = ?").run(sentAt, child)
+          return keptTaskOf(taskRow(child) as TaskRow)
+        })(),
+      acknowledge: async (child, reason) =>
+        db.transaction(() => {
+          db.query('update tasks set acknowledged = 1 where child = ?').run(child)
+          return cancelWake(child, reason)
+        })(),
+      cancelWake: async (child, reason) => db.transaction(() => cancelWake(child, reason))(),
       tasks: async (scope) =>
         ('parent' in scope
           ? db.query<TaskRow, [string]>('select * from tasks where parent = ? order by openedAt').all(scope.parent)
           : 'child' in scope
             ? db.query<TaskRow, [string]>('select * from tasks where child = ?').all(scope.child)
-            : db.query<TaskRow, []>("select * from tasks where device is not null and status != 'ended'").all()
+            : 'isOpen' in scope
+              ? db.query<TaskRow, []>("select * from tasks where status in ('running', 'waiting')").all()
+              : db.query<TaskRow, []>("select * from tasks where device is not null and status != 'ended'").all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from mail where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from mail where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),

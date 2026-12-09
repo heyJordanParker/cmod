@@ -1315,6 +1315,254 @@ test('a wake longer than 16 KB keeps its first 16 KB and says where the rest is'
   expect(text.endsWith('éé\n\nIt goes on past 16 KB, and cmod sessions read messages worker holds the rest.')).toBe(true)
 })
 
+function startsEach(...ids: string[]) {
+  let next = 0
+  return (task: unknown) => Promise.resolve({ id: SessionId.parse(ids[next++] ?? 'extra'), title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-09T10:00:00.000Z', isBackground: true })
+}
+
+function withProcess(id: string) {
+  return { ...sessionNamed(id, true), process: { id: ProcessId.of(1, '2026-12-09T09:00:00.000Z'), pid: 1, startedAt: '2026-12-09T09:00:00.000Z', status: 'ready', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: false } } as never
+}
+
+function countedWakes(mailbox: Mailbox) {
+  const waiting: { readonly count: number; readonly resolve: () => void }[] = []
+  let count = 0
+  const moveTask: Mailbox['moveTask'] = async (child, decide, sentAt) => {
+    const moved = await mailbox.moveTask(child, decide, sentAt)
+    if (moved?.mail !== undefined) count += 1
+    for (const each of waiting.filter((wait) => count >= wait.count)) each.resolve()
+    return moved
+  }
+  return { mailbox: { ...mailbox, moveTask } satisfies Mailbox, wokenTimes: (times: number) => new Promise<void>((resolve) => (count >= times ? resolve() : waiting.push({ count: times, resolve }))) }
+}
+
+function arrivals() {
+  const seen: string[] = []
+  const waiting: { readonly count: number; readonly resolve: () => void }[] = []
+  const take = (input: unknown) => {
+    seen.push((input as { readonly text: string }).text)
+    for (const each of waiting.filter((wait) => seen.length >= wait.count)) each.resolve()
+    return null
+  }
+  return { seen, take, times: (count: number) => new Promise<void>((resolve) => (seen.length >= count ? resolve() : waiting.push({ count, resolve }))) }
+}
+
+const startWork = (title: string, parent: string) => [{ title, prompt: `${title}.`, cwd: '/work/app', parent }]
+
+const answer = (at: string, reply: string) => ({ reason: 'answered', at, reply })
+
+test('siblings that answer before their parent takes the first wake reach the parent as one mail holding both tasks\' texts', async () => {
+  const watched = watchedMail()
+  const wakes = countedWakes(watched.mailbox)
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...wakes.mailbox, session: (id: string) => (['planner', 'api', 'ui'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('api', 'ui') } as never })
+  const { app, send } = appOn(fetch)
+  const arrived = arrivals()
+  await app.request(methodName(sessionsInterface, 'start'), startWork('API', 'planner'))
+  await app.request(methodName(sessionsInterface, 'start'), startWork('UI', 'planner'))
+  const api = heldBy(fetch, 'api', undefined, arrived.take)
+  const ui = heldBy(fetch, 'ui', undefined, arrived.take)
+  await api.hold(true)
+  await ui.hold(true)
+
+  await api.plugin.request('$/status', { session: 'api', status: 'idle', lastTurn: answer(answeredAt, 'API done.') })
+  await ui.plugin.request('$/status', { session: 'ui', status: 'idle', lastTurn: answer(answeredAt, 'UI done.') })
+  await wakes.wokenTimes(2)
+  const planner = heldBy(fetch, 'planner', arrived.take)
+  await planner.hold(true)
+  await arrived.times(1)
+  await send('planner', { type: 'note', text: 'after' })
+  await arrived.times(2)
+
+  expect(arrived.seen).toEqual(['Task api (API) [answered]:\nAPI done.\n\nTask ui (UI) [answered]:\nUI done.', 'after'])
+  expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.task !== undefined)).toHaveLength(1)
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
+test('a parent that reads a settled child\'s messages acknowledges its answer, so the undelivered wake is cancelled and nothing reaches the parent', async () => {
+  const watched = watchedMail()
+  const wakes = countedWakes(watched.mailbox)
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...wakes.mailbox, session: (id: string) => (['planner', 'worker'].includes(id) ? sessionNamed(id, true) : undefined), start: startsWorker } as never })
+  const { app, send } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await wakes.wokenTimes(1)
+
+  await app.request(methodName(sessionsInterface, 'read'), ['worker', 'messages', { reader: 'planner' }])
+  await send('planner', { type: 'note', text: 'after' })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  await planner.actedTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'note', text: 'after' }]])
+  expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.task !== undefined).map((mail) => mail.failure)).toEqual(['Cancelled: session planner read the answer of task worker first.'])
+  expect(await computer.tasks({ child: SessionId.parse('worker') })).toMatchObject([{ status: 'answered', acknowledged: true }])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
+test('a prompt to an answered child starts a follow-up round whose answer wakes the parent again, and a second answer in one round does not', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (['planner', 'worker'].includes(id) ? sessionNamed(id, true) : undefined), start: startsWorker } as never })
+  const { app, send } = appOn(fetch)
+  const arrived = arrivals()
+  const planner = heldBy(fetch, 'planner', arrived.take)
+  await planner.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker', undefined, arrived.take)
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await arrived.times(1)
+  await watched.deliveredTimes(1)
+
+  clock.pass(Date.parse('2026-12-09T10:06:00.000Z') - clock.now())
+  await send('worker', { type: 'prompt', text: 'Now run the tests.' })
+  await worker.actedTimes(1)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer('2026-12-09T10:07:00.000Z', 'Tests pass.') })
+  await arrived.times(2)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer('2026-12-09T10:08:00.000Z', 'Tests pass, and lint too.') })
+  await send('planner', { type: 'note', text: 'after' })
+  await arrived.times(3)
+
+  expect(arrived.seen).toEqual(['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.', 'Task worker (Upgrade) [answered]:\nTests pass.', 'after'])
+  expect(await computer.tasks({ child: SessionId.parse('worker') })).toMatchObject([{ round: 2, status: 'answered', key: '2:answered' }])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('an answer while the child has background work wakes nothing, and the status that clears it wakes the parent with the reply', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (['planner', 'worker'].includes(id) ? withProcess(id) : undefined), start: startsWorker } as never })
+  const { app, send } = appOn(fetch)
+  const arrived = arrivals()
+  const planner = heldBy(fetch, 'planner', arrived.take)
+  await planner.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker', undefined, arrived.take)
+  await worker.hold(true)
+
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', hasBackgroundWork: true, lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await send('planner', { type: 'note', text: 'between' })
+  await arrived.times(1)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', hasBackgroundWork: false, lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await arrived.times(2)
+
+  expect(arrived.seen).toEqual(['between', 'Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('an answer while the child has background work in a task of its own wakes nothing until that task settles', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (['planner', 'worker', 'sub'].includes(id) ? withProcess(id) : undefined), start: startsEach('worker', 'sub') } as never })
+  const { app, send } = appOn(fetch)
+  const arrived = arrivals()
+  const planner = heldBy(fetch, 'planner', arrived.take)
+  await planner.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Probe', 'worker'))
+  const worker = heldBy(fetch, 'worker', undefined, arrived.take)
+  const sub = heldBy(fetch, 'sub', undefined, arrived.take)
+  await worker.hold(true)
+  await sub.hold(true)
+
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await send('planner', { type: 'note', text: 'between' })
+  await arrived.times(1)
+  await sub.plugin.request('$/status', { session: 'sub', status: 'idle', lastTurn: answer(answeredAt, 'Probed.') })
+  await arrived.times(3)
+
+  expect(arrived.seen).toEqual(['between', 'Task sub (Probe) [answered]:\nProbed.', 'Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'])
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await sub.plugin.close()
+  serve.close()
+})
+
+test('ending a child wakes no parent, and ending a parent ends its running children on this computer and on a linked device', async () => {
+  const watched = watchedMail()
+  let isLoneRunning = true
+  const devices = linkedDevices(
+    { ...noSessions, session: (id: string) => (id === 'remote' ? { ...sessionNamed('remote', true), device: devboxDevice } : undefined), start: startsEach('remote') } as never,
+    { ...noSessions, ...watched.mailbox, session: (id: string) => (['planner', 'local', 'ended-one'].includes(id) ? sessionNamed(id, id !== 'ended-one' || isLoneRunning) : undefined), start: startsEach('ended-one', 'local') } as never,
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const end = (session: string) => app.request(methodName(sessionsInterface, 'end'), [session])
+  const local = heldBy(devices.mac.fetch, 'local')
+  const remote = heldBy(devices.devbox.fetch, 'remote')
+  const lone = heldBy(devices.mac.fetch, 'ended-one')
+
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Lone', 'planner'))
+  await local.hold(true)
+  await lone.hold(true)
+  await end('ended-one')
+  isLoneRunning = false
+  await lone.plugin.close()
+  await app.request(methodName(sessionsInterface, 'send'), ['planner', { type: 'note', text: 'between' }, {}])
+  await planner.actedTimes(1)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await remote.hold(true)
+  await end('planner')
+
+  expect(planner.acted).toEqual([['send', { type: 'note', text: 'between' }], ['end', null]])
+  expect(local.acted).toEqual([['end', null]])
+  expect(remote.acted).toEqual([['end', null]])
+  expect(lone.acted).toEqual([['end', null]])
+  expect((await devices.mac.computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status}`)).toEqual(['ended-one stopped', 'local stopped', 'remote stopped'])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await local.plugin.close()
+  await remote.plugin.close()
+  await devices.close()
+})
+
+test('a start whose parent told its permission mode reaches the computer and the remote runner with that mode, in place of the one the caller gave', async () => {
+  const startedHere: unknown[] = []
+  const startedThere: unknown[] = []
+  const devices = linkedDevices(
+    { ...noSessions, start: async (task: unknown) => (startedThere.push(task), startsWorker(task)) } as never,
+    { ...noSessions, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : undefined), start: async (task: unknown) => (startedHere.push(task), startsWorker(task)) } as never,
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await planner.plugin.request('$/status', { session: 'planner', permissionMode: 'acceptEdits' })
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Build', prompt: 'Build it.', cwd: '/work/app', parent: 'planner', permissionMode: 'bypassPermissions' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner', permissionMode: 'bypassPermissions' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Free', prompt: 'Free.', cwd: '/work/app', permissionMode: 'plan' }])
+
+  expect(startedHere).toMatchObject([{ title: 'Build', permissionMode: 'acceptEdits' }, { title: 'Free', permissionMode: 'plan' }])
+  expect(startedThere).toMatchObject([{ title: 'Deploy', permissionMode: 'acceptEdits', parent: 'planner' }])
+  expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await devices.close()
+})
+
 test('cmod serve starts a session and lists this computer\'s providers at once while a device the cmod/Devices provider lists never answers, and lists across devices without it', async () => {
   const silent = { route: () => new Promise<never>(() => undefined) } as unknown as RpcRoutes
   const started = { id: SessionId.parse('mac-new'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-09T10:00:00.000Z', isBackground: true }

@@ -354,14 +354,15 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       return resolved(id)
     })()
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
+    const reader = own === undefined ? {} : { reader: own }
     if (part === 'messages') {
       const around = values['around'] === undefined ? {} : { around: String(values['around']), surrounding: values['surrounding'] === undefined ? 3 : countOf('-C', String(values['surrounding'])) }
-      const messages = await ask<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...flags(['turn', 'after']), ...lasts, ...around })
+      const messages = await ask<SessionMessage[]>(conversationMethods.messages, { session, ...task, ...reader, ...flags(['turn', 'after']), ...lasts, ...around })
       print(messages, () => messages.map((message) => messageLine(message, false)).join(''))
       return 0
     }
     if (part === 'turns') {
-      const turns = await ask<TurnData[]>(conversationMethods.turns, { session, ...task, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
+      const turns = await ask<TurnData[]>(conversationMethods.turns, { session, ...task, ...reader, ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...lasts })
       print(turns, () => turns.map((turn) => `${localTime(turn.openedAt)}  ${turn.closedAt === undefined ? 'open  ' : localTime(turn.closedAt)}  ${firstLine(turn.prompt.text)}\n`).join(''))
       return 0
     }

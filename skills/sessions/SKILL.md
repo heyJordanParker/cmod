@@ -33,6 +33,9 @@ Example: `cmod sessions send 4b1e… "The parser tests fail on main since a3f2c1
 ### Give a fresh session the whole task in its prompt
 A started session knows nothing of this conversation. A fork knows the conversation it copies, so its prompt names only the new task.
 
+### Wait for the wake, never poll
+A session you start wakes you with a message when it answers, asks the person something, fails, or ends. So never poll it or sleep waiting for it. Reading its finished answer yourself with `cmod sessions read messages <id>` before the wake arrives cancels the wake. A message to a finished task starts a new round that wakes you again.
+
 ## 4. Drive it
 
 Each command acts on the session's own cmod plugin:

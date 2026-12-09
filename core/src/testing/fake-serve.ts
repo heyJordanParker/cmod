@@ -3,7 +3,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, interfaceListeners, providerActs, routeSessions, serveProviders, type Implementation, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
 import type { Device } from '../session/context/turn/device.js'
 
@@ -56,7 +56,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'tasks'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -67,25 +67,70 @@ export function memoryMail(): Mailbox {
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   const tasks = new Map<SessionId, KeptTask>()
   const queue = (mail: Omit<Mail, 'id'>) => MailId.parse(kept.push({ ...mail, id: MailId.parse(kept.length + 1) }))
+  const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
+  const rendered = (wake: MailId) => {
+    const texts = carried(wake).flatMap((task) => (task.wakeText === undefined ? [] : [task.wakeText]))
+    if (texts.length > 0) change(wake, { text: texts.join('\n\n') })
+  }
+  const withoutWake = ({ wake: _wake, wakeText: _wakeText, ...task }: KeptTask): KeptTask => task
+  const cancel = (child: SessionId, reason: string) => {
+    const task = tasks.get(child)
+    const mail = task?.wake === undefined ? undefined : kept[task.wake - 1]
+    if (task?.wake === undefined || mail === undefined || !isQueued(mail)) return false
+    tasks.set(child, withoutWake(task))
+    const [first] = carried(task.wake)
+    if (first === undefined) change(mail.id, { failure: reason })
+    else {
+      change(mail.id, { task: first.child })
+      rendered(mail.id)
+    }
+    return true
+  }
   return {
     queue: async (mail) => queue(mail),
-    keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, ...task }),
+    keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
     moveTask: async (child, decide, sentAt) => {
       const task = tasks.get(child)
       const move = task === undefined ? undefined : decide(task)
       if (task === undefined || move === undefined) return task === undefined ? undefined : { task, isChanged: false }
-      const wake = task.wake === undefined ? undefined : kept[task.wake - 1]
+      const own = task.wake === undefined ? undefined : kept[task.wake - 1]
       if (move.key !== undefined && move.key === task.key) {
-        if (wake !== undefined && move.wake !== undefined && isQueued(wake)) change(wake.id, { text: move.wake })
+        if (own !== undefined && move.wake !== undefined && isQueued(own)) {
+          tasks.set(child, { ...task, wakeText: move.wake })
+          rendered(own.id)
+        }
         return { task, isChanged: false }
       }
-      const mail = move.wake === undefined ? undefined : queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
-      const { parent, title, openedAt, device } = task
-      const moved: KeptTask = { child, parent, title, openedAt, ...(device === undefined ? {} : { device }), status: move.status, at: sentAt, ...(move.key === undefined ? {} : { key: move.key }), ...(mail === undefined ? (move.key === undefined || task.wake === undefined ? {} : { wake: task.wake }) : { wake: mail }) }
+      if (move.wake === undefined) {
+        const key = move.key ?? (task.key?.startsWith('waiting:') ? undefined : task.key)
+        const { key: _key, ...rest } = task
+        const moved: KeptTask = { ...rest, status: move.status, at: move.status === 'running' ? task.at : sentAt, ...(key === undefined ? {} : { key }) }
+        tasks.set(child, moved)
+        return { task: moved, isChanged: moved.status !== task.status }
+      }
+      const open = kept.find((mail) => mail.session === task.parent && mail.task !== undefined && isQueued(mail))
+      const wake = open?.id ?? queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
+      const moved: KeptTask = { ...task, status: move.status, at: sentAt, wake, wakeText: move.wake, ...(move.key === undefined ? {} : { key: move.key }) }
       tasks.set(child, moved)
-      return { task: moved, isChanged: moved.status !== task.status, ...(mail === undefined ? {} : { mail }) }
+      if (open !== undefined) rendered(wake)
+      return { task: moved, isChanged: moved.status !== task.status, mail: wake }
     },
-    tasks: async (scope) => [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : task.device !== undefined && task.status !== 'ended')),
+    startRound: async (child, sentAt) => {
+      const task = tasks.get(child)
+      if (task === undefined || !settledTasks.includes(task.status)) return undefined
+      const { key: _key, ...rest } = withoutWake(task)
+      const started: KeptTask = { ...rest, status: 'running', at: sentAt, round: task.round + 1, acknowledged: false }
+      tasks.set(child, started)
+      return started
+    },
+    acknowledge: async (child, reason) => {
+      const task = tasks.get(child)
+      if (task === undefined) return false
+      tasks.set(child, { ...task, acknowledged: true })
+      return cancel(child, reason)
+    },
+    cancelWake: async (child, reason) => cancel(child, reason),
+    tasks: async (scope) => [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'isOpen' in scope ? openTasks.includes(task.status) : task.device !== undefined && task.status !== 'ended')),
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
@@ -176,6 +221,9 @@ export function fakeServe(
       mail: (...args) => answer('mail')(...args),
       keepTask: (...args) => answer('keepTask')(...args),
       moveTask: (...args) => answer('moveTask')(...args),
+  startRound: (...args) => answer('startRound')(...args),
+  acknowledge: (...args) => answer('acknowledge')(...args),
+  cancelWake: (...args) => answer('cancelWake')(...args),
       tasks: (...args) => answer('tasks')(...args),
     },
   })

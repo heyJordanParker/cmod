@@ -133,6 +133,23 @@ test("the note Claude reads at every session start, clear, resume, and compactio
   expect(back).toEqual([noted('2026-10-31T18:00:00.000Z', mac)])
 })
 
+test("the start note of a session another session started names that session, says its last reply each turn is the task's answer, and tells it to start no sessions or tasks, and a plain session's start carries none", async () => {
+  const startedBy = async (env: Record<string, string>) => {
+    const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+    const enabled = tested.fakes.settings.read
+    tested.fakes.settings.read = async (args) => ({ ...(await enabled?.(args)), env })
+    startsAt(tested, startedAt)
+    return ((await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })) as { readonly additionalContext?: readonly string[] }).additionalContext
+  }
+  const task = JSON.stringify({ session: 'b0b0b0b0-0000-4000-8000-000000000000', title: 'Cart fix', openedBy: '', openedAt: startedAt, isBackground: true })
+
+  const child = await startedBy({ CMOD_TASK: task })
+  const plain = await startedBy({})
+
+  expect(child).toEqual([cmodNote(`${testDeviceNote}\n\nSession b0b0b0b0-0000-4000-8000-000000000000 started this session as a task, and your last reply each turn goes to it as the task's answer, so end each turn with what it needs. Start no background sessions or tasks unless your task says to.`)])
+  expect(plain).toEqual([cmodNote(testDeviceNote)])
+})
+
 test('a Linux computer with no machine id in /etc/machine-id or /var/lib/dbus/machine-id starts its session with no device note, one line in the debug log, and no failure', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
   const devcontainer = {

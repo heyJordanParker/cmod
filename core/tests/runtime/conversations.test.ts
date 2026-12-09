@@ -1768,6 +1768,40 @@ test("a task started on another device starts through the sessions provider that
   devbox.close()
 })
 
+test('a messages or turns request that carries the reader reaches cmod serve with options.reader', async () => {
+  const reads: { readonly part: string; readonly reader: unknown }[] = []
+  const serve = fakeServe(() => ({ read: async (_session, part, options) => (reads.push({ part, reader: options['reader'] }), part === 'state' ? null : []) }), { device: async () => testDevice })
+  const here = await connected(serve, 'here')
+  reads.length = 0
+
+  for (const method of [conversationMethods.messages, conversationMethods.turns]) await here.served.answer({ to: 'cmod', method, input: { session: 'other', reader: 'parent' }, caller: 'demo' })
+
+  expect(reads).toEqual([{ part: 'messages', reader: 'parent' }, { part: 'turns', reader: 'parent' }])
+})
+
+test("a session tells cmod serve the permission mode of a main-agent classic hook input, once for each change, and none of a subagent's", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const statuses: unknown[] = []
+  const spy: FakeServe['fetch'] = (url, init) => {
+    const sent = init?.body === undefined ? [] : ([JSON.parse(String(init.body))] as unknown[]).flat() as { readonly method?: string; readonly params?: { readonly permissionMode?: string } }[]
+    for (const { method, params } of sent) if (method === '$/status') statuses.push(params?.permissionMode)
+    return serve.fetch(url, init)
+  }
+  const here = await connected({ ...serve, fetch: spy }, 'here')
+  const prompt = (input: object) => here.router.dispatch('classic.UserPromptSubmit', { session_id: 'here', prompt: 'Go', ...input } as never, async () => ({}))
+  statuses.length = 0
+
+  await prompt({ permission_mode: 'acceptEdits' })
+  await settled(here)
+  await prompt({ permission_mode: 'acceptEdits' })
+  await settled(here)
+  await prompt({ permission_mode: 'bypassPermissions', agent_id: 'agent-1' })
+  await settled(here)
+
+  expect(statuses).toEqual(['acceptEdits'])
+  expect(here.reported).toEqual([])
+})
+
 test("a session tells cmod serve its status at each main-agent tool call that opens and returns, and cmod serve tells no status Change for a status that did not change", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const here = await connected(serve, 'here')
@@ -1823,7 +1857,7 @@ const taskEnds = (told: unknown[]) => (fake: FakeClaude) => void (fake.fakes.cmo
 
 const devboxTask = { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' }
 
-const runningTask = { args: ['bg-devbox'], matcher: { part: ['running', 'status'] } }
+const runningTask = { args: ['bg-devbox'], matcher: { part: ['running', 'status', 'tasks'] } }
 
 test('a session with no background task on another device listens to no Change there, so a change there reaches no listener of it and reads nothing', async () => {
   const devbox = devboxProvider()

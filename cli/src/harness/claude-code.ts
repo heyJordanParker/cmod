@@ -16,30 +16,35 @@ import { configRoot } from '../settings.js'
 
 export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, canFork: true, canResume: true }
 
-const options = ['compactAt'] as const
+const options = ['compactAt', 'permissionMode'] as const
+const permissionModes = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']
 
 export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec {
   const refused = Object.keys(intent.options ?? {}).find((option) => !(options as readonly string[]).includes(option))
-  if (refused !== undefined) throw new Error(`Claude Code takes no field ${refused}. It takes model, effort, agentType, and ${options.join(', ')}.`)
+  if (refused !== undefined) throw new Error(`Claude Code takes no field ${refused}. It takes model, effort, agentType, ${options.slice(0, -1).join(', ')}, and ${options.at(-1)}.`)
   if (intent.kind === 'start' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(intent.native)) throw new Error(`Claude Code starts a session only under a lowercase UUID, not ${intent.native}.`)
   const compactAt = intent.options?.['compactAt']
   if (compactAt !== undefined && !/^[1-9]\d*$/.test(compactAt)) throw new Error(`Claude Code takes compactAt as a whole number of tokens, not ${compactAt}.`)
+  const permissionMode = intent.options?.['permissionMode']
+  if (permissionMode !== undefined && !permissionModes.includes(permissionMode)) throw new Error(`Claude Code takes permissionMode as one of ${permissionModes.join(', ')}, not ${permissionMode}.`)
   const owned = [
+    ...(permissionMode === undefined ? [] : ['--permission-mode', permissionMode]),
     ...(intent.agentType === undefined ? [] : ['--agent', intent.agentType]),
     ...(intent.model === undefined ? [] : ['--model', intent.model]),
     ...(intent.effort === undefined ? [] : ['--effort', intent.effort]),
     ...(intent.title === undefined ? [] : ['--name', intent.title]),
-    ...settingsOf(intent, compactAt, now),
+    ...settingsOf(intent, compactAt, permissionMode, now),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
   if (intent.isBackground === true) return { program: cmodArgv()[0] as string, args: [...cmodArgv().slice(1), 'harness', claudeCodeHarness, 'detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
   return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: {}, cwd: intent.cwd }
 }
 
-function settingsOf(intent: LaunchIntent, compactAt: string | undefined, now: Date): string[] {
+function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permissionMode: string | undefined, now: Date): string[] {
   const settings = {
     ...(intent.effort === undefined ? {} : { effort: intent.effort }),
     ...(compactAt === undefined ? {} : { compactAt: Number(compactAt) }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
     ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
   }
