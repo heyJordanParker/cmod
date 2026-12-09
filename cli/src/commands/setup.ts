@@ -151,7 +151,8 @@ export function holdSignals(): SignalHold {
       holds.delete(hold)
       if (holds.size > 0) return
       for (const signal of heldSignals) process.off(signal, holdSignal)
-      if (hold.signal !== undefined) process.kill(process.pid, hold.signal)
+      const { signal } = hold
+      if (signal !== undefined) process.once('beforeExit', () => process.kill(process.pid, signal))
     },
   }
   holds.set(hold, controller)

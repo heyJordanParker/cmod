@@ -404,7 +404,10 @@ pragma user_version = 4;`)
   old.query("insert into tasks (child, parent, title, openedAt, status, at, key, wake) values ('api', 'starter', 'API', '2026-12-09T10:00:00.000Z', 'answered', '2026-12-09T10:05:00.000Z', '2026-12-09T10:05:00.000Z', 1), ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z', null, null)").run()
   old.close()
 
-  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+  const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
+  await serving.firstLine()
+  serving.child.kill()
+  await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
   expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
@@ -431,7 +434,10 @@ pragma user_version = 5;`)
   old.query("insert into tasks (child, parent, title, openedAt, status, at) values ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z')").run()
   old.close()
 
-  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+  const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
+  await serving.firstLine()
+  serving.child.kill()
+  await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
   expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })
@@ -457,7 +463,10 @@ pragma user_version = 6;`)
   old.query("insert into sessions (session, isTurnOpen, at) values ('cut', 1, '2026-12-09T09:00:00.000Z')").run()
   old.close()
 
-  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+  const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
+  await serving.firstLine()
+  serving.child.kill()
+  await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
   expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 7 })

@@ -8,6 +8,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 - A session no cmod plugin registered now records its `end` too, as when the release policy releases it or `cmod sessions end` stops it, where it read no end before.
+- A setup, teardown, or `cmod try` cancelled with ctrl+c always prints why it stopped, where a loaded computer could end it before the line was written.
 
 ## [16.12.0] - 2026-12-09
 
