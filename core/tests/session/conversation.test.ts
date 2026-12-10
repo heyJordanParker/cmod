@@ -432,3 +432,15 @@ test('a session with no metadata row is a Claude Code session with no parent or 
   expect(run('sdk-ts')).toEqual({ harness: claudeCodeHarness, isHeadless: true, metadata: {} })
   expect(metadataOf(emptyConversation(s1))).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: {} })
 })
+
+test("a message another session sends opens a turn as a Prompt from that session, as Claude Code opens one for it, and the turn ends at turn_duration", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const text = 'Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/41.sock">\n<cmod-message id="7">\nReply with ok.\n</cmod-message>\n</cross-session-message>'
+
+  const opened = conversation.add(line({ type: 'user', isMeta: true, origin: { kind: 'peer-send-message' }, message: { role: 'user', content: text } }))
+  const ended = conversation.add(turnEnded())
+
+  expect(kinds(opened)).toEqual([ContextStart, TurnStart, GoalChange, Prompt])
+  expect(opened.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text, from: { type: 'session' } } })
+  expect(kinds(ended)).toEqual([TurnEnd])
+})

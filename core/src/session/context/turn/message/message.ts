@@ -158,6 +158,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (text.startsWith('<task-notification')) return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Task } }]
   if (interruption.test(text)) return []
   const from = senderOf(row.origin, isInTask)
+  if (row.type === 'user' && from.type === 'session') return [{ ...base, type: Prompt, text, from }]
   if (row.isMeta) return appendedOf(row, text, from)
   const prompt = promptText(text)
   const isPluginCommand = from.type === Mod && tagOf(text, 'command-name') !== undefined

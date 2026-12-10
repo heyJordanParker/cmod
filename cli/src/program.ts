@@ -6,7 +6,7 @@ import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { home, ifMissing, readJson, readLink, readText, tilde, writeAtomically } from './files.js'
 import type { Plugin } from './plugin.js'
-import { capture, runStep } from './process.js'
+import { capture, inLoginShell, runStep } from './process.js'
 import type { Progress } from './progress.js'
 import { isLinked } from './settings.js'
 import { deleteSecrets, isHolding, isLockHeld, storePath, takeLock } from './store.js'
@@ -138,8 +138,8 @@ async function runBuild(program: Program, wanted: readonly string[], progress: P
   progress.step(heading)
   const startedAt = Math.floor(Date.now() / 1000) * 1000
   const lastLines: string[] = []
-  const result = await removingBunTemporaries(program.folder, () =>
-    runStep(['sh', '-c', program.build], program.folder, { ...environment, CMOD_MACHINES: wanted.join(' ') }, (event) => {
+  const result = await removingBunTemporaries(program.folder, async () =>
+    runStep(await inLoginShell(['sh', '-c', program.build]), program.folder, { ...environment, CMOD_MACHINES: wanted.join(' ') }, (event) => {
       if (event.type === 'progress') return progress.update(heading, event.done, event.total, event.label)
       progress.log(event.text)
       if (event.text.trim() !== '') lastLines.push(event.text)

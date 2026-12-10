@@ -348,6 +348,24 @@ test('link names a Rust program by its one [[bin]], not by its package', async (
   expect(existsSync(join(home, '.local/bin/demo-crate'))).toBe(false)
 })
 
+test("a build runs in the person's login shell, so it finds a tool only their profile puts on PATH, as cmod serve's service PATH lacks ~/.bun/bin", async () => {
+  const home = await temporaryHome()
+  const checkout = join(home, 'Developer', 'hello-mod')
+  const profile = 'export PATH="$HOME/.toolchain/bin:$PATH"\n'
+  await writeFiles(home, { '.zprofile': profile, '.bash_profile': profile, '.profile': profile, '.config/fish/config.fish': 'set -x PATH $HOME/.toolchain/bin $PATH\n' })
+  await writeFiles(home, { '.toolchain/bin/hello-build': `#!/bin/sh\nmkdir -p dist && printf '#!/bin/sh\\necho built by the profile toolchain\\n' > dist/hello-${process.platform}-${process.arch}\n` })
+  await chmod(join(home, '.toolchain/bin/hello-build'), 0o755)
+  await writeFiles(checkout, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'hello-mod', version: '0.3.0' }),
+    'cli/package.json': JSON.stringify({ name: 'hello', cmod: { build: 'hello-build', output: 'dist' } }),
+  })
+
+  const result = await cmod(home, 'link', checkout)
+
+  expect({ exitCode: result.exitCode, stderr: result.stderr }).toEqual({ exitCode: 0, stderr: '' })
+  expect(await new Response(spawned([join(home, '.local/bin/hello')], { stdout: 'pipe' }).stdout).text()).toBe('built by the profile toolchain\n')
+})
+
 test('a failed build shows one sentence that ends with one period', async () => {
   const home = await temporaryHome()
   const checkout = join(home, 'Developer', 'hello-mod')
