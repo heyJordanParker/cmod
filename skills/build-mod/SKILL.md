@@ -24,7 +24,11 @@ Each test runs the mod with `testMod` from `@cmodjs/core/testing.js` and asserts
 
 ## 4. Run it in Claude Code
 
-`cmod link` loads the checkout in every session, and offers Reload in each once a change builds. For a session that reloads the mod by itself between turns, start one with `claude --plugin-dir <checkout>`. `cmod try <folder>` starts one throwaway session with the mod set up.
+Pick the one command for the job:
+- `cmod sessions start --plugin-dir <checkout>` tests a build in one background session, its program included, and installs nothing for any other session. `cmod sessions restart <session> --plugin-dir <checkout>` loads it into a running session.
+- `cmod link <checkout>` makes the checkout the computer's copy of the mod, in every session, for a mod you own.
+- `cmod install <mod>@<version>` puts back an earlier release, and `cmod update <mod>` returns to the newest.
+- `cmod try <folder>` tries a mod you don't have, in one throwaway session.
 
 ### Read the Log after each run
 `cmod log <mod>` prints every failure the mod met, in every session. A linked mod also shows its failures as toasts in a session inside its checkout.
