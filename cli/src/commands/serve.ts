@@ -151,6 +151,10 @@ export async function serve(): Promise<number> {
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
+  if (await isAnswering(socket)) {
+    process.stderr.write(`cmod serve: another cmod serve already answers on ${socket}, and one serves every session of this computer.\n`)
+    return 1
+  }
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
@@ -232,6 +236,15 @@ export async function serve(): Promise<number> {
     await index.close()
   }
 }
+
+async function isAnswering(socket: string): Promise<boolean> {
+  return fetch('http://localhost/', { unix: socket, signal: AbortSignal.timeout(answerWaitMs) }).then(
+    async (answer) => (await answer.body?.cancel(), true),
+    (error: unknown) => !['ECONNREFUSED', 'ENOENT', 'ENOTSOCK'].includes(String((error as { code?: unknown }).code)),
+  )
+}
+
+const answerWaitMs = 2000
 
 const harnessWaitMs = 15_000
 

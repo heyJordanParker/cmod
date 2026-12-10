@@ -459,6 +459,31 @@ esac
   expect([found.process?.runner, found.process?.isOwned]).toEqual([{ kind: 'terminal', terminal: 't4' }, false])
 })
 
+test.concurrent('a second cmod serve exits with the reason while another answers on serve.sock, and the first keeps serving, as a second postgres refuses the socket a live one holds', async () => {
+  const { home, client, stop } = await servedHome()
+
+  const second = await cmod(home, 'serve')
+  const listed = (await client.request('cmod/Sessions.sessions', [{ project: project(home), everyProject: true }])) as readonly unknown[]
+  stop()
+
+  expect({ exitCode: second.exitCode, stderr: second.stderr.trim(), isServing: listed.length > 0 }).toEqual({ exitCode: 1, stderr: `cmod serve: another cmod serve already answers on ${join(home, '.local/share/cmod/serve.sock')}, and one serves every session of this computer.`, isServing: true })
+})
+
+test.concurrent('cmod serve takes over the serve.sock a killed cmod serve left, since no process answers on it', async () => {
+  const home = await temporaryHome()
+  const killed = startCmod(home, 'serve')
+  await killed.firstLine()
+  killed.child.kill('SIGKILL')
+  await killed.done
+  const isLeft = existsSync(join(home, '.local/share/cmod/serve.sock'))
+
+  const serving = startCmod(home, 'serve')
+  const address = await serving.firstLine()
+  serving.child.kill()
+
+  expect({ isLeft, address }).toEqual({ isLeft: true, address: `unix:${join(home, '.local/share/cmod/serve.sock')}` })
+})
+
 test.concurrent('a failure cmod serve reports reaches the Log from its own file, counted on each repeat, and still reaches standard error', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { '.local/share/cmod/visited.json': '{ not json' })

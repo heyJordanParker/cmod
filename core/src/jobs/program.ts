@@ -61,8 +61,11 @@ export function program(options: {
 
     let development: Promise<string | undefined> | undefined
 
+    const isSharedProcess = isService && mod.name === cmodPluginName
+
     const developmentSession = () =>
       (development ??= (async () => {
+        if (isSharedProcess) return undefined
         const session = await claude.session.id()
         const listed = await claude.fs.read(developmentPath(await cmodStore(claude), session)).catch(ifMissing(undefined))
         if (listed === undefined) return undefined

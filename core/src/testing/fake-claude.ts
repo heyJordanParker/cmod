@@ -317,7 +317,7 @@ declare function setTimeout(fn: () => void, ms: number): unknown
 declare function clearTimeout(timeout: unknown): void
 
 function isServeHolder(argv: readonly string[]): boolean {
-  return argv[1] === 'program' && argv[2] === cmodPluginName && argv.at(-2) === cmodPluginName && argv.at(-1) === 'serve'
+  return argv[1] === 'program' && argv[2] === cmodPluginName && !argv.includes('--development') && argv.at(-2) === cmodPluginName && argv.at(-1) === 'serve'
 }
 
 function servedHolder(program: string): ReturnType<Claude['process']['spawn']> {

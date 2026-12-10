@@ -599,12 +599,12 @@ const developmentInstance = '/test/home/.local/share/cmod/instances/demo/preview
 
 const heldAt = (path: string) => ({ [path]: '{"address":"unix:/tmp/dev.sock","pid":4242,"started":"Mon Nov  2 09:00:00 2026"}\n' })
 
-async function developing(listed: readonly string[], isService: boolean, files: Record<string, string>) {
+async function developing(listed: readonly string[], isService: boolean, files: Record<string, string>, { name = 'demo', command = ['preview-server', '--port', '0'] }: { readonly name?: string; readonly command?: readonly string[] } = {}) {
   const spawned: ProcessSpawnRequest[] = []
   let handle: Program | undefined
   const tested = testMod(
-    defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'], singleInstance: !isService, isService }))) }),
-    { files: { '/test/plugins/demo/.claude-plugin/plugin.json': '{}', [developmentFile]: JSON.stringify({ pluginDirs: listed }), ...files } },
+    defineMod({ name, setup: (mod) => void (handle = mod.use(program({ command, singleInstance: !isService, isService }))) }),
+    { files: { [`/test/plugins/${name}/.claude-plugin/plugin.json`]: '{}', [developmentFile]: JSON.stringify({ pluginDirs: listed }), ...files } },
   )
   tested.fakes.clock.every = () => ({ cancel: () => undefined })
   tested.fakes.process.spawn = (request) => {
@@ -627,6 +627,13 @@ test('an isService program in a development session runs as a singleInstance one
 
   expect(spawned.map(({ argv }) => argv)).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--development', 'test-session', '--no-wait', '--', 'preview-server', '--port', '0']])
   expect(address).toEqual({ url: 'http://localhost', socketPath: '/tmp/dev.sock' })
+})
+
+test("a development session of the cmod plugin runs the computer's cmod serve service, never a copy of its own, because one cmod serve serves every session", async () => {
+  const served = { '/test/home/.local/share/cmod/instances/cmod/cmod.json': '{"address":"unix:/test/home/.local/share/cmod/serve.sock","pid":4141,"started":"Mon Nov  2 09:00:00 2026"}\n' }
+  const { spawned, address } = await developing(['/test/plugins/cmod'], true, { ...served, ...heldAt('/test/home/.local/share/cmod/instances/cmod/cmod@test-session.json') }, { name: 'cmod', command: ['cmod', 'serve'] })
+
+  expect({ developed: spawned.filter(({ argv }) => argv.includes('--development')), address }).toEqual({ developed: [], address: { url: 'http://localhost', socketPath: '/test/home/.local/share/cmod/serve.sock' } })
 })
 
 test("a session whose development file does not list the mod's root spawns as before and follows the shared instance file", async () => {
