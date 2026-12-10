@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.2] - 2026-12-10
+
+### Fixed
+
+- A turn that a message from another session starts now fires `onPrompt` and `onTurnEnd` in the session's mods, and `cmod sessions read` lists that message as a prompt from the session that sent it, which opens its turn. Mods missed every turn a message started, and `beforePrompt` was the one listener that heard it. The conversation index rebuilds once after the update to read earlier messages again.
+- A `cmod sessions start --plugin-dir` session builds its mod's program with the tools the person's login shell puts on PATH, such as Bun in `~/.bun/bin`. The build ran with the `cmod serve` service's PATH and failed with `command not found`. `cmod link`, `cmod watch`, and `cmod try` build the same way.
+
 ## [18.0.1] - 2026-12-10
 
 ### Fixed
