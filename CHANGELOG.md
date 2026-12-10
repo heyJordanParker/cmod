@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.6] - 2026-12-10
+
+### Fixed
+
+- `cmod sessions start --plugin-dir` on the cmod checkout no longer cuts every session of the computer off from `cmod serve`. The development session started a second `cmod serve`, which took the socket from the running one, so every `cmod sessions` command hung until it was restarted. A development session of the cmod plugin now uses the computer's `cmod serve`, as VS Code's Extension Development Host shares the running shared process.
+- `cmod serve` exits with `another cmod serve already answers on <socket>` while one runs, and takes over only a socket no process answers on, such as one a killed `cmod serve` left.
+
 ## [18.0.5] - 2026-12-10
 
 ### Fixed
