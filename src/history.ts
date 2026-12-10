@@ -1,4 +1,4 @@
-import { AttachedFile, InstructionFile, Note, Prompt, Reply, Skill, ToolCall, ToolResult, messageOf, sessions, type Message, type Mod, type Session, type Task, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { AttachedFile, InstructionFile, Note, Prompt, Reply, Skill, ToolCall, ToolResult, messageOf, sessions, type Message, type Mod, type Session, type Subagent, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { Badge, Banner, List, ListItem } from '../node_modules/@cmodjs/core/ui/components.js'
 import { Box, Button, Input, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
@@ -77,7 +77,7 @@ export function history<State extends HistoryState>(mod: Mod<State>, isShown: ()
     return { ...base, kind: 'tool', name: message.name, text: summaryOf(message.input), isError: result?.type === ToolResult && result.isError === true }
   }
 
-  const entriesOf = async (list: readonly Message[], tasks: readonly Task[]): Promise<HistoryEntry[]> => {
+  const entriesOf = async (list: readonly Message[], tasks: readonly Subagent[]): Promise<HistoryEntry[]> => {
     const results = new Map(list.flatMap((message) => (message.type === ToolResult ? [[message.callId, message] as const] : [])))
     const entries: HistoryEntry[] = []
     for (const message of list) {
@@ -89,15 +89,15 @@ export function history<State extends HistoryState>(mod: Mod<State>, isShown: ()
     return entries
   }
 
-  const taskEntryOf = async (task: Task): Promise<HistoryEntry> => {
-    const [own, handedOn] = await Promise.all([messagesOfTask(task), task.tasks()])
+  const taskEntryOf = async (task: Subagent): Promise<HistoryEntry> => {
+    const [own, handedOn] = await Promise.all([messagesOfTask(task), task.subagents()])
     const opened = new Set(own.flatMap((message) => (message.type === ToolCall ? [message.callId] : [])))
     const children = await entriesOf(own.filter((message) => message.type !== Prompt), handedOn)
     const loose = await Promise.all(handedOn.filter((each) => !opened.has(each.openedBy)).map(taskEntryOf))
     return { key: `task:${task.id}`, message: null, kind: 'task', name: task.owner.agentType ?? 'Task', text: task.title, at: task.openedAt, isError: false, isRunning: task.closedAt === undefined, children: [...children, ...loose] }
   }
 
-  const promptEntryOf = async (turn: Turn, own: readonly Message[], tasks: readonly Task[]): Promise<HistoryEntry> => {
+  const promptEntryOf = async (turn: Turn, own: readonly Message[], tasks: readonly Subagent[]): Promise<HistoryEntry> => {
     messages.set(turn.prompt.id, turn.prompt)
     const children = await entriesOf(
       own.filter((message) => message.turn === turn.prompt.id && message.id !== turn.prompt.id),
@@ -106,7 +106,7 @@ export function history<State extends HistoryState>(mod: Mod<State>, isShown: ()
     return { key: turn.prompt.id, message: turn.prompt.id, kind: 'prompt', name: timeOf(turn.openedAt), text: firstLine(turn.prompt.text), at: turn.openedAt, isError: false, isRunning: turn.closedAt === undefined, children }
   }
 
-  const messagesOfTask = async (task: Task): Promise<readonly Message[]> => {
+  const messagesOfTask = async (task: Subagent): Promise<readonly Message[]> => {
     const kept = closedTasks.get(task.id)
     if (kept !== undefined) return kept
     const list = await task.messages()
@@ -128,7 +128,7 @@ export function history<State extends HistoryState>(mod: Mod<State>, isShown: ()
   const load = async () => {
     const current = sessions.current
     mod.state.memory.historyOf = current.id
-    const [turns, all, tasks] = await Promise.all([current.turns(), messagesOf(current), current.goal.tasks()])
+    const [turns, all, tasks] = await Promise.all([current.turns(), messagesOf(current), current.subagents()])
     const own = all.filter((message) => message.task === undefined)
     messages.clear()
     const prompts = await Promise.all(turns.map((turn) => promptEntryOf(turn, own, tasks)))
@@ -163,8 +163,8 @@ export function history<State extends HistoryState>(mod: Mod<State>, isShown: ()
   }
   sessions.current.onMessage(whileShown)
   sessions.current.onTurnEnd(whileShown)
-  sessions.current.onTaskStart(whileShown)
-  sessions.current.onTaskEnd(whileShown)
+  sessions.current.onSubagentStart(whileShown)
+  sessions.current.onSubagentEnd(whileShown)
 
   const scrollTo = (id: string | null) => {
     const message = id === null ? undefined : messages.get(id)

@@ -70,7 +70,7 @@ function serialOf(name) {
 }
 var SessionId = idOf("SessionId");
 var AgentId = idOf("AgentId");
-var TaskId = SessionId;
+var SubagentId = SessionId;
 var MessageId = idOf("MessageId");
 var DeviceId = idOf("DeviceId");
 var HarnessId = idOf("HarnessId");
@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "18.1.1";
+var coreVersion = "19.0.0";
 var oldestCmodVersion = "18.1.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -832,10 +832,10 @@ function bound() {
   return imports;
 }
 
-// node_modules/@cmodjs/core/session/goal/task.js
-var Task = "task";
-var TaskStart = "taskStart";
-var TaskEnd = "taskEnd";
+// node_modules/@cmodjs/core/session/subagent.js
+var Subagent = "task";
+var SubagentStart = "taskStart";
+var SubagentEnd = "taskEnd";
 
 // node_modules/@cmodjs/core/session/context/turn/message/sender.js
 var Person = "person";
@@ -850,7 +850,7 @@ function senderOf(origin, isInTask) {
   const fields = isObject(origin) ? origin : {};
   const kind = typeof fields["kind"] === "string" ? fields["kind"] : undefined;
   if (kind === undefined)
-    return { type: isInTask ? Task : Person };
+    return { type: isInTask ? Subagent : Person };
   if (personOrigins.includes(kind))
     return { type: Person };
   if (sessionOrigins.includes(kind))
@@ -866,8 +866,8 @@ function senderOf(origin, isInTask) {
   if (kind === "sdk")
     return { type: Sdk };
   if (kind === "task-notification")
-    return { type: Task };
-  return { type: isInTask ? Task : Person };
+    return { type: Subagent };
+  return { type: isInTask ? Subagent : Person };
 }
 
 // node_modules/@cmodjs/core/ui/areas.js
@@ -921,12 +921,11 @@ var sessionEvents = {
   ContextEnd: "contextEnd",
   TurnStart: "turnStart",
   TurnEnd: "turnEnd",
-  TaskStart: "taskStart",
-  TaskEnd: "taskEnd",
-  GoalChange: "goalChange",
+  SubagentStart: "taskStart",
+  SubagentEnd: "taskEnd",
   UsageChange: "usageChange"
 };
-var beforeEvents = ["Prompt", "Note", "Skill", "InstructionFile", "AttachedFile", "Reply", "ToolCall", "ToolResult", "Notice", "TaskStart", "TurnEnd", "ContextEnd"];
+var beforeEvents = ["Prompt", "Note", "Skill", "InstructionFile", "AttachedFile", "Reply", "ToolCall", "ToolResult", "Notice", "SubagentStart", "TurnEnd", "ContextEnd"];
 var processEvents = {
   ProjectSetup: { on: "Setup", before: "Setup" },
   SessionStart: { on: "SessionStart", before: "SessionStart" },
@@ -1275,7 +1274,7 @@ function unplacedOf(row, isInTask) {
 `)[0]?.trim() ?? ""), text }];
   if (text.startsWith("<task-notification")) {
     const result = resultOf(text);
-    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Task }, ...result === undefined ? {} : { result } }];
+    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Subagent }, ...result === undefined ? {} : { result } }];
   }
   if (interruption.test(text))
     return [];
@@ -1431,9 +1430,6 @@ function deviceOf(note) {
 var TurnStart = "turnStart";
 var TurnEnd2 = "turnEnd";
 
-// node_modules/@cmodjs/core/session/goal/goal.js
-var GoalChange = "goalChange";
-
 // node_modules/@cmodjs/core/session/conversation.js
 var forkAgentType = "fork";
 function ownerOfSpawn(agentType, session) {
@@ -1446,6 +1442,7 @@ function tasksWithAgents(tasks, agents) {
     return agent === undefined ? task : { ...task, status: agent.status, ...agent.name === undefined ? {} : { name: agent.name }, ...agent.spawnedBy === undefined ? {} : { spawnedBy: agent.spawnedBy } };
   });
 }
+var GoalChange = "goalChange";
 var taskVariable = "CMOD_TASK";
 var headlessEntrypoint = /^sdk-/;
 function startedMetadata(env, isHeadless) {
@@ -1530,7 +1527,7 @@ function createConversation(start) {
       return [];
     const ended = { ...task, closedAt: at, ...status === undefined ? {} : { status } };
     tasks.set(task.id, ended);
-    return [...endTaskTurn(task.id, at), { type: TaskEnd, task: ended }];
+    return [...endTaskTurn(task.id, at), { type: SubagentEnd, task: ended }];
   };
   const endCall = (call, at, only, status) => {
     const opened = [...tasks.values()].filter((each) => each.openedBy === call && (only === undefined || each.id === only));
@@ -1616,7 +1613,7 @@ function createConversation(start) {
         if (stopped !== undefined)
           changes.push(...close(stopped, row.at, "killed"));
       }
-      if (placed.type === Note && placed.from.type === Task)
+      if (placed.type === Note && placed.from.type === Subagent)
         changes.push(...notified(textOf(row.content), row.at));
     }
     return changes;
@@ -1641,25 +1638,25 @@ function createConversation(start) {
     get held() {
       return held;
     },
-    startTask(data) {
+    startSubagent(data) {
       if (tasks.has(data.id))
         return [];
       const started = { ...data, context, ...device === undefined ? {} : { device } };
       tasks.set(data.id, started);
       agentCalls.add(data.openedBy);
-      const changes = [{ type: TaskStart, task: started }];
+      const changes = [{ type: SubagentStart, task: started }];
       const endedAt = endedCalls.get(data.openedBy);
       if (endedAt !== undefined)
         changes.push(...endCall(data.openedBy, endedAt, data.id));
       return changes;
     },
-    endTask(data, at) {
+    endSubagent(data, at) {
       const open = tasks.get(data.id) ?? { ...data, context };
       if (open.closedAt !== undefined)
         return [];
       const ended = { ...open, closedAt: at, ...data.status === undefined ? {} : { status: data.status } };
       tasks.set(data.id, ended);
-      return [...endTaskTurn(data.id, at), { type: TaskEnd, task: ended }];
+      return [...endTaskTurn(data.id, at), { type: SubagentEnd, task: ended }];
     },
     startContext,
     endTurn: (at, ending, task) => task === undefined ? endTurn(at, ending) : endTaskTurn(task, at, ending),
@@ -3478,10 +3475,10 @@ function installBefore({ claude, router, hooks }) {
           agentFolders.set(started.agentId, ve(await claude.session.cwd(), folder));
         return started;
       };
-      if (!await wants(TaskStart))
+      if (!await wants(SubagentStart))
         return start(e);
       const task = startedTask(e, await place());
-      const answer = await asked(TaskStart, { type: TaskStart, task }, fold(next.signal));
+      const answer = await asked(SubagentStart, { type: SubagentStart, task }, fold(next.signal));
       if (answer.refuse !== undefined) {
         spawned.delete(e.tool_use_id);
         return { deny: answer.refuse };
@@ -3504,7 +3501,7 @@ function installBefore({ claude, router, hooks }) {
       spawned.set(e.tool_use_id, { prompt: answered.prompt, agentType: answered.subagentType });
       return start(answered, given);
     }, (e, error, next) => {
-      const refusal = refusedOnFailure(TaskStart, (where) => ({ type: TaskStart, task: startedTask(e, where) }), error, next);
+      const refusal = refusedOnFailure(SubagentStart, (where) => ({ type: SubagentStart, task: startedTask(e, where) }), error, next);
       if (refusal === undefined)
         return;
       spawned.delete(e.tool_use_id);
@@ -3523,7 +3520,7 @@ function installBefore({ claude, router, hooks }) {
       const text = open?.text ?? prompt;
       if (text === undefined)
         return next(e);
-      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal));
+      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Subagent }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal));
       return withNote(await next(e), answer.note);
     }),
     router.add("classic.SubagentStop", async (e, next) => {
@@ -3582,7 +3579,7 @@ function withAnswer(change, answer) {
     return { ...change, message: { ...change.message, text: answer.text } };
   if (change.type === Message && answer.input !== undefined && change.message.type === ToolCall)
     return { ...change, message: { ...change.message, input: answer.input } };
-  if (change.type === TaskStart) {
+  if (change.type === SubagentStart) {
     const { agentType, model } = answer.owner ?? {};
     return { ...change, task: { ...change.task, ...answer.title === undefined ? {} : { title: answer.title }, ...agentType === undefined ? {} : { agentType }, ...model === undefined ? {} : { model } } };
   }
@@ -6045,11 +6042,8 @@ var conversationMethods = {
   harnesses: "cmod:harnesses",
   start: "cmod:start"
 };
-function harnessOf(task) {
-  return task.harness ?? claudeCodeHarness;
-}
 var resetColors = ["default", "reset", "none", "gray", "grey"];
-var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true };
+var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
 function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
@@ -6088,7 +6082,7 @@ function ownedSession(data) {
 function taskOfChange(change) {
   if (change.type === Message)
     return change.message.task;
-  if (change.type === TaskStart || change.type === TaskEnd)
+  if (change.type === SubagentStart || change.type === SubagentEnd)
     return change.task.id === "" ? change.task.parent : change.task.id;
   if (change.type === TurnStart || change.type === TurnEnd2)
     return change.turn.prompt.task;
@@ -6099,7 +6093,7 @@ function taskOfChange(change) {
   return;
 }
 function ownerOfChange(change) {
-  if (change.type === TaskStart || change.type === TaskEnd)
+  if (change.type === SubagentStart || change.type === SubagentEnd)
     return change.task.parent;
   return taskOfChange(change);
 }
@@ -6110,7 +6104,7 @@ function contextOfChange(change) {
     return change.turn.context;
   if (change.type === ContextStart || change.type === ContextEnd)
     return change.context.number;
-  if (change.type === TaskStart || change.type === TaskEnd)
+  if (change.type === SubagentStart || change.type === SubagentEnd)
     return change.task.context;
   return;
 }
@@ -6119,7 +6113,7 @@ function isInScope(scope, session, change, isUnder) {
     return false;
   const task = taskOfChange(change);
   if (scope.isAgent === true)
-    return (change.type === TaskStart || change.type === TaskEnd ? change.task.parent : task) === scope.task;
+    return (change.type === SubagentStart || change.type === SubagentEnd ? change.task.parent : task) === scope.task;
   if (scope.task !== undefined && (task === undefined || !isUnder(task, scope.task)))
     return false;
   if (scope.context !== undefined && (contextOfChange(change) !== scope.context || ownerOfChange(change) !== scope.task))
@@ -6166,8 +6160,8 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     Promise.resolve().then(async () => {
       queued.delete(key);
       const heard = (from) => [...from.get(key) ?? []].map(({ event, matcher, options, scope }) => ({ event, matcher: matcher === undefined ? undefined : sentMatcher(matcher), scope, ...options.onFailure === "refuse" ? { onFailure: "refuse" } : {}, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } }));
-      const tracksTasks = [...listening.get(key) ?? [], ...deciding.get(key) ?? []].some(({ scope }) => scope.task !== undefined || scope.isGoal === true);
-      const subscriptions = [...heard(listening), ...tracksTasks ? [{ event: TaskStart }] : []];
+      const tracksTasks = [...listening.get(key) ?? [], ...deciding.get(key) ?? []].some(({ scope }) => scope.task !== undefined || scope.isEveryAgent === true);
+      const subscriptions = [...heard(listening), ...tracksTasks ? [{ event: SubagentStart }] : []];
       await call(conversationMethods.subscribe, { session: key, subscriptions }).catch((error) => report(`sessions:${key}`, `Hears nothing from session ${key}`, error));
       await call(conversationMethods.watchBefore, { session: key, subscriptions: heard(deciding) }).catch((error) => report(`before:${key}`, `Changes nothing in session ${key}`, error));
     });
@@ -6205,7 +6199,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     });
   };
   const remember = (session, change) => {
-    if (change.type !== TaskStart)
+    if (change.type !== SubagentStart)
       return;
     parents.get(session)?.set(change.task.id, change.task.parent);
     readingParents.get(session)?.then((tree) => tree.set(change.task.id, change.task.parent), (error) => claude.ui.warn("tasks:read", `${name}: the tasks of ${session} stay unread until the next change: ${messageOf(error)}`));
@@ -6312,7 +6306,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       turns: async () => (await call(conversationMethods.turns, { ...owned, context: data.number })).map((turn) => turnOf(owned, turn))
     };
   };
-  const taskOf = (session, data) => {
+  const subagentOf = (session, data) => {
     const record = data.isBackground === true ? { session: ownedSession(data) } : { session, task: data.id };
     return {
       id: data.id,
@@ -6327,25 +6321,10 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       owner: ownerOf(session, data),
       ...recordPart({ session, task: data.id }),
       search: (text, matcher) => searched({ text, ...record }, matcher),
-      tasks: async () => (await call(conversationMethods.tasks, record)).map((task) => taskOf(record.session, task)),
+      subagents: async () => (await call(conversationMethods.tasks, record)).map((task) => subagentOf(record.session, task)),
       messages: () => messagesFrom(conversationMethods.messages, record)
     };
   };
-  const goalOf = (where) => ({
-    search: (text, matcher) => searched({ text, ...where() }, matcher),
-    ...eventMethods(() => ({ ...where(), isGoal: true }), true),
-    text: async () => (await call(conversationMethods.goal, where())).text,
-    tasks: async () => {
-      const { session = current.id, task } = where();
-      return (await call(conversationMethods.tasks, { session, ...task === undefined ? {} : { task } })).map((each) => taskOf(session, each));
-    },
-    update: async ({ text }) => {
-      if (text.trim() === "")
-        throw new Error(`${name}: a goal needs text.`);
-      const { session = current.id, task } = where();
-      await call(conversationMethods.updateGoal, { session, ...task === undefined ? {} : { task }, text });
-    }
-  });
   const payloadFor = async (session, change) => {
     const scope = { session };
     if (change.type === Message)
@@ -6355,11 +6334,10 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     if ("context" in change)
       return contextOf(scope, change.context);
     if ("task" in change)
-      return taskOf(session, change.task);
+      return subagentOf(session, change.task);
     if ("usage" in change)
       return change.usage;
-    const { task } = change.goal;
-    return goalOf(() => ({ session, ...task === undefined ? {} : { task } }));
+    return change.goal;
   };
   const act = (session, action, input, owned) => call(conversationMethods.act, { session: owned?.session ?? session, action, input, ...owned === undefined ? {} : { task: owned.task } });
   const sendHere = async ({ type, text, as }) => {
@@ -6446,7 +6424,6 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     const session = Object.assign(data, {
       search: (text, matcher) => recordPart(scope()).search(text, matcher),
       ...hears ? eventMethods(scope, true) : {},
-      goal: goalOf(where),
       context: async () => {
         const all = await contextsOf();
         const last = all.at(-1);
@@ -6461,9 +6438,10 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       },
       turns: turnsOf,
       messages: (options = {}) => messagesFrom(conversationMethods.messages, { ...where(), ...options }),
-      task: async (taskId) => {
-        const found = (await call(conversationMethods.tasks, where())).find((each) => each.id === taskId);
-        return found === undefined ? undefined : taskOf(id(), found);
+      subagents: async () => (await call(conversationMethods.tasks, where())).map((each) => subagentOf(id(), each)),
+      subagent: async (subagentId) => {
+        const found = (await call(conversationMethods.tasks, where())).find((each) => each.id === subagentId);
+        return found === undefined ? undefined : subagentOf(id(), found);
       },
       update: async (changes) => {
         try {
@@ -6558,28 +6536,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     });
     if (isOwner)
       return session;
-    const startedBy = async (owner, starting) => taskOf(owner, await starting.catch((error) => Promise.reject(new Error(`${name}: ${messageOf(error)}`))));
-    const started = (starting) => startedBy(id(), starting);
-    const named = (task) => task.metadata === undefined ? task : { ...task, metadata: withMetadataEntry({}, name, task.metadata) };
     return Object.assign(session, {
-      startTask: (task) => {
-        if (task.fork !== undefined) {
-          const { fork, ...rest } = task;
-          const isBackground = task.isBackground === true || task.device !== undefined;
-          const forked = { ...fork === true ? rest : { ...rest, at: fork.at }, ...isBackground ? { isBackground: true } : {} };
-          if (isHere() && !isBackground && fork === true)
-            return started(spawnTask(claude, rest, current.id));
-          if (!isHere() && isBackground && current.id !== "")
-            return startedBy(current.id, act(current.id, "forkSession", { ...named(forked), source: id() }));
-          return started(act(id(), "fork", named(forked)));
-        }
-        const isSession = task.isBackground === true || task.device !== undefined || harnessOf(task) !== claudeCodeHarness;
-        const begun = started(isSession ? act(id(), "startBackgroundTask", named(task)) : isHere() ? spawnTask(claude, task) : act(id(), "startTask", task));
-        const given = Object.fromEntries(listNames.flatMap((list) => task[list] === undefined ? [] : [[list, task[list]]]));
-        if (isSession || Object.keys(given).length === 0)
-          return begun;
-        return begun.then(async (began) => (await began.owner.update(given), began));
-      },
       delete: async () => {
         await act(id(), "delete", null);
       },
@@ -6588,7 +6545,6 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
         await act(id(), "compact", options);
         return { runs: isTurning ? "afterTurn" : "now" };
       },
-      mail: (options = {}) => call(conversationMethods.mail, { session: id(), ...options }),
       reloadPlugins: () => act(id(), "reloadPlugins", null),
       reloadSkills: () => act(id(), "reloadSkills", null),
       restart: () => act(id(), "restart", null),
@@ -6730,8 +6686,9 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
   };
   const processMethods = () => Object.fromEntries(Object.entries(processEvents).flatMap(([named, event]) => [`on${named}`, ..."before" in event ? [`before${named}`] : []]).map((method) => [method, (...args) => listen(method, args)]));
   const here = sessionOf(() => current);
+  const everyAgent = Object.assign({ search: (text, matcher) => recordPart({ session: current.id }).search(text, matcher) }, eventMethods(() => ({ session: current.id, isEveryAgent: true }), true), { beforeSessionStart: (...args) => listen("beforeSessionStart", args, true) });
   const currentSession = Object.assign(here, processMethods(), {
-    goal: Object.assign(here.goal, { beforeSessionStart: (...args) => listen("beforeSessionStart", args, true) }),
+    agents: everyAgent,
     async scrollTo(message, options) {
       const { deny } = await claude.ui.scroll({ to: { requestId: message.id }, ...options?.block === undefined ? {} : { block: options.block } });
       if (deny !== undefined)
@@ -7449,7 +7406,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return;
   };
   const dispatch = (changes) => {
-    if (session !== "" && changes.some((change) => change.type === TaskStart || change.type === TaskEnd)) {
+    if (session !== "" && changes.some((change) => change.type === SubagentStart || change.type === SubagentEnd)) {
       local.client.notify(sessionActs.changed, { session, part: "tasks" });
       tellStatus();
     }
@@ -7734,7 +7691,7 @@ ${target}`;
       return;
     for (const task of earlier)
       if (!running.has(task.id))
-        dispatch(conversation.endTask({ ...task, status: "killed" }, enteredAt));
+        dispatch(conversation.endSubagent({ ...task, status: "killed" }, enteredAt));
   };
   const readEndedTasks = async () => {
     if (session === "")
@@ -7745,7 +7702,7 @@ ${target}`;
     const saved = await read(session, "tasks").catch((error) => (report("tasks", "Could not read whether its background tasks ended", error), []));
     for (const task of saved)
       if (task.closedAt !== undefined && openTask(task.id) !== undefined)
-        dispatch(conversation.endTask(task, task.closedAt));
+        dispatch(conversation.endSubagent(task, task.closedAt));
   };
   const rereadGoal = async () => {
     const { text } = await read(session, "goal");
@@ -7761,7 +7718,7 @@ ${target}`;
       if (waiting.length < bufferedTaskRows)
         return;
       waitingRows.delete(task);
-      dispatch(conversation.startTask({ id: task, title: "", agentType: "general-purpose", openedBy: "", openedAt: row.at }));
+      dispatch(conversation.startSubagent({ id: task, title: "", agentType: "general-purpose", openedBy: "", openedAt: row.at }));
       for (const each of waiting)
         dispatch(conversation.add(each, task));
       return;
@@ -7820,7 +7777,7 @@ ${target}`;
     const id = AgentId.parse(spawned.agentId);
     await starting;
     const opened = { id, title: e.description, ...ownerOfSpawn(e.subagentType, session), model: spawned.model, openedBy: e.tool_use_id, openedAt: new Date().toISOString(), ...e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) } };
-    dispatch(conversation.startTask(opened));
+    dispatch(conversation.startSubagent(opened));
     const waiting = waitingRows.get(id) ?? [];
     waitingRows.delete(id);
     for (const row of waiting)
@@ -7850,7 +7807,7 @@ ${target}`;
     }
     if (relay.kind === "taskEnd") {
       await starting;
-      dispatch(conversation.endTask(relay.task, relay.task.closedAt ?? new Date().toISOString()));
+      dispatch(conversation.endSubagent(relay.task, relay.task.closedAt ?? new Date().toISOString()));
       return;
     }
     try {
@@ -7979,17 +7936,17 @@ ${target}`;
       throw new Error("a task needs a title.");
     const fresh = task;
     const asked = { id: unsavedTask, title: task.title, ...forkedFrom === undefined ? {} : { forkedFrom }, ...fresh.agentType === undefined ? {} : { agentType: fresh.agentType }, ...fresh.model === undefined ? {} : { model: fresh.model }, openedBy: "", openedAt: new Date().toISOString(), isBackground: true };
-    const answer = await wants(TaskStart) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined;
+    const answer = await wants(SubagentStart) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined;
     if (answer?.refuse !== undefined)
-      throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`);
+      throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`);
     const owner = forkedFrom === undefined ? answer?.owner ?? {} : {};
     const settings = Object.fromEntries(Object.entries({ ...fresh, ...owner }).filter(([key]) => !forkKeys.has(key)));
     const folder = typeof settings["cwd"] === "string" ? settings["cwd"] : undefined;
     const here = await claude.session.cwd();
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...at === undefined ? {} : { at } };
     const opened = await sessionsAsk(local.client)("start", [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : ve(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, ...fork === undefined ? {} : { fork } }]);
-    const started = { ...asked, id: TaskId.parse(opened.id), title: opened.title, ...opened.model === "" ? {} : { model: opened.model }, ...opened.startedAt === "" ? {} : { openedAt: opened.startedAt } };
-    dispatch(conversation.startTask(started));
+    const started = { ...asked, id: SubagentId.parse(opened.id), title: opened.title, ...opened.model === "" ? {} : { model: opened.model }, ...opened.startedAt === "" ? {} : { openedAt: opened.startedAt } };
+    dispatch(conversation.startSubagent(started));
     return started;
   };
   const merged = (saved, kept, key) => {
@@ -8014,7 +7971,7 @@ ${target}`;
     ...task.isBackground === true ? { isBackground: true } : {}
   }));
   const liveContext = (task) => {
-    if (TaskId.is(task)) {
+    if (SubagentId.is(task)) {
       const running = conversation.state.tasks[task];
       return running === undefined ? [] : [{ number: running.context, openedAt: running.contextOpenedAt ?? running.openedAt, task, ...running.closedAt === undefined ? {} : { closedAt: running.closedAt } }];
     }
@@ -8123,7 +8080,7 @@ ${target}`;
     },
     async[conversationMethods.updateGoal](request) {
       const id = String(request["session"]);
-      const task = TaskId.is(request["task"]) ? request["task"] : undefined;
+      const task = SubagentId.is(request["task"]) ? request["task"] : undefined;
       const text = String(request["text"]);
       await claude.fs.write(`${goals}/${task ?? id}.txt`, text);
       await starting;
@@ -13028,7 +12985,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13461,7 +13418,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13477,12 +13434,13 @@ function routeAgents(mod) {
     const prompt = typeof input["prompt"] === "string" ? input["prompt"] : "";
     const type = typeof input["subagent_type"] === "string" ? input["subagent_type"] : undefined;
     const model = typeof input["model"] === "string" ? { model: input["model"] } : {};
-    const task = type === forkType ? await sessions.current.startTask({ title, prompt, isBackground: true, fork: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
-    const short = task.id.slice(0, 8);
+    const parent = sessions.current.id;
+    const started = await sessions.start(type === forkType ? { title, prompt, parent, fork: { source: parent } } : { title, prompt, parent, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
+    const short = started.id.slice(0, 8);
     return {
-      result: { status: "async_launched", agentId: task.id, description: title, prompt, outputFile: ot(at(transcriptPath), `${task.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
+      result: { status: "async_launched", agentId: started.id, description: title, prompt, outputFile: ot(at(transcriptPath), `${started.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
       note: [
-        `"${title}" runs as the background Claude Code session ${task.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
+        `"${title}" runs as the background Claude Code session ${started.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
         `Message it with \`cmod sessions send ${short} <text>\`, read it with \`cmod sessions read messages ${short}\`, and stop it with \`cmod sessions end ${short}\`.`
       ].join(`
 
@@ -17462,7 +17420,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17596,7 +17554,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -17738,7 +17696,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17854,7 +17812,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17931,7 +17889,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17990,7 +17948,7 @@ function history(mod, isShown) {
     return entries;
   };
   const taskEntryOf = async (task) => {
-    const [own, handedOn] = await Promise.all([messagesOfTask(task), task.tasks()]);
+    const [own, handedOn] = await Promise.all([messagesOfTask(task), task.subagents()]);
     const opened = new Set(own.flatMap((message) => message.type === ToolCall ? [message.callId] : []));
     const children = await entriesOf(own.filter((message) => message.type !== Prompt), handedOn);
     const loose = await Promise.all(handedOn.filter((each) => !opened.has(each.openedBy)).map(taskEntryOf));
@@ -18023,7 +17981,7 @@ function history(mod, isShown) {
   const load = async () => {
     const current = sessions.current;
     mod.state.memory.historyOf = current.id;
-    const [turns, all, tasks] = await Promise.all([current.turns(), messagesOf(current), current.goal.tasks()]);
+    const [turns, all, tasks] = await Promise.all([current.turns(), messagesOf(current), current.subagents()]);
     const own = all.filter((message) => message.task === undefined);
     messages.clear();
     const prompts = await Promise.all(turns.map((turn) => promptEntryOf(turn, own, tasks)));
@@ -18055,8 +18013,8 @@ function history(mod, isShown) {
   };
   sessions.current.onMessage(whileShown);
   sessions.current.onTurnEnd(whileShown);
-  sessions.current.onTaskStart(whileShown);
-  sessions.current.onTaskEnd(whileShown);
+  sessions.current.onSubagentStart(whileShown);
+  sessions.current.onSubagentEnd(whileShown);
   const scrollTo = (id) => {
     const message = id === null ? undefined : messages.get(id);
     if (message === undefined)
@@ -18121,7 +18079,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18407,7 +18365,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18437,7 +18395,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -18983,7 +18941,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-JOgTw3/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-WqZRar/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

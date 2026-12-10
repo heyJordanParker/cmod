@@ -197,7 +197,7 @@ The mod author docs live in [core/docs/](core/docs/index.md) and ship inside `@c
 - [mod.md](core/docs/mod.md): `defineMod`, `setup`, what `mod` can call, and the imports, `commands` and `config` included
 - [state.md](core/docs/state.md): state groups and Skill overrides
 - [options.md](core/docs/options.md): options a person sets, typed in code, stored by Claude Code
-- [session.md](core/docs/session.md): `sessions`, the conversation as contexts, turns, messages, a goal, and tasks, and every `on` and `before` method
+- [session.md](core/docs/session.md): `sessions`, the conversation as contexts, turns, messages, and subagents, and every `on` and `before` method
 - [ui.md](core/docs/ui.md): widgets, views, pages, views in Settings, the `cmod/UI` interface every app draws them through, panes, styles, markdown blocks, elements, the button rule, toasts, questions, and the conversation's rows
 - [jobs.md](core/docs/jobs.md): slash commands, tools, permission rules, checks, prompts, schedules, and programs
 - [dependencies.md](core/docs/dependencies.md): calling another mod
