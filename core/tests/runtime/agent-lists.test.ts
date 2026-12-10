@@ -35,10 +35,10 @@ test('after session.update({ tools: null }), Claude is offered every tool again'
   expect((await offered(tested, 'Bash')).isOffered).toBe(true)
 })
 
-test("after a task's update({ agentTypes: [Explore] }), that agent's spawn of general-purpose is refused with a reason naming Explore", async () => {
+test("after a subagent's update({ agentTypes: [Explore] }), that agent's spawn of general-purpose is refused with a reason naming Explore", async () => {
   const tested = await started()
-  const id = await tested.startTask({ title: 'Look around', agentType: 'general-purpose' })
-  await (await sessions.current.task(id))?.owner.update({ agentTypes: ['Explore'] })
+  const id = await tested.startSubagent({ title: 'Look around', agentType: 'general-purpose' })
+  await (await sessions.current.subagent(id))?.owner.update({ agentTypes: ['Explore'] })
 
   const refused = await spawned(tested, 'general-purpose', id)
   const allowed = await spawned(tested, 'Explore', id)
@@ -66,12 +66,12 @@ test('after session.update({ skills: [commit] }), the Skill listing Claude reads
   expect(answer.text).toBe(['The following skills are available for use with the Skill tool:', '', '- commit: Commit the staged work.'].join('\n'))
 })
 
-test('a beforeTaskStart answer with tools stores the list for the new task', async () => {
+test('a beforeSubagentStart answer with tools stores the list for the new subagent', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
-        sessions.current.beforeTaskStart({}, () => ({ owner: { tools: ['Read'] } }))
+        sessions.current.beforeSubagentStart({}, () => ({ owner: { tools: ['Read'] } }))
       },
     }),
   )
@@ -80,15 +80,6 @@ test('a beforeTaskStart answer with tools stores the list for the new task', asy
   const started = (await spawned(tested, 'general-purpose')) as { readonly agentId: string }
 
   expect([(await offered(tested, 'Read', started.agentId)).isOffered, (await offered(tested, 'Bash', started.agentId)).isOffered]).toEqual([true, false])
-})
-
-test('startTask({ tools: [Read] }) stores the list for the new task', async () => {
-  const tested = await started()
-  tested.fakes.agent.spawn = async () => ({ agentId: await tested.startTask({ title: 'Look around', agentType: 'general-purpose' }), model: 'test-model' })
-
-  const task = await sessions.current.startTask({ prompt: 'Look', title: 'Look around', tools: ['Read'] })
-
-  expect([(await offered(tested, 'Read', task.id)).isOffered, (await offered(tested, 'Bash', task.id)).isOffered]).toEqual([true, false])
 })
 
 test("sessions.get(id) answers the session's lists back", async () => {

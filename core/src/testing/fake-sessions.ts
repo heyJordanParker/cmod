@@ -1,4 +1,4 @@
-import { MessageId, noSession, ProcessId, Sequence, SessionId, TaskId, unsavedTask } from '../ids.js'
+import { MessageId, noSession, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withLists, withMetadataEntry, type AgentLists, type HeldLists, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -8,9 +8,8 @@ import { Notice } from '../session/context/turn/message/notice.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
-import { GoalChange } from '../session/goal/goal.js'
 import { Session, type ReleasePolicy, type SessionProcess } from '../session/session.js'
-import { Task, TaskStart } from '../session/goal/task.js'
+import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Skill } from '../session/context/turn/message/skill.js'
 import { ToolCall } from '../session/context/turn/message/tool-call.js'
 import { ToolResult } from '../session/context/turn/message/tool-result.js'
@@ -38,7 +37,6 @@ export type FakeSession = Partial<Omit<SessionData, 'id' | 'parent' | 'forkedFro
   readonly parent?: string
   readonly forkedFrom?: string
   readonly messages?: readonly MessageDraft[]
-  readonly goal?: string
 }
 
 type Kept = {
@@ -54,18 +52,18 @@ const testEpoch = 'test'
 
 type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 
-export type StartedTask = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: TaskId; readonly isBackground?: true; readonly forkedFrom?: SessionId; readonly metadata?: Metadata }
+export type StartedSubagent = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: SubagentId; readonly isBackground?: true; readonly forkedFrom?: SessionId; readonly metadata?: Metadata }
 
 
 export type FakeSessions = {
   answer(caller: string, method: string, input: unknown): unknown
-  add(draft: MessageDraft, task?: TaskId): Message[]
-  draft(draft: MessageDraft, task?: TaskId): Message
+  add(draft: MessageDraft, task?: SubagentId): Message[]
+  draft(draft: MessageDraft, task?: SubagentId): Message
   place(): Place
   wants(mod: string, event: string): boolean
-  endTurn(ending?: TurnEnding, task?: TaskId): void
+  endTurn(ending?: TurnEnding, task?: SubagentId): void
   compact(): void
-  startTask(task: StartedTask): TaskId
+  startSubagent(subagent: StartedSubagent): SubagentId
   start(id: string): void
   color(): SessionColor
   metadata(): ToldMetadata
@@ -73,7 +71,7 @@ export type FakeSessions = {
   keepLists(task: string, lists: AgentLists): void
   recolor(color: string | undefined): SessionColor
   lastTurn(): TurnData | undefined
-  readonly sent: { readonly session: SessionId; readonly task?: TaskId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
+  readonly sent: { readonly session: SessionId; readonly task?: SubagentId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
   readonly ended: { readonly session: SessionId; readonly message?: string }[]
 }
 
@@ -82,7 +80,6 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   const ended: FakeSessions['ended'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const watches = new Map<string, Map<string, readonly string[]>>()
-  const goals = new Map<string, string>()
   const sent: FakeSessions['sent'] = []
   let current = noSession
   let clock = Date.parse('2026-01-01T00:00:00.000Z')
@@ -108,17 +105,17 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     }
   }
 
-  const add = (session: Kept, draft: MessageDraft, task?: TaskId) => {
+  const add = (session: Kept, draft: MessageDraft, task?: SubagentId) => {
     const before = session.messages.length
     record(session, session.conversation.add(rowOf(draft, `message-${(ids += 1)}`, now(), cwd()), task))
     return session.messages.slice(before)
   }
 
-  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom, metadata = {} }: StartedTask): TaskData => {
+  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom, metadata = {} }: StartedSubagent): TaskData => {
     const owner = forkedFrom !== undefined ? { forkedFrom } : isBackground === true ? (agentType === undefined ? {} : { agentType }) : { agentType: agentType ?? 'general-purpose' }
     const data: TaskData = { id: SessionId.parse(`task-${(ids += 1)}`), title, ...owner, openedBy, openedAt: now(), ...(model === undefined ? {} : { model }), ...(parent === undefined ? {} : { parent }), ...(isBackground === true ? { isBackground } : {}) }
     if (isBackground === true) keep({ id: SessionId.parse(data.id), title, project: session.data.project, cwd: session.data.cwd, model: model ?? session.data.model, parent: session.data.id, metadata, startedAt: data.openedAt, lastAt: data.openedAt, isRunning: true, ...owner })
-    record(session, session.conversation.startTask(data))
+    record(session, session.conversation.startSubagent(data))
     return data
   }
 
@@ -126,7 +123,6 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     const { id, parent, forkedFrom, ...rest } = each
     const session = keep({ title: '', project: project(), cwd: project(), model: 'test-model', startedAt: now(), lastAt: '', isRunning: false, ...rest, id: SessionId.parse(id), ...(parent === undefined ? {} : { parent: SessionId.parse(parent) }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) })
     for (const draft of each.messages ?? []) add(session, draft)
-    if (each.goal !== undefined) record(session, session.conversation.changeGoal(each.goal))
   }
 
   const sessionOf = (id: string) => {
@@ -150,13 +146,13 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 
   const taskOf = (session: Kept, id: string) => {
     const task = session.tasks.get(id)
-    if (task === undefined) throw new Error(`Session ${session.data.id} has no task ${id}. Start it with tested.startTask.`)
+    if (task === undefined) throw new Error(`Session ${session.data.id} has no subagent ${id}. Start it with tested.startSubagent.`)
     return task
   }
 
   const turnsOf = (session: Kept, task: unknown) => [...session.turns.values()].filter((turn) => turn.prompt.task === (typeof task === 'string' ? task : undefined))
 
-  const isUnder = (session: Kept | undefined, task: TaskId, ancestor: string) => {
+  const isUnder = (session: Kept | undefined, task: SubagentId, ancestor: string) => {
     for (let at: string | undefined = task, steps = 0; at !== undefined && steps < 64; at = session?.tasks.get(at)?.parent, steps += 1) if (at === ancestor) return true
     return false
   }
@@ -229,23 +225,6 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       const tasks = [...sessionOf(session).tasks.values()].filter((task) => request['all'] === true || task.parent === request['task'])
       return session === current ? tasksWithAgents(tasks, await listAgents()) : tasks
     },
-    [conversationMethods.goal](request) {
-      const session = sessionOf(String(request['session']))
-      const task = request['task']
-      if (typeof task !== 'string') return { text: session.conversation.state.goal ?? '' }
-      return { text: goals.get(task) ?? turnsOf(session, task)[0]?.prompt.text ?? '' }
-    },
-    [conversationMethods.updateGoal](request) {
-      const session = sessionOf(String(request['session']))
-      const task = TaskId.is(request['task']) ? request['task'] : undefined
-      const text = String(request['text'])
-      if (task === undefined) record(session, session.conversation.changeGoal(text))
-      else {
-        goals.set(task, text)
-        record(session, [{ type: GoalChange, goal: { text, task } }])
-      }
-      return null
-    },
     [conversationMethods.watchBefore](request, caller) {
       const targets = watches.get(caller) ?? new Map<string, readonly string[]>()
       targets.set(String(request['session']), (Array.isArray(request['subscriptions']) ? (request['subscriptions'] as readonly Listened[]) : []).map(({ event }) => event))
@@ -256,7 +235,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       const session = sessionOf(String(request['session']))
       const action = String(request['action'])
       const input = isObject(request['input']) ? request['input'] : {}
-      const task = TaskId.is(request['task']) ? request['task'] : undefined
+      const task = SubagentId.is(request['task']) ? request['task'] : undefined
       if (action === 'visit') {
         session.data = { ...session.data, visitedAt: typeof request['input'] === 'string' ? request['input'] : now() }
         return null
@@ -320,8 +299,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         if (!isBackground) return openTask(session, { title, ...fresh })
         if (input['name'] !== undefined) throw new Error('a background task takes no name.')
         const asked: TaskData = { id: unsavedTask, title, ...fresh, openedBy: '', openedAt: now(), isBackground: true }
-        const answer = wantsBefore(caller, TaskStart) ? await decide(TaskStart, { type: TaskStart, task: { ...asked, context: session.conversation.state.context } }) : undefined
-        if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
+        const answer = wantsBefore(caller, SubagentStart) ? await decide(SubagentStart, { type: SubagentStart, task: { ...asked, context: session.conversation.state.context } }) : undefined
+        if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
         const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
         const chosen = { ...(owner.agentType === undefined ? {} : { agentType: owner.agentType }), ...(owner.model === undefined ? {} : { model: owner.model }) }
         const metadata = isObject(input['metadata']) ? (input['metadata'] as Metadata) : undefined
@@ -370,13 +349,13 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       }
       const owner = sessionOf(background.id)
       record(owner, owner.conversation.endTurn(now(), { reason: 'answered', ...ending }))
-      record(session, session.conversation.endTask(background, now()))
+      record(session, session.conversation.endSubagent(background, now()))
     },
     compact() {
       const session = currentSession()
       record(session, session.conversation.add({ id: MessageId.parse(`compact-${(ids += 1)}`), at: now(), type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }))
     },
-    startTask: (task) => openTask(currentSession(), task).id,
+    startSubagent: (subagent) => openTask(currentSession(), subagent).id,
     start(id) {
       current = SessionId.parse(id)
       const session = kept.get(id) ?? keep({ id: current, title: '', project: project(), cwd: project(), model: 'test-model', startedAt: now(), lastAt: now(), isRunning: true })
@@ -405,7 +384,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 function rowOf(draft: MessageDraft, id: string, at: string, cwd: string): Row {
   const base = { id: MessageId.parse(id), at, isMeta: false, isSummary: false }
   const text = (value: string) => [{ type: 'text', text: value }]
-  const origin = (from: Sender | undefined) => (from === undefined || from.type === Person ? { kind: 'human' } : from.type === Mod ? { kind: 'plugin', name: from.name, ...(from.as === Person ? { asUser: true } : {}) } : from.type === 'session' ? { kind: 'peer' } : from.type === Task ? { kind: 'task-notification' } : { kind: from.type === Schedule ? 'scheduled-trigger' : from.type, ...(from.name === undefined ? {} : { server: from.name }) })
+  const origin = (from: Sender | undefined) => (from === undefined || from.type === Person ? { kind: 'human' } : from.type === Mod ? { kind: 'plugin', name: from.name, ...(from.as === Person ? { asUser: true } : {}) } : from.type === 'session' ? { kind: 'peer' } : from.type === Subagent ? { kind: 'task-notification' } : { kind: from.type === Schedule ? 'scheduled-trigger' : from.type, ...(from.name === undefined ? {} : { server: from.name }) })
   if (draft.type === Prompt) return { ...base, type: 'user', content: text(draft.text), origin: origin(draft.from) }
   if (draft.type === Note) return { ...base, type: 'user', isMeta: true, content: text(draft.text), origin: origin(draft.from ?? { type: Mod, name: 'test' }) }
   if (draft.type === Reply) return { ...base, type: 'assistant', content: text(draft.text) }

@@ -3,7 +3,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
 import { serveFiles, type FileSystem } from '../runtime/files.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
@@ -58,12 +58,13 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
   const sessions = new Map<SessionId, KeptSession>()
-  const change = (id: number, fields: Partial<Mail>) => {
+  const claims = new Map<SessionId, KeptClaim>()
+  const change =(id: number, fields: Partial<Mail>) => {
     const mail = kept[id - 1]
     if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
   }
@@ -166,6 +167,8 @@ export function memoryMail(): Mailbox {
       sessions.set(session, { ...row, end: { reason: first?.reason ?? end.reason, at: first?.at ?? end.at, ...((first?.by ?? end.by) === undefined ? {} : { by: first?.by ?? end.by }), exitCode: first?.exitCode ?? end.exitCode, signal: first?.signal ?? end.signal } })
     },
     keptSessions: async () => [...sessions.values()],
+    keepClaim: async (kept) => void claims.set(kept.session, kept),
+    claims: async () => [...claims.values()],
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
@@ -271,6 +274,8 @@ export function fakeServe(
       moveSession: (...args) => answer('moveSession')(...args),
       endSession: (...args) => answer('endSession')(...args),
       keptSessions: (...args) => answer('keptSessions')(...args),
+      keepClaim: (...args) => answer('keepClaim')(...args),
+      claims: (...args) => answer('claims')(...args),
     },
   })
   const serve: FakeServe = {

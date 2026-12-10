@@ -18,12 +18,13 @@ export function routeAgents(mod: Mod<object>): void {
     const prompt = typeof input['prompt'] === 'string' ? input['prompt'] : ''
     const type = typeof input['subagent_type'] === 'string' ? input['subagent_type'] : undefined
     const model = typeof input['model'] === 'string' ? { model: input['model'] } : {}
-    const task = type === forkType ? await sessions.current.startTask({ title, prompt, isBackground: true, fork: true }) : await sessions.current.startTask({ title, prompt, isBackground: true, ...(type === undefined || type === builtInType ? {} : { agentType: type }), ...model })
-    const short = task.id.slice(0, 8)
+    const parent = sessions.current.id
+    const started = await sessions.start(type === forkType ? { title, prompt, parent, fork: { source: parent } } : { title, prompt, parent, ...(type === undefined || type === builtInType ? {} : { agentType: type }), ...model })
+    const short = started.id.slice(0, 8)
     return {
-      result: { status: 'async_launched', agentId: task.id, description: title, prompt, outputFile: join(dirname(transcriptPath), `${task.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
+      result: { status: 'async_launched', agentId: started.id, description: title, prompt, outputFile: join(dirname(transcriptPath), `${started.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
       note: [
-        `"${title}" runs as the background Claude Code session ${task.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
+        `"${title}" runs as the background Claude Code session ${started.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
         `Message it with \`cmod sessions send ${short} <text>\`, read it with \`cmod sessions read messages ${short}\`, and stop it with \`cmod sessions end ${short}\`.`,
       ].join('\n\n'),
     }

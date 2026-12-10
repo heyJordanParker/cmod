@@ -7,17 +7,17 @@ import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversatio
 import { givenMetadataOf } from '../claude.js'
 import { harnessFieldsOf } from '../launch.js'
 import { withScript, withServe } from '../script.js'
-import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
+import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 
 export const summary = 'Start a task in a new background Claude Code session, or stop one.'
 
 export const help = `Usage: cmod task start <prompt> --title <title> [--clone [--from <session>] [--at <message>]] [--agent <type>] [--model <model>] [--cwd <folder>] [--metadata <name>=<json>]... [--harness <id>] [--<field> <value>]... [--json]
        cmod task stop <session> [--json]
 
-Start a task in a new background Claude Code session, for a mod's startTask with
-isBackground and its fork with isBackground.
+Start a subagent in a new background Claude Code session, for the sessions.start
+a mod writes with parent.
 
-The task belongs to the session this command runs in, which Claude Code names
+The subagent belongs to the session this command runs in, which Claude Code names
 in CLAUDE_CODE_SESSION_ID. The new session starts fresh on the prompt, or with
 --clone on a fork of that session's conversation, or with --from of another
 session's, which cmod writes as a new transcript: the whole conversation, or with
@@ -82,7 +82,7 @@ export async function run(argv: string[]): Promise<number> {
   const fork = values.clone ? { source: values.from === undefined ? session : SessionId.parse(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
   const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
   const opened = await withScript('task', cwd, (script) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked))
-  const started: TaskData = { id: TaskId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }
+  const started: TaskData = { id: SubagentId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }
   process.stdout.write(values.json ? `${JSON.stringify(started)}\n` : `${started.id}  ${started.title}\n`)
   return 0
 }

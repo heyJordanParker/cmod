@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [19.0.0] - 2026-12-10
+
+### Changed
+
+- `sessions.start({ ..., task })` hands a session a Board task. `cmod serve` claims the task as the new session's Board profile before it launches the session, renews the claim while the session runs, completes the task with the session's last reply when it ends or answers, and fails it with the end reason otherwise. A claim Board refuses refuses the start with Board's error. `Session.task` reads that task as a Board thread. Write `sessions.start({ prompt, task: thread.id })` where you wrote `startTask`, and read the answer with `board`.
+- A session another session starts is a subagent, as Claude Code names it. The `Task` type is `Subagent`, `TaskId` is `SubagentId`, `goal.tasks()` is `session.subagents()`, `session.task(id)` is `session.subagent(id)`, `onTaskStart`, `beforeTaskStart`, and `onTaskEnd` are `onSubagentStart`, `beforeSubagentStart`, and `onSubagentEnd`, `tested.startTask` is `tested.startSubagent`, and `cmod sessions read tasks` is `cmod sessions read subagents`. Every wire field name keeps its old spelling, so a released core and a released cmod plugin read the same data.
+- `sessions.current.goal` is now `sessions.current.agents`. It has the same `on` and `before` methods and the same `beforeSessionStart`, and hears the main agent and every subagent of the session, with each payload's `task` naming the subagent. It has no `text()`, `tasks()`, or `update`. Write `sessions.current.agents.beforeToolCall(...)` where you wrote `sessions.current.goal.beforeToolCall(...)`.
+- `cmod sessions read` and `cmod sessions search` take `--subagent <id>` where they took `--task <id>`. `--task` still works there. On `cmod sessions start`, `--task` is the Board task.
+- `cmod serve` keeps its mail in the `queue` table of `mail.sqlite`, and a session's parent in `sessions.parent`, and migrates an existing `mail.sqlite` in place with every row kept. Released libraries and cmod plugins keep calling the wire methods they know.
+
+### Removed
+
+- `Session.goal`, `CurrentSession.goal` (now `CurrentSession.agents`), the `goalChange` event, and `cmod sessions update --goal`. A mod that kept a goal for a session keeps it in its own `state.session`, and a task's goal is the Board task's text.
+- `Session.startTask`. Write `sessions.start({ prompt, title, cwd, model, effort, parent: sessions.current.id })` where you wrote `startTask({ ..., isBackground: true })`, `sessions.start({ prompt, title, parent, fork: { source, at } })` where you wrote `startTask({ ..., fork: true | { at } })`, and `sessions.start({ task })` for a Board task. The `cmod/Sessions` provider method `startTask` stays, because a program that provides `cmod/Sessions` implements it.
+- `Session.mail()`. Read a session's mail with `cmod sessions read mail`, and message a session with `Session.send`.
+
 ## [18.1.1] - 2026-12-10
 
 ### Fixed

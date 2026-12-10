@@ -410,8 +410,8 @@ pragma user_version = 4;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
-  expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('select session as child, round, acknowledged, wakeText from sessions where parent is not null order by session').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
   ])
@@ -440,9 +440,9 @@ pragma user_version = 5;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
-  expect(migrated.query('select child, status, pausedWith from tasks').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
-  expect(migrated.query('select count(*) as sessions from sessions').get()).toEqual({ sessions: 0 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('select session as child, taskStatus as status, taskPausedWith as pausedWith from sessions where parent is not null').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
+  expect(migrated.query('select count(*) as sessions from sessions where isKept = 1').get()).toEqual({ sessions: 0 })
   migrated.close()
 })
 
@@ -469,9 +469,9 @@ pragma user_version = 6;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
-  expect(migrated.query('select session, isTurnOpen from sessions').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
-  expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).slice(-6)).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal', 'endMessage'])
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('select session, isTurnOpen from sessions where isKept = 1').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
+  expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).filter((name) => /^(end|exit)/.test(name))).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal', 'endMessage'])
   migrated.close()
 })
 
@@ -498,7 +498,48 @@ pragma user_version = 8;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect({ version: migrated.query('pragma user_version').get(), tasks: migrated.query('select child, status, held from tasks').all() }).toEqual({ version: { user_version: 9 }, tasks: [{ child: 'ui', status: 'running', held: null }] })
+  expect({ version: migrated.query('pragma user_version').get(), tasks: migrated.query('select session as child, taskStatus as status, held from sessions where parent is not null').all() }).toEqual({ version: { user_version: 10 }, tasks: [{ child: 'ui', status: 'running', held: null }] })
+  migrated.close()
+})
+
+test('cmod serve migrates a version 9 mail.sqlite to version 10 in place, renaming the mail table to queue and folding each task into its session row with the parent kept, and keeping every queued mail', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
+  const path = join(home, '.local/share/cmod/mail.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const old = new Database(path)
+  old.exec(`create table mail (id integer primary key autoincrement, session text not null, "from" text, fromTitle text, caller text, type text not null, text text not null, replyTo integer, asUser integer not null, sentAt text not null, deliveredAt text, failure text, task text);
+create index mail_by_session on mail (session, deliveredAt, id);
+create table releases (session text primary key, release text not null);
+create table tasks (child text primary key, parent text not null, title text not null, openedAt text not null, device text, status text not null, at text not null, key text, wake integer, round integer not null default 1, acknowledged integer not null default 0, wakeText text, pausedWith text, held text);
+create index tasks_by_parent on tasks (parent);
+create table sessions (session text primary key, isTurnOpen integer not null, pausedWith text, continuations integer not null default 0, continuedAt text, at text not null, endedAt text, endReason text, endedBy text, exitCode integer, exitSignal text, endMessage text);
+pragma user_version = 9;`)
+  const sentAt = new Date().toISOString()
+  old.query("insert into mail (session, \"from\", fromTitle, type, text, asUser, sentAt) values ('ui', 'starter', 'Planner', 'prompt', 'Start on the UI.', 0, ?1), ('starter', null, null, 'note', 'Remember the tests.', 0, ?1)").run(sentAt)
+  old.query("insert into tasks (child, parent, title, openedAt, status, at) values ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z'), ('api', 'starter', 'API', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z')").run()
+  old.query("insert into sessions (session, isTurnOpen, at) values ('ui', 1, '2026-12-09T10:00:00.000Z'), ('starter', 0, '2026-12-09T09:00:00.000Z')").run()
+  old.close()
+
+  const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
+  await serving.firstLine()
+  serving.child.kill()
+  await serving.child.exited
+
+  const migrated = new Database(path, { readonly: true })
+  const names = (migrated.query("select name from sqlite_master where type = 'table' order by name").all() as readonly { readonly name: string }[]).map((table) => table.name)
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(names.filter((name) => ['mail', 'queue', 'tasks'].includes(name))).toEqual(['queue'])
+  expect(migrated.query('select session, text from queue order by id').all()).toEqual([
+    { session: 'ui', text: 'Start on the UI.' },
+    { session: 'starter', text: 'Remember the tests.' },
+  ])
+  expect(migrated.query('select session, parent, isKept from sessions order by session').all()).toEqual([
+    { session: 'api', parent: 'starter', isKept: 0 },
+    { session: 'starter', parent: null, isKept: 1 },
+    { session: 'ui', parent: 'starter', isKept: 1 },
+  ])
   migrated.close()
 })
 

@@ -1,5 +1,5 @@
 import { isObject } from '../../../../records.js'
-import { Task } from '../../../goal/task.js'
+import { Subagent } from '../../../subagent.js'
 
 export const Person = 'person'
 
@@ -13,7 +13,7 @@ export const Sdk = 'sdk'
 
 export const Engine = 'engine'
 
-export type SenderType = typeof Person | typeof Mod | 'session' | typeof Task | typeof Schedule | typeof Channel | typeof Sdk | typeof Engine
+export type SenderType = typeof Person | typeof Mod | 'session' | typeof Subagent | typeof Schedule | typeof Channel | typeof Sdk | typeof Engine
 
 export type Sender = {
   readonly type: SenderType
@@ -28,7 +28,7 @@ const sessionOrigins: readonly string[] = ['peer', 'peer-send-message', 'coordin
 export function senderOf(origin: unknown, isInTask: boolean): Sender {
   const fields: Readonly<Record<string, unknown>> = isObject(origin) ? origin : {}
   const kind = typeof fields['kind'] === 'string' ? fields['kind'] : undefined
-  if (kind === undefined) return { type: isInTask ? Task : Person }
+  if (kind === undefined) return { type: isInTask ? Subagent : Person }
   if (personOrigins.includes(kind)) return { type: Person }
   if (sessionOrigins.includes(kind)) return { type: 'session' }
   if (kind === 'auto-continuation') return { type: Engine }
@@ -36,6 +36,6 @@ export function senderOf(origin: unknown, isInTask: boolean): Sender {
   if (kind === 'scheduled-trigger') return { type: Schedule }
   if (kind === 'channel' && typeof fields['server'] === 'string') return { type: Channel, name: fields['server'] }
   if (kind === 'sdk') return { type: Sdk }
-  if (kind === 'task-notification') return { type: Task }
-  return { type: isInTask ? Task : Person }
+  if (kind === 'task-notification') return { type: Subagent }
+  return { type: isInTask ? Subagent : Person }
 }

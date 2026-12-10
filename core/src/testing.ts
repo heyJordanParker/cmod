@@ -20,7 +20,7 @@ import type {
   UiSelectArgument,
 } from 'claude-code'
 import type { CommandReply } from './jobs/slash-command.js'
-import { DeviceId, unsavedTask, type TaskId } from './ids.js'
+import { DeviceId, unsavedTask, type SubagentId } from './ids.js'
 import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from './mod.js'
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, readSteps, type Steps } from './records.js'
@@ -47,11 +47,11 @@ import type { SessionChange } from './session/conversation.js'
 import { TurnEnd, type Turn } from './session/context/turn/turn.js'
 import { beforeEvents, processEvents, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
 import { ContextEnd } from './session/context/context.js'
-import { TaskStart } from './session/goal/task.js'
+import { SubagentStart } from './session/subagent.js'
 import { calledAnswer, fakeAgent, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
 import { checkKeys, elements, findElement, focusableKey, rowsOf } from './testing/fake-elements.js'
 import { fakeFiles } from './testing/fake-files.js'
-import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, type StartedTask } from './testing/fake-sessions.js'
+import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, type StartedSubagent } from './testing/fake-sessions.js'
 import { listed, messageOf } from './utils/text.js'
 import { componentOf, type KindProps, type Row, type StyledAt } from './ui/styles.js'
 import { AbovePrompt, areas, BelowPrompt, Dashboard, TurnEnd as TurnEndArea, Working, type Area } from './ui/areas.js'
@@ -73,7 +73,7 @@ const chains = new (process.getBuiltinModule('node:async_hooks').AsyncLocalStora
 bindPerChain({ get: () => chains.getStore(), enter: (imports) => chains.enterWith(imports) })
 
 export type { Fakes, TestCall } from './testing/fake-claude.js'
-export type { FakeSession, MessageDraft, StartedTask } from './testing/fake-sessions.js'
+export type { FakeSession, MessageDraft, StartedSubagent } from './testing/fake-sessions.js'
 export type { RoutedEvent } from './runtime/hooks.js'
 export type { ShownToast } from './runtime/toaster.js'
 
@@ -109,18 +109,18 @@ export type TestOptions<State extends object, Declared extends Options = Options
 
 type Placed<Payload> = Omit<Payload, keyof Placement> & Partial<Placement>
 
-type MessageBefore = Exclude<BeforeName, 'TaskStart' | 'TurnEnd' | 'ContextEnd'>
+type MessageBefore = Exclude<BeforeName, 'SubagentStart' | 'TurnEnd' | 'ContextEnd'>
 
 type DraftOf<Name extends MessageBefore> = Omit<Extract<MessageDraft, { readonly type: (typeof sessionEvents)[Name] }>, 'type'>
 
 type RaisedOf<Name extends MessageBefore> = Name extends 'ToolResult' ? Omit<DraftOf<Name>, 'output'> & { readonly output: unknown } : DraftOf<Name>
 
 export type Raise = {
-  readonly [Name in MessageBefore as `before${Name}`]: (message: RaisedOf<Name>, options?: { readonly task?: TaskId }) => Promise<AnswerOf<Name> | undefined>
+  readonly [Name in MessageBefore as `before${Name}`]: (message: RaisedOf<Name>, options?: { readonly task?: SubagentId }) => Promise<AnswerOf<Name> | undefined>
 } & {
-  beforeTaskStart(task: { readonly title: string; readonly agentType?: string; readonly model?: string }): Promise<AnswerOf<'TaskStart'> | undefined>
+  beforeSubagentStart(subagent: { readonly title: string; readonly agentType?: string; readonly model?: string }): Promise<AnswerOf<'SubagentStart'> | undefined>
   beforeTurnEnd(ending?: Pick<Turn, 'answer' | 'failure'>): Promise<AnswerOf<'TurnEnd'> | undefined>
-  beforeContextEnd(options?: { readonly task?: TaskId }): Promise<AnswerOf<'ContextEnd'> | undefined>
+  beforeContextEnd(options?: { readonly task?: SubagentId }): Promise<AnswerOf<'ContextEnd'> | undefined>
 } & {
   readonly [Name in ProcessName as `on${Name}`]: (payload: Placed<ProcessPayload[Name]>) => Promise<void>
 } & {
@@ -137,11 +137,11 @@ export type TestedMod<State extends object, Given extends readonly FakeProvider[
   readonly raise: Raise
   fire<N extends FiredEvent>(event: N, input: Args<N>, below?: EventResult<N>): Promise<EventResult<N>>
   settle(): Promise<void>
-  add(message: MessageDraft, options?: { readonly task?: TaskId }): Promise<Message[]>
-  endTurn(ending?: Pick<Turn, 'answer' | 'failure'>, options?: { readonly task?: TaskId }): Promise<void>
+  add(message: MessageDraft, options?: { readonly task?: SubagentId }): Promise<Message[]>
+  endTurn(ending?: Pick<Turn, 'answer' | 'failure'>, options?: { readonly task?: SubagentId }): Promise<void>
   compact(): Promise<void>
   startSession(start: { readonly source: 'startup' | 'resume' | 'clear' | 'fork'; readonly id?: string }): Promise<void>
-  startTask(task: StartedTask): Promise<TaskId>
+  startSubagent(subagent: StartedSubagent): Promise<SubagentId>
   lines(area: Area, props?: { readonly columns?: number }): Promise<string[]>
   lines<K extends Row>(kind: K, props: KindProps<K>, requestId?: string): Promise<string[]>
   type(line: string): Promise<CommandReply>
@@ -783,16 +783,16 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const raise = Object.fromEntries([
     ...beforeEvents
-      .filter((named) => named !== 'TaskStart' && named !== 'TurnEnd' && named !== 'ContextEnd')
-      .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: TaskId }) => {
+      .filter((named) => named !== 'SubagentStart' && named !== 'TurnEnd' && named !== 'ContextEnd')
+      .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: SubagentId }) => {
         await start()
         const isResult = named === 'ToolResult'
         const message = conversations.draft({ ...draft, ...(isResult ? { output: '' } : {}), type: sessionEvents[named] } as MessageDraft, placed?.task)
         return asked(sessionEvents[named], withAnswer({ type: Message, message }, { output: draft.output }))
       }]),
-    ['beforeTaskStart', async ({ title, agentType = 'general-purpose', model }: { readonly title: string; readonly agentType?: string; readonly model?: string }) => {
+    ['beforeSubagentStart', async ({ title, agentType = 'general-purpose', model }: { readonly title: string; readonly agentType?: string; readonly model?: string }) => {
       await start()
-      return asked(TaskStart, { type: TaskStart, task: { id: unsavedTask, title, agentType, openedBy: '', openedAt: new Date().toISOString(), context: conversations.place().context, ...(model === undefined ? {} : { model }) } })
+      return asked(SubagentStart, { type: SubagentStart, task: { id: unsavedTask, title, agentType, openedBy: '', openedAt: new Date().toISOString(), context: conversations.place().context, ...(model === undefined ? {} : { model }) } })
     }],
     ['beforeTurnEnd', async (ending: Pick<Turn, 'answer' | 'failure'> = {}) => {
       await start()
@@ -800,11 +800,11 @@ export function testMod<State extends object, Declared extends Options = Options
       if (turn === undefined) throw new Error(`${name} has no turn open to end. Open one with tested.add({ type: Prompt, text: '…' }).`)
       return asked(TurnEnd, { type: TurnEnd, turn: { ...turn, ...ending, closedAt: new Date().toISOString() } })
     }],
-    ['beforeContextEnd', async (placed: { readonly task?: TaskId } = {}) => {
+    ['beforeContextEnd', async (placed: { readonly task?: SubagentId } = {}) => {
       await start()
       const where = conversations.place()
       const task = placed.task === undefined ? undefined : where.tasks[placed.task]
-      if (placed.task !== undefined && task === undefined) throw new Error(`${name} has no task ${placed.task}. Start it with tested.startTask.`)
+      if (placed.task !== undefined && task === undefined) throw new Error(`${name} has no subagent ${placed.task}. Start it with tested.startSubagent.`)
       return asked(ContextEnd, { type: ContextEnd, context: closingContext(where, task, new Date().toISOString()) })
     }],
     ...[...Object.entries(processEvents).flatMap(([named, event]) => [`on${named}`, ...('before' in event ? [`before${named}`] : [])]), 'onRun', 'beforeRun'].map((method) => [method, async (payload: object) => {
@@ -864,9 +864,9 @@ export function testMod<State extends object, Declared extends Options = Options
       await fire('SessionStart', { source, ...(id === undefined ? {} : { session_id: id }) })
       await fake.settle()
     },
-    startTask: async (task) => {
+    startSubagent: async (subagent) => {
       await start()
-      return settled(conversations.startTask(task))
+      return settled(conversations.startSubagent(subagent))
     },
     lines: async (target: string, props?: { readonly columns?: number }, requestId?: string) => {
       if (isArea(target) && (props === undefined || Object.keys(props).every((key) => key === 'columns'))) {

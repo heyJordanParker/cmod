@@ -949,14 +949,17 @@ test('raise.beforeTurnEnd asks about the open turn, and says how to open one whe
   expect(await tested.raise.beforeTurnEnd()).toEqual({ refuse: 'Run the tests first.' })
 })
 
-test("raise.beforeContextEnd asks about the session's compaction, or a task's with { task }", async () => {
+test("raise.beforeContextEnd asks about the session's compaction, or a subagent's with { task }", async () => {
   const ending: { readonly number: number; readonly task?: string }[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup: () => void sessions.current.goal.beforeContextEnd(({ number, task }) => void ending.push(task === undefined ? { number } : { number, task })) }))
-  const task = await tested.startTask({ title: 'Read the logs' })
+  const tested = testMod(defineMod({ name: 'demo', setup: () => void sessions.current.beforeContextEnd(({ number, task }) => void ending.push(task === undefined ? { number } : { number, task })) }))
+  const task = await tested.startSubagent({ title: 'Read the logs' })
   await tested.compact()
+  const [subagent] = await sessions.current.subagents()
+  subagent!.beforeContextEnd(({ number, task: owner }) => void ending.push(owner === undefined ? { number } : { number, task: owner }))
+  await tested.settle()
 
   await tested.raise.beforeContextEnd()
   await tested.raise.beforeContextEnd({ task })
-  await expect(tested.raise.beforeContextEnd({ task: SessionId.parse('task-missing') })).rejects.toThrow('demo has no task task-missing. Start it with tested.startTask.')
+  await expect(tested.raise.beforeContextEnd({ task: SessionId.parse('task-missing') })).rejects.toThrow('demo has no subagent task-missing. Start it with tested.startSubagent.')
   expect(ending).toEqual([{ number: 2 }, { number: 1, task }])
 })

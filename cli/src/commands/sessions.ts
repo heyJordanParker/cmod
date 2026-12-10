@@ -19,7 +19,7 @@ import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
+import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
@@ -37,13 +37,12 @@ export const summary = 'Find, read, and drive Claude Code sessions on every devi
 const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
 
 export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
-       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--task <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
-       cmod sessions read messages [<session>] [--task <id>] [--turn <id>] [--after <id>] [--last <n>] [--around <id> [-C <n>]] [--json]
-       cmod sessions read turns [<session>] [--task <id>] [--context <n>] [--last <n>] [--json]
-       cmod sessions read contexts [<session>] [--task <id>] [--json]
-       cmod sessions read tasks [<session>] [--task <id> | --nested] [--json]
-       cmod sessions read goal [<session>] [--task <id>] [--json]
-       cmod sessions read usage [<session>] [--task <id>] [--json]
+       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--subagent <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
+       cmod sessions read messages [<session>] [--subagent <id>] [--turn <id>] [--after <id>] [--last <n>] [--around <id> [-C <n>]] [--json]
+       cmod sessions read turns [<session>] [--subagent <id>] [--context <n>] [--last <n>] [--json]
+       cmod sessions read contexts [<session>] [--subagent <id>] [--json]
+       cmod sessions read subagents [<session>] [--subagent <id> | --nested] [--json]
+       cmod sessions read usage [<session>] [--subagent <id>] [--json]
        cmod sessions read state [<session>] [--json]
        cmod sessions read mail [<session>] [--last <n>] [--json]
        cmod sessions read metadata [<session>] [--json]
@@ -53,8 +52,8 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions export <session> --output <file> [--since <cursor>] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--<field> <value>]... [--json]
-       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
+       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--<field> <value>]... [--json]
+       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
@@ -101,24 +100,24 @@ The matches of several devices merge by reciprocal rank fusion. --every-project,
 --since, and --running scope it the way they scope list, --limit changes the
 50, and --before <session>:<id> starts after the last message of the previous
 page. --sessions prints each session with its number of matches instead, and
---max-tokens stops the output at about that many tokens, four characters each. --session searches one conversation, and inside it --task searches a task
-and the tasks it started, --turn one turn, --context one context, and --agent
-keeps the main agent's messages, or with --task that task's own, without the
-tasks it started.
+--max-tokens stops the output at about that many tokens, four characters each. --session searches one conversation, and inside it --subagent searches a subagent
+and the subagents it started, --turn one turn, --context one context, and --agent
+keeps the main agent's messages, or with --subagent that subagent's own, without the
+subagents it started.
 
 read messages prints one conversation's messages in order, each with its id,
-which --after, --around, start --at, and search --before take. --task reads a
-task's messages instead, --turn keeps one turn's, --after starts after a message
+which --after, --around, start --at, and search --before take. --subagent reads a
+subagent's messages instead, --turn keeps one turn's, --after starts after a message
 id, --last keeps that many from the end, and --around keeps one message and the
 3 before and after it, or -C <n>. read turns prints the turns, each
 opened by a prompt and closed when Claude finishes, --context keeps one
 context's, and --last keeps that many from the end. read contexts prints the
-contexts, a new one after each compaction. read tasks prints the tasks the
-conversation started, with --task the tasks that task started, and with
---nested every task at any depth. read goal prints what the conversation is
-for: the goal a mod set, or its first prompt. read usage prints the model and
-the context's tokens as of the last reply. --task reads turns, contexts, goal,
-and usage of the agent a task runs. read state prints what a running
+contexts, a new one after each compaction. read subagents prints the subagents
+the conversation started, with --subagent the subagents that subagent started, and
+with --nested every subagent at any depth. read usage prints the model and
+the context's tokens as of the last reply. --subagent reads turns, contexts, and
+usage of the agent a subagent runs. On read and search, --task is the old name of
+--subagent and still works. On start, --task is a Board task. read state prints what a running
 conversation on this computer resumes from. read mail prints the mail sent to
 the session and sent by it, oldest first, each delivered or still queued, and
 --last keeps that many from the end.
@@ -144,7 +143,12 @@ whose cmod serve they ask.
 read --exports reads the conversation from export files, in order, through an
 index of its own that lives only while the command runs, so cmod's own index of
 this computer's conversations never lists it. It reads the messages, turns,
-contexts, tasks, goal, usage, and state, with the flags the part takes.
+contexts, subagents, usage, and state, with the flags the part takes.
+
+Released cmod versions also run cmod sessions read tasks, which is read
+subagents, and cmod sessions read goal, which prints the goal a mod set or the
+conversation's first prompt, so both still answer. A mod author reads a
+session's task through the Board and its subagents with read subagents.
 
 send sends the session a prompt, which it answers as its next turn, or with
 --note a note it reads with its next prompt, and prints the message's id and the
@@ -160,8 +164,12 @@ its hooks worker crashes, gets it once the session is resumed, even after a
 restart. A session that ended resumes on the prompt, unless it ran headless, as
 claude -p runs one, whose mail bounces to the Log as a warning.
 
-start starts a background session on a task, and prints the task, as one line
-of JSON with --json. With --fork <session> it starts on a copy of that
+start starts a background session, and prints it, as one line of JSON with
+--json. With --task <board task> cmod serve claims that Board task as the new
+session before it launches, renews the claim while the session runs, and once
+its run ends completes the task with the session's last reply, or fails it with
+the end reason when the session ended without answering. A claim the Board
+refuses refuses the start. With --fork <session> it starts on a copy of that
 session's conversation, whole or through the message --at names, as claude
 --resume --fork-session does, in the folder and harness of the session it
 copies, and on the device that holds it. With --device <name> of another
@@ -169,7 +177,7 @@ device, the new session is a fresh one there, and its first prompt carries the
 source's prompts and replies as text, newest first up to 100,000 bytes, ahead
 of your prompt, so the source's device can be off. It runs in the source's
 folder and harness unless --cwd and --harness name others. A start belongs to
-this session, which hears when the task
+this session, which hears when the subagent
 ends, and the session a fork copies is only its source. Outside Claude Code, a
 start with --fork is a session of its own that no session owns, on the
 computer that holds the conversation it copies.
@@ -183,7 +191,7 @@ Code, a start is a session of its own that no session owns, in --cwd or the
 folder the command runs in, and cmod releases its Claude Code once it idles.
 There it takes no prompt and no --title for an empty Claude Code that names
 itself from the person's first prompt, and --parent <session> makes that
-session its parent, which gets every answer as a task's owner does. --id
+session its parent, which gets every answer as a subagent's owner does. --id
 <session> starts it under that id, a UUID for Claude Code, and a start whose id
 already runs or has a conversation answers that session and starts nothing, so
 a caller that records the id first can retry. --attach
@@ -228,7 +236,7 @@ terminal runs, as one claude --bg started. restart --plugin-dir <folder> ends
 the session and resumes it with each folder loaded, as start --plugin-dir does,
 keeping its conversation.
 delete deletes a session that ended: its
-transcripts, goal, tasks, index rows, and development files.
+transcripts, goal, subagents, index rows, and development files.
 
 open prints the Claude Code process that runs the session: its id, status, and
 whether cmod opened it. A session that ended resumes first, with its model and
@@ -252,7 +260,7 @@ ends it, attach draws the session's title, Released or its process status, and
 its last reply, and enter opens the session again and attaches to its new
 terminal, as does a send or another app's open. q exits 0.
 
-follow prints each message, turn, context, task, and goal change of this
+follow prints each message, turn, context, and subagent change of this
 computer's sessions named as Claude Code saves them, until stopped. It reads
 a session again each time cmod serve tells that its messages changed, and
 everything again each time it connects to cmod serve. With --running it
@@ -263,9 +271,9 @@ index indexes every saved conversation on this computer.`
 
 const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-const parts: readonly string[] = ['messages', 'turns', 'contexts', 'tasks', 'goal', 'usage', 'state', 'mail']
+const parts: readonly string[] = ['messages', 'turns', 'contexts', 'subagents', 'tasks', 'goal', 'usage', 'state', 'mail']
 
-const exportedParts: readonly string[] = ['messages', 'turns', 'contexts', 'tasks', 'goal', 'usage', 'state']
+const exportedParts: readonly string[] = ['messages', 'turns', 'contexts', 'subagents', 'tasks', 'goal', 'usage', 'state']
 
 type SessionsServed = {
   export(session: string, to: { readonly path: string; readonly since?: string }): Promise<{ readonly cursor: string }>
@@ -287,6 +295,7 @@ const options = {
   project: { type: 'string' },
   session: { type: 'string' },
   task: { type: 'string' },
+  subagent: { type: 'string' },
   agent: { type: 'boolean', default: false },
   'agent-type': { type: 'string' },
   nested: { type: 'boolean', default: false },
@@ -321,7 +330,6 @@ const options = {
   harness: { type: 'string' },
   effort: { type: 'string' },
   color: { type: 'string' },
-  goal: { type: 'string' },
   release: { type: 'string' },
   message: { type: 'string' },
   condition: { type: 'string' },
@@ -331,9 +339,11 @@ const options = {
 
 export async function run(argv: string[]): Promise<number> {
   const { known, fields } = harnessFieldsOf(argv, options, 'cmod sessions start')
-  const { values, positionals } = parseArgs({ args: known, allowPositionals: true, options })
+  const { values: parsed, positionals } = parseArgs({ args: known, allowPositionals: true, options })
   const [given = ''] = positionals
   const [command = '', ...rest] = given === 'sessions' ? ['list', ...positionals.slice(1)] : parts.includes(given) ? ['read', ...positionals] : positionals
+  if (command !== 'start' && parsed.subagent !== undefined && parsed.task !== undefined) throw new Error('cmod sessions takes --subagent or --task, not both: --task is the old name of --subagent.')
+  const values = command === 'start' || parsed.subagent === undefined ? parsed : { ...parsed, task: parsed.subagent }
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
@@ -345,7 +355,7 @@ export async function run(argv: string[]): Promise<number> {
 
 async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void): Promise<number> {
   const own = currentSession(process.env)
-  const act = (session: SessionId, action: string, input: unknown, task?: TaskId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
+  const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
@@ -375,7 +385,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const metadata = metadataFilterOf(values['metadata'] as readonly string[] | undefined, `cmod sessions ${verb}`)
     return metadata === undefined ? {} : { metadata }
   }
-  const task = typeof values['task'] === 'string' ? { task: TaskId.parse(values['task']) } : {}
+  const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
     const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
     const sessions = await ask<SessionData[]>(conversationMethods.sessions, { ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...metadataFilter('list') })
@@ -429,7 +439,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const exports = values['exports'] as readonly string[] | undefined
     if (exports !== undefined && !exportedParts.includes(part ?? '')) throw new Error(`cmod sessions read takes --exports only with ${exportedParts.join(', ')}, not ${part ?? 'nothing'}.`)
     const readOf = <Value>(method: string, input: Readonly<Record<string, unknown>>) =>
-      exports === undefined ? ask<Value>(method, input) : (script.serve(sessionsInterface) as SessionsServed).read(session, part as string, { ...Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'session' && key !== 'reader')), exports: exports.map((file) => resolve(file)) }) as Promise<Value>
+      exports === undefined ? ask<Value>(method, input) : (script.serve(sessionsInterface) as SessionsServed).read(session, part === 'subagents' ? 'tasks' : (part as string), { ...Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'session' && key !== 'reader')), exports: exports.map((file) => resolve(file)) }) as Promise<Value>
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     const reader = own === undefined ? {} : { reader: own }
     if (part === 'messages') {
@@ -448,9 +458,9 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       print(contexts, () => contexts.map((context) => `${context.number}  ${localTime(context.openedAt, true)}${context.closedAt === undefined ? '' : `  to ${localTime(context.closedAt, true)}`}\n`).join(''))
       return 0
     }
-    if (part === 'tasks') {
-      const tasks = await readOf<TaskData[]>(conversationMethods.tasks, { session, ...(values['nested'] === true ? { all: true } : task) })
-      print(tasks, () => tasks.map(taskLine).join(''))
+    if (part === 'subagents' || part === 'tasks') {
+      const subagents = await readOf<TaskData[]>(conversationMethods.tasks, { session, ...(values['nested'] === true ? { all: true } : task) })
+      print(subagents, () => subagents.map(subagentLine).join(''))
       return 0
     }
     if (part === 'goal') {
@@ -523,11 +533,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
-  if (command === 'start' && (own === undefined || pluginDirs !== undefined) && rest.length <= 1) {
+  if (command === 'start' && (own === undefined || pluginDirs !== undefined || values['task'] !== undefined) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }
-    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
     if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
     print(started, () => `${started.id}  ${started.title}\n`)
@@ -576,17 +586,15 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const given = values['metadata'] as readonly string[] | undefined
     if (given !== undefined && given.length > 1) throw new Error('cmod sessions update takes one --metadata <name>=<json>|null, the entry of the mod it names.')
     const [name, text] = given === undefined || given[0] === undefined ? [] : pairOf(given[0], 'cmod sessions update', '--metadata', '<name>=<json>')
-    const goal = typeof values['goal'] === 'string' ? values['goal'] : undefined
     const release = typeof values['release'] === 'string' ? (JSON.parse(values['release']) as unknown) : undefined
     if (release !== undefined) updateOf({ release })
-    if (Object.keys(settings).length === 0 && name === undefined && goal === undefined && release === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, --goal, or --release.')
+    if (Object.keys(settings).length === 0 && name === undefined && release === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, or --release.')
     if (Object.keys(settings).length > 0 || release !== undefined) await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }) })
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)
       withMetadataEntry({}, name, value)
       await actAs(name, session, 'update', { metadata: value })
     }
-    if (goal !== undefined) await ask(conversationMethods.updateGoal, { session, text: goal })
     process.stdout.write(`Updated session ${session}.\n`)
     return 0
   }
@@ -651,7 +659,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
-  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|tasks|goal|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
+  throw new Error(`cmod sessions takes list, search <text>, read <messages|turns|contexts|subagents|usage|state|mail|metadata|surfaces> [<session>], send <session> <text>, start <prompt>, update [<session>], call-tool <session> <tool> <json>, visit <session>, harnesses, stop, end, wait, compact, reload-plugins, reload-skills, restart, or delete <session>, follow <session>, or index.\n\n${help}`)
 }
 
 function readTranscripts(command: string, rest: readonly string[], values: Values, project: string, print: (value: unknown, lines: () => string) => void): number {
@@ -664,7 +672,7 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
   const history = openHistory({ isInMemory: true })
   try {
     refreshSession(history, session, project)
-    const task = typeof values['task'] === 'string' ? { task: TaskId.parse(values['task']) } : {}
+    const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
     const lasts = values['last'] === undefined ? {} : { last: countOf('--last', String(values['last'])) }
     if (part === 'messages') {
       const messages = readMessages(history, { session, project, ...task, ...(typeof values['turn'] === 'string' ? { turn: values['turn'] } : {}), ...(typeof values['after'] === 'string' ? { after: values['after'] } : {}), ...lasts })
@@ -675,9 +683,9 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
     } else if (part === 'contexts') {
       const contexts = readContexts(history, { session, project, ...task })
       print(contexts, () => contexts.map((context) => `${context.number}  ${localTime(context.openedAt, true)}${context.closedAt === undefined ? '' : `  to ${localTime(context.closedAt, true)}`}\n`).join(''))
-    } else if (part === 'tasks') {
-      const tasks = readTasks(history, { session, project, ...task, ...(values['nested'] === true ? { isNested: true } : {}) })
-      print(tasks, () => tasks.map(taskLine).join(''))
+    } else if (part === 'subagents' || part === 'tasks') {
+      const subagents = readTasks(history, { session, project, ...task, ...(values['nested'] === true ? { isNested: true } : {}) })
+      print(subagents, () => subagents.map(subagentLine).join(''))
     } else if (part === 'goal') {
       const goal = readGoal(history, { session, project, ...task })
       print(goal, () => `${goal.text}\n`)
@@ -685,7 +693,7 @@ function readTranscripts(command: string, rest: readonly string[], values: Value
       const usage = readUsage({ session, project, ...task })
       print(usage, () => `${usage.model}  ${usage.contextWindow.tokenCount ?? 0} tokens\n`)
     } else if (part === 'state') process.stdout.write(`${JSON.stringify(readState(history, { session, project }))}\n`)
-    else throw new Error(`cmod sessions read takes messages, turns, contexts, tasks, goal, usage, or state, not ${part ?? 'nothing'}.`)
+    else throw new Error(`cmod sessions read takes messages, turns, contexts, subagents, usage, or state, not ${part ?? 'nothing'}.`)
     return 0
   } finally {
     history.close()
@@ -814,7 +822,7 @@ function arrivalOf(session: SessionData, type: typeof Prompt | typeof Note, isCo
   return { words: 'It arrives as soon as the session can take it.' }
 }
 
-function taskLine(task: TaskData): string {
+function subagentLine(task: TaskData): string {
   const owner = [task.agentType, task.isBackground === true ? 'background' : undefined, task.forkedFrom === undefined ? undefined : `forked from ${task.forkedFrom}`].filter((part) => part !== undefined).join(', ')
   return `${localTime(task.openedAt)}  ${task.closedAt === undefined ? 'open  ' : localTime(task.closedAt)}  ${task.id}  ${owner}  ${task.title}\n`
 }

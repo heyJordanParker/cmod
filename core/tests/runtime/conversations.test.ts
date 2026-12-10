@@ -2489,7 +2489,7 @@ test("the cmod plugin answers cmod serve's update action for its own session und
   plugin.close()
 })
 
-test('session.update runs /rename and /color in that session and refuses a model or effort, compact() runs /compact with what to keep, and mail() reads its mail', async () => {
+test('session.update runs /rename and /color in that session and refuses a model or effort, and compact() runs /compact with what to keep', async () => {
   const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [] })
   const session = plugin.sessions.current
 
@@ -2497,7 +2497,6 @@ test('session.update runs /rename and /color in that session and refuses a model
   const model = await session.update({ model: 'opus', effort: 'low' } as never).catch((error: unknown) => messageOf(error))
   const compacted = await session.compact({ keep: 'the parser plan' })
   await settled({ fake: plugin.fake })
-  const mail = await session.mail()
   const empty = await session.update({}).catch((error: unknown) => messageOf(error))
 
   expect(plugin.fake.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
@@ -2506,7 +2505,6 @@ test('session.update runs /rename and /color in that session and refuses a model
     { command: 'compact', args: 'the parser plan' },
   ])
   expect(compacted).toEqual({ runs: 'now' })
-  expect(mail).toEqual([])
   expect(plugin.rows()).toHaveLength(1)
   expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
   expect(empty).toBe('demo: update needs a change: title, color, metadata, release, tools, agentTypes, or skills.')
@@ -2548,43 +2546,19 @@ test("a mod starts a session no session owns through cmod serve's cmod/Sessions,
   plugin.close()
 })
 
-function startedOnServe() {
-  const starts: Record<string, unknown>[] = []
-  const start = (params: unknown) => {
-    const [task] = params as readonly Record<string, unknown>[]
-    starts.push(task ?? {})
-    return { id: 'started', title: String(task?.['title'] ?? ''), project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-23T10:00:00.000Z', lastAt: '2026-10-23T10:00:00.000Z', isRunning: true }
-  }
-  return { starts, answers: { [methodName(sessionsInterface, 'start')]: start } }
-}
+test("sessions.start with the current session as its parent starts a session it owns, with its folder, model, and effort, and one with a fork starts on the source's conversation, and each answers the started session's id", async () => {
+  const started = { id: 'started-2', title: 'Upgrade', project: '/work/app', cwd: '/work/app', model: 'haiku', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '2026-12-10T10:00:00.000Z', lastAt: '2026-12-10T10:00:00.000Z', isRunning: true, parent: 'test-session' }
+  const plugin = await heldByStub({ [`${sessionsInterface}.start`]: () => started })
+  const parent = plugin.sessions.current.id
 
-test("a background task or fork starts with the starting mod's metadata entry, and a task of another harness starts in the background with that harness", async () => {
-  const { starts, answers } = startedOnServe()
-  const plugin = await heldByStub(answers)
+  const owned = await plugin.sessions.start({ prompt: 'Upgrade every dependency.', title: 'Upgrade', cwd: '/work/app', model: 'haiku', effort: 'low', parent })
+  const forked = await plugin.sessions.start({ prompt: 'Try SQL instead.', title: 'Try SQL', parent, fork: { source: parent, at: 'm7' } })
 
-  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, metadata: { effort: 'high' } })
-  await plugin.sessions.current.startTask({ title: 'Try it another way', prompt: 'Try the other parser.', isBackground: true, metadata: 'nightly', fork: true })
-  const startUnlisted = plugin.sessions.current.startTask as (task: { readonly title: string; readonly prompt: string; readonly harness: string; readonly metadata: unknown }) => Promise<unknown>
-  await startUnlisted({ title: 'Review the diff', prompt: 'Review it.', harness: 'codex', metadata: { effort: 'low' } })
-  const subagent = await plugin.sessions.current.startTask({ title: 'Look around', prompt: 'Look.', metadata: 1 }).catch((error: unknown) => messageOf(error))
-
-  expect(starts.map(({ metadata, harness }) => ({ metadata, harness }))).toEqual([
-    { metadata: { demo: { effort: 'high' } }, harness: undefined },
-    { metadata: { demo: 'nightly' }, harness: undefined },
-    { metadata: { demo: { effort: 'low' } }, harness: 'codex' },
+  expect([owned.id, owned.parent, forked.id, forked.parent].map(String)).toEqual(['started-2', 'test-session', 'started-2', 'test-session'])
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.start`).map(({ params }) => params)).toEqual([
+    [{ cwd: '/work/app', title: 'Upgrade', prompt: 'Upgrade every dependency.', model: 'haiku', effort: 'low', parent: 'test-session' }],
+    [{ cwd: '/work/app', title: 'Try SQL', prompt: 'Try SQL instead.', parent: 'test-session', fork: { source: 'test-session', at: 'm7' } }],
   ])
-  expect(starts[1]).toMatchObject({ fork: { source: 'test-session' } })
-  expect(subagent).toBe('demo: metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
-  plugin.close()
-})
-
-test('a background task hands each harness field to cmod serve with its start', async () => {
-  const { starts, answers } = startedOnServe()
-  const plugin = await heldByStub(answers)
-
-  await plugin.sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true, effort: 'low', options: { compactAt: '300000' }, agentType: 'Explore' })
-
-  expect(starts).toMatchObject([{ effort: 'low', options: { compactAt: '300000' }, agentType: 'Explore', parent: 'test-session' }])
   plugin.close()
 })
 

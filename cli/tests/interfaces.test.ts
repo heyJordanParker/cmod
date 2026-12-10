@@ -650,7 +650,7 @@ test("a background task that names another device starts there, from that device
   await claudeCodeOf(session).fire('SessionStart', { source: 'startup' })
   await session.settle()
 
-  const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), isBackground: true, device: 'devbox' })
+  const task = await sessions.start({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), device: 'devbox' })
   const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
@@ -658,7 +658,7 @@ test("a background task that names another device starts there, from that device
   expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)
   expect(args.at(-1)).toBe('Upgrade every dependency.')
   expect(existsSync(join(devbox.home, 'bg-args'))).toBe(false)
-  expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: 'test-session', title: 'Upgrade the dependencies', isBackground: true })
+  expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ title: 'Upgrade the dependencies', isBackground: true })
 })
 
 const starterProgram = `import { appendFileSync } from 'node:fs'
@@ -681,7 +681,7 @@ test("a background task that names another device starts through that device's c
   await claudeCodeOf(session).fire('SessionStart', { source: 'startup' })
   await session.settle()
 
-  const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), isBackground: true, device: 'devbox' })
+  const task = await sessions.start({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', cwd: join(devbox.home, 'work/app'), device: 'devbox' })
   const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
 
   expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)

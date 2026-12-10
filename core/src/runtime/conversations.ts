@@ -1,4 +1,4 @@
-import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, TaskId, unsavedTask } from '../ids.js'
+import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
 import { claudeCodeHarness, coreVersion, dataFolder, isObject, listNames, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withLists, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
@@ -6,9 +6,9 @@ import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
-import { GoalChange } from '../session/goal/goal.js'
+import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
-import { TaskEnd, TaskStart } from '../session/goal/task.js'
+import { SubagentEnd, SubagentStart } from '../session/subagent.js'
 import { receivedMatcher } from '../utils/matcher.js'
 import { resolve } from '../vendor.js'
 import { ifMissing } from '../utils/paths.js'
@@ -32,8 +32,8 @@ type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 type Watch = { readonly mod: string; readonly target: string; readonly list: readonly Listened[] }
 
 type Relay =
-  | { readonly kind: 'act'; readonly id: string; readonly from: string; readonly caller: string; readonly action: Act; readonly input: unknown; readonly task?: TaskId }
-  | { readonly kind: 'goal'; readonly task?: TaskId; readonly text: string }
+  | { readonly kind: 'act'; readonly id: string; readonly from: string; readonly caller: string; readonly action: Act; readonly input: unknown; readonly task?: SubagentId }
+  | { readonly kind: 'goal'; readonly task?: SubagentId; readonly text: string }
   | { readonly kind: 'taskEnd'; readonly task: TaskData }
 
 const relayKinds: ReadonlySet<unknown> = new Set(['act', 'goal', 'taskEnd'] satisfies Relay['kind'][])
@@ -268,7 +268,7 @@ export function serveConversations({
     if (e.notification_type === 'permission_prompt' && last !== undefined) waitFor(last)
     return next(e)
   })
-  const endTurn = (ending: TurnEnding, task?: TaskId) => <Below extends { readonly block?: string }>(below: Below, isInterrupted = false): Below => {
+  const endTurn = (ending: TurnEnding, task?: SubagentId) => <Below extends { readonly block?: string }>(below: Below, isInterrupted = false): Below => {
     if (below.block !== undefined) return below
     engineTurns.delete(task ?? '')
     if (!isInterrupted) dispatch(conversation.endTurn(new Date().toISOString(), ending, task))
@@ -578,7 +578,7 @@ export function serveConversations({
   const closings = new Map<string, TurnData>()
   let onTurnClosed: (turn: TurnData) => void = () => undefined
   const dispatch = (changes: readonly SessionChange[]) => {
-    if (session !== '' && changes.some((change) => change.type === TaskStart || change.type === TaskEnd)) {
+    if (session !== '' && changes.some((change) => change.type === SubagentStart || change.type === SubagentEnd)) {
       local.client.notify(sessionActs.changed, { session, part: 'tasks' })
       tellStatus()
     }
@@ -660,7 +660,7 @@ export function serveConversations({
     if (wasHeard || wasWatching.length > 0) void saveListeners().catch((error: unknown) => report('listeners', `Kept the listeners of ${mod}, which left this session`, error))
   }
 
-  const changeGoal = (task: TaskId | undefined, text: string) => dispatch(task === undefined ? conversation.changeGoal(text) : [{ type: GoalChange, goal: { text, task } }])
+  const changeGoal = (task: SubagentId | undefined, text: string) => dispatch(task === undefined ? conversation.changeGoal(text) : [{ type: GoalChange, goal: { text, task } }])
 
   const place = (): Place => {
     const { context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = conversation.state
@@ -859,7 +859,7 @@ export function serveConversations({
     if (earlier.length === 0) return
     const running = new Set((await claude.agent.list()).map((agent) => agent.id))
     if (session !== id) return
-    for (const task of earlier) if (!running.has(task.id)) dispatch(conversation.endTask({ ...task, status: 'killed' }, enteredAt))
+    for (const task of earlier) if (!running.has(task.id)) dispatch(conversation.endSubagent({ ...task, status: 'killed' }, enteredAt))
   }
 
   const readEndedTasks = async () => {
@@ -867,7 +867,7 @@ export function serveConversations({
     await starting
     if (openTasks().length === 0) return
     const saved = await read<TaskData[]>(session, 'tasks').catch((error: unknown) => (report('tasks', 'Could not read whether its background tasks ended', error), []))
-    for (const task of saved) if (task.closedAt !== undefined && openTask(task.id) !== undefined) dispatch(conversation.endTask(task, task.closedAt))
+    for (const task of saved) if (task.closedAt !== undefined && openTask(task.id) !== undefined) dispatch(conversation.endSubagent(task, task.closedAt))
   }
 
   const rereadGoal = async () => {
@@ -875,7 +875,7 @@ export function serveConversations({
     if (text !== conversation.state.goal) changeGoal(undefined, text)
   }
 
-  const take = async (row: Row, task: TaskId | undefined) => {
+  const take = async (row: Row, task: SubagentId | undefined) => {
     await starting
     if (task !== undefined && conversation.state.tasks[task] === undefined) {
       const waiting = waitingRows.get(task) ?? []
@@ -883,7 +883,7 @@ export function serveConversations({
       waitingRows.set(task, waiting)
       if (waiting.length < bufferedTaskRows) return
       waitingRows.delete(task)
-      dispatch(conversation.startTask({ id: task, title: '', agentType: 'general-purpose', openedBy: '', openedAt: row.at }))
+      dispatch(conversation.startSubagent({ id: task, title: '', agentType: 'general-purpose', openedBy: '', openedAt: row.at }))
       for (const each of waiting) dispatch(conversation.add(each, task))
       return
     }
@@ -937,7 +937,7 @@ export function serveConversations({
     const id = AgentId.parse(spawned.agentId)
     await starting
     const opened: TaskData = { id, title: e.description, ...ownerOfSpawn(e.subagentType, session), model: spawned.model, openedBy: e.tool_use_id, openedAt: new Date().toISOString(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }) }
-    dispatch(conversation.startTask(opened))
+    dispatch(conversation.startSubagent(opened))
     const waiting = waitingRows.get(id) ?? []
     waitingRows.delete(id)
     for (const row of waiting) dispatch(conversation.add(row, id))
@@ -968,7 +968,7 @@ export function serveConversations({
     }
     if (relay.kind === 'taskEnd') {
       await starting
-      dispatch(conversation.endTask(relay.task, relay.task.closedAt ?? new Date().toISOString()))
+      dispatch(conversation.endSubagent(relay.task, relay.task.closedAt ?? new Date().toISOString()))
       return
     }
     try {
@@ -1079,16 +1079,16 @@ export function serveConversations({
     if (task.title.trim() === '') throw new Error('a task needs a title.')
     const fresh: Partial<TaskStartArgs> = task
     const asked: TaskData = { id: unsavedTask, title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
-    const answer = (await wants(TaskStart)) ? await decide()(TaskStart, { type: TaskStart, task: { ...asked, context: conversation.state.context } }) : undefined
-    if (answer?.refuse !== undefined) throw new Error(`a beforeTaskStart listener refused the task: ${answer.refuse}`)
+    const answer = (await wants(SubagentStart)) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined
+    if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
     const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
     const settings: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries({ ...fresh, ...owner }).filter(([key]) => !forkKeys.has(key)))
     const folder = typeof settings['cwd'] === 'string' ? settings['cwd'] : undefined
     const here = await claude.session.cwd()
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...(at === undefined ? {} : { at }) }
     const opened = (await sessionsAsk(local.client)('start', [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
-    const started: TaskData = { ...asked, id: TaskId.parse(opened.id), title: opened.title, ...(opened.model === '' ? {} : { model: opened.model }), ...(opened.startedAt === '' ? {} : { openedAt: opened.startedAt }) }
-    dispatch(conversation.startTask(started))
+    const started: TaskData = { ...asked, id: SubagentId.parse(opened.id), title: opened.title, ...(opened.model === '' ? {} : { model: opened.model }), ...(opened.startedAt === '' ? {} : { openedAt: opened.startedAt }) }
+    dispatch(conversation.startSubagent(started))
     return started
   }
 
@@ -1118,7 +1118,7 @@ export function serveConversations({
     }))
 
   const liveContext = (task: unknown): ContextData[] => {
-    if (TaskId.is(task)) {
+    if (SubagentId.is(task)) {
       const running = conversation.state.tasks[task]
       return running === undefined ? [] : [{ number: running.context, openedAt: running.contextOpenedAt ?? running.openedAt, task, ...(running.closedAt === undefined ? {} : { closedAt: running.closedAt }) }]
     }
@@ -1223,7 +1223,7 @@ export function serveConversations({
     },
     async [conversationMethods.updateGoal](request) {
       const id = String(request['session'])
-      const task = TaskId.is(request['task']) ? request['task'] : undefined
+      const task = SubagentId.is(request['task']) ? request['task'] : undefined
       const text = String(request['text'])
       await claude.fs.write(`${goals}/${task ?? id}.txt`, text)
       await starting

@@ -232,7 +232,7 @@ test('read --exports takes only the parts an export holds, and --exports belongs
   const home = await temporaryHome()
 
   expect(await cmod(home, 'sessions', 'list', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions takes --exports only with read <part> <session>.\n' })
-  expect(await cmod(home, 'sessions', 'read', 'mail', 's1', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions read takes --exports only with messages, turns, contexts, tasks, goal, usage, state, not mail.\n' })
+  expect(await cmod(home, 'sessions', 'read', 'mail', 's1', '--exports', join(home, 'copied'))).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions read takes --exports only with messages, turns, contexts, subagents, tasks, goal, usage, state, not mail.\n' })
 })
 
 test("read --transcripts reads a copied Claude Code folder's conversation through an index of its own, so cmod's index never lists it", async () => {
@@ -333,6 +333,18 @@ test('turns, contexts, tasks, and goal read the shape of a conversation', async 
   expect(await json(home, 'read', 'contexts', 's1', '--project', project)).toEqual([{ number: 1, openedAt: at(0) }])
   expect(await json(home, 'read', 'tasks', 's1', '--project', project)).toEqual([{ id: 'a7', title: 'Find the pane', agentType: 'explorer', openedBy: 'toolu_1', openedAt: at(1), closedAt: at(5), status: 'completed' }])
   expect(await json(home, 'read', 'goal', 's1', '--project', project)).toEqual({ text: 'Rename the tree pane' })
+})
+
+test('--subagent reads what --task reads, on messages, turns, contexts, and usage, and --task still works', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+
+  for (const part of ['messages', 'turns', 'contexts', 'usage']) {
+    const bySubagent = await json(home, 'read', part, 's1', '--project', project, '--subagent', 'a7')
+    expect(bySubagent).toEqual(await json(home, 'read', part, 's1', '--project', project, '--task', 'a7'))
+    if (part === 'messages' || part === 'turns') expect(bySubagent).not.toEqual(await json(home, 'read', part, 's1', '--project', project))
+  }
+  expect((await cmod(home, 'sessions', 'read', 'messages', 's1', '--project', project, '--subagent', 'a7', '--task', 'a7')).stderr).toBe('cmod sessions: cmod sessions takes --subagent or --task, not both: --task is the old name of --subagent.\n')
 })
 
 test("--task reads the agent a task runs like a conversation: its turns, context, goal, and usage", async () => {

@@ -1,6 +1,6 @@
 import type { Args, EventResult, Frozen } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
-import { agentOf, AgentId, MessageId, unsavedMessage, unsavedTask, type TaskId } from '../ids.js'
+import { agentOf, AgentId, MessageId, unsavedMessage, unsavedTask, type SubagentId } from '../ids.js'
 import { ContextEnd } from '../session/context/context.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile, isRulePath } from '../session/context/turn/message/instruction-file.js'
@@ -15,7 +15,7 @@ import { ToolCall } from '../session/context/turn/message/tool-call.js'
 import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { TurnEnd } from '../session/context/turn/turn.js'
 import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, type RunningTask, type SessionChange, type TurnData } from '../session/conversation.js'
-import { Task, TaskStart } from '../session/goal/task.js'
+import { Subagent, SubagentStart } from '../session/subagent.js'
 import { sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName } from './dependencies.js'
@@ -80,7 +80,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   }
   const refusedFor = (kind: string, name: string, allowed: readonly string[]) => `This agent may use only these ${kind}: ${allowed.join(', ')}. ${name} is not one of them.`
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
-  const message = (where: Place, unplaced: Unplaced, task: TaskId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
+  const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
   const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false)
   const received = (e: Frozen<Args<'session.receive'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: 'session' }, images: [] }, agentOf(e.agentId), false)
   const refusedOnFailure = (event: BeforeEvent, change: (where: Place) => SessionChange | undefined, error: Error, next: { readonly called: boolean }) => (next.called ? undefined : failedBefore(event, change, error)?.refuse)
@@ -252,9 +252,9 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
         if (started.agentId !== undefined && folder !== undefined) agentFolders.set(started.agentId, resolve(await claude.session.cwd(), folder))
         return started
       }
-      if (!(await wants(TaskStart))) return start(e)
+      if (!(await wants(SubagentStart))) return start(e)
       const task = startedTask(e, await place())
-      const answer = await asked(TaskStart, { type: TaskStart, task }, fold(next.signal))
+      const answer = await asked(SubagentStart, { type: SubagentStart, task }, fold(next.signal))
       if (answer.refuse !== undefined) {
         spawned.delete(e.tool_use_id)
         return { deny: answer.refuse }
@@ -276,7 +276,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       spawned.set(e.tool_use_id, { prompt: answered.prompt, agentType: answered.subagentType })
       return start(answered, given)
     }, (e, error, next) => {
-      const refusal = refusedOnFailure(TaskStart, (where) => ({ type: TaskStart, task: startedTask(e, where) }), error, next)
+      const refusal = refusedOnFailure(SubagentStart, (where) => ({ type: SubagentStart, task: startedTask(e, where) }), error, next)
       if (refusal === undefined) return undefined
       spawned.delete(e.tool_use_id)
       return { deny: refusal }
@@ -291,7 +291,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       const open = where.taskTurns[e.agent_id]?.prompt
       const text = open?.text ?? prompt
       if (text === undefined) return next(e)
-      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal))
+      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Subagent }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal))
       return withNote(await next(e), answer.note)
     }),
     router.add('classic.SubagentStop', async (e, next) => {
@@ -341,7 +341,7 @@ export function withAnswer(change: SessionChange, answer: Partial<Answers>): Ses
   if (change.type === Message && answer.output !== undefined && change.message.type === ToolResult) return { ...change, message: { ...change.message, output: answer.output } }
   if (change.type === Message && answer.text !== undefined) return { ...change, message: { ...change.message, text: answer.text } as Message }
   if (change.type === Message && answer.input !== undefined && change.message.type === ToolCall) return { ...change, message: { ...change.message, input: answer.input } }
-  if (change.type === TaskStart) {
+  if (change.type === SubagentStart) {
     const { agentType, model } = answer.owner ?? {}
     return { ...change, task: { ...change.task, ...(answer.title === undefined ? {} : { title: answer.title }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }) } }
   }

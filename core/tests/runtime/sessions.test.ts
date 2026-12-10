@@ -97,18 +97,18 @@ test('/color with no color names the color to give in a test, because Claude Cod
   await expect(tested.type('/color')).rejects.toThrow("tested.type('/color cyan')")
 })
 
-test("a listener under a task still hears that task's subtasks start after /clear moves it to the new session", async () => {
+test("a listener under a subagent still hears that subagent's subagents start after /clear moves it to the new session", async () => {
   const heard: string[] = []
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
-  const parent = await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
-  task!.onTaskStart((started) => void heard.push(started.title))
+  const parent = await tested.startSubagent({ title: 'Find the pane' })
+  const [task] = await sessions.current.subagents()
+  task!.onSubagentStart((started) => void heard.push(started.title))
   await tested.settle()
   await tested.startSession({ source: 'clear', id: 'after-clear' })
   await tested.settle()
 
-  await tested.startTask({ title: 'Read tree.ts', parent })
+  await tested.startSubagent({ title: 'Read tree.ts', parent })
 
   expect(heard).toEqual(['Read tree.ts'])
 })

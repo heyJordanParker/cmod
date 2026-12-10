@@ -59,7 +59,7 @@ type FakeProvider = {
 | `files` | The fake file system, absolute path to text | no files |
 | `links` | Symbolic links in the fake file system, absolute link path to its target | no links |
 | `secrets` | The mod's secrets `mod.secrets` starts with, key to value. The fake keeps what the mod stores in memory, and `tested.calls` never holds a value | no secrets |
-| `sessions` | The earlier conversations `sessions.list` and `sessions.search` read, each `{ id, messages?, goal?, … }` ([Build a conversation](#build-a-conversation)) | none: only the current session, `test-session` |
+| `sessions` | The earlier conversations `sessions.list` and `sessions.search` read, each `{ id, messages?, … }` ([Build a conversation](#build-a-conversation)) | none: only the current session, `test-session` |
 | `providers` | The providers of interfaces other mods and programs run, which `providers(name)` and a `program` job's `provider(name)` find ([providers](#providers)) | none: only the tested mod's own `provide` |
 
 A project plugin finds its repository through a `.git` entry at `projectRoot`, so a test of one puts it in `files`, such as `files: { '/test/project/.git': '' }`. Without it the project plugin has no repository, and its rules match calls in every folder, as a user mod's do.
@@ -78,7 +78,7 @@ type TestedMod<State, Given> = {
   endTurn(ending?: { answer?: string; failure?: { type: string; text: string } }, options?: { task?: string }): Promise<void>
   compact(): Promise<void>
   startSession(start: { source: 'startup' | 'resume' | 'clear' | 'fork'; id?: string }): Promise<void>
-  startTask(task: { title: string; agentType?: string; model?: string; openedBy?: string; parent?: string; isBackground?: true; forkedFrom?: string }): Promise<string>
+  startSubagent(subagent: { title: string; agentType?: string; model?: string; openedBy?: string; parent?: string; isBackground?: true; forkedFrom?: string }): Promise<string>
   lines(area: Area, props?: { columns?: number }): Promise<string[]>
   lines(kind: Row, props, requestId?): Promise<string[]>
   type(line: string): Promise<CommandReply>
@@ -104,12 +104,12 @@ Starts the mod: loads its state, runs `setup`, and adds its listeners, views, pa
 `raise.<method>(payload)` runs the mod's listeners of that `on` or `before` method of `sessions.current`, and of `commands`, and returns the answer they combine to.
 
 - Each process method takes its payload without `session` and `cwd`, which `raise` fills: `raise.beforeModelChange({ model: 'haiku', previous: 'opus', source: 'command', … })`, `raise.onCwdChange({ previous: '/work/old' })`, `raise.beforeRun({ name: 'compact', args: '', from: { type: Person } })`.
-- Each message `before` method takes a `MessageDraft` without its `type`, placed in the open turn: `raise.beforeToolCall({ name: 'Bash', input: { command: 'rm -rf build' } })` and `raise.beforePrompt({ text: 'Deploy to prod' })`. `{ task }` places it in a task.
+- Each message `before` method takes a `MessageDraft` without its `type`, placed in the open turn: `raise.beforeToolCall({ name: 'Bash', input: { command: 'rm -rf build' } })` and `raise.beforePrompt({ text: 'Deploy to prod' })`. `{ task }` places it in a subagent.
 - `raise.beforeToolResult({ callId, output })` passes `output` to the listener as given, so a test gives what the tool answered Claude Code: `{ stdout: 'ok', stderr: '' }` for Bash, or Edit's `{ filePath, structuredPatch }`. A `ToolResult` that `tested.add` adds holds the text Claude read, as a transcript does.
-- `raise.beforeTaskStart({ title, agentType?, model? })` asks about a task about to start.
+- `raise.beforeSubagentStart({ title, agentType?, model? })` asks about a subagent about to start.
 - `raise.beforeTurnEnd({ answer?, failure? })` asks about the open turn ending. It rejects when no turn is open: add a `Prompt` first.
-- `raise.beforeContextEnd()` asks about a compaction of the open context, and resolves with the mod's answer, such as `{ summary }`. `{ task }` asks about the compaction of a task's context, a task `tested.startTask` started.
-- `raise.beforeSessionStart({ source: 'compact' })` asks about the main agent's compaction. `{ source: 'compact', task }` asks about a subagent's, which only `sessions.current.goal.beforeSessionStart` hears.
+- `raise.beforeContextEnd()` asks about a compaction of the open context, and resolves with the mod's answer, such as `{ summary }`. `{ task }` asks about the compaction of a subagent's context, a subagent `tested.startSubagent` started.
+- `raise.beforeSessionStart({ source: 'compact' })` asks about the main agent's compaction.
 - A `note` that `raise` returns is the mod's own text. What Claude Code receives, as `claudeCodeOf(tested).fire` shows it, holds the note inside the mod's tag, such as `<my-mod_mod>…</my-mod_mod>`.
 
 ```ts
@@ -191,17 +191,17 @@ Waits until the work a listener started without awaiting it has run, such as a `
 
 ### Build a conversation
 
-The current session, `test-session`, starts with one message: the cmod plugin's note naming the device, from `fakes.device.read`, as a live session starts with it. So each turn's `device` is `test-computer` unless the test sets `fakes.device.read` ([session.md](session.md#turn-context-goal-and-task)). A test builds the rest of the conversation the mod reads through `sessions` ([session.md](session.md)), the way Claude Code would write it:
+The current session, `test-session`, starts with one message: the cmod plugin's note naming the device, from `fakes.device.read`, as a live session starts with it. So each turn's `device` is `test-computer` unless the test sets `fakes.device.read` ([session.md](session.md#turn-context-and-subagent)). A test builds the rest of the conversation the mod reads through `sessions` ([session.md](session.md)), the way Claude Code would write it:
 
-- `add(message, { task? })` adds a message and returns it, placed in its context and turn. A `Prompt` opens a new turn. With `task`, the message is that task's.
-- `endTurn({ answer?, failure? })` ends the open turn, as Claude stopping does. `answer` is Claude's last words, and `failure` ends it on an error, such as `{ type: 'rate_limit', text: 'Rate limited' }`. `{ task }` ends the open turn of that task's owner instead, and the first one a background task's session ends also ends the task.
+- `add(message, { task? })` adds a message and returns it, placed in its context and turn. A `Prompt` opens a new turn. With `task`, the message is that subagent's.
+- `endTurn({ answer?, failure? })` ends the open turn, as Claude stopping does. `answer` is Claude's last words, and `failure` ends it on an error, such as `{ type: 'rate_limit', text: 'Rate limited' }`. `{ task }` ends the open turn of that subagent's owner instead, and the first one a background subagent's session ends also ends the subagent.
 - `compact()` records a compaction boundary, which ends the context and starts the next, then the cmod plugin's device note, as a compaction does.
 - `startSession({ source, id? })` starts a session as `/clear`, `/resume`, or a fork does, under `id` when it names one, and adds the cmod plugin's device note. A first `startup` is the session the test already started, so it adds no second note. The mod's `session` values are that session's, so a `resume` to `test-session` brings the first session's values back, and `onSessionStart` hears the `source`. Set `fakes.device.read` before a `resume` to test a session that moved to another computer.
-- `startTask({ title, agentType?, model?, openedBy?, parent?, isBackground?, forkedFrom? })` starts a task and returns its id, under the task `parent` names when it has one. Its owner runs `agentType` on `model`, and a `Prompt` added with its `task` opens the owner's own turn. `forkedFrom: 'test-session'` starts a fork, `isBackground: true` a background task whose owner is a session of its own, and both together a background fork. A message added with a background task's `task` goes into its owner's session.
+- `startSubagent({ title, agentType?, model?, openedBy?, parent?, isBackground?, forkedFrom? })` starts a subagent and returns its id, under the subagent `parent` names when it has one. Its owner runs `agentType` on `model`, and a `Prompt` added with its `task` opens the owner's own turn. `forkedFrom: 'test-session'` starts a fork, `isBackground: true` a background subagent whose owner is a session of its own, and both together a background fork. A message added with a background subagent's `task` goes into its owner's session.
 
 Each one runs the mod's session listeners, as a new message does in Claude Code. A `MessageDraft` is a message without its place: `{ type: Prompt, text, from? }`, `{ type: Note, text, from? }`, `{ type: Reply, text }`, `{ type: ToolCall, name, input?, callId? }`, `{ type: ToolResult, callId, output, isError? }`, `{ type: Skill, name, text }`, `{ type: InstructionFile, path, text }`, `{ type: AttachedFile, path, attachmentType, text }`, or `{ type: Notice, text }`.
 
-The `sessions` option gives the earlier conversations, each a `FakeSession`: an `id`, its `messages` as drafts, its `goal`, and any `Session` field, such as `title`, `color`, `project`, or `isRunning`. A session that names no `project` is in the test's project, and one that names no `device` runs on `test-computer`, such as `{ id: 'remote', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'build-box' } }` for a session on another device. `{ id: 'test-session', color: 'cyan' }` gives the current session its `/color` from the mod's start, and `tested.type('/color cyan')` and `tested.type('/color default')` run Claude Code's `/color`, which changes `sessions.current.color`. `tested.type('/color')` throws, because Claude Code picks a random color for it.
+The `sessions` option gives the earlier conversations, each a `FakeSession`: an `id`, its `messages` as drafts, and any `Session` field, such as `title`, `color`, `project`, or `isRunning`. A session that names no `project` is in the test's project, and one that names no `device` runs on `test-computer`, such as `{ id: 'remote', device: { id: '9c41d07e2b5a4f86a3e1c8d2f07b6e95', name: 'build-box' } }` for a session on another device. `{ id: 'test-session', color: 'cyan' }` gives the current session its `/color` from the mod's start, and `tested.type('/color cyan')` and `tested.type('/color default')` run Claude Code's `/color`, which changes `sessions.current.color`. `tested.type('/color')` throws, because Claude Code picks a random color for it.
 
 ```ts
 import { expect, test } from 'bun:test'
@@ -219,7 +219,7 @@ test('/recall finds the earlier session about the deploy', async () => {
 })
 ```
 
-`shown.sent` lists what the mod sent to other sessions and to tasks' owners, each with its `session`, its `task` for an owner, and `from`, the current session's id, which the test kit's cmod plugin adds to one sent with `as: Session`, as the cmod plugin does. Each `send` to a session resolves `{ id, state: 'queued' }`, as `cmod serve` answers once it stored the mail, with the place of the message in `shown.sent` counted from 1. `shown.ended` lists each `end` of a session the mod made, with its `session` and its `message`, and the end stops that session, so a `wait()` on it resolves. `fakes.agent.spawn` answers the current session's `startTask` and `fork`, such as `async () => ({ agentId: 'agent-7', model: 'test-model' })`, and `fakes.tool.call` its `callTool`. A background `startTask` and a background `fork` start their task in the fake session, after asking the mod's `beforeTaskStart` listeners, and so do another session's `startTask` and `fork`.
+`shown.sent` lists what the mod sent to other sessions and to subagents' owners, each with its `session`, its `task` for an owner, and `from`, the current session's id, which the test kit's cmod plugin adds to one sent with `as: Session`, as the cmod plugin does. Each `send` to a session resolves `{ id, state: 'queued' }`, as `cmod serve` answers once it stored the mail, with the place of the message in `shown.sent` counted from 1. `shown.ended` lists each `end` of a session the mod made, with its `session` and its `message`, and the end stops that session, so a `wait()` on it resolves. `fakes.agent.spawn` answers the Agent tool's spawn, such as `async () => ({ agentId: 'agent-7', model: 'test-model' })`, and `fakes.tool.call` the current session's `callTool`.
 
 A `before` listener on the current session answers what `raise` asks, such as `tested.raise.beforePrompt({ text: 'Deploy to prod' })` or `tested.raise.beforeToolCall({ name: 'Bash', input: { command: 'rm -rf build' } })`.
 

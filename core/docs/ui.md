@@ -370,7 +370,7 @@ type Widget = { readonly id: string; readonly area: Area | undefined; remove(): 
 - `place.size` is how wide the widget draws. `'fit'`, the default, keeps the widget's own width and never shrinks. `'fill'` gives up width when its line runs short, so the `fit` widgets beside it stay whole.
 - A `fill` widget draws its text with `wrap: 'truncate-end'`, so the text ends in `…` where its width runs out. Text that wraps breaks into lines instead.
 - `render` returns the widget's elements, or `undefined` to draw nothing now. `columns` is the width of the row it draws in, and `surface` the app that draws it: `'terminal'`, `'desktop'`, `'mobile'`, `'vscode'`, `'browser'`, or `'herdr'`.
-- In `TurnEnd`, `context.turn` is the [turn](session.md#turn-context-goal-and-task) that closed, so a widget there reads its answer, failure, or usage.
+- In `TurnEnd`, `context.turn` is the [turn](session.md#turn-context-and-subagent) that closed, so a widget there reads its answer, failure, or usage.
 - A widget draws only the elements of `ui/elements.js` and `ui/components.js`, text, numbers, and plain objects. A `Button`'s `onPress` runs in the mod.
 - A `render` that throws draws nothing, and cmod shows the error toast `The <title> widget could not draw` once, until the widget draws again. The widgets beside it still draw.
 - An id the mod already gave a widget, view, or page throws `<mod>: the <widget, view, or page> "<id>" is already added. Give the widget another id.`

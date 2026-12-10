@@ -17,8 +17,8 @@ import { TurnEnd, TurnStart } from '../../src/session/context/turn/turn.js'
 import { claudeCodeHarness, sessionMetadataOf, sessionMetadataText, type SessionMetadata } from '../../src/records.js'
 import { AgentId, DeviceId, MessageId, SessionId } from '../../src/ids.js'
 import { createConversation, emptyConversation, metadataOf, type SessionChange } from '../../src/session/conversation.js'
-import { GoalChange } from '../../src/session/goal/goal.js'
-import { TaskEnd, TaskStart } from '../../src/session/goal/task.js'
+import { GoalChange } from '../../src/session/conversation.js'
+import { SubagentEnd, SubagentStart } from '../../src/session/subagent.js'
 
 let seconds = 0
 
@@ -60,8 +60,8 @@ test("every message names the agent type of the agent it belongs to: a task's ag
   const before = conversation.add(typed('Plan the release'))
   conversation.changeAgentType('release-captain')
   conversation.add(said({ type: 'text', text: 'Planning.' }))
-  conversation.startTask({ id: agent('a1'), title: 'Explore the code', agentType: 'Explore', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:00.000Z' })
-  conversation.startTask({ id: agent('a2'), title: 'Try a fork', forkedFrom: s1, openedBy: 'toolu_2', openedAt: '2026-10-13T10:00:00.000Z' })
+  conversation.startSubagent({ id: agent('a1'), title: 'Explore the code', agentType: 'Explore', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:00.000Z' })
+  conversation.startSubagent({ id: agent('a2'), title: 'Try a fork', forkedFrom: s1, openedBy: 'toolu_2', openedAt: '2026-10-13T10:00:00.000Z' })
 
   const main = conversation.add(typed('Ship it'))
   const explored = conversation.add(typed('Find the tree pane'), agent('a1'))
@@ -205,26 +205,26 @@ test('a task opened by an Agent call keeps its own messages and ends at the call
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
 
-  const started = conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  const started = conversation.startSubagent({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
   const inTask = conversation.add(said({ type: 'text', text: 'Found it in tree.ts.' }), agent('agent-3'))
   const ended = conversation.add(answered('toolu_9', 'found it'))
 
-  expect(kinds(started)).toEqual([TaskStart])
+  expect(kinds(started)).toEqual([SubagentStart])
   expect(inTask.map((change) => change.type === Message && [change.message.task, change.message.turn, change.message.context])).toEqual([[agent('agent-3'), undefined, 1]])
-  expect(kinds(ended)).toEqual([ToolResult, TaskEnd])
+  expect(kinds(ended)).toEqual([ToolResult, SubagentEnd])
 })
 
 test('a task launched in the background ends at its task notification, not at the launch result', () => {
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  conversation.startSubagent({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
 
   const launched = conversation.add(answered('toolu_9', 'Async agent launched successfully.'))
   const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><tool-use-id>toolu_9</tool-use-id><summary>Found the pane.</summary></task-notification>' } }))
 
   expect(kinds(launched)).toEqual([ToolResult])
-  expect(kinds(notified)).toEqual([Note, TaskEnd])
+  expect(kinds(notified)).toEqual([Note, SubagentEnd])
   expect(notified[0]?.type === Message && notified[0].message).toMatchObject({ text: 'Found the pane.', from: { type: 'task' } })
 })
 
@@ -232,13 +232,13 @@ test("a rewritten task notification keeps the envelope that ends the task, with 
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Find the pane'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  conversation.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  conversation.startSubagent({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(answered('toolu_9', 'Async agent launched successfully.'))
   const original = line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><tool-use-id>toolu_9</tool-use-id><summary>Found the pane.</summary></task-notification>' } })
 
   const notified = conversation.add({ ...original, content: withTexts(original, new Map([[0, 'Found it in tree.ts.']])) })
 
-  expect(kinds(notified)).toEqual([Note, TaskEnd])
+  expect(kinds(notified)).toEqual([Note, SubagentEnd])
   expect(notified[0]?.type === Message && notified[0].message).toMatchObject({ text: 'Found it in tree.ts.', from: { type: 'task' } })
 })
 
@@ -339,26 +339,26 @@ test('every task a workflow call started ends when the call returns, and a notif
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Review the change'))
   conversation.add(said({ type: 'tool_use', id: 'workflow-call', name: 'Agent', input: { prompt: 'review' } }))
-  for (const id of ['worker-1', 'worker-2']) conversation.startTask({ id: agent(id), title: id, agentType: 'reviewer', openedBy: 'workflow-call', openedAt: '2026-10-13T10:01:00.000Z' })
+  for (const id of ['worker-1', 'worker-2']) conversation.startSubagent({ id: agent(id), title: id, agentType: 'reviewer', openedBy: 'workflow-call', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(said({ type: 'tool_use', id: 'async-call', name: 'Agent', input: { prompt: 'watch' } }))
-  for (const id of ['watcher-1', 'watcher-2']) conversation.startTask({ id: agent(id), title: id, agentType: 'watcher', openedBy: 'async-call', openedAt: '2026-10-13T10:01:00.000Z' })
+  for (const id of ['watcher-1', 'watcher-2']) conversation.startSubagent({ id: agent(id), title: id, agentType: 'watcher', openedBy: 'async-call', openedAt: '2026-10-13T10:01:00.000Z' })
   conversation.add(answered('async-call', 'Async agent launched successfully.'))
 
   const returned = conversation.add(answered('workflow-call', 'Both reviews are done.'))
   const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: '<task-notification><task-id>watcher-2</task-id><tool-use-id>async-call</tool-use-id><summary>Done.</summary></task-notification>' } }))
 
-  expect(returned.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual([agent('worker-1'), agent('worker-2')])
-  expect(notified.flatMap((change) => (change.type === TaskEnd ? [change.task.id] : []))).toEqual([agent('watcher-2')])
+  expect(returned.flatMap((change) => (change.type === SubagentEnd ? [change.task.id] : []))).toEqual([agent('worker-1'), agent('worker-2')])
+  expect(notified.flatMap((change) => (change.type === SubagentEnd ? [change.task.id] : []))).toEqual([agent('watcher-2')])
 })
 
 test("an async task ends only at a notification whose status ends it, found by its task id when the call is gone, and a TaskStop ends it as killed", () => {
   const notification = (task: string, status: string, call?: string) => line({ type: 'user', isMeta: true, message: { role: 'user', content: `<task-notification><task-id>${task}</task-id>${call === undefined ? '' : `<tool-use-id>${call}</tool-use-id>`}<status>${status}</status><summary>Agent "${task}" ${status}</summary></task-notification>` } })
-  const endedIn = (changes: readonly SessionChange[]) => changes.flatMap((change) => (change.type === TaskEnd ? [[change.task.id, change.task.status]] : []))
+  const endedIn = (changes: readonly SessionChange[]) => changes.flatMap((change) => (change.type === SubagentEnd ? [[change.task.id, change.task.status]] : []))
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Run the lanes'))
   for (const id of ['laws', 'speed', 'engine']) {
     conversation.add(said({ type: 'tool_use', id: `call-${id}`, name: 'Agent', input: { prompt: id, run_in_background: true } }))
-    conversation.startTask({ id: agent(id), title: id, agentType: 'claude', openedBy: `call-${id}`, openedAt: '2026-10-13T10:01:00.000Z' })
+    conversation.startSubagent({ id: agent(id), title: id, agentType: 'claude', openedBy: `call-${id}`, openedAt: '2026-10-13T10:01:00.000Z' })
     conversation.add(answered(`call-${id}`, 'Async agent launched successfully.'))
   }
 
@@ -375,13 +375,13 @@ test('a conversation restarted from its saved state keeps its open turn, goal, a
   const first = createConversation(emptyConversation(s1))
   first.add(typed('Find the pane'))
   first.add(said({ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { prompt: 'find the pane' } }))
-  first.startTask({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
+  first.startSubagent({ id: agent('agent-3'), title: 'find the pane', agentType: 'explorer', openedBy: 'toolu_9', openedAt: '2026-10-13T10:01:00.000Z' })
 
   const restarted = createConversation(first.state)
   const ended = restarted.add(answered('toolu_9', 'found it'))
 
   expect(restarted.state.goal).toBe('Find the pane')
-  expect(kinds(ended)).toEqual([ToolResult, TaskEnd])
+  expect(kinds(ended)).toEqual([ToolResult, SubagentEnd])
   expect(ended[0]?.type === Message && ended[0].message.turn).toBe(first.state.turn?.prompt.id)
 })
 
@@ -394,7 +394,7 @@ test("a task's device note leaves the session's device alone, so the main turns 
   conversation.add(noted(mac))
   conversation.add(typed('Plan it'))
   conversation.add(said({ type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { prompt: 'explore' } }))
-  conversation.startTask({ id: agent('agent-1'), title: 'Explore', agentType: 'explorer', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:03.000Z' })
+  conversation.startSubagent({ id: agent('agent-1'), title: 'Explore', agentType: 'explorer', openedBy: 'toolu_1', openedAt: '2026-10-13T10:00:03.000Z' })
   conversation.add(noted(linux))
   const built = conversation.add(typed('Build it'))
 

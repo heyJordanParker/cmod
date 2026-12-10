@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { claudeCodeHarness } from '../../src/records.js'
-import { AttachedFile, defineMod, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subscription, type Turn } from '../../src/mod.js'
+import { AttachedFile, defineMod, NativeId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult, type AttachmentType, type Subagent, type Subscription, type Turn } from '../../src/mod.js'
 import { DeviceId, Sequence } from '../../src/ids.js'
 import type { SequencedChange, SessionSubscribed } from '../../src/runtime/interfaces.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
@@ -11,22 +11,95 @@ import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { fakeClaude } from '../../src/testing/fake-claude.js'
 
-test("a task's owner is a session: its agent type, its goal from its first prompt, and its own turns", async () => {
+test("a subagent's owner is a session: its agent type, its model, and its own turns", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane', agentType: 'Explore', model: 'haiku' })
+  const id = await tested.startSubagent({ title: 'Find the pane', agentType: 'Explore', model: 'haiku' })
   await tested.add({ type: Prompt, text: 'Find where the tree pane is drawn.' }, { task: id })
   await tested.add({ type: Reply, text: 'In tree.ts.' }, { task: id })
 
-  const [task] = await sessions.current.goal.tasks()
+  const [task] = await sessions.current.subagents()
   const owner = task!.owner
   const [turn] = await owner.turns()
 
   expect([owner.id, owner.agentType, owner.model, owner.isRunning]).toEqual([id, 'Explore', 'haiku', true])
-  expect(await owner.goal.text()).toBe('Find where the tree pane is drawn.')
   expect((await turn!.messages()).map((message) => message.type)).toEqual([Prompt, Reply])
   expect((await owner.context()).number).toBe(1)
+})
+
+test("a listener on sessions.current.agents hears a subagent's tool call with its task id and the main agent's with none, and one on sessions.current hears the main agent's alone", async () => {
+  const everyAgent: { call: string; task: string | undefined }[] = []
+  const mainAgent: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.agents.onToolCall((call) => void everyAgent.push({ call: call.name, task: call.task }))
+        sessions.current.onToolCall((call) => void mainAgent.push(call.name))
+      },
+    }),
+  )
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
+  const subagent = await tested.startSubagent({ title: 'Find the pane' })
+
+  await tested.add({ type: ToolCall, name: 'Read', input: { file_path: 'a.ts' }, callId: 'toolu_1' })
+  await tested.add({ type: ToolCall, name: 'Grep', input: { pattern: 'pane' }, callId: 'toolu_2' }, { task: subagent })
+  await tested.settle()
+
+  expect(everyAgent).toEqual([
+    { call: 'Read', task: undefined },
+    { call: 'Grep', task: subagent },
+  ])
+  expect(mainAgent).toEqual(['Read'])
+})
+
+test("a before listener on sessions.current.agents answers for a subagent's prompt and tool call, and the answer names the subagent, and tested.raise reaches a subagent started with startSubagent through { task }", async () => {
+  const seen: { text?: string; task: string | undefined }[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.agents.beforePrompt({ task: /./ }, (prompt) => (seen.push({ text: prompt.text, task: prompt.task }), { note: 'Read only.' }))
+        sessions.current.agents.beforeToolCall((call) => (seen.push({ task: call.task }), undefined))
+      },
+    }),
+  )
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
+  const subagent = await tested.startSubagent({ title: 'Find the pane' })
+  await tested.settle()
+
+  await tested.raise.beforePrompt({ text: 'Find where the tree pane is drawn.' }, { task: subagent })
+  await tested.raise.beforeToolCall({ name: 'Read', input: { file_path: 'a.ts' } }, { task: subagent })
+  await tested.raise.beforeToolCall({ name: 'Read', input: { file_path: 'b.ts' } })
+
+  expect(seen).toEqual([
+    { text: 'Find where the tree pane is drawn.', task: subagent },
+    { task: subagent },
+    { task: undefined },
+  ])
+})
+
+test("sessions.current.agents.beforeSessionStart hears every subagent's compaction with the subagent in task, and sessions.current's hears the main agent's alone", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeSessionStart({ source: 'compact' }, () => ({ note: 'Main agent docs.' }))
+        sessions.current.agents.beforeSessionStart({ source: 'compact' }, ({ task }) => ({ note: `Docs of ${task ?? 'the main agent'}.` }))
+      },
+    }),
+  )
+  await tested.start()
+  const kept = { role: 'user' as const, text: 'The summary.', toolUses: [] }
+  const compact = (agentId?: string) => claudeCodeOf(tested).fire('session.compact', { trigger: 'auto', messages: [], ...(agentId === undefined ? {} : { agentId }) } as never, { messages: [kept] } as never)
+
+  await compact()
+  expect(tested.shown.notes).toEqual(['Main agent docs.\n\nDocs of the main agent.'])
+  await compact('a1')
+  expect(tested.shown.notes).toEqual(['Main agent docs.\n\nDocs of the main agent.', 'Docs of a1.'])
 })
 
 test('sessions.current.turn() is the running turn, and none once Claude stops', async () => {
@@ -42,17 +115,15 @@ test('sessions.current.turn() is the running turn, and none once Claude stops', 
   expect(await sessions.current.turn()).toBeUndefined()
 })
 
-test("a turn hears only its own messages, a session only its own agent's, and the goal every agent's", async () => {
+test("a turn hears only its own messages, and a session only its own agent's", async () => {
   const inTurn: string[] = []
   const inMain: string[] = []
-  const inSession: string[] = []
   const tested = testMod(
     defineMod({
       name: 'demo',
       async setup() {
         sessions.current.onTurnStart({ prompt: { text: 'First' } }, (turn: Turn) => void turn.onReply((reply) => void inTurn.push(reply.text)))
         sessions.current.onMessage((message) => void inMain.push(message.type))
-        ;sessions.current.goal.onMessage({ task: /./ }, (message) => void inSession.push(message.type))
       },
     }),
   )
@@ -62,25 +133,24 @@ test("a turn hears only its own messages, a session only its own agent's, and th
   await tested.endTurn()
   await tested.add({ type: Prompt, text: 'Second' })
   await tested.add({ type: Reply, text: 'two' })
-  const task = await tested.startTask({ title: 'Look' })
+  const task = await tested.startSubagent({ title: 'Look' })
   await tested.add({ type: Reply, text: 'Looked.' }, { task })
 
   expect(inTurn).toEqual(['one'])
   expect(inMain).toEqual([Note, Prompt, Reply, Prompt, Reply])
-  expect(inSession).toEqual([Reply])
 })
 
-test("a task hears its subtask's replies, though it listens only for replies", async () => {
+test("a subagent hears its own subagent's replies, though it listens only for replies", async () => {
   const heard: string[] = []
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const parent = await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
+  const parent = await tested.startSubagent({ title: 'Find the pane' })
+  const [task] = await sessions.current.subagents()
   task!.onReply((reply) => void heard.push(reply.text))
   await tested.settle()
 
-  const child = await tested.startTask({ title: 'Read tree.ts', parent })
+  const child = await tested.startSubagent({ title: 'Read tree.ts', parent })
   await tested.add({ type: Reply, text: 'Found it.' }, { task: child })
 
   expect(heard).toEqual(['Found it.'])
@@ -90,41 +160,24 @@ test("a running task of this session holds its status, its teammate name, and th
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
+  const id = await tested.startSubagent({ title: 'Find the pane' })
   tested.fakes.agent.list = async () => [{ id, description: 'Find the pane', type: 'Explore', status: 'waiting', name: 'scout', spawnedBy: 'scoper' } as never]
 
-  const [task] = await sessions.current.goal.tasks()
+  const [task] = await sessions.current.subagents()
 
   expect([task?.status, task?.name, task?.spawnedBy]).toEqual(['waiting', 'scout', 'scoper'])
 })
 
-test("a task refuses its subtask's start", async () => {
+test("a subagent refuses its own subagent's start", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const parent = await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
-  task!.beforeTaskStart(() => ({ refuse: 'No subtasks' }))
+  const parent = await tested.startSubagent({ title: 'Find the pane' })
+  const [task] = await sessions.current.subagents()
+  task!.beforeSubagentStart(() => ({ refuse: 'No subagents' }))
   await tested.settle()
 
-  expect(await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Read tree.ts', description: 'Read', tool_use_id: 'toolu_9', parentAgentId: parent, parentModel: 'opus' } as never)).toEqual({ deny: 'No subtasks' })
-})
-
-test("beforePrompt in a task hears the spawn's prompt, with the agent type of the agent it starts, when Claude Code starts the subagent inside the spawn, before cmod knows its task, and its note reaches the subagent", async () => {
-  const prompts: { text: string; task: string | undefined; agentType: string | undefined }[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  ;sessions.current.goal.beforePrompt({ task: /./ }, (prompt) => {
-    prompts.push({ text: prompt.text, task: prompt.task, agentType: prompt.agentType })
-    return { note: 'You are in read-only mode.' }
-  })
-  await tested.settle()
-
-  await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Find the pane', description: 'Find', subagentType: 'Explore', tool_use_id: 'toolu_9', parentModel: 'opus' } as never)
-
-  expect(prompts).toEqual([{ text: 'Find the pane', task: 'agent-1', agentType: 'Explore' }])
-  expect(tested.shown.notes).toEqual(['You are in read-only mode.'])
+  expect(await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Read tree.ts', description: 'Read', tool_use_id: 'toolu_9', parentAgentId: parent, parentModel: 'opus' } as never)).toEqual({ deny: 'No subagents' })
 })
 
 test("beforeTurnEnd hears isAfterRefusal on the stop that follows its own refusal, so it can let the agent stop the second time", async () => {
@@ -146,23 +199,23 @@ test("beforeTurnEnd hears isAfterRefusal on the stop that follows its own refusa
   expect(second).not.toHaveProperty('block')
 })
 
-test("a goal refuses its session's top-level task starts", async () => {
+test("a session refuses its own top-level subagent starts", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  ;sessions.current.goal.beforeTaskStart(() => ({ refuse: 'No new tasks' }))
+  sessions.current.beforeSubagentStart(() => ({ refuse: 'No new subagents' }))
   await tested.settle()
 
-  expect(await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Find the pane', description: 'Find', tool_use_id: 'toolu_9', parentModel: 'opus' } as never)).toEqual({ deny: 'No new tasks' })
+  expect(await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Find the pane', description: 'Find', tool_use_id: 'toolu_9', parentModel: 'opus' } as never)).toEqual({ deny: 'No new subagents' })
 })
 
-test("a task's owner keeps its context through a compaction and its turn through a stop, when its listeners refuse", async () => {
+test("a subagent's owner keeps its context through a compaction and its turn through a stop, when its listeners refuse", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
+  const id = await tested.startSubagent({ title: 'Find the pane' })
   await tested.add({ type: Prompt, text: 'Find where the tree pane is drawn.' }, { task: id })
-  const [task] = await sessions.current.goal.tasks()
+  const [task] = await sessions.current.subagents()
   task!.owner.beforeContextEnd(() => ({ refuse: 'Keep the findings' }))
   task!.owner.beforeTurnEnd(() => ({ refuse: 'Name the file first' }))
   await tested.settle()
@@ -175,9 +228,9 @@ test('a stop the person cut off with Esc asks no beforeTurnEnd listener and refu
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
+  const id = await tested.startSubagent({ title: 'Find the pane' })
   await tested.add({ type: Prompt, text: 'Find where the tree pane is drawn.' }, { task: id })
-  const [task] = await sessions.current.goal.tasks()
+  const [task] = await sessions.current.subagents()
   const asked: string[] = []
   let checking: (signal: AbortSignal) => void = () => undefined
   const slowCheck = new Promise<AbortSignal>((resolve) => (checking = resolve))
@@ -234,9 +287,9 @@ test("a note at the session's turn end, at a task owner's turn end, and on a too
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
+  const id = await tested.startSubagent({ title: 'Find the pane' })
   await tested.add({ type: Prompt, text: 'Find where the tree pane is drawn.' }, { task: id })
-  const [task] = await sessions.current.goal.tasks()
+  const [task] = await sessions.current.subagents()
   sessions.current.beforeTurnEnd(() => ({ note: 'Run the tests before you stop.' }))
   task!.owner.beforeTurnEnd(() => ({ note: 'Name the file.' }))
   sessions.current.beforeToolCall({ name: 'Edit' }, () => ({ note: 'src/gen is generated. Edit src/schema instead.' }))
@@ -284,8 +337,8 @@ test("a message sent to a task meets that task's prompt guard, and never the ses
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
+  const id = await tested.startSubagent({ title: 'Find the pane' })
+  const [task] = await sessions.current.subagents()
   task!.owner.beforePrompt(() => ({ refuse: 'Task guard' }))
   ;(await sessions.current.context()).beforePrompt(() => ({ refuse: 'Main context only' }))
   await tested.settle()
@@ -298,9 +351,10 @@ test('a subtask closes when its result reaches the parent task', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const parent = await tested.startTask({ title: 'Find the pane' })
-  const child = await tested.startTask({ title: 'Read tree.ts', parent, openedBy: 'toolu_child' })
-  ;sessions.current.goal.onTaskEnd((task) => void ended.push(task.id))
+  const parent = await tested.startSubagent({ title: 'Find the pane' })
+  const child = await tested.startSubagent({ title: 'Read tree.ts', parent, openedBy: 'toolu_child' })
+  const [task] = await sessions.current.subagents()
+  task!.onSubagentEnd((each) => void ended.push(each.id))
   await tested.settle()
 
   await tested.add({ type: ToolResult, callId: 'toolu_child', output: 'Read it.', isError: false }, { task: parent })
@@ -316,7 +370,7 @@ test("a session's context hears only the session's own messages, not a task's in
   ;(await sessions.current.context()).onReply((reply) => void heard.push(reply.text))
   await tested.settle()
 
-  const task = await tested.startTask({ title: 'Look' })
+  const task = await tested.startSubagent({ title: 'Look' })
   await tested.add({ type: Reply, text: 'Task reply' }, { task })
   await tested.add({ type: Reply, text: 'Main reply' })
 
@@ -328,8 +382,9 @@ test("a task's TurnStart payload reads that task's messages", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const id = await tested.startTask({ title: 'Find the pane' })
-  ;sessions.current.goal.onTurnStart({ prompt: { task: id } }, (turn: Turn) => void turn.messages().then((messages) => read.push(messages.map((message) => message.type))))
+  const id = await tested.startSubagent({ title: 'Find the pane' })
+  const [task] = await sessions.current.subagents()
+  task!.onTurnStart((turn: Turn) => void turn.messages().then((messages) => read.push(messages.map((message) => message.type))))
   await tested.settle()
 
   await tested.add({ type: Prompt, text: 'Find where the tree pane is drawn.' }, { task: id })
@@ -364,13 +419,12 @@ test("beforeSessionStart's note, title, and first prompt reach Claude Code, and 
   expect(await claudeCodeOf(tested).fire('SessionStart', { source: 'resume', session_id: 's1' })).toEqual({ additionalContext: ['<demo_mod>\nDocs held: none.\n</demo_mod>'], sessionTitle: 'Tree pane', initialUserMessage: 'Go on' })
 })
 
-test("a compaction's note reaches the window of the agent that compacted, hidden from the person, and only the goal's listeners hear a subagent's", async () => {
+test("a compaction's note reaches the window of the main agent that compacted, hidden from the person, and no listener on the session hears a subagent's", async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
         sessions.current.beforeSessionStart({ source: 'compact' }, () => ({ note: 'Main agent docs.' }))
-        sessions.current.goal.beforeSessionStart({ source: 'compact' }, ({ task }) => ({ note: `Docs of ${task ?? 'the main agent'}.` }))
       },
     }),
   )
@@ -379,9 +433,9 @@ test("a compaction's note reaches the window of the agent that compacted, hidden
   const compact = (agentId?: string) => claudeCodeOf(tested).fire('session.compact', { trigger: 'auto', messages: [], ...(agentId === undefined ? {} : { agentId }) } as never, { messages: [kept] } as never)
 
   expect(await compact()).toEqual({ messages: [kept] })
-  expect(tested.shown.notes).toEqual(['Main agent docs.\n\nDocs of the main agent.'])
+  expect(tested.shown.notes).toEqual(['Main agent docs.'])
   expect(await compact('a1')).toEqual({ messages: [kept] })
-  expect(tested.shown.notes).toEqual(['Main agent docs.\n\nDocs of the main agent.', 'Docs of a1.'])
+  expect(tested.shown.notes).toEqual(['Main agent docs.'])
 })
 
 test("a compaction's title, Skill reload, and first prompt answer the SessionStart Claude Code raises inside it, and its payload carries the model and the tokens left", async () => {
@@ -579,19 +633,18 @@ test('a turn searches only its own messages', async () => {
   expect(await Array.fromAsync(sessions.current.search('rename'))).toHaveLength(2)
 })
 
-test("a session searches its own agent's messages, its goal every agent's, and a task's owner only its own", async () => {
+test("a session searches its own agent's messages, a subagent's owner only its own, and a subagent its own and the subagents it started", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const task = await tested.startTask({ title: 'Find the pane' })
+  const task = await tested.startSubagent({ title: 'Find the pane' })
   await tested.add({ type: Prompt, text: 'Rename the pane file' }, { task })
-  const sub = await tested.startTask({ title: 'Read the pane', parent: task })
+  const sub = await tested.startSubagent({ title: 'Read the pane', parent: task })
   await tested.add({ type: Prompt, text: 'Rename nothing yet' }, { task: sub })
-  const [found] = await sessions.current.goal.tasks()
+  const [found] = await sessions.current.subagents()
   const texts = async (messages: AsyncIterable<Message>) => (await Array.fromAsync(messages)).map((message) => message.type === Prompt && message.text)
 
   expect(await texts(sessions.current.search('rename'))).toEqual(['Rename the tree pane'])
-  expect(await texts(sessions.current.goal.search('rename'))).toEqual(['Rename nothing yet', 'Rename the pane file', 'Rename the tree pane'])
   expect(await texts(found!.owner.search('rename'))).toEqual(['Rename the pane file'])
   expect(await texts(found!.search('rename'))).toEqual(['Rename nothing yet', 'Rename the pane file'])
 })
@@ -648,38 +701,12 @@ test('beforeToolCall refuses one call and rewrites another', async () => {
   expect(tested.shown.toasts.filter(({ type }) => type === 'error')).toEqual([])
 })
 
-test("beforeToolCall's cwd is the folder a subagent runs in, which a task given its own cwd changes", async () => {
-  const folders: string[] = []
+test('beforeSubagentStart picks the model a subagent runs on', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
-        sessions.current.goal.beforeToolCall((call) => void folders.push(call.cwd))
-      },
-    }),
-  )
-  await tested.start()
-  const call = (agentId?: string) => ({ tool: 'Read', tool_use_id: 'toolu_9', file_path: 'a.ts', ...(agentId === undefined ? {} : { agentId }) }) as never
-
-  await claudeCodeOf(tested).fire('tool.call', call())
-  await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_1', prompt: 'Fix the api.', description: 'Fix the api', subagentType: 'general-purpose', parentModel: 'opus', cwd: 'packages/api' } as never)
-  await claudeCodeOf(tested).fire('tool.call', call('agent-1'))
-  await claudeCodeOf(tested).fire('classic.SubagentStop', { agent_id: 'agent-1', agent_type: 'general-purpose', stop_hook_active: false } as never)
-  await claudeCodeOf(tested).fire('tool.call', call('agent-1'))
-  await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_2', prompt: 'Review.', description: 'Review', subagentType: 'general-purpose', parentModel: 'opus', cwd: 'packages/web', isTeammate: true } as never)
-  await claudeCodeOf(tested).fire('tool.call', call('agent-1'))
-
-  const session = folders[0] ?? ''
-  expect(session).not.toBe('')
-  expect(folders).toEqual([session, `${session}/packages/api`, session, session])
-})
-
-test('beforeTaskStart picks the model a task runs on', async () => {
-  const tested = testMod(
-    defineMod({
-      name: 'demo',
-      setup() {
-        sessions.current.beforeTaskStart({ owner: { agentType: 'Explore' } }, () => ({ owner: { model: 'haiku' } }))
+        sessions.current.beforeSubagentStart({ owner: { agentType: 'Explore' } }, () => ({ owner: { model: 'haiku' } }))
       },
     }),
   )
@@ -691,14 +718,12 @@ test('beforeTaskStart picks the model a task runs on', async () => {
   expect(await claudeCodeOf(tested).fire('agent.spawn', { ...spawn, subagentType: 'Plan' } as never)).toEqual({ agentId: 'agent-1', model: 'opus' } as never)
 })
 
-test("beforeTaskStart rewrites a task's prompt and owner, and the task's agent starts on the answered prompt", async () => {
-  const prompts: string[] = []
+test("beforeSubagentStart rewrites a subagent's prompt and owner", async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
-        sessions.current.beforeTaskStart(() => ({ prompt: 'Find it in src only.', title: 'Find it in src', owner: { agentType: 'Explore', model: 'haiku', cwd: '/work/src' }, isAsync: true }))
-        sessions.current.goal.beforePrompt({ task: /./ }, (prompt) => void prompts.push(prompt.text))
+        sessions.current.beforeSubagentStart(() => ({ prompt: 'Find it in src only.', title: 'Find it in src', owner: { agentType: 'Explore', model: 'haiku', cwd: '/work/src' }, isAsync: true }))
       },
     }),
   )
@@ -708,7 +733,6 @@ test("beforeTaskStart rewrites a task's prompt and owner, and the task's agent s
   const spawn = { tool_use_id: 'toolu_1', prompt: 'Find it.', description: 'Find it', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'opus', background: false, fork: false }
 
   expect(await claudeCodeOf(tested).fire('agent.spawn', spawn as never)).toEqual({ agentId: 'agent-1', model: 'haiku' } as never)
-  expect(prompts).toEqual(['Find it in src only.'])
 })
 
 test('a removed before listener stops answering', async () => {
@@ -756,13 +780,14 @@ test('a session names its harness and the harness\'s own id for it, which a Clau
   expect({ native: other.native, hasHarness: 'harness' in other }).toEqual({ native: { harness: claudeCodeHarness, id: NativeId.parse('other') }, hasHarness: false })
 })
 
-test("a listener on another session's record throws, because a mod hears only the session it runs in, and its task's end still reaches this session", async () => {
+test("a listener on another session's record throws, because a mod hears only the session it runs in, and its subagent's end still reaches this session", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'other', messages: [{ type: Prompt, text: 'Deploy the docs' }] }] })
   await tested.start()
-  const task = await sessions.current.startTask({ title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', isBackground: true })
+  await tested.startSubagent({ title: 'Upgrade the dependencies', isBackground: true })
+  const [task] = (await sessions.current.subagents()) as [Subagent]
   const [turn] = await (await sessions.get(SessionId.parse('other'))).turns()
   const ended: string[] = []
-  task.onTaskEnd((each) => void ended.push(each.id))
+  task.onSubagentEnd((each) => void ended.push(each.id))
 
   expect(() => task.owner.onTurnEnd(() => undefined)).toThrow("demo: onTurnEnd works only in a mod's own session.")
   expect(() => turn!.onReply(() => undefined)).toThrow("demo: onReply works only in a mod's own session.")
@@ -780,51 +805,15 @@ test('a cmod run script hears no session, so its listeners throw', () => {
   expect(() => client.sessions.current.onTurnEnd(() => undefined)).toThrow("script: onTurnEnd works only in a mod's own session.")
 })
 
-test("a task owner's goal hears its own update", async () => {
+test("a subagent hears its owner's replies and the replies of the subagents it started", async () => {
   const heard: string[] = []
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
-  const goal = task!.owner.goal
-  goal.onGoalChange(async (changed) => void heard.push(await changed.text()))
-  await tested.settle()
-
-  await goal.update({ text: 'Find where tree.ts draws the pane' })
-  await tested.settle()
-
-  expect(heard).toEqual(['Find where tree.ts draws the pane'])
-  expect(await task!.owner.goal.text()).toBe('Find where tree.ts draws the pane')
-})
-
-test("a task goal's event payload updates that task's goal, never the session's", async () => {
-  const payloads: { update(goal: { text: string }): Promise<void> }[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Main goal' })
-  await tested.startTask({ title: 'Find the pane' })
-  const [task] = await sessions.current.goal.tasks()
-  const goal = task!.owner.goal
-  goal.onGoalChange((changed) => void payloads.push(changed))
-  await tested.settle()
-  await goal.update({ text: 'Child goal' })
-  await tested.settle()
-
-  await payloads[0]?.update({ text: 'Updated through event' })
-
-  expect([await sessions.current.goal.text(), await task!.owner.goal.text()]).toEqual(['Main goal', 'Updated through event'])
-})
-
-test("a task owner's goal hears the owner and the tasks it started", async () => {
-  const heard: string[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const owner = await tested.startTask({ title: 'Find the pane' })
-  const child = await tested.startTask({ title: 'Read tree.ts', parent: owner })
-  const [task] = (await sessions.current.goal.tasks()).filter((each) => each.id === owner)
-  ;task!.owner.goal.onReply((reply) => void heard.push(reply.text))
+  const owner = await tested.startSubagent({ title: 'Find the pane' })
+  const child = await tested.startSubagent({ title: 'Read tree.ts', parent: owner })
+  const [task] = (await sessions.current.subagents()).filter((each) => each.id === owner)
+  ;task!.onReply((reply) => void heard.push(reply.text))
   await tested.settle()
 
   await tested.add({ type: Reply, text: 'Owner reply' }, { task: owner })
@@ -877,16 +866,16 @@ type SeenTask = { readonly id: string; readonly isBackground?: true; readonly ow
 
 const seenOf = ({ id, isBackground, owner }: SeenTask) => ({ id, isBackground, owner: { id: owner.id, agentType: owner.agentType, model: owner.model, forkedFrom: owner.forkedFrom } })
 
-test("a subagent's task has no isBackground and no forkedFrom, takes every beforeTaskStart answer, and ends at its result", async () => {
+test("a subagent's task has no isBackground and no forkedFrom, takes every beforeSubagentStart answer, and ends at its result", async () => {
   const started: SeenTask[] = []
   const ended: string[] = []
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
-        sessions.current.beforeTaskStart((task) => void started.push(task))
-        sessions.current.beforeTaskStart(() => ({ prompt: 'Look in src.', title: 'Look in src', owner: { model: 'haiku' }, isAsync: true }))
-        sessions.current.goal.onTaskEnd((task) => void ended.push(task.id))
+        sessions.current.beforeSubagentStart((task) => void started.push(task))
+        sessions.current.beforeSubagentStart(() => ({ prompt: 'Look in src.', title: 'Look in src', owner: { model: 'haiku' }, isAsync: true }))
+        sessions.current.onSubagentEnd((task) => void ended.push(task.id))
       },
     }),
   )
@@ -894,93 +883,35 @@ test("a subagent's task has no isBackground and no forkedFrom, takes every befor
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
 
   expect(await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_1', prompt: 'Look.', description: 'Look', subagentType: 'Explore', parentModel: 'opus' } as never)).toEqual({ agentId: 'agent-1', model: 'haiku' } as never)
-  const id = await tested.startTask({ title: 'Look in src', agentType: 'Explore', openedBy: 'toolu_1' })
+  const id = await tested.startSubagent({ title: 'Look in src', agentType: 'Explore', openedBy: 'toolu_1' })
   await tested.add({ type: ToolResult, callId: 'toolu_1', output: 'Found it.', isError: false })
 
   expect(started.map(seenOf)).toEqual([{ id: '', isBackground: undefined, owner: { id: '', agentType: 'Explore', model: 'opus', forkedFrom: undefined } }])
   expect(ended).toEqual([id])
 })
 
-test("a fork's owner is a subagent forked from this session, without an agent type, whose beforeTaskStart takes only prompt, title, and refuse", async () => {
+test("a fork's owner is a subagent forked from this session, without an agent type, whose beforeSubagentStart takes only prompt, title, and refuse", async () => {
   const started: SeenTask[] = []
   const ended: string[] = []
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup() {
-        sessions.current.beforeTaskStart((task) => void started.push(task))
-        sessions.current.beforeTaskStart(() => ({ title: 'Write the tests now', owner: { model: 'haiku' }, isAsync: true }))
-        sessions.current.goal.onTaskEnd((task) => void ended.push(task.id))
+        sessions.current.beforeSubagentStart((task) => void started.push(task))
+        sessions.current.beforeSubagentStart(() => ({ title: 'Write the tests now', owner: { model: 'haiku' }, isAsync: true }))
+        sessions.current.onSubagentEnd((task) => void ended.push(task.id))
       },
     }),
   )
-  const spawned: unknown[] = []
-  tested.fakes.agent.spawn = async (args) => (spawned.push(args), { agentId: 'agent-7', model: 'opus' })
   await tested.start()
   await tested.add({ type: Prompt, text: 'Build the parser' })
 
-  const fork = await sessions.current.startTask({ title: 'Write the tests', prompt: 'Write tests for what we just built.', fork: true })
   expect(await claudeCodeOf(tested).fire('agent.spawn', { tool_use_id: 'toolu_1', prompt: 'Write tests.', description: 'Write the tests', subagentType: 'fork', parentModel: 'opus' } as never)).toEqual({ agentId: 'agent-1', model: 'opus' } as never)
-  const id = await tested.startTask({ title: 'Write the tests', forkedFrom: SessionId.parse('test-session'), openedBy: 'toolu_1' })
+  const id = await tested.startSubagent({ title: 'Write the tests', forkedFrom: SessionId.parse('test-session'), openedBy: 'toolu_1' })
   await tested.add({ type: ToolResult, callId: 'toolu_1', output: 'Wrote them.', isError: false })
 
-  expect(seenOf(fork)).toEqual({ id: 'agent-7', isBackground: undefined, owner: { id: 'agent-7', agentType: undefined, model: 'opus', forkedFrom: 'test-session' } })
-  expect(spawned).toEqual([{ prompt: 'Write tests for what we just built.', description: 'Write the tests', subagentType: 'fork' }])
   expect(started.map(seenOf)).toEqual([{ id: '', isBackground: undefined, owner: { id: '', agentType: undefined, model: 'opus', forkedFrom: 'test-session' } }])
   expect(ended).toEqual([id])
-})
-
-test("a background task's owner is a new session whose id is the task's, its beforeTaskStart takes prompt, title, owner, and refuse, and it ends at that session's first answer", async () => {
-  const ended: string[] = []
-  const tested = testMod(
-    defineMod({
-      name: 'demo',
-      setup() {
-        sessions.current.beforeTaskStart({ isBackground: true }, () => ({ title: 'Upgrade the dependencies', owner: { model: 'haiku' } }))
-        sessions.current.goal.onTaskEnd((task) => void ended.push(task.id))
-      },
-    }),
-  )
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Ship the release' })
-  await tested.settle()
-
-  const task = await sessions.current.startTask({ title: 'Upgrade', prompt: 'Upgrade every dependency.', isBackground: true })
-  await tested.add({ type: Prompt, text: 'Upgrade every dependency.' }, { task: task.id })
-  await tested.add({ type: Reply, text: 'Upgraded.' }, { task: task.id })
-  await tested.endTurn({ answer: 'Upgraded.' }, { task: task.id })
-  await tested.add({ type: Prompt, text: 'And the lockfile?' }, { task: task.id })
-  await tested.endTurn({ answer: 'Done.' }, { task: task.id })
-
-  expect(seenOf(task)).toEqual({ id: task.id, isBackground: true, owner: { id: task.id, agentType: undefined, model: 'haiku', forkedFrom: undefined } })
-  expect(task.title).toBe('Upgrade the dependencies')
-  expect((await task.owner.messages()).map((message) => message.type)).toEqual([Prompt, Reply, Prompt])
-  expect(await task.owner.goal.text()).toBe('Upgrade every dependency.')
-  expect(ended).toEqual([task.id])
-})
-
-test("a background fork is a background task whose owner is forked from this session, and its beforeTaskStart refuses it", async () => {
-  const ended: string[] = []
-  const tested = testMod(
-    defineMod({
-      name: 'demo',
-      setup() {
-        sessions.current.beforeTaskStart({ isBackground: true, owner: { forkedFrom: 'test-session' }, title: 'Try SQL' }, () => ({ refuse: 'SQL is out.' }))
-        sessions.current.goal.onTaskEnd((task) => void ended.push(task.id))
-      },
-    }),
-  )
-  await tested.start()
-  await tested.add({ type: Prompt, text: 'Store the notes' })
-  await tested.settle()
-
-  await expect(sessions.current.startTask({ title: 'Try SQL', prompt: 'Rebuild this on SQL.', isBackground: true, fork: true })).rejects.toThrow('demo: a beforeTaskStart listener refused the task: SQL is out.')
-  const clone = await sessions.current.startTask({ title: 'Try files', prompt: 'Rebuild this on plain files.', isBackground: true, fork: true })
-  await tested.endTurn({ answer: 'Rebuilt.' }, { task: clone.id })
-
-  expect(seenOf(clone)).toEqual({ id: clone.id, isBackground: true, owner: { id: clone.id, agentType: undefined, model: '', forkedFrom: 'test-session' } })
-  expect((await sessions.current.goal.tasks()).map((task) => task.title)).toEqual(['Try files'])
-  expect(ended).toEqual([clone.id])
 })
 
 function streamedSession(answer: (after: unknown, heard: (change: SequencedChange) => void) => SessionSubscribed) {

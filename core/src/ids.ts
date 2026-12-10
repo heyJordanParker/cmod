@@ -45,8 +45,8 @@ export const SessionId = idOf('SessionId')
 export type AgentId = Id<'AgentId'>
 export const AgentId = idOf('AgentId')
 
-export type TaskId = SessionId | AgentId
-export const TaskId: { readonly is: (value: unknown) => value is TaskId; readonly parse: (value: unknown) => TaskId } = SessionId
+export type SubagentId = SessionId | AgentId
+export const SubagentId: { readonly is: (value: unknown) => value is SubagentId; readonly parse: (value: unknown) => SubagentId } = SessionId
 
 export type MessageId = Id<'MessageId'>
 export const MessageId = idOf('MessageId')

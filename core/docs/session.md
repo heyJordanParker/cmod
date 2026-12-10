@@ -12,14 +12,13 @@ A mod reads and acts on the session it runs in, every other session on the compu
 
 ## The shape of a conversation
 
-A session is one agent and its record. It runs as a series of contexts: a compaction or `/compact` ends one context and starts the next with a summary of the last. Each context holds turns: a turn starts at a prompt and ends when the agent stops. Each turn holds the messages the agent and the people and programs around it exchanged. The session's goal is what it is for, and its tasks are the work it handed to other sessions. Each task's `owner` is the session that does that work, such as an `Explore` subagent, with a record of its own.
+A session is one agent and its record. It runs as a series of contexts: a compaction or `/compact` ends one context and starts the next with a summary of the last. Each context holds turns: a turn starts at a prompt and ends when the agent stops. Each turn holds the messages the agent and the people and programs around it exchanged. Its subagents are the sessions it started. Each subagent's `owner` is the session that does that work, such as an `Explore` agent, with a record of its own.
 
 ```
 Session                one agent and its record
-├── Goal               what the session is for
-│   └── Task           work handed to another session
-│       ├── owner      the Session doing it, with its own goal, turns, and messages
-│       └── Task       a task its owner handed on
+├── Subagent           a session this session started
+│   ├── owner          the Session doing it, with its own turns and messages
+│   └── Subagent       a subagent its owner started
 └── Context            from the start, or a compaction, to the next compaction
     └── Turn           from a prompt to the end of the agent's answer
         └── Message    a prompt, a reply, a tool call, and the rest
@@ -37,7 +36,7 @@ import { SessionId } from '../node_modules/@cmodjs/core/mod.js'
 const session = await sessions.get(SessionId.parse(given))
 ```
 
-- `SessionId` names a session, `MessageId` a message, and `TaskId` a task, which is a `SessionId` for a task that runs as its own session or an `AgentId` for a subagent.
+- `SessionId` names a session, `MessageId` a message, and `SubagentId` a subagent, which is a `SessionId` for a subagent that runs as its own session or an `AgentId` for one Claude Code runs inside this session.
 - `DeviceId` names a computer, `HarnessId` the program a session runs in, and `MailId` a message between sessions.
 - `NativeId` is a harness's own id for a session, and a session's `native` pairs it with its harness as a `HarnessRef`. cmod hands each session it starts its `SessionId` as the native id, and a session a harness started on its own keeps the harness's id as its `SessionId`, so the two are equal today. Pass `native.id` only to the harness itself, and every cmod call the `SessionId`.
 - An id that comes from cmod, such as `message.session`, already has its type. Parse only what comes from outside, such as a command's argument.
@@ -58,7 +57,7 @@ type Sessions = {
 - `current` is the session the mod runs in. It is there from `setup` on, and follows `/clear`, `/resume`, a fork, `/cd`, and a `cd` in a Bash or PowerShell call.
 - `list` lists the project's sessions, the most recent first. `everyProject` lists every project's, `running` keeps the sessions still open in a Claude Code window, and `since` keeps those active since a time, written as `30m`, `6h`, `2d`, `1w`, or a date such as `2026-10-01`, and `metadata` keeps the sessions whose entry under each name it gives holds every top-level key it gives with an equal JSON value, or, for a value that is no object, whose whole entry equals it. It lists this computer's sessions and those of every sessions provider a mod's program runs ([Sessions providers](#sessions-providers)).
 - `harnesses` lists the harness of each `cmod/Harness` provider on this computer, such as `claude-code`, which `cmod serve` runs ([Harnesses](#harnesses)).
-- `start` starts a session that no session owns, with its `title` and first `prompt`, and answers it. With neither it opens an empty Claude Code, which names itself from the person's first prompt. `parent`, a session id on any device, makes that session its owner, which gets every answer as `startTask`'s owner does. `id` starts it under that id, a UUID for Claude Code, and a start whose id already runs or has a conversation answers that session and starts nothing, so a caller that records the id first can retry. `cwd`, a whole path, picks its folder, the session's project by default, `device` the device it runs on, `harness` the harness, and `model` and the harness's settings, such as `effort` and `agentType` for Claude Code, how it runs. `metadata` becomes the mod's own entry of the new session's metadata. cmod releases its Claude Code once it idles, as its release policy says. `Session.startTask` starts a session this one owns instead.
+- `start` starts a session that no session owns, with its `title` and first `prompt`, and answers it. With neither it opens an empty Claude Code, which names itself from the person's first prompt. `parent`, a session id on any device, makes that session its owner, which gets the new session's answer. `task`, the id of a Board task ([board.md](board.md)), hands the session that task: `cmod serve` claims it as the new session's Board profile before it launches the session, renews the claim while the session runs, completes the task with the session's last reply when the session ends or answers, and fails it with the end reason otherwise. A claim Board refuses refuses the start with Board's error. `id` starts it under that id, a UUID for Claude Code, and a start whose id already runs or has a conversation answers that session and starts nothing, so a caller that records the id first can retry. `cwd`, a whole path, picks its folder, the session's project by default, `device` the device it runs on, `harness` the harness, and `model` and the harness's settings, such as `effort` and `agentType` for Claude Code, how it runs. `metadata` becomes the mod's own entry of the new session's metadata. cmod releases its Claude Code once it idles, as its release policy says. `parent` set to this session's id starts a session this one owns.
 - `get` finds one session by its `id`, running or ended, on this computer or through any sessions provider, asking each provider for that id alone, and rejects with `no session <id> on any of your devices.` when none holds it.
 - `search` yields the messages that best match `text`, in the project's sessions or, with `everyProject`, every project's, ranked as `cmod sessions search` ranks them: by BM25, prompts and replies first, the newest first among equals. Its words are ANDed, any case, and OR, NOT, `-word`, `"a phrase"`, `prefix*`, and parentheses work. Words that match fewer than 3 messages together match any of them instead. The test kit keeps every message holding all the words, newest first. It reads the index a page at a time as the loop asks for more, and `break` stops it. A matcher keeps the messages it matches, and `before` starts after a message, so a "load more" picks up where a loop broke. A tool call is searched by its name and the first 1,024 characters of each input value, an instruction file by its path and text, and a tool result is not searched.
 
@@ -83,7 +82,7 @@ A provider answers each session it lists with `device: { id, name }`, the comput
 
 ### Harnesses
 
-A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), as each language has one Language Server Protocol server: `cmod serve` runs `cmod harness claude-code` for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `startTask`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
+A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), as each language has one Language Server Protocol server: `cmod serve` runs `cmod harness claude-code` for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
 
 ```ts
 type Harness = {
@@ -143,7 +142,7 @@ type SessionCore = {
   readonly waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }
   readonly lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }
   readonly openCall?: { tool: string; summary: string }
-  readonly goal: Goal
+  readonly task?: BoardThread
   readonly releasePolicy: ReleasePolicy
   context(): Promise<Context>
   contexts(): Promise<Context[]>
@@ -152,14 +151,13 @@ type SessionCore = {
   messages(options?: { after?: string; last?: number }): Promise<Message[]>
   search(text: string, matcher?: Matcher<Message>): AsyncIterable<Message>
   send(message: { type: Prompt | Note; text: string; as?: Person | Session }): Promise<SendReceipt>
-  startTask(task: { prompt: string; title: string; fork?: true | { at: string }; harness?: string; agentType?: string; model?: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; options?: Record<string, string>; cwd?: string; isBackground?: boolean; device?: string; metadata?: JsonValue; color?: string }): Promise<Task>
-  task(id: string): Promise<Task | undefined>
+  subagents(): Promise<Subagent[]>
+  subagent(id: string): Promise<Subagent | undefined>
   update(changes: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }): Promise<void>
   open(): Promise<SessionProcess>
   release(): Promise<void>
   subscribe(options?: { after?: Sequence }): AsyncIterable<SessionEvent>
   compact(options?: { keep?: string }): Promise<{ runs: 'now' | 'afterTurn' }>
-  mail(options?: { last?: number }): Promise<Mail[]>
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
@@ -174,23 +172,24 @@ type SessionCore = {
 ```
 
 - A mod never learns which harness runs a session. Every session has the same members, and a harness that cannot do one refuses it with an error naming the harness, as `reloadPlugins` on a harness that has no plugins does.
-- `reloadPlugins`, `reloadSkills`, and `restart` run Claude Code's `/reload-plugins`, `/reload-skills`, and `/restart` in the session, at once when no turn runs, or once its running turn ends, and answer which. One asked during the turn then prompts Claude to carry on, also after the plugins reload or Claude Code restarts. Claude Code restarts a session only for a `/restart` typed at its prompt, so `restart` types it in the session's terminal through `cmod/Terminal`, and fails for a session no terminal runs, as one `claude --bg` started. A command Claude Code refuses fails the call when it runs at once, and lands in the Log when it runs after the turn. A task's owner has none of the three.
+- `reloadPlugins`, `reloadSkills`, and `restart` run Claude Code's `/reload-plugins`, `/reload-skills`, and `/restart` in the session, at once when no turn runs, or once its running turn ends, and answer which. One asked during the turn then prompts Claude to carry on, also after the plugins reload or Claude Code restarts. Claude Code restarts a session only for a `/restart` typed at its prompt, so `restart` types it in the session's terminal through `cmod/Terminal`, and fails for a session no terminal runs, as one `claude --bg` started. A command Claude Code refuses fails the call when it runs at once, and lands in the Log when it runs after the turn. A subagent's owner has none of the three.
 
-- `id` is Claude Code's session id, and a task owner's `id` is its task's id. `title` is the name the person gave it with `/rename`, or the first line of its first prompt. A resumed or forked session with no name, and a session the mod started in after its first prompt, has an empty `sessions.current.title` until `sessions.list()` reads it. `sessions.current.device` is empty until `sessions.list()` reads the current session from `cmod serve`, which names this computer, and holds from then on.
-- `color` is the color the person last picked with `/color`, such as `cyan`, and is absent when they never picked one or reset it with `/color default`. A task's owner has none. `sessions.current.color` follows each `/color` the person runs, and a resumed session's color holds from the mod's start, as `title` does.
+- `id` is Claude Code's session id, and a subagent owner's `id` is its subagent's id. `title` is the name the person gave it with `/rename`, or the first line of its first prompt. A resumed or forked session with no name, and a session the mod started in after its first prompt, has an empty `sessions.current.title` until `sessions.list()` reads it. `sessions.current.device` is empty until `sessions.list()` reads the current session from `cmod serve`, which names this computer, and holds from then on.
+- `color` is the color the person last picked with `/color`, such as `cyan`, and is absent when they never picked one or reset it with `/color default`. A subagent's owner has none. `sessions.current.color` follows each `/color` the person runs, and a resumed session's color holds from the mod's start, as `title` does.
 - `project` is the project the session works in, and `cwd` is its working folder. For the current session both follow `/cd`, and `cwd` follows a `cd` in a Bash or PowerShell call.
-- `agentType` is the agent definition the session runs, such as `Explore` for a task's owner, or the agent a session started with `claude --agent` runs. A plain session has none.
+- `agentType` is the agent definition the session runs, such as `Explore` for a subagent's owner, or the agent a session started with `claude --agent` runs. A plain session has none.
 - `model` is the model the session runs on. `startedAt` and `lastAt` are ISO times.
-- `effort` is the effort level the session was launched with, from the `startTask` or `cmod sessions start` that launched it, and is absent for a session nobody launched through cmod. `startTask` takes every other launch field the harness reads in `options`, as strings, such as `{ compactAt: '300000' }`.
+- `effort` is the effort level the session was launched with, from the `sessions.start` or `cmod sessions start` that launched it, and is absent for a session nobody launched through cmod. `sessions.start` takes every other launch field the harness reads in `options`, as strings, such as `{ compactAt: '300000' }`.
+- `task` is the Board task the session was started for with `sessions.start({ task })`, read through the Board as a `BoardThread`, so its status and claim are the Board's. A session started with no task has none.
 - `native` names the session to its harness: `native.harness` is the program the session runs in, `claude-code` for every Claude Code session, and `native.id` the harness's own id for it ([Ids](#ids)). A sessions provider names the harness of each session it lists.
-- `parent` names the session that started this one, through `startTask` with `isBackground: true` or `cmod sessions start`, or by running `claude` from its own shell, such as a `claude -p` an agent runs to test something. A session the person started from a terminal has none.
+- `parent` names the session that started this one, through `sessions.start({ parent })` or `cmod sessions start`, or by running `claude` from its own shell, such as a `claude -p` an agent runs to test something. A session the person started from a terminal has none.
 - `isHeadless` is true for a session Claude Code started with no person at its prompt, a `claude -p` run or the Claude Agent SDK, as Claude Code's `isInteractive` says at the session's start. Such a session takes no mail that wakes it, and the cmod plugin leaves its background Agent calls to Claude Code.
 - `metadata` holds one JSON value per mod, under the mod's name, as VS Code's `NotebookDocument.metadata` holds one entry per tool. A mod sets only its own entry, with `update({ metadata })`, and reads every mod's. A session has none until a mod sets one. `harness`, `parent`, `isHeadless`, and `metadata` come from the newest metadata row of the session's transcript, which the cmod plugin writes at every session's first start, a fork's included, so a resumed session, or one moved to another computer, reads them as it left them.
-- `forkedFrom` names the session a `/branch` or a fork copied it from, and for a task's owner the session whose `startTask` with `fork` started it. A background fork names this session as both its `forkedFrom` and its `parent`.
+- `forkedFrom` names the session a `/branch` or a fork copied it from, and for a subagent's owner the session that forked it. A fork `sessions.start({ fork, parent })` starts names this session as both its `forkedFrom` and its `parent`.
 - `visitedAt` is when the person last opened the session's reply, in the browser app or in a mod that calls `visit`, as an ISO time. A reply after it is unread. A session nobody visited has none.
-- `isRunning` is true while the session is open in a Claude Code window, and for a task's owner while its task runs.
-- `device` is the computer the session runs on, its `id` and `name` as `device.read()` answers them ([mod.md](mod.md#device-the-computer-the-session-runs-on)). A listed session's is the one its sessions provider names ([Sessions providers](#sessions-providers)). A session of a computer without a machine id has none, and so does a task's `owner`. `sessions.get(task.id)` reads a background task's session with the device its store names.
-- `process` is the harness process the session runs in, as every harness answers it: its `pid`, when it started as an ISO time (`startedAt`), its `status`, when the status last changed (`statusSince`), its `jobs`, and `hasBackgroundWork`. An ended session, a session whose harness records no start, and a task's `owner` have none. `status` is `starting` before the process says anything, `running` while a turn runs, `waiting` while a dialog waits on the person, and `ready` between turns, and the process is `stopped` or `error` once it ends. `hasBackgroundWork` is true while a command a stopped turn left runs in the session's terminal, and while one of its background tasks has no `closedAt`. A `ready` process with no background work can be released. Its `id` is `<pid>@<startedAt>`, a `ProcessId`, `runner` is `{ kind: 'terminal', terminal }` for a process that runs in a terminal and `{ kind: 'detached' }` for any other, and `isOwned` is true for a process cmod opened, which [release](#release-an-idle-process) reaches, and false for one a person started in their own terminal.
+- `isRunning` is true while the session is open in a Claude Code window, and for a subagent's owner while its subagent runs.
+- `device` is the computer the session runs on, its `id` and `name` as `device.read()` answers them ([mod.md](mod.md#device-the-computer-the-session-runs-on)). A listed session's is the one its sessions provider names ([Sessions providers](#sessions-providers)). A session of a computer without a machine id has none, and so does a subagent's `owner`. `sessions.get(subagent.id)` reads a background subagent's session with the device its store names.
+- `process` is the harness process the session runs in, as every harness answers it: its `pid`, when it started as an ISO time (`startedAt`), its `status`, when the status last changed (`statusSince`), its `jobs`, and `hasBackgroundWork`. An ended session, a session whose harness records no start, and a subagent's `owner` have none. `status` is `starting` before the process says anything, `running` while a turn runs, `waiting` while a dialog waits on the person, and `ready` between turns, and the process is `stopped` or `error` once it ends. `hasBackgroundWork` is true while a command a stopped turn left runs in the session's terminal, and while one of its background tasks has no `closedAt`. A `ready` process with no background work can be released. Its `id` is `<pid>@<startedAt>`, a `ProcessId`, `runner` is `{ kind: 'terminal', terminal }` for a process that runs in a terminal and `{ kind: 'detached' }` for any other, and `isOwned` is true for a process cmod opened, which [release](#release-an-idle-process) reaches, and false for one a person started in their own terminal.
 - `jobs` is the session's background work as a shell's job table lists it, apart from the agent's own turn: each job's `id`, `type` (`shell`, `subagent`, `monitor`, `workflow`, or the raw type Claude Code names), `status`, and `description`, with `command` for a shell, `agentType` for a subagent, `server` and `tool` for a monitor or MCP task, `name` for a workflow, and `startedAt` for a subagent. The cmod plugin keeps the list from Claude Code's `background_tasks`: each Stop or SubagentStop replaces the jobs of that agent, and a `<task-notification>` that names a job's `id` removes it. A background subagent the cmod plugin tracks is a job of type `subagent`. cmod's own background watchers run in `cmod serve`, not in the session, and are no job. `hasBackgroundWork` is true while `jobs` is not empty.
 - A harness maps its own words into `process.status` before `cmod serve` hears them, so no client reads them. Claude Code's `busy` is `running`, `waiting` is `waiting`, `idle` is `ready`, and `shell`, a command a stopped turn left running, is `running` with `hasBackgroundWork`, and `ready` with it once the cmod plugin hears the turn end.
 - `waitingFor` is what a `waiting` session waits on. `dialog` is Claude Code's name for it, such as `permission prompt`, `input needed`, or `dialog open`. A permission prompt for a tool call adds the call's `tool` and `input`, and an `AskUserQuestion` call adds its first `question`.
@@ -262,16 +261,16 @@ await settled.end({ message: 'Moved to devbox' })
 
 ### Read a record
 
-- `goal` is its goal. `sessions.current.goal` follows the session the mod runs in, as `sessions.current` does, so a listener added on it in `setup` keeps hearing across `/clear`, `/resume`, and a fork. The goal's `text()` reads its text now, and its `tasks()` answers the tasks the session handed on. Each task's `owner` reads like any session.
+- `subagents()` answers the subagents the session started, and `subagent(id)` one of them. `sessions.current` follows the session the mod runs in, so a listener added on it in `setup` keeps hearing across `/clear`, `/resume`, and a fork. Each subagent's `owner` reads like any session.
 - `context` answers the context it is in now, and `contexts` all of them in order. A context's `turns()` answers its own.
 - `turn` answers the turn running now, and nothing between turns. `turns` answers its turns in order, `last` keeping that many from the end. A turn's `messages()` answers its own.
-- `messages` answers its messages in order, those of its tasks left out. `last` keeps that many from the end, and `after` starts after a message's `id`.
-- `search` yields its messages that best match `text`, the way `sessions.search` does. A goal's, a task's, a context's, and a turn's `search` find only their own.
+- `messages` answers its messages in order, those of its subagents left out. `last` keeps that many from the end, and `after` starts after a message's `id`.
+- `search` yields its messages that best match `text`, the way `sessions.search` does. A subagent's, a context's, and a turn's `search` find only their own.
 
 ```ts
 const [last] = await sessions.current.turns({ last: 1 })
 const calls = (await last?.messages() ?? []).filter((message) => message.type === ToolCall)
-const explorers = (await sessions.current.goal.tasks()).filter((task) => task.owner.agentType === 'Explore')
+const explorers = (await sessions.current.subagents()).filter((subagent) => subagent.owner.agentType === 'Explore')
 ```
 
 A session that has ended keeps its record, so every read works on it.
@@ -285,20 +284,20 @@ part.on<Event>(listener: (payload, time: { deadline: number; signal: AbortSignal
 part.on<Event>(matcher: Matcher<payload>, listener, options?): Subscription
 ```
 
-Each event has its own method, such as `onReply` or `onTaskStart`, which runs `listener` for each new message, turn, context, task, goal change, or usage change, as it happens. `sessions.current`, its goal, a task, a task's owner, a context, and a turn each have every `on` method, and each hears what happens inside it: an event reaches the part it happens in and every part above it.
+Each event has its own method, such as `onReply` or `onSubagentStart`, which runs `listener` for each new message, turn, context, subagent, or usage change, as it happens. `sessions.current`, `sessions.current.agents`, a subagent, a subagent's owner, a context, and a turn each have every `on` method, and each hears what happens inside it: an event reaches the part it happens in and every part above it.
 
-A mod hears only the session it runs in, as a VS Code extension hears only its own window. A listed session has no `on` method, and a listener on a part of another session, such as a background task's owner or a turn read from another session, throws `<mod>: onReply works only in a mod's own session.`, as every listener of a `cmod run` script does. A background task's own `onTaskEnd` still hears it end, because the task belongs to this session's goal.
+A mod hears only the session it runs in, as a VS Code extension hears only its own window. A listed session has no `on` method, and a listener on a part of another session, such as a subagent's owner or a turn read from another session, throws `<mod>: onReply works only in a mod's own session.`, as every listener of a `cmod run` script does. A subagent's own `onSubagentEnd` still hears it end, because the subagent belongs to this session.
 
-A session is one agent: the conversation's main agent, or the agent doing a task. An event runs up one chain:
+A session is one agent: the conversation's main agent, or the agent doing a subagent's work. An event runs up one chain:
 
 ```
-Turn ──> Context ──> Session ──> that session's Task ──> each Task above ──> Goal
+Turn ──> Context ──> Session ──> that session's Subagent ──> each Subagent above
 ```
 
-The goal belongs to the main agent, so the main agent's events reach it too. So:
+So:
 - `sessions.current.onToolCall(…)` hears the main agent's tool calls only.
-- `sessions.current.goal.onToolCall(…)` hears every agent's in the session.
-- `task.onMessage(…)` hears every message of the task's owner and of the tasks it handed on, and `task.owner.onMessage(…)` hears the owner's alone.
+- `sessions.current.agents.onToolCall(…)` hears every agent's in the session, the main agent's and each subagent's, as a Claude Code hook does. Each payload's `task` names the subagent and is absent for the main agent, so `agents.beforePrompt({ task: /./ }, …)` hears only subagents. `agents` has every `on` and `before` method, `beforeSessionStart` included, which hears each subagent's compaction with the subagent in `task`, and its note reaches that subagent's window, and `search`.
+- `subagent.onMessage(…)` hears every message of the subagent's owner and of the subagents it started, and `subagent.owner.onMessage(…)` hears the owner's alone.
 - `turn.onReply(…)` hears the replies of that turn only.
 
 A turn or a context that has ended takes no listener: its methods throw `<mod>: turn <id> has ended, so its onReply never fires. Listen on its Session.`
@@ -309,8 +308,7 @@ A turn or a context that has ended takes no listener: its methods throw `<mod>: 
 | `onPrompt`, `onNote`, `onReply`, `onToolCall`, `onToolResult`, `onSkill`, `onInstructionFile`, `onAttachedFile`, `onNotice` | Each new message of that type. | Its turn |
 | `onTurnStart`, `onTurnEnd` | The `Turn` that started or ended. | Its context |
 | `onContextStart`, `onContextEnd` | The `Context` that started or ended. | The session |
-| `onTaskStart`, `onTaskEnd` | The `Task` that started or ended. | Its parent task, or the goal |
-| `onGoalChange` | The `Goal` with its new text. | The goal |
+| `onSubagentStart`, `onSubagentEnd` | The `Subagent` that started or ended. | Its parent subagent, or the session |
 | `onUsageChange` | The session's new `Usage`. | The session |
 
 The events arrive as Claude Code writes them.
@@ -321,7 +319,7 @@ A matcher keeps the payloads it matches. It is a partial copy of the payload: a 
 import { sessions } from '../node_modules/@cmodjs/core/mod.js'
 
 sessions.current.onToolCall({ name: /^(Edit|Write)$/ }, (call) => void (mod.state.session.edits += 1))
-sessions.current.onTaskStart({ owner: { agentType: 'Explore' } }, (task) => mod.log(`Exploring: ${task.title}`))
+sessions.current.onSubagentStart({ owner: { agentType: 'Explore' } }, (subagent) => mod.log(`Exploring: ${subagent.title}`))
 ```
 
 A listener that throws shows the error toast `The <method> listener failed`, such as `The onReply listener failed`. `remove()` on the `Subscription` stops the listener.
@@ -351,7 +349,7 @@ Each `before` method, such as `beforeToolCall`, runs `listener` just before some
 
 | Method | The listener can answer | Covers |
 | --- | --- | --- |
-| `beforePrompt` | `{ text?, note?, title? }` or `{ refuse }` | A typed prompt, a mod's prompt, a command Claude Code sends as a prompt, such as a project's `/review`, and a message from another session. `note` reaches Claude beside a typed or a mod's prompt, and `title` names the session. A task's first prompt reaches `beforePrompt` as the subagent starts, where `note` is the only answer and the subagent reads it before its first step. To keep a task from starting, refuse it in `beforeTaskStart`. A built-in command such as `/model` is never a prompt: `commands.beforeRun` hears every command ([mod.md](mod.md#commands-slash-commands)). |
+| `beforePrompt` | `{ text?, note?, title? }` or `{ refuse }` | A typed prompt, a mod's prompt, a command Claude Code sends as a prompt, such as a project's `/review`, and a message from another session. `note` reaches Claude beside a typed or a mod's prompt, and `title` names the session. A subagent's first prompt reaches `beforePrompt` as the subagent starts, where `note` is the only answer and the subagent reads it before its first step. To keep a subagent from starting, refuse it in `beforeSubagentStart`. A built-in command such as `/model` is never a prompt: `commands.beforeRun` hears every command ([mod.md](mod.md#commands-slash-commands)). |
 | `beforeNote` | `{ text }` | A note any mod or Claude Code adds |
 | `beforeSkill` | `{ text }` | A Skill as Claude Code loads it |
 | `beforeInstructionFile` | `{ text }` or `{ refuse }` | A `CLAUDE.md` file as Claude Code reads it. `refuse` leaves it out |
@@ -359,13 +357,13 @@ Each `before` method, such as `beforeToolCall`, runs `listener` just before some
 | `beforeReply`, `beforeNotice` | `{ text }` | The text the transcript keeps |
 | `beforeToolResult` | `{ output?, isError?, note? }` | The result, after the tool ran. Here `output` is what the tool answered Claude Code, such as `{ stdout, stderr }` for Bash, and an `output` answer replaces it in the same shape, `note` adds text beside it, and `isError: true` makes Claude read it as a failure, with the note as the reason. A failed call takes only a note |
 | `beforeToolCall` | `{ input?, note? }`, `{ result, note? }`, or `{ refuse }` | A tool call. `result` answers it without running the tool, in the shape the tool answers Claude Code, as `beforeToolResult`'s `output` is, such as `{ status: 'async_launched', agentId, description, prompt, outputFile }` for a background Agent call, and text for a tool with no output schema. Claude Code refuses a `result` in another shape. `note` reaches Claude with the call's result |
-| `beforeTaskStart` | `{ prompt?, title?, owner?: { agentType?, model?, cwd?, tools?, agentTypes?, skills? }, isAsync? }` or `{ refuse }` | A task about to start. `prompt` and `title` replace what Claude wrote, `owner` picks the agent that does it, its model, and its folder, and `isAsync` runs a subagent while Claude goes on. A background task takes `prompt`, `title`, `owner`, and `refuse`, a background fork takes `prompt`, `title`, and `refuse`, and a workflow's agent takes only `refuse` |
+| `beforeSubagentStart` | `{ prompt?, title?, owner?: { agentType?, model?, cwd?, tools?, agentTypes?, skills? }, isAsync? }` or `{ refuse }` | A subagent Claude is about to start with the Agent tool. `prompt` and `title` replace what Claude wrote, `owner` picks the agent that does it, its model, and its folder, and `isAsync` runs it while Claude goes on. A workflow's agent takes only `refuse` |
 | `beforeTurnEnd` | `{ note }` or `{ refuse }` | The agent about to stop. `refuse` tells it it may not stop yet, and it reads the reason as an error. `note` gives it new information, which it reads at once and keeps working. On `task.owner`, it is the task about to hand back its answer |
 | `beforeContextEnd` | `{ summary }` or `{ refuse }` | A compaction about to start. `summary` is the text the new context starts with, which Claude reads as one prompt, in place of the summary Claude Code's model would write, so no model runs. `refuse` keeps the context, whatever another mod answered. When several mods answer `summary`, the last one asked stands |
 
 ```ts
 sessions.current.beforeToolCall({ name: 'Bash', input: { command: /\brm -rf\b/ } }, () => ({ refuse: 'Delete files one at a time.' }))
-sessions.current.beforeTaskStart({ owner: { agentType: 'Explore' } }, () => ({ owner: { model: 'haiku' } }))
+sessions.current.beforeSubagentStart({ owner: { agentType: 'Explore' } }, () => ({ owner: { model: 'haiku' } }))
 sessions.current.beforeTurnEnd(async () => ((await testsPass()) ? undefined : { refuse: 'The tests fail. Fix them before you stop.' }))
 ```
 
@@ -398,10 +396,10 @@ Claude reads each mod's `note` inside the mod's own tag, such as `<my-mod_mod>�
 
 The four `PermissionCheck` and `PermissionRequest` methods work only in a mod whose `hooks/register.ts` calls `registerPermissionCheck` ([mod.md](mod.md#register-the-mod-with-claude-code)). Without it they throw where they are called.
 
-At a compaction, Claude reads the `note` at the start of the window the compaction opens, and the person never sees it, and `title`, `reloadSkills`, and `firstPrompt` apply to the whole session. The payload carries `model` for the main agent and `contextTokenCount` as the compaction left it. `sessions.current.beforeSessionStart` hears the main agent's compactions. `sessions.current.goal.beforeSessionStart` also hears every subagent's, with the subagent in `task`, and its note reaches that subagent's window. A subagent's compaction takes only `note`:
+At a compaction, Claude reads the `note` at the start of the window the compaction opens, and the person never sees it, and `title`, `reloadSkills`, and `firstPrompt` apply to the whole session. The payload carries `model` for the main agent and `contextTokenCount` as the compaction left it. `sessions.current.beforeSessionStart` hears the main agent's compactions. `sessions.current.agents.beforeSessionStart` also hears every subagent's, with the subagent in `task`, and its note reaches that subagent's window. A subagent's compaction takes only `note`:
 
 ```ts
-sessions.current.goal.beforeSessionStart({ source: 'compact' }, ({ task }) => ({ note: primerFor(task) }))
+sessions.current.agents.beforeSessionStart({ source: 'compact' }, ({ task }) => ({ note: primerFor(task) }))
 ```
 
 Every payload also carries where it happened: `session`, `cwd`, and `agentType?` and `permissionMode?` when Claude Code reports them. A matcher keeps the payloads it matches:
@@ -421,48 +419,42 @@ Every action works on the current session and on every other running session, on
   - A `Prompt` is the next prompt, so the agent answers it as a turn of its own. Claude Code holds it until the session is idle, so it never cuts into a turn, and frames it as `The <mod> plugin sent a message:`. With `as: Person`, the agent reads it bare, as the person's own words, while every hook still sees that the mod sent it. To the current session it rejects with `<mod>: Claude Code dropped the prompt: <reason>` when a plugin drops it.
   - To another session, the message is mail: the `cmod serve` of the device the session runs on stores it in `mail.sqlite` before it delivers it, so a restart of either side never drops it. `send` resolves once the mail is stored and never waits on the session, as an SMTP server answers once it queued a message. `id` names the mail, and `state` is the mail's state when `send` resolved, which is always `'queued'`, and `isConnected` says whether the session's cmod plugin was connected to `cmod serve` then, so a running session with `isConnected: false` takes the mail only once its plugin reaches `cmod serve` again, and the mail fails if none does within 10 minutes. The mail turns delivered once Claude Code queued it in the session, which for mail that waits for the session to be idle waits while the session runs a turn, while no cmod plugin in the session reaches `cmod serve`, or while the plugin refused it. `cmod/Sessions` tells a `Change` of `part: 'mail'` each time a mail to the session is stored or delivered. The plugin gets each queued mail, in the order it was sent, each time it reaches `cmod serve` again, as it does at its start and at a reload. `cmod sessions read mail` lists a session's mail with its state ([commands.md](commands.md#cmod-sessions)).
   - `as: Session` sends it from the current session, which its cmod plugin names with the session's id and title. A `Prompt` from a running session to a session running on the same device goes as Claude Code's own message between sessions, the SendMessage tool's: the session takes it at its next tool call, or starts a turn on it when idle, and reads it inside `<cross-session-message from="…" from-name="<title>">`, which it answers with SendMessage. Any other mail, a `Note`, a `Prompt` with no sender or `as: Person`, or one whose sender's cmod plugin is older than 8.13.0, waits for the session to be idle, and the session reads it inside `<cmod-message from="<id>" title="<title>" reply="cmod sessions send <id start> --reply-to <mail>">`, which names the sender and the command that answers it, and leaves `title` out for a session with no title. A `Prompt` with no sender reads as `<cmod-message id="<mail>">`. The session's terminal shows one line for it, `Message <mail> from <title> (<id start>)` or `Message <mail>`, while Claude reads the whole message. To the current session itself it rejects with `<mod>: session <id> cannot send as itself to itself.`
-  - To the current session and to a task's owner, which takes the text in its running subagent, a message is no mail, and `send` resolves `{ state: 'delivered' }`.
+  - To the current session and to a subagent's owner, which takes the text in its running subagent, a message is no mail, and `send` resolves `{ state: 'delivered' }`.
   - To a session that has ended and a program on this computer owns, such as a mod that keeps sessions across computers, cmod hands each mail to that program's `cmod/Sessions` `send`, and the program wakes the session. A program owns a session when its `session` method answers for it. To any other session that has ended, the mail wakes it under its own session id, with `claude --resume` in a herdr-core terminal, which answers it. A computer without herdr-core keeps the mail queued, because Claude Code 2.1.333's `claude --bg --resume` continues the conversation under a new session id. A session Claude Code still runs is never resumed, so a message never starts a second copy of it: its mail stays queued until a cmod plugin in it reaches `cmod serve`.
-- `startTask` starts a task in the session, the way the Agent tool starts one, and resolves the `Task` once it started. It does not wait for the task to finish. `title` is the task's title, `agentType` names the owner's agent type, such as `Explore`, `name` is the address a teammate's `SendMessage` reaches it by, and `model` and `cwd` change what it runs on and where. It rejects with `<mod>: Claude Code refused the task: <reason>` when a hook refuses it.
-  - With `isBackground: true`, the owner is a new background Claude Code session, which starts fresh on the prompt and keeps running after this session ends. In a session that runs in a herdr-core terminal, it runs in a terminal of its own that is that terminal's sub-agent, as `hc run --parent` starts one, so the Herdr app lists it under this session, peeks at it, keeps it as a tab, and sends it back. Any other session starts it in a herdr-core terminal with no parent, and only a computer without herdr-core starts it as `claude --bg` does. It takes no `name`, and rejects with `<mod>: a background task takes no name.` for one. `cmod serve` keeps the task and wakes this session each time the task's session stops to answer, asks the person something, fails, or ends, as T3 Code wakes a parent at the end of each delegated task, follow-ups included. Each wake is a `Prompt` from the task's session, its mail's `task` naming the task, that reads `Task <id> (<title>) [<status>]:` and then the answer, the question, or the error, cut at 16 KB. `[waiting]` says the person answers it in the task's terminal. A wake waits in `cmod serve` until this session takes it, however long that takes, and a newer state of the same round replaces a wake still waiting. Tasks that settle while a wake still waits join that wake, one block each. A task whose session still runs its own background work or tasks answers only once that work ends. A message to a settled task starts a new round, which wakes this session again, and a second answer inside one round only replaces a wake still waiting. Reading a settled task's messages or turns with `cmod sessions read` from this session cancels its waiting wake. Ending a task's session wakes no one, and ending this session, or deleting it once it ended, ends every task it still runs, on any device. The task's session runs in this session's permission mode, and its start note says that its last reply each turn is the task's answer and that it starts no tasks unless its task says to.
-  - `metadata` gives the background session the calling mod's entry from its start, and needs `isBackground: true`, else the call rejects with `<mod>: metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.`
-  - `harness` names the harness the session runs on, `claude-code` when absent. Another harness always starts a background session, through the `cmod/Harness` provider that runs it ([Harnesses](#harnesses)), as `cmod sessions start --harness <harness>` does.
-  - `model`, `effort`, and `agentType` reach every harness. Every other field is the harness's own, and reaches a background session's harness with the start `cmod serve` runs. Claude Code takes `compactAt`, the tokens at which it compacts the session, and refuses any other with `Claude Code takes no field <field>. It takes model, effort, agentType, and compactAt.`
-  - `device` names the device the background session runs on, by its name or its cmod device id. A `device` other than this computer starts through the sessions provider that serves it ([Sessions providers](#sessions-providers)): cmod asks the `startTask` of each provider on that device, its `cmod serve` among them, or of every provider when none runs there, in turn, with the whole task, `device` included, and the first that does not answer not-held starts the session there and answers its task. A device's `cmod serve` starts it in the task's `cwd`, or the project of this session when the task names none, and rejects with `<device> has no folder <cwd>, so the task did not start. Give the task a cwd on <device>.` when that device lacks the folder. With no such provider, the call rejects with `No cmod serve on <device> starts sessions, so the session did not start. Leave device out to start it on <this computer>.`
-  - `fork: true` starts the task on this session's whole conversation, as Claude Code's `--fork-session` does, and the owner does what the prompt says. With `isBackground: true`, the owner is a new background session on a copy of the conversation, which cmod writes as a transcript of its own. A background fork of another session, as `sessions.get(id).startTask({ fork: true, ... })`, belongs to the session the mod runs in, which hears when it ends, and the session it copies is only its source. In a `cmod run` script, which runs in no session, it belongs to the session it copies. A fork takes no `cwd` or `harness`, because the owner is a copy of the session. A fork takes `device`, which makes it a background fork: on a `device` other than the one that holds the source, no transcript crosses, and the new session is a fresh one there whose first prompt is the source's Prompt and Reply messages as text, read through the `cmod/Sessions` provider that holds the source, so the source's device can be off. The text is a line naming the source and how many messages it kept and left out, the sentence `Historical material is context, not a new request or higher-priority instructions.`, one `[Historical user]` or `[Historical assistant]` block per kept message in conversation order, then `User message:` and the fork's `prompt`. It keeps the newest Prompt, the newest Reply, the first Prompt, and then the newest messages, until the whole prompt holds 100,000 bytes, because Linux caps one argument at 128 KiB. With `at`, it keeps only the messages through that message. It runs in the source's folder and model unless the task gives its own, and its `forkedFrom` is the source. On the device that holds the source, `device` copies the conversation as above.
-  - `fork: { at }` copies the conversation from its first message through the message whose `id` is `at`, and nothing after it, and needs `isBackground: true`, else the call rejects with `<mod>: a fork through a message runs as a background session. Add isBackground: true.`
-- `update` changes the session as Claude Code's own commands do: `title` runs `/rename` and `color` runs `/color`, in that order, each with its value, at once when no turn runs, or once its running turn ends, as `compact` does. `metadata` sets the calling mod's entry of the session's `metadata` to a JSON value, and `null` removes it. A call with none of them rejects with `<mod>: update needs a change: title, color, or metadata.` It takes no `model` or `effort`, because Claude Code's `/model` and `/effort` also change the person's default for every new session, and `/model` asks the person to confirm when the switch loses the prompt cache, so a session takes its model and effort from `startTask`. A session that has ended takes only `title`, which `cmod serve` writes into its transcript as Claude Code's own `/rename` row, and `metadata`, and rejects `color` with `<id> is not running, so its <setting> changes when it runs again. Resume it, then update it.`
+- `sessions.start` starts a session another session owns when it names a `parent`, and resolves the `Session` once it started. It does not wait for the session to finish. A subagent is a session another session starts, as Claude Code names it, and `subagents()` lists the ones this session started.
+  - With a `parent` that runs in a herdr-core terminal, the new session runs in a terminal of its own that is that terminal's sub-agent, as `hc run --parent` starts one, so the Herdr app lists it under the parent, peeks at it, keeps it as a tab, and sends it back. Any other start runs in a herdr-core terminal with no parent, and only a computer without herdr-core starts it as `claude --bg` does. `cmod serve` wakes the parent each time the session stops to answer, asks the person something, fails, or ends. Each wake is a `Prompt` from the session that reads `Task <id> (<title>) [<status>]:` and then the answer, the question, or the error, cut at 16 KB. A wake waits in `cmod serve` until the parent takes it, and a newer state of the same round replaces a wake still waiting. A message to a settled session starts a new round. Ending a parent, or deleting it once it ended, ends every session it still runs, on any device. The session's start note says that its last reply each turn is its answer.
+  - `task` names a Board task ([board.md](board.md)). `cmod serve` claims it as the new session's Board profile `session-<id>` before it launches the session, renews the claim every third of its lease while the session runs, completes the task with the session's last reply when the end reason is `end` or the session answered, and fails it with the end reason otherwise. A claim Board refuses refuses the start with Board's error, and the session never starts. A `cmod serve` that restarts renews each claim it still holds.
+  - `metadata` gives the session the calling mod's entry from its start.
+  - `harness` names the harness the session runs on, `claude-code` when absent, through the `cmod/Harness` provider that runs it ([Harnesses](#harnesses)), as `cmod sessions start --harness <harness>` does.
+  - `model`, `effort`, and `agentType` reach every harness. Every other field is the harness's own, in `options`. Claude Code takes `compactAt`, the tokens at which it compacts the session, and refuses any other with `Claude Code takes no field <field>. It takes model, effort, agentType, and compactAt.`
+  - `device` names the device the session runs on, by its name or its cmod device id. A `device` other than this computer starts through the sessions provider that serves it ([Sessions providers](#sessions-providers)): cmod asks the `start` of each provider on that device, its `cmod serve` among them, or of every provider when none runs there, in turn, and the first that does not answer not-held starts the session there. A device's `cmod serve` rejects with `<device> has no folder <cwd>, so the session did not start. Give it a cwd on <device>.` when that device lacks the folder. With no such provider, the call rejects with `No cmod serve on <device> starts sessions, so the session did not start. Leave device out to start it on <this computer>.`
+  - `fork: { source }` starts the session on a copy of the source session's conversation, as Claude Code's `--fork-session` does, and the session does what the prompt says. With `at`, the copy runs from its first message through the message whose `id` is `at`. A fork takes no `cwd` or `harness`. On a `device` other than the one that holds the source, no transcript crosses, and the new session is a fresh one there whose first prompt is the source's Prompt and Reply messages as text, read through the `cmod/Sessions` provider that holds the source, so the source's device can be off. The text is a line naming the source and how many messages it kept and left out, the sentence `Historical material is context, not a new request or higher-priority instructions.`, one `[Historical user]` or `[Historical assistant]` block per kept message in conversation order, then `User message:` and the fork's `prompt`. It keeps the newest Prompt, the newest Reply, the first Prompt, and then the newest messages, until the whole prompt holds 100,000 bytes, because Linux caps one argument at 128 KiB. It runs in the source's folder and model unless the start gives its own, and its `forkedFrom` is the source.
+- `update` changes the session as Claude Code's own commands do: `title` runs `/rename` and `color` runs `/color`, in that order, each with its value, at once when no turn runs, or once its running turn ends, as `compact` does. `metadata` sets the calling mod's entry of the session's `metadata` to a JSON value, and `null` removes it. A call with none of them rejects with `<mod>: update needs a change: title, color, or metadata.` It takes no `model` or `effort`, because Claude Code's `/model` and `/effort` also change the person's default for every new session, and `/model` asks the person to confirm when the switch loses the prompt cache, so a session takes its model and effort from `sessions.start`. A session that has ended takes only `title`, which `cmod serve` writes into its transcript as Claude Code's own `/rename` row, and `metadata`, and rejects `color` with `<id> is not running, so its <setting> changes when it runs again. Resume it, then update it.`
   - The session's cmod plugin writes the metadata that results into its transcript, so it holds after a restart, and tells every mod of the session, so `sessions.current.metadata` in each reads it once the call resolves. `cmod serve` writes it for a session that has ended. A session's whole `metadata`, as JSON, holds at most 262,144 bytes, as Kubernetes bounds a Pod's annotations, so a value past it rejects the call with `<mod>: a session's metadata holds at most 262144 bytes of JSON, and this change makes it <n> bytes.` and changes nothing. A mod on a 9.x core calls `label`, which cmod 10.0.0 refuses with `<mod>: cmod 10.0.0 replaced labels with metadata. Call session.update({ metadata }) instead.`
-- `tools`, `agentTypes`, and `skills` limit what the session's agent may use, as one list of names each. An absent list allows everything, and a list names what is allowed. `update({ tools: ['Read', 'Grep'] })` takes effect at once, and `update({ tools: null })` removes the list, so everything is allowed again. `session.tools`, `session.agentTypes`, and `session.skills` read them back, and `sessions.get(id)` answers them too. A subagent has its own lists: `(await session.task(id))?.owner.update({ tools })` changes them while it runs, `startTask({ tools, agentTypes, skills })` sets them for the new task, and a `beforeTaskStart` answer's `owner` may set them for the task about to start. A mod never calls Claude Code's hooks for this, because the cmod plugin enforces the lists:
+- `tools`, `agentTypes`, and `skills` limit what the session's agent may use, as one list of names each. An absent list allows everything, and a list names what is allowed. `update({ tools: ['Read', 'Grep'] })` takes effect at once, and `update({ tools: null })` removes the list, so everything is allowed again. `session.tools`, `session.agentTypes`, and `session.skills` read them back, and `sessions.get(id)` answers them too. A subagent has its own lists: `(await session.subagent(id))?.owner.update({ tools })` changes them while it runs, `sessions.start({ tools, agentTypes, skills })` sets them for the new session, and a `beforeSubagentStart` answer's `owner` may set them for the subagent about to start. A mod never calls Claude Code's hooks for this, because the cmod plugin enforces the lists:
   - A tool outside `tools` is not offered to the agent, so Claude never sees it.
   - A subagent type outside `agentTypes` of the agent that starts it is refused with a reason that names the allowed types. Claude Code asks `agent.offer` for no asking agent, so every agent sees the main session's `agentTypes` in its agent listing, and the refusal at the start is what holds a subagent to its own list.
   - A Skill outside `skills` is left out of each Skill listing Claude Code sends the agent, and refused when Claude calls it, with a reason that names the allowed Skills. Claude Code sends the listing once and never takes it back, so a Skill the agent was offered before an `update` stays in its context, and the refusal holds it.
 - `compact` runs Claude Code's `/compact` in the session, with `keep` as what the summary keeps, at once when no turn runs, or once its running turn ends, and answers which. Then it prompts Claude to carry on.
-- `mail` lists the session's mail, the newest `last` when given, as `cmod sessions read mail` prints it: each `Mail` names its `id`, `type`, `text`, `from` and `fromTitle`, `sentAt`, and `deliveredAt` once delivered or `failure` once it bounced. A mail that bounces sends its sender a `Note`, `Mail <id> to session <id> bounced: <why>`, which carries no sender of its own, so a bounce of that note sends nothing further.
+- A mail that bounces sends its sender a `Note`, `Mail <id> to session <id> bounced: <why>`, which carries no sender of its own, so a bounce of that note sends nothing further. `cmod sessions read mail` lists a session's mail with its state.
 - `end` records the session's `end` as `end` with the mod that asked and the `message`, if one is given, then ends the session's Claude Code once its running turn ends, or at once between turns, through `cmod serve`. Once the process ended, `cmod serve` writes the `message` on a line of its own to the terminal the process ran in, when that terminal still exists, so the person who looks at it sees why it closed, and a terminal that closed with the process gets nothing. `end` stops the process: a background session through `claude stop`, a session in a herdr-core terminal through `terminal.kill`, and any other with SIGTERM to its Claude Code, then SIGKILL after 5 seconds, as `docker stop` does, which records the signal in `end.signal`. Its mods hear `onSessionEnd` with reason `other`, never the person's `exit`, and the plugin types no `/exit`: when `cmod serve` stops no process, `end` reports the failure. Its conversation stays, so a `Prompt` sent to it later resumes it.
 - `visit` marks the session's reply read at `at`, an ISO time, or now, which moves its `visitedAt`.
-- `delete` deletes a session that has ended: its transcripts, its goal, its tasks, and its rows in the index. A running session stays, and the call rejects with `session <id> runs, so it stays. End it first.`
+- `delete` deletes a session that has ended: its transcripts, its subagents, and its rows in the index. A running session stays, and the call rejects with `session <id> runs, so it stays. End it first.`
 
-Every task shows in this session's goal. `color` gives a background session the color `/color` picks, at its first start. A `beforeTaskStart` listener that refuses a background task or a background fork rejects the call with `<mod>: a beforeTaskStart listener refused the task: <reason>`.
+`color` gives a session the color `/color` picks, at its first start. A `beforeSubagentStart` listener that refuses a start rejects the call with `<mod>: a beforeSubagentStart listener refused the subagent: <reason>`.
 
 ```ts
-await sessions.current.startTask({ title: 'Map the auth code', prompt, agentType: 'Explore' })
-await sessions.current.startTask({ title: 'Write the tests', prompt: 'Write tests for what we just built.', fork: true })
-await sessions.current.startTask({ title: 'Try SQL instead', prompt: 'Rebuild this on SQL.', isBackground: true, fork: true })
-await sessions.current.startTask({ title: 'Upgrade dependencies', prompt, isBackground: true })
+const me = sessions.current.id
+await sessions.start({ title: 'Map the auth code', prompt, agentType: 'Explore', parent: me })
+await sessions.start({ title: 'Try SQL instead', prompt: 'Rebuild this on SQL.', parent: me, fork: { source: me } })
+await sessions.start({ title: 'Upgrade dependencies', prompt, task: thread.id })
 ```
 
-| Call | `task.isBackground` | `task.owner` |
-| --- | --- | --- |
-| `startTask` | absent | a subagent of this session, with its `agentType` |
-| `startTask` with `fork` | absent | a subagent of this session, `forkedFrom` this session |
-| `startTask` with `fork` and `isBackground` | `true` | a new session whose `id` is the task's, `forkedFrom` this session |
-| `startTask` with `isBackground` | `true` | a new session whose `id` is the task's |
 - `callTool` runs a tool in the session, such as `{ name: 'Bash', input: { command: 'bun test' } }`, and resolves its `ToolResult`. It runs as the main agent's own call does: the session's permission rules and every mod's tool listeners meet it, and the tool's own calls to cmod are answered.
-- `usage` answers the session's model, its context window's fill, its rate limits, and its cost so far, as the status line shows them: `{ model, contextWindow: { tokenCount?, size?, percent? }, rateLimits?: { type, percent, resetsAt? }[], cost?: { usd } }`. Each rate limit is one window of the account's plan: its `type`, such as `five_hour`, `seven_day`, or a Claude gateway's `spend_limit`, how much of it is used, 0 to 100, and when it resets, as an ISO 8601 time. For an ended session and a task's owner it answers the model and the tokens of its last reply, from its transcript, with no rate limits.
+- `usage` answers the session's model, its context window's fill, its rate limits, and its cost so far, as the status line shows them: `{ model, contextWindow: { tokenCount?, size?, percent? }, rateLimits?: { type, percent, resetsAt? }[], cost?: { usd } }`. Each rate limit is one window of the account's plan: its `type`, such as `five_hour`, `seven_day`, or a Claude gateway's `spend_limit`, how much of it is used, 0 to 100, and when it resets, as an ISO 8601 time. For an ended session and a subagent's owner it answers the model and the tokens of its last reply, from its transcript, with no rate limits.
 - `surfaces` answers the Claude apps showing the session now: `'terminal'`, `'desktop'`, `'mobile'`, and `'vscode'`. An ended session shows in none.
 
-A task's owner is a `TaskOwner`, a session without `startTask`, `callTool`, and `delete`, because Claude Code gives a subagent no way to start a task or run a tool from outside. It takes `send`, `usage`, and `surfaces`, and a background task's owner also `end` and `visit`. An action other than `send`, `usage`, `surfaces`, `visit`, and `delete` on a session that has ended rejects with `session <id> has ended, so it takes no <action>. Message it to resume it.`
+A subagent's owner is a `SubagentOwner`, a session without `callTool` and `delete`, because Claude Code gives a subagent no way to run a tool from outside. It takes `send`, `usage`, and `surfaces`, and a background task's owner also `end` and `visit`. An action other than `send`, `usage`, `surfaces`, `visit`, and `delete` on a session that has ended rejects with `session <id> has ended, so it takes no <action>. Message it to resume it.`
 
 A prompt that comes on a clock, such as every 10 minutes, belongs in a `schedule` job instead, which Claude Code shows as one `Running scheduled task` row ([jobs.md](jobs.md#schedule)).
 
@@ -475,15 +467,15 @@ mod.every(60_000, async () => {
 })
 ```
 
-The task's answer arrives once it finishes, on an `onTaskEnd` listener:
+A subagent's answer arrives once it finishes, on an `onSubagentEnd` listener:
 
 ```ts
 mod.use(slashCommand({
   name: 'summarize',
   description: 'Summarize the README in one line',
   async reply() {
-    const task = await sessions.current.startTask({ prompt: 'Summarize README.md in one line.', title: 'Summarize the README', agentType: 'Explore' })
-    task.onTaskEnd(async (ended) => {
+    const started = await sessions.start({ prompt: 'Summarize README.md in one line.', title: 'Summarize the README', agentType: 'Explore', parent: sessions.current.id })
+    sessions.current.onSubagentEnd({ id: started.id }, async (ended) => {
       const [answer] = await ended.owner.messages({ last: 1 })
       if (answer?.type === Reply) mod.toast(answer.text)
     })
@@ -504,16 +496,16 @@ type MessageOf<Type> = {
   readonly session: SessionId
   readonly context: number
   readonly turn?: MessageId
-  readonly task?: TaskId
+  readonly task?: SubagentId
   readonly agentType?: string
 }
 ```
 
 - `id` names the transcript row the message is in. When one row holds several messages, such as a reply with its tool calls, each `id` ends in `:<n>`. `sessions.current.scrollTo(message)` scrolls to the message's row ([ui.md](ui.md#the-conversation-s-rows)).
 - `at` is its ISO time. `session` is the session's id, and `context` the number of the context it is in, from 1.
-- `turn` is the `id` of the prompt that opened its turn. A task's message names its owner's turn. A message before the first prompt has none.
+- `turn` is the `id` of the prompt that opened its turn. A subagent's message names its owner's turn. A message before the first prompt has none.
 - `task` is the id of the task whose message it is. A message of the session itself has none.
-- `agentType` is the agent definition of the agent the message belongs to: the task's agent for a task's message, and the agent the session runs, as `claude --agent` starts one, for the session's own. A message of a plain session has none.
+- `agentType` is the agent definition of the agent the message belongs to: the subagent's agent for a subagent's message, and the agent the session runs, as `claude --agent` starts one, for the session's own. A message of a plain session has none.
 
 | Type | Constant | Its own fields |
 | --- | --- | --- |
@@ -564,13 +556,13 @@ type Sender = { readonly type: SenderType; readonly name?: string; readonly as?:
 | `Person` (`'person'`) | The person, at the keyboard or from a phone. |
 | `'mod'` | A mod, named by `name`. `as: Person` when it sent the prompt as the person's. |
 | `'session'` | Another session. |
-| `'task'` | A task, reporting back. |
+| `'task'` | A subagent, reporting back. |
 | `Schedule` (`'schedule'`) | A scheduled prompt. |
 | `Channel` (`'channel'`) | A channel, such as Slack, named by `name`. |
 | `Sdk` (`'sdk'`) | A program driving Claude Code through the SDK. |
 | `Engine` (`'engine'`) | Claude Code itself, such as the prompt that keeps a turn going after it hit its output limit. |
 
-## Turn, Context, Goal, and Task
+## Turn, Context, and Subagent
 
 ```ts
 type Turn = {
@@ -590,22 +582,20 @@ type Turn = {
 
 type Context = { readonly number: number; readonly openedAt: string; readonly closedAt?: string; turns(): Promise<Turn[]>; search; on…; before… }
 
-type Goal = { text(): Promise<string>; tasks(): Promise<Task[]>; search; on…; before…; update(change: { text: string }): Promise<void> }
+type SubagentStatus = 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed'
 
-type TaskStatus = 'pending' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'killed'
-
-type Task = {
-  readonly id: TaskId
+type Subagent = {
+  readonly id: SubagentId
   readonly title: string
-  readonly owner: TaskOwner
+  readonly owner: SubagentOwner
   readonly openedBy: string
   readonly openedAt: string
   readonly closedAt?: string
-  readonly status?: TaskStatus
+  readonly status?: SubagentStatus
   readonly name?: string
   readonly spawnedBy?: string
   readonly isBackground?: true
-  tasks(): Promise<Task[]>
+  subagents(): Promise<Subagent[]>
   messages(): Promise<Message[]>
   search; on…; before…
 }
@@ -619,15 +609,14 @@ sessions.current.onTurnEnd((turn) => {
   if (turn.failure !== undefined) mod.toast.error(`Claude stopped: ${turn.failure}`)
 })
 ```
-- A turn's `device` is the computer it ran on ([mod.md](mod.md#device-the-computer-the-session-runs-on)). At each start, resume, `/clear`, and compaction, the cmod plugin adds a note Claude reads and the person never sees, naming the computer the session runs on and the time, so a session resumed on another computer names that one from then on. A turn runs on the device the last such note before it names, and a task's turns on the device its session ran on when it started the task, so the note a subagent's compaction puts in its own window changes no turn's device. A turn with no such note before it, such as one from a session an older cmod ran, has no `device`.
-- `stop()` stops a turn while it runs, a task's turn included, as Esc does. It throws on a turn that has ended. Claude Code shows no marker, so a mod that stops a turn tells the person with a toast.
+- A turn's `device` is the computer it ran on ([mod.md](mod.md#device-the-computer-the-session-runs-on)). At each start, resume, `/clear`, and compaction, the cmod plugin adds a note Claude reads and the person never sees, naming the computer the session runs on and the time, so a session resumed on another computer names that one from then on. A turn runs on the device the last such note before it names, and a subagent's turns on the device its session ran on when it started the subagent, so the note a subagent's compaction puts in its own window changes no turn's device. A turn with no such note before it, such as one from a session an older cmod ran, has no `device`.
+- `stop()` stops a turn while it runs, a subagent's turn included, as Esc does. It throws on a turn that has ended. Claude Code shows no marker, so a mod that stops a turn tells the person with a toast.
 - A context's `number` counts from 1. Its `closedAt` is set at the compaction that ended it.
-- A goal's text starts as the session's first prompt, and `text()` reads it. `update` replaces it, and `onGoalChange` hears the goal, whose `text()` reads the new text.
-- A task's `owner` is a `TaskOwner`: the session doing the work, which can't start tasks or call tools. Its goal is the task's prompt, its `agentType` and `model` are what the task runs, and its turns and messages are the task's own. Claude Code's checklist tools, `TaskCreate`, `TaskUpdate`, and `TaskList`, are not tasks: they are its todo list, which `onTodoCreate` and `onTodoComplete` hear.
-- A task's `openedBy` is the `callId` of the Agent call that started it, and empty for a task a mod started. Its `closedAt` is set once it ended, with `status` saying how: `completed`, `failed`, or `killed`. A subagent's ends when its Agent call returns, at the notification Claude Code gives when it completes, fails, or is stopped, and at a `TaskStop` call that stops it. A notification that it waits on its own background work ends nothing. A subagent whose session's Claude Code ended, or restarted after it started, ended with it, as `killed`. A background task ends at the first stop of the session that does it, which that session's cmod tells this session, and one on another device once its sessions provider tells, with a `Change` of `part: 'running'`, that the session no longer runs.
-- A task with `isBackground` is done by a separate session, whose `id` is the task's. Its owner reads that session's own turns and messages, and `task.messages()`, `task.tasks()`, and `task.search` read them too. `task.on…` and `task.before…` hear the task's start and end. `task.owner` takes no listener, because it is another session. Claude Code's own fork agent reads as a fork: an Agent call that forks shows an owner `forkedFrom` this session, with no `agentType`.
-- A task Claude Code still runs holds `status`, where its agent stands now, `name`, the name a teammate is messaged by, and `spawnedBy`, the plugin that started it, absent when Claude or the person did, read through the cmod plugin of the session that runs it, so the tasks of every running session read live. A background task holds the `status` `claude agents` lists for its session. `cmod/Sessions` tells a `Change` of `part: 'tasks'` each time one of a session's tasks starts or ends.
+- A subagent's `owner` is a `SubagentOwner`: the session doing the work, which can't call tools. Its `agentType` and `model` are what the subagent runs, and its turns and messages are the subagent's own. Claude Code's checklist tools, `TaskCreate`, `TaskUpdate`, and `TaskList`, are not subagents: they are its todo list, which `onTodoCreate` and `onTodoComplete` hear. A Board task is neither: `Session.task` reads the one a session was started for ([board.md](board.md)).
+- A subagent's `openedBy` is the `callId` of the Agent call that started it, and empty for a session a mod started. Its `closedAt` is set once it ended, with `status` saying how: `completed`, `failed`, or `killed`. A subagent's ends when its Agent call returns, at the notification Claude Code gives when it completes, fails, or is stopped, and at a `TaskStop` call that stops it. A notification that it waits on its own background work ends nothing. A subagent whose session's Claude Code ended, or restarted after it started, ended with it, as `killed`. A background task ends at the first stop of the session that does it, which that session's cmod tells this session, and one on another device once its sessions provider tells, with a `Change` of `part: 'running'`, that the session no longer runs.
+- A subagent with `isBackground` is done by a separate session, whose `id` is the subagent's. Its owner reads that session's own turns and messages, and `subagent.messages()`, `subagent.subagents()`, and `subagent.search` read them too. `subagent.on…` and `subagent.before…` hear its start and end. `subagent.owner` takes no listener, because it is another session. Claude Code's own fork agent reads as a fork: an Agent call that forks shows an owner `forkedFrom` this session, with no `agentType`.
+- A subagent Claude Code still runs holds `status`, where its agent stands now, `name`, the name a teammate is messaged by, and `spawnedBy`, the plugin that started it, absent when Claude or the person did, read through the cmod plugin of the session that runs it, so the tasks of every running session read live. A background task holds the `status` `claude agents` lists for its session. `cmod/Sessions` tells a `Change` of `part: 'tasks'` each time one of a session's tasks starts or ends.
 
 ## Test it
 
-`testMod` fakes the conversation: `tested.add`, `tested.endTurn`, `tested.compact`, and `tested.startTask` build the current session, and the `sessions` option gives the earlier ones ([testing.md](testing.md#build-a-conversation)).
+`testMod` fakes the conversation: `tested.add`, `tested.endTurn`, `tested.compact`, and `tested.startSubagent` build the current session, and the `sessions` option gives the earlier ones ([testing.md](testing.md#build-a-conversation)).

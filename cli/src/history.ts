@@ -14,11 +14,11 @@ import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
 import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart } from '@cmodjs/core/src/session/context/turn/turn.js'
-import { TaskEnd, TaskStart, type TaskStatus } from '@cmodjs/core/src/session/goal/task.js'
+import { SubagentEnd, SubagentStart, type SubagentStatus } from '@cmodjs/core/src/session/subagent.js'
 import { UsageChange, type Usage } from '@cmodjs/core/src/session/session.js'
 import { createConversation, emptyConversation, metadataOf, ownerOfSpawn, searchLimit, type ContextData, type Conversation, type ConversationState, type GoalData, type SessionChange, type SessionData, type TaskData, type TurnData } from '@cmodjs/core/src/session/conversation.js'
 import { firstLine } from '@cmodjs/core/src/utils/text.js'
-import { AgentId, DeviceId, MessageId, noSession, SessionId, TaskId } from '@cmodjs/core/src/ids.js'
+import { AgentId, DeviceId, MessageId, noSession, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
 import { isIn, type Running } from './running.js'
@@ -599,12 +599,12 @@ function stepThrough(conversation: Conversation, transcripts: readonly Transcrip
         const changes: SessionChange[] = []
         const released = holding
         if (row !== undefined) {
-          if (task !== undefined && !isStarted(task)) changes.push(...conversation.startTask(taskData([...metas.values()].find((meta) => meta.task === task) ?? { task, title: '', agentType: 'general-purpose', call: '' }, row.at, conversation.state.session)))
+          if (task !== undefined && !isStarted(task)) changes.push(...conversation.startSubagent(taskData([...metas.values()].find((meta) => meta.task === task) ?? { task, title: '', agentType: 'general-purpose', call: '' }, row.at, conversation.state.session)))
           const added = conversation.add(row, task)
           changes.push(...added)
           for (const change of added) {
             const meta = change.type === Message && change.message.type === ToolCall ? metas.get(change.message.callId) : undefined
-            if (meta !== undefined && !isStarted(meta.task)) changes.push(...conversation.startTask(taskData(meta, row.at, conversation.state.session, task)))
+            if (meta !== undefined && !isStarted(meta.task)) changes.push(...conversation.startSubagent(taskData(meta, row.at, conversation.state.session, task)))
           }
         }
         if (conversation.held === undefined) holding = undefined
@@ -661,10 +661,10 @@ function saveChanges(history: History, writes: ShardWrites, session: SessionId, 
       catalog.query('insert or replace into contexts (session, task, number, opened_at) values (?, ?, ?, ?)').run(session, change.context.task ?? '', change.context.number, change.context.openedAt)
     } else if (change.type === ContextEnd) {
       catalog.query('insert into contexts (session, task, number, opened_at, closed_at) values (?, ?, ?, ?, ?) on conflict (session, task, number) do update set closed_at = excluded.closed_at').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, change.context.closedAt ?? null)
-    } else if (change.type === TaskStart) {
+    } else if (change.type === SubagentStart) {
       const { task } = change
       catalog.query('insert or replace into tasks (session, id, title, agent_type, forked_from, model, opened_by, opened_at, parent, context) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(session, task.id, task.title, task.agentType ?? null, task.forkedFrom ?? null, task.model ?? null, task.openedBy, task.openedAt, task.parent ?? null, task.context)
-    } else if (change.type === TaskEnd) {
+    } else if (change.type === SubagentEnd) {
       catalog.query('update tasks set closed_at = ?, status = ? where session = ? and id = ?').run(change.task.closedAt ?? null, change.task.status ?? null, session, change.task.id)
     }
   }
@@ -1025,7 +1025,7 @@ function placesOf(history: History, session: SessionId, task: string, where: str
   return take.last === undefined ? sorted : sorted.slice(-take.last)
 }
 
-export type MessagesRequest = { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
+export type MessagesRequest = { readonly session: SessionId; readonly project: string; readonly task?: SubagentId; readonly turn?: string; readonly after?: string; readonly last?: number; readonly around?: string; readonly surrounding?: number }
 
 export function readMessages(history: History, request: MessagesRequest): SessionMessage[] {
   if (request.around !== undefined) return messagesAround(history, request, request.around)
@@ -1047,7 +1047,7 @@ function messagesAround(history: History, request: MessagesRequest, around: stri
   return messagesAt(history, [...placesOf(history, request.session, task, 'and (m.offset, m.part) <= ($offset, $part)', at, { last: reach + 1 }), ...placesOf(history, request.session, task, 'and (m.offset, m.part) > ($offset, $part)', at, { first: reach })])
 }
 
-export function readTurns(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly context?: number; readonly last?: number }): TurnData[] {
+export function readTurns(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId; readonly context?: number; readonly last?: number }): TurnData[] {
   const inContext = request.context === undefined ? '' : 'and context = ?3'
   const rows = history.catalog
     .query<{ prompt: string; context: number; opened_at: string; closed_at: string | null; device: string | null }, (string | number)[]>(`select prompt, context, opened_at, closed_at, device from turns where session = ?1 and task = ?2 ${inContext} order by opened_at`)
@@ -1061,7 +1061,7 @@ export function readTurns(history: History, request: { readonly session: Session
   })
 }
 
-export function readContexts(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): ContextData[] {
+export function readContexts(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId }): ContextData[] {
   const db = history.catalog
   const contexts = db
     .query<{ number: number; opened_at: string; closed_at: string | null }, [string, string]>('select number, opened_at, closed_at from contexts where session = ? and task = ? order by number')
@@ -1076,7 +1076,7 @@ export function readContexts(history: History, request: { readonly session: Sess
   return task.closed_at === null || last === undefined || last.closedAt !== undefined ? all : [...all.slice(0, -1), { ...last, closedAt: task.closed_at }]
 }
 
-export function readTasks(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId; readonly isNested?: boolean }): TaskData[] {
+export function readTasks(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId; readonly isNested?: boolean }): TaskData[] {
   const under = request.isNested === true ? '' : 'and parent is ?2'
   return history.catalog
     .query<{ id: string; title: string; agent_type: string | null; forked_from: string | null; model: string | null; opened_by: string; opened_at: string; closed_at: string | null; status: string | null; parent: string | null }, (string | null)[]>(
@@ -1084,7 +1084,7 @@ export function readTasks(history: History, request: { readonly session: Session
     )
     .all(request.session, ...(request.isNested === true ? [] : [request.task ?? null]))
     .map((row) => ({
-      id: TaskId.parse(row.id),
+      id: SubagentId.parse(row.id),
       title: row.title,
       ...(row.agent_type === null ? {} : { agentType: row.agent_type }),
       ...(row.forked_from === null ? {} : { forkedFrom: SessionId.parse(row.forked_from) }),
@@ -1092,8 +1092,8 @@ export function readTasks(history: History, request: { readonly session: Session
       openedBy: row.opened_by,
       openedAt: row.opened_at,
       ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
-      ...(row.status === null ? {} : { status: row.status as TaskStatus }),
-      ...(row.parent === null ? {} : { parent: TaskId.parse(row.parent) }),
+      ...(row.status === null ? {} : { status: row.status as SubagentStatus }),
+      ...(row.parent === null ? {} : { parent: SubagentId.parse(row.parent) }),
     }))
 }
 
@@ -1109,8 +1109,8 @@ export function readState(history: History, request: { readonly session: Session
   return goal === undefined ? state : { ...state, goal }
 }
 
-export function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: TaskId } {
-  return options['task'] === undefined ? {} : { task: TaskId.parse(options['task']) }
+export function taskOf(options: Readonly<Record<string, unknown>>): { readonly task?: SubagentId } {
+  return options['task'] === undefined ? {} : { task: SubagentId.parse(options['task']) }
 }
 
 export function text(key: string, options: Readonly<Record<string, unknown>>): Readonly<Record<string, string>> {
@@ -1121,7 +1121,7 @@ export function count(key: string, options: Readonly<Record<string, unknown>>): 
   return typeof options[key] === 'number' ? { [key]: options[key] } : {}
 }
 
-export function readGoal(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): GoalData {
+export function readGoal(history: History, request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId }): GoalData {
   if (request.task === undefined) return { text: readState(history, request).goal ?? '' }
   const saved = savedGoal(request.task)
   if (saved !== undefined) return { text: saved }
@@ -1129,7 +1129,7 @@ export function readGoal(history: History, request: { readonly session: SessionI
   return { text: first?.prompt.text ?? '' }
 }
 
-export function readUsage(request: { readonly session: SessionId; readonly project: string; readonly task?: TaskId }): Usage {
+export function readUsage(request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId }): Usage {
   const transcripts = sessionTranscripts(request.session, request.project)
   const transcript = transcripts.find((each) => each.task === request.task)
   if (transcript === undefined) throw new Error(`Session ${request.session} has no task ${request.task ?? ''}.`)
@@ -1163,12 +1163,12 @@ function storedDevice(text: string): Device {
   return { ...device, id: DeviceId.parse(device.id) }
 }
 
-function savedGoal(owner: TaskId): string | undefined {
+function savedGoal(owner: SubagentId): string | undefined {
   const path = join(dataFolder(storeFolder(process.env), 'cmod'), 'goals', `${owner}.txt`)
   return existsSync(path) ? readFileSync(path, 'utf8') : undefined
 }
 
-export type RecordScope = { readonly session?: SessionId; readonly task?: TaskId; readonly turn?: MessageId; readonly context?: number; readonly isAgent?: boolean }
+export type RecordScope = { readonly session?: SessionId; readonly task?: SubagentId; readonly turn?: MessageId; readonly context?: number; readonly isAgent?: boolean }
 
 type Filter = { readonly sql: string; readonly params: Readonly<Record<string, string | number>> }
 
@@ -1359,7 +1359,7 @@ function messagesAt(history: History, places: readonly Place[]): SessionMessage[
     for (const place of places) {
       const unplaced = lines.messages(place)?.[place.part]
       if (unplaced === undefined || unplaced.id !== place.id) stale.set(place.session, (stale.get(place.session) ?? new Set()).add(place.task))
-      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(history, lines, place, unplaced.callId, messages) : {}), session: SessionId.parse(place.session), context: place.context, ...(place.turn === null ? {} : { turn: MessageId.parse(place.turn) }), ...(place.task === '' ? {} : { task: TaskId.parse(place.task) }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
+      else messages.push({ ...unplaced, ...(unplaced.type === ToolResult ? callOf(history, lines, place, unplaced.callId, messages) : {}), session: SessionId.parse(place.session), context: place.context, ...(place.turn === null ? {} : { turn: MessageId.parse(place.turn) }), ...(place.task === '' ? {} : { task: SubagentId.parse(place.task) }), ...(place.agent_type === null ? {} : { agentType: place.agent_type }) })
     }
     if (stale.size > 0) throw new StaleIndex(Object.fromEntries([...stale].map(([session, tasks]) => [session, [...tasks]])))
     return messages

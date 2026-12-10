@@ -523,7 +523,7 @@ test.concurrent('two messages that bounce at a cmod serve start each reach the L
   await first.act('send', 'older', { type: 'prompt', text: 'Stop there' })
   await first.stopped()
   const mail = new Database(join(first.home, '.local/share/cmod/mail.sqlite'))
-  mail.run("update mail set sentAt = '2026-01-01T00:00:00.000Z'")
+  mail.run("update queue set sentAt = '2026-01-01T00:00:00.000Z'")
   mail.close()
 
   const { client, stopped } = await servedHome({}, first.home)

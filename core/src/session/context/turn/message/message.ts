@@ -1,6 +1,6 @@
-import { MessageId, type SessionId, type TaskId } from '../../../../ids.js'
+import { MessageId, type SessionId, type SubagentId } from '../../../../ids.js'
 import { cmodPluginName, isObject, mailLinePattern, mailTag, sessionMetadataOf } from '../../../../records.js'
-import { Task } from '../../../goal/task.js'
+import { Subagent } from '../../../subagent.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from './attached-file.js'
 import { Command } from './command.js'
 import { InstructionFile, isRulePath } from './instruction-file.js'
@@ -28,7 +28,7 @@ export type MessageOf<Type extends MessageType> = {
   readonly session: SessionId
   readonly context: number
   readonly turn?: MessageId
-  readonly task?: TaskId
+  readonly task?: SubagentId
   readonly agentType?: string
 }
 
@@ -161,7 +161,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (text.startsWith(skillPrefix)) return [{ ...base, type: Skill, name: basename(text.slice(skillPrefix.length).split('\n')[0]?.trim() ?? ''), text }]
   if (text.startsWith('<task-notification')) {
     const result = resultOf(text)
-    return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Task }, ...(result === undefined ? {} : { result }) }]
+    return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Subagent }, ...(result === undefined ? {} : { result }) }]
   }
   if (interruption.test(text)) return []
   const from = senderOf(row.origin, isInTask)

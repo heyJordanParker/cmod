@@ -15,10 +15,10 @@ import type { Skill } from './context/turn/message/skill.js'
 import type { ToolCall } from './context/turn/message/tool-call.js'
 import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
-import type { Goal, GoalChange } from './goal/goal.js'
-import type { Task, TaskEnd, TaskStart } from './goal/task.js'
+import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
+import type { BoardThread } from '../mod.js'
 import type { AgentLists, JsonValue, Metadata, SessionUpdate } from '../records.js'
-import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, TaskId } from '../ids.js'
+import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, SubagentId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
 
@@ -26,7 +26,7 @@ export const Session = 'session'
 
 export const UsageChange = 'usageChange'
 
-export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof TaskStart | typeof TaskEnd | typeof GoalChange | typeof UsageChange
+export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof SubagentStart | typeof SubagentEnd | typeof UsageChange
 
 export type SessionPayload = {
   readonly message: Message
@@ -43,9 +43,8 @@ export type SessionPayload = {
   readonly contextEnd: Context
   readonly turnStart: Turn
   readonly turnEnd: Turn
-  readonly taskStart: Task
-  readonly taskEnd: Task
-  readonly goalChange: Goal
+  readonly taskStart: Subagent
+  readonly taskEnd: Subagent
   readonly usageChange: Usage
 }
 
@@ -96,13 +95,12 @@ export const sessionEvents = {
   ContextEnd: 'contextEnd',
   TurnStart: 'turnStart',
   TurnEnd: 'turnEnd',
-  TaskStart: 'taskStart',
-  TaskEnd: 'taskEnd',
-  GoalChange: 'goalChange',
+  SubagentStart: 'taskStart',
+  SubagentEnd: 'taskEnd',
   UsageChange: 'usageChange',
 } as const satisfies Readonly<Record<string, RecordEvent>>
 
-export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'TaskStart', 'TurnEnd', 'ContextEnd'] as const satisfies readonly (keyof typeof sessionEvents)[]
+export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'SubagentStart', 'TurnEnd', 'ContextEnd'] as const satisfies readonly (keyof typeof sessionEvents)[]
 
 export type EventName = keyof typeof sessionEvents
 
@@ -255,7 +253,7 @@ type StartSettings = AgentLists & {
   readonly options?: Readonly<Record<string, string>>
 }
 
-export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[] }
+export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly task?: string; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[] }
 
 export type TaskStartArgs = StartSettings & { readonly prompt: string; readonly title: string; readonly isBackground?: boolean } & (
     | { readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly fork?: never }
@@ -294,7 +292,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly lastTurn?: { readonly reason: 'answered' | 'stopped' | 'failed'; readonly at: string; readonly failure?: string; readonly reply?: string }
   readonly openCall?: { readonly tool: string; readonly summary: string }
   readonly restore?: { readonly continuesTurn: boolean; readonly pausedWith?: SessionId }
-  readonly goal: Goal
+  readonly task?: BoardThread
   readonly releasePolicy: ReleasePolicy
   open(): Promise<SessionProcess>
   release(): Promise<void>
@@ -305,11 +303,10 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   turns(options?: { readonly last?: number }): Promise<Turn[]>
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
-  startTask(task: TaskStartArgs): Promise<Task>
-  task(id: string): Promise<Task | undefined>
+  subagents(): Promise<Subagent[]>
+  subagent(id: string): Promise<Subagent | undefined>
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
-  mail(options?: { readonly last?: number }): Promise<Mail[]>
   callTool(call: ToolCallArgs): Promise<ToolResult>
   usage(): Promise<Usage>
   surfaces(): Promise<Surface[]>
@@ -326,7 +323,7 @@ export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'task' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
+export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 
@@ -353,7 +350,7 @@ export const processEvents = {
 
 export type Placement = {
   readonly session: SessionId
-  readonly task?: TaskId
+  readonly task?: SubagentId
   readonly agentType?: string
   readonly cwd: string
   readonly permissionMode?: string
@@ -483,8 +480,10 @@ export type ProcessOnMethods = { readonly [Name in ProcessName as `on${Name}`]: 
 
 export type ProcessBeforeMethods = { readonly [Name in keyof ProcessAnswer as `before${Name}`]: BeforeMethod<ProcessAsked[Name], ProcessAnswer[Name]> }
 
-export type CurrentSession = Omit<Session, 'goal'> & OnMethods & BeforeMethods & ProcessOnMethods & ProcessBeforeMethods & {
-  readonly goal: Goal & Pick<ProcessBeforeMethods, 'beforeSessionStart'>
+export type EveryAgent = RecordPart & Pick<ProcessBeforeMethods, 'beforeSessionStart'>
+
+export type CurrentSession = Session & OnMethods & BeforeMethods & ProcessOnMethods & ProcessBeforeMethods & {
+  readonly agents: EveryAgent
   scrollTo(message: Message, options?: { readonly block?: 'start' | 'center' | 'end' | 'nearest' }): Promise<void>
   caption(toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined): void
 }

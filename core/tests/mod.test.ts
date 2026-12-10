@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Task, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, fs, http, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -1213,16 +1213,16 @@ test('sessions.current.on hears each new message of its type, and remove stops i
   expect(heard).toEqual(['Renamed it.'])
 })
 
-test('a compact starts a new context, and a task keeps its own messages', async () => {
+test('a compact starts a new context, and a subagent keeps its own messages', async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
   await tested.add({ type: Prompt, text: 'Rename the tree pane' })
-  const task = await tested.startTask({ title: 'Find the pane', agentType: 'explorer' })
+  const task = await tested.startSubagent({ title: 'Find the pane', agentType: 'explorer' })
   await tested.add({ type: Reply, text: 'Found it in tree.ts.' }, { task })
   await tested.compact()
 
   const contexts = await sessions.current.contexts()
-  const [found] = await sessions.current.goal.tasks()
+  const [found] = await sessions.current.subagents()
 
   expect(contexts.map((context) => context.number)).toEqual([1, 2])
   expect(found?.title).toBe('Find the pane')
@@ -1334,26 +1334,6 @@ test('a mod that declares nothing in package.json "cmod" fetches any host, runs 
   expect(ran).toEqual([['/usr/bin/make', 'all']])
   expect((await sessions.list()).map((session) => session.id)).toEqual([SessionId.parse('test-session'), SessionId.parse('older')])
   expect(tested.shown.toasts.filter(({ type }) => type === 'error' || type === 'warning')).toEqual([])
-})
-
-test('sessions.current.startTask starts a task and returns it', async () => {
-  let started: Task | undefined
-  const tested = testMod(
-    defineMod({
-      name: 'caller',
-      setup() {
-        sessions.current.onSessionStart(async () => {
-          started = await sessions.current.startTask({ prompt: 'Read README.md.', agentType: 'explorer', title: 'Read the readme' })
-        })
-      },
-    }),
-  )
-  tested.fakes.agent.spawn = async () => ({ agentId: 'agent-7', model: 'test-model' })
-
-  await tested.raise.onSessionStart({ source: 'startup' })
-
-  expect([started?.id, started?.title, started?.owner.agentType, started?.owner.model]).toEqual(['agent-7', 'Read the readme', 'explorer', 'test-model'])
-  expect(tested.calls.filter((call) => call.call === 'agent.spawn').map((call) => call.args)).toEqual([[{ prompt: 'Read README.md.', description: 'Read the readme', subagentType: 'explorer' }]])
 })
 
 test('pane.scrollTo asks Claude Code to bring a row of the pane into view', async () => {

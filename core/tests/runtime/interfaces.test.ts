@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
-import { DeviceId, MailId, ProcessId, Sequence, SessionId, TaskId } from '../../src/ids.js'
+import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
 import { claudeCodeHarness } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import { testMod } from '../../src/testing.js'
@@ -75,7 +75,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, hasExited = async () => false }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly hasExited?: ProgramReach['hasExited'] } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, board, hasExited = async () => false }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited'] } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -94,7 +94,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -1161,6 +1161,88 @@ test("cmod serve starts a session no session owns on this computer, or on the de
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await app.close()
   await devices.close()
+})
+
+function boardOf(calls: unknown[][], { claims = true }: { readonly claims?: boolean } = {}) {
+  const claim = { task: { id: 'task-1' }, epoch: 1, token: 'tok', until: new Date(30_000).toISOString() }
+  const thread = { message: { id: 'task-1' }, replies: [], cursor: 'c1' }
+  const waiting: { readonly kind: string; readonly resolve: () => void }[] = []
+  const log = (kind: string, args: readonly unknown[]) => {
+    calls.push([kind, ...args])
+    for (const each of waiting.filter((wait) => wait.kind === kind)) each.resolve()
+  }
+  const board = {
+    tasksClaim: async (...args: unknown[]) => (log('claim', args), claims ? claim : null),
+    tasksRenew: async (...args: unknown[]) => (log('renew', args), { ...claim, until: new Date(60_000).toISOString() }),
+    tasksComplete: async (...args: unknown[]) => log('complete', args),
+    tasksFail: async (...args: unknown[]) => log('fail', args),
+    thread: async () => thread,
+  } satisfies Implementation
+  const called = (kind: string) => new Promise<void>((resolve) => (calls.some(([each]) => each === kind) ? resolve() : waiting.push({ kind, resolve })))
+  return { board, thread, called }
+}
+
+const workerRecord = (isRunning: boolean, lastTurn?: object) => ({ ...sessionNamed('worker', isRunning), ...(lastTurn === undefined ? {} : { lastTurn }) })
+
+test('a session started with a task holds the claim on it while it runs, and the task completes with the session last reply once the session ends', async () => {
+  const calls: unknown[][] = []
+  const { board, thread, called } = boardOf(calls)
+  let isWorking = true
+  const started: unknown[] = []
+  const { serve, fetch, clock } = servedComputer({}, {}, {
+    board,
+    computer: {
+      ...noSessions,
+      session: (id: string) => (id === 'worker' ? workerRecord(isWorking, { reason: 'answered', at: '2026-12-10T10:05:00.000Z', reply: 'Upgraded 12 packages.' }) : undefined),
+      read: async () => [{ type: Reply, text: 'Upgraded 12 packages.' }],
+      start: async (task: unknown) => (calls.push(['start']), started.push(task), { id: SessionId.parse('worker'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-10T10:00:00.000Z', isBackground: true }),
+    } as never,
+  })
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  clock.pass(10_000)
+  await called('renew')
+  const whileRunning = calls.map(([kind]) => kind)
+  isWorking = false
+  await app.request(methodName(sessionsInterface, 'end'), ['worker', null])
+  await worker.plugin.close()
+  await called('complete')
+  const read = await app.request<{ readonly task?: unknown }>(methodName(sessionsInterface, 'session'), ['worker'])
+
+  expect(whileRunning).toEqual(['claim', 'start', 'renew'])
+  expect(calls[0]).toEqual(['claim', 'worker', 'task-1'])
+  expect(calls[2]).toEqual(['renew', 'worker', 'task-1', { epoch: 1, token: 'tok' }])
+  expect(started).toEqual([{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker' }])
+  expect(calls.at(-1)).toEqual(['complete', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'Upgraded 12 packages.'])
+  expect(read.task).toEqual(thread)
+  serve.close()
+})
+
+test('a session that ends without answering fails its task with the end reason, and a claim Board refuses starts no session', async () => {
+  const calls: unknown[][] = []
+  const { board, called } = boardOf(calls)
+  const { fetch } = servedComputer({}, {}, {
+    board,
+    computer: { ...noSessions, session: (id: string) => (id === 'worker' ? workerRecord(false) : undefined), start: async () => (calls.push(['start']), { id: SessionId.parse('worker'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-10T10:00:00.000Z' }) } as never,
+  })
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'exit' })
+  await worker.plugin.close()
+  await called('fail')
+
+  const none: unknown[] = []
+  const other = servedComputer({}, {}, { board: boardOf([], { claims: false }).board, computer: { ...noSessions, start: async () => (none.push('start'), sessionNamed('x', true)) } as never })
+  const refusal = await appOn(other.fetch).app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', task: 'task-9' }]).catch((error: unknown) => (error as RpcError).message)
+
+  expect(calls.at(-1)).toEqual(['fail', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'quit'])
+  expect(refusal).toBe('Board task task-9 is not open to claim, so the session did not start.')
+  expect(none).toEqual([])
 })
 
 const answeredAt = '2026-12-09T10:05:00.000Z'
@@ -3139,7 +3221,7 @@ const forkedStarts = () => {
   const started: unknown[] = []
   const start = async (task: unknown) => {
     started.push(task)
-    return { id: TaskId.parse('devbox-fork'), title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-08T10:00:00.000Z', isBackground: true as const }
+    return { id: SubagentId.parse('devbox-fork'), title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-08T10:00:00.000Z', isBackground: true as const }
   }
   return { started, start }
 }

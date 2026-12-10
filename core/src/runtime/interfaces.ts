@@ -1,5 +1,6 @@
 import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
-import { DeviceId, HarnessId, MailId, Sequence, SessionId, TaskId } from '../ids.js'
+import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId } from '../ids.js'
+import type { BoardClaim, BoardThread } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
@@ -7,7 +8,7 @@ import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import type { TaskStatus } from '../session/goal/task.js'
+import type { SubagentStatus } from '../session/subagent.js'
 import type { EndReason, ListOptions, ProcessStatus, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
@@ -470,9 +471,13 @@ export type SessionComputer = {
   moveSession(session: SessionId, change: SessionChange): Promise<void>
   endSession(session: SessionId, end: SessionEnd): Promise<void>
   keptSessions(): Promise<readonly KeptSession[]>
+  keepClaim(kept: KeptClaim): Promise<void>
+  claims(): Promise<readonly KeptClaim[]>
 }
 
-export type KeptSession = { readonly session: SessionId; readonly isTurnOpen: boolean; readonly pausedWith?: SessionId; readonly continuations: number; readonly continuedAt?: string; readonly at: string; readonly end?: SessionEnd }
+export type KeptClaim = { readonly session: SessionId; readonly task: string; readonly claim?: BoardClaim | undefined; readonly leaseMs: number }
+
+export type KeptSession ={ readonly session: SessionId; readonly isTurnOpen: boolean; readonly pausedWith?: SessionId; readonly continuations: number; readonly continuedAt?: string; readonly at: string; readonly end?: SessionEnd }
 
 export type SessionChange = { readonly isTurnOpen?: boolean; readonly pausedWith?: SessionId | null; readonly continuations?: number; readonly continuedAt?: string }
 
@@ -515,6 +520,8 @@ export type SessionRouting = {
 export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release'] as const
 
 export const showLeaseMs = 16_000
+
+const minLeaseMs = 3000
 
 export function sessionEnd(reason: EndReason, at: number, by?: string, message?: string): SessionEnd {
   return { reason, at: new Date(at).toISOString(), ...(by === undefined ? {} : { by }), ...(message === undefined ? {} : { message }), exitCode: null, signal: null }
@@ -576,6 +583,9 @@ export function routeSessions({
   }
   const names =[sessionsInterface, ...aliases]
 
+  type Held = { readonly task: string; readonly claim: BoardClaim | undefined; readonly leaseMs: number }
+  const held = new Map<SessionId, Held>()
+
   const epoch = globalThis.crypto.randomUUID().slice(0, 8)
   const counts = new Map<string, number>()
   const kept = new Map<string, SequencedChange[]>()
@@ -587,6 +597,7 @@ export function routeSessions({
     kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
+    if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
   }
 
   const latestOf = (session: string) => Sequence.of(epoch, counts.get(session) ?? 0)
@@ -638,6 +649,7 @@ export function routeSessions({
       if (registrationOf(session) !== undefined) throw new Error(`session ${session} runs, so it stays. End it first.`)
       const unstopped = await unstoppedTasksOf(session)
       await computer.remove(session, context, registeredSession)
+      held.delete(session)
       changed({ session, part: 'deleted' })
       await endTasks(unstopped)
       return null
@@ -843,6 +855,12 @@ export function routeSessions({
         report(error)
       }
     }
+    for (const kept of await computer.claims()) {
+      held.set(kept.session, { task: kept.task, claim: kept.claim, leaseMs: kept.leaseMs })
+      if (kept.claim === undefined) continue
+      renewLater(kept.session, kept.claim, kept.leaseMs)
+      void settle(kept.session).catch(report)
+    }
   }
 
   const keptRows = async (): Promise<ReadonlyMap<SessionId, KeptSession>> => new Map((await computer.keptSessions()).map((row) => [row.session, row]))
@@ -859,7 +877,7 @@ export function routeSessions({
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
-  const viewOf = async (data: SessionData): Promise<SessionData> => restoreOf(withStatus(data, registrationOf(data.id), await waitingParents()), await keptRows())
+  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus(data, registrationOf(data.id), await waitingParents()), await keptRows()))
 
   const acknowledge = async (child: SessionId, reader: string) => {
     const [task] = await computer.tasks({ child })
@@ -976,7 +994,7 @@ export function routeSessions({
     return { ...(held.data.model === '' ? {} : { model: held.data.model }), harness: held.data.harness, cwd: held.data.cwd, ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
   }
 
-  const start = async (task: unknown): Promise<SessionData> => {
+  const begin = async (task: unknown): Promise<SessionData> => {
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
@@ -1025,6 +1043,107 @@ export function routeSessions({
       }
     }
     throw new RpcError(rpcCodes.notHeld, `No cmod serve on ${String(named)} starts sessions, so the session did not start. Leave device out to start it on ${mine.name}.`)
+  }
+
+  const askBoard = <Result>(method: string, ...args: readonly unknown[]): Promise<Result> => {
+    const run = board?.[method] as ((...given: readonly unknown[]) => Promise<Result>) | undefined
+    if (run === undefined) throw new RpcError(rpcCodes.methodNotFound, `${sessionsInterface}.start takes a task only while cmod serve runs a Board.`)
+    return run(...args)
+  }
+
+  const proofOf = ({ epoch: claimEpoch, token }: BoardClaim) => ({ epoch: claimEpoch, token })
+
+  const keepClaimOf = (session: SessionId, kept: Held) => computer.keepClaim({ session, ...kept })
+
+  const renewLater = (session: SessionId, claim: BoardClaim, leaseMs: number) => after(Math.max(Math.floor(leaseMs / 3), 1), () => void renewClaim(session, claim.token).catch(report))
+
+  const renewClaim = async (session: SessionId, token: string) => {
+    const current = held.get(session)
+    if (current?.claim === undefined || current.claim.token !== token) return
+    try {
+      const renewed = await askBoard<BoardClaim | null>('tasksRenew', session, current.claim.task.id, proofOf(current.claim))
+      if (renewed === null) throw new RpcError(rpcCodes.invalidParams, 'Board no longer holds the claim.')
+      const next = { ...current, claim: renewed }
+      held.set(session, next)
+      await keepClaimOf(session, next)
+      renewLater(session, renewed, current.leaseMs)
+    } catch (error) {
+      if (error instanceof RpcError && error.code === rpcCodes.invalidParams) {
+        const lost = { ...current, claim: undefined }
+        held.set(session, lost)
+        await keepClaimOf(session, lost)
+        throw new Error(`Session ${session} lost its claim on Board task ${current.task}, which Board no longer holds for it: ${messageOf(error)}`)
+      }
+      renewLater(session, current.claim, current.leaseMs)
+      throw error
+    }
+  }
+
+  const claimTask = async (session: SessionId, task: string) => {
+    const claim = await askBoard<BoardClaim | null>('tasksClaim', session, task)
+    if (claim === null) throw new RpcError(rpcCodes.invalidParams, `Board task ${task} is not open to claim, so the session did not start.`)
+    const next = { task, claim, leaseMs: Math.max(Date.parse(claim.until) - now(), minLeaseMs) }
+    held.set(session, next)
+    await keepClaimOf(session, next)
+    renewLater(session, claim, next.leaseMs)
+  }
+
+  const settleWith = async (session: SessionId, current: Held & { readonly claim: BoardClaim }, finish: () => Promise<unknown>) => {
+    const settled = { ...current, claim: undefined }
+    held.set(session, settled)
+    try {
+      await finish()
+    } catch (error) {
+      held.set(session, current)
+      throw error
+    }
+    await keepClaimOf(session, settled)
+  }
+
+  const settle = async (session: SessionId) => {
+    const current = held.get(session)
+    if (current?.claim === undefined) return
+    const claim = current.claim
+    const row = (await computer.keptSessions()).find((each) => each.session === session)
+    if (row?.end === undefined || row.end.reason === 'shutdown' || registrationOf(session) !== undefined || restoring.has(session)) return
+    const data = await computer.session(session, registeredSession, toldAt())
+    if (data?.isRunning === true) return
+    const end = row.end
+    await settleWith(session, { ...current, claim }, async () => {
+      if (end.reason === 'end' || data?.lastTurn?.reason === 'answered') {
+        const reply = data === undefined ? undefined : await answerOf(session, data, async () => computer.read(session, 'messages', { last: answerMessages }, registeredSession))
+        return askBoard('tasksComplete', session, claim.task.id, proofOf(claim), reply)
+      }
+      return askBoard('tasksFail', session, claim.task.id, proofOf(claim), end.reason)
+    })
+  }
+
+  const withTask = (data: SessionData): SessionData | Promise<SessionData> => {
+    const task = held.get(data.id)?.task
+    if (task === undefined || board === undefined) return data
+    return askBoard<BoardThread>('thread', data.id, task).then(
+      (thread) => ({ ...data, task: thread }),
+      (error: unknown) => {
+        report(error)
+        return data
+      },
+    )
+  }
+
+  const start = async (task: unknown): Promise<SessionData> => {
+    if (!isObject(task) || task['task'] === undefined) return begin(task)
+    const { task: taskId, ...rest } = task
+    if (typeof taskId !== 'string' || taskId === '') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes the id of a Board task as text when it gives a task.`)
+    const session = typeof rest['id'] === 'string' ? SessionId.parse(rest['id']) : SessionId.parse(globalThis.crypto.randomUUID())
+    await claimTask(session, taskId)
+    try {
+      return await withTask(await begin({ ...rest, id: session }))
+    } catch (error) {
+      const current = held.get(session)
+      const claim = current?.claim
+      if (current !== undefined && claim !== undefined) await settleWith(session, { ...current, claim }, () => askBoard('tasksFail', session, claim.task.id, proofOf(claim), `The session did not start: ${messageOf(error)}`)).catch(report)
+      throw error
+    }
   }
 
   const harnesses = async () => {
@@ -1176,6 +1295,7 @@ export function routeSessions({
     })
 
   const expireQueued = async () => {
+    for (const session of held.keys()) void settle(session).catch(report)
     for (const session of await computer.queuedSessions()) void deliver(session).catch(report)
     for (const task of await computer.tasks({ isElsewhere: true })) if (!follows.has(task.child)) await followTask(task).catch(report)
   }
@@ -1237,7 +1357,8 @@ export function routeSessions({
       const listed = await computer.sessions(scope, registeredSession, toldAt())
       const parents = await waitingParents()
       const rows = await keptRows()
-      return listed.map((each) => restoreOf(withStatus(each, registrationOf(each.id), parents), rows))
+      const views = listed.map((each) => withTask(restoreOf(withStatus(each, registrationOf(each.id), parents), rows)))
+      return held.size === 0 ? views : Promise.all(views)
     },
     session: async (session: SessionId) => {
       const found = await computer.session(session, registeredSession, toldAt())
@@ -1507,10 +1628,10 @@ export function wakeText(task: Pick<KeptTask, 'child' | 'title'>, status: TaskSt
 
 const leaveItBe = 'The person answers it in its terminal, so leave it be.'
 
-const taskStatusOf: Readonly<Record<TaskState, TaskStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed', lost: 'killed' }
+const taskStatusOf: Readonly<Record<TaskState, SubagentStatus>> = { running: 'running', waiting: 'waiting', answered: 'completed', failed: 'failed', stopped: 'killed', ended: 'killed', lost: 'killed' }
 
 function taskDataOf(task: KeptTask): TaskData {
-  return { id: TaskId.parse(task.child), title: task.title, openedBy: '', openedAt: task.openedAt, isBackground: true, status: taskStatusOf[task.status], ...(settledTasks.includes(task.status) ? { closedAt: task.at } : {}) }
+  return { id: SubagentId.parse(task.child), title: task.title, openedBy: '', openedAt: task.openedAt, isBackground: true, status: taskStatusOf[task.status], ...(settledTasks.includes(task.status) ? { closedAt: task.at } : {}) }
 }
 
 export function isNotHeld(error: unknown): boolean {
