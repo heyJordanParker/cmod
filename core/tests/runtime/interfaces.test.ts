@@ -1193,8 +1193,8 @@ test('a session started with a task holds the claim on it while it runs, and the
     board,
     computer: {
       ...noSessions,
-      session: (id: string) => (id === 'worker' ? workerRecord(isWorking, { reason: 'answered', at: '2026-12-10T10:05:00.000Z', reply: 'Upgraded 12 packages.' }) : undefined),
-      read: async () => [{ type: Reply, text: 'Upgraded 12 packages.' }],
+      session: (id: string) => (id === 'worker' ? workerRecord(isWorking, isWorking ? { reason: 'answered', at: '2026-12-10T10:05:00.000Z', reply: 'Upgraded' } : undefined) : undefined),
+      read: async () => [{ type: Reply, text: 'Upgrading now.' }, { type: Reply, text: 'Upgraded 12 packages.\n\nEvery test passes.' }],
       start: async (task: unknown) => (calls.push(['start']), started.push(task), { id: SessionId.parse('worker'), title: 'Upgrade', openedBy: '', openedAt: '2026-12-10T10:00:00.000Z', isBackground: true }),
     } as never,
   })
@@ -1216,7 +1216,7 @@ test('a session started with a task holds the claim on it while it runs, and the
   expect(calls[0]).toEqual(['claim', 'worker', 'task-1'])
   expect(calls[2]).toEqual(['renew', 'worker', 'task-1', { epoch: 1, token: 'tok' }])
   expect(started).toEqual([{ title: 'Upgrade', prompt: 'Upgrade every dependency.', cwd: '/work/app', id: 'worker' }])
-  expect(calls.at(-1)).toEqual(['complete', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'Upgraded 12 packages.'])
+  expect(calls.at(-1)).toEqual(['complete', 'worker', 'task-1', { epoch: 1, token: 'tok' }, 'Upgraded 12 packages.\n\nEvery test passes.'])
   expect(read.task).toEqual(thread)
   serve.close()
 })

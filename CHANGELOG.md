@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [19.0.1] - 2026-12-10
+
+### Fixed
+
+- A Board task a session claimed completes with the session's last reply as its result. In 19.0.0 it completed with no result once the session ended, because cmod serve read the reply from the session's last turn, which an ended session no longer has.
+
 ## [19.0.0] - 2026-12-10
 
 ### Changed

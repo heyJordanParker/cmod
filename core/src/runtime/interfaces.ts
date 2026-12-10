@@ -1111,8 +1111,8 @@ export function routeSessions({
     const end = row.end
     await settleWith(session, { ...current, claim }, async () => {
       if (end.reason === 'end' || data?.lastTurn?.reason === 'answered') {
-        const reply = data === undefined ? undefined : await answerOf(session, data, async () => computer.read(session, 'messages', { last: answerMessages }, registeredSession))
-        return askBoard('tasksComplete', session, claim.task.id, proofOf(claim), reply)
+        const read = await computer.read(session, 'messages', { last: answerMessages }, registeredSession)
+        return askBoard('tasksComplete', session, claim.task.id, proofOf(claim), lastReplyOf(read))
       }
       return askBoard('tasksFail', session, claim.task.id, proofOf(claim), end.reason)
     })
@@ -1663,9 +1663,13 @@ function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefine
 
 const answerMessages = 20
 
+function lastReplyOf(read: unknown): string | undefined {
+  return (Array.isArray(read) ? read : []).findLast((message): message is { readonly text: string } => isObject(message) && message['type'] === Reply && typeof message['text'] === 'string')?.text
+}
+
 function wholeAnswerOf(read: unknown, preview: string): string | undefined {
-  const last = (Array.isArray(read) ? read : []).findLast((message): message is { readonly text: string } => isObject(message) && message['type'] === Reply && typeof message['text'] === 'string')
-  return last !== undefined && firstLine(last.text) === preview ? last.text : undefined
+  const last = lastReplyOf(read)
+  return last !== undefined && firstLine(last) === preview ? last : undefined
 }
 
 function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>, answer: string | undefined): SettledTurn {
