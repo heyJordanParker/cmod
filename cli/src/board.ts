@@ -10,17 +10,15 @@ export type OpenedBoard = { readonly handle: Board; readonly host: BoardHost | u
 
 export function openBoard({ store, host, wake, report }: { readonly store: string; readonly host: BoardHost | undefined; readonly wake: (session: string, text: string) => Promise<unknown>; readonly report: (error: unknown) => void }): OpenedBoard {
   if (host !== undefined) {
-    const saved = { url: process.env['BOARD_URL'], token: process.env['BOARD_TOKEN'] }
     process.env['BOARD_URL'] = host.url
     process.env['BOARD_TOKEN'] = host.token
-    try {
-      return { handle: board(), host, close: async () => undefined }
-
-    } finally {
-      for (const [name, value] of [['BOARD_URL', saved.url], ['BOARD_TOKEN', saved.token]] as const) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
-      }
+    return {
+      handle: board(),
+      host,
+      close: async () => {
+        if (process.env['BOARD_URL'] === host.url) delete process.env['BOARD_URL']
+        if (process.env['BOARD_TOKEN'] === host.token) delete process.env['BOARD_TOKEN']
+      },
     }
   }
   const backend: LocalBackend = local({ dir: join(store, 'board') })

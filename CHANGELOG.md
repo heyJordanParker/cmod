@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.1.1] - 2026-12-10
+
+### Fixed
+
+- A session reaches the Board anyhost hosts. cmod serve sent its requests there without the token anyhost gave it, so every call failed with `no_project`.
+
 ## [18.1.0] - 2026-12-10
 
 ### Added
