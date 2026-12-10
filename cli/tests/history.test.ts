@@ -962,6 +962,34 @@ test('a list answers at once while a read waits for the index writer to save new
   }
 })
 
+test("a read waits for its session's refresh only as long as the index allows, then answers what the index holds, and the refresh still saves the new lines", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  try {
+    await index.indexSessions([s1])
+    await appendFile(join(home, `${projectFolder(project)}/s1.jsonl`), lines([{ type: 'user', uuid: 'u9', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Now the file pane' } }]))
+    const holder = writeLockOn(home)
+    const saved = new Promise<readonly SessionId[]>((resolve) => index.onIndexed(resolve))
+
+    const answered = ids(await index.readMessages({ session: s1, project }))
+    holder.catalog.exec('rollback')
+    holder.close()
+
+    expect({ answered, saved: await saved }).toEqual({ answered: ['u1', 'a1:0', 'a1:1', 'r1', 'p1'], saved: [s1] })
+    expect(ids(await index.readMessages({ session: s1, project, last: 1 }))).toEqual(['u9'])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test("sessions read state reads the lines the index has not yet saved while another cmod holds the index's write lock", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

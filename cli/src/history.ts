@@ -188,7 +188,9 @@ function startIndexWorker(): IndexWorker {
 
 const sweepStepMs = 200
 
-export function openIndex(): HistoryIndex {
+const refreshWaitMs = 2000
+
+export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number } = {}): HistoryIndex {
   const reads = startIndexWorker()
   const scans = startIndexWorker()
   const writes = startIndexWorker()
@@ -200,8 +202,28 @@ export function openIndex(): HistoryIndex {
     return changed
   }
   const indexed = async (sessions: readonly SessionId[]) => told(await written('indexSessions')(sessions))
+  const refreshing = new Map<SessionId, Promise<void>>()
+  const refreshOf = (session: SessionId, project: string): Promise<void> => {
+    const running = refreshing.get(session)
+    if (running !== undefined) return running
+    const started = written('refreshSession')(session, project).then((changed) => {
+      refreshing.delete(session)
+      if (changed) told([session])
+    })
+    refreshing.set(session, started)
+    return started
+  }
   const refresh = async (session: SessionId, project: string) => {
-    if (await written('refreshSession')(session, project)) told([session])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
+    try {
+      await Promise.race([refreshOf(session, project), late])
+    } catch (error) {
+      refreshing.delete(session)
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
   }
   const sweep = written('sweepSessions')
   const healed = async <Value>(read: () => Promise<Value>, refreshed?: { readonly session: SessionId; readonly project: string }): Promise<Value> => {

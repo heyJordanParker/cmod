@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.4] - 2026-12-10
+
+### Fixed
+
+- A read of a session's messages, turns, contexts, tasks, or goal answers within 2 seconds while the conversation index is busy, such as during the rebuild after an update. It answers what the index holds, and the session's new lines are saved once the index is free. Before, a read waited for the whole session to be indexed again, which took minutes for a long session after an update and ran a mod's `beforeTurnEnd` listener past Claude Code's 10 s hook budget.
+
 ## [18.0.3] - 2026-12-10
 
 ### Fixed
