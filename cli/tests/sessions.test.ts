@@ -563,12 +563,12 @@ esac
   expect(waiting).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: session plain has not ended, because it waits for the person to answer dialog open. cmod terminal screen plain shows it.\n' })
 })
 
-test.concurrent('cmod serve tells a cmod plugin whose Claude Code process started after another live process of its session which process runs it, and tells the older process nothing', async () => {
+test.concurrent('cmod serve tells a cmod plugin whose Claude Code process started after another live process of its session which process runs it, and tells the older process nothing, whichever record Claude Code wrote first', async () => {
   const { home, plugins: [plugin], servePid, stop } = await servedSessions({ planner: {} })
   const record = (pid: number, startedAt: number, name: string) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt, name })
   const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
-  await recordedRunning(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z'), 'Twice') }, 1)
-  await recordedRunning(home, { '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z'), 'Twice again') }, 1, 'title')
+  await recordedRunning(home, { '.claude/sessions/2.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z'), 'Twice') }, 1)
+  await recordedRunning(home, { '.claude/sessions/1.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z'), 'Twice again') }, 1, 'title')
 
   const newer = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: servePid })
   const older = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: process.pid })

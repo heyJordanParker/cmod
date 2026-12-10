@@ -137,9 +137,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let running: readonly Running[] = []
   const runningSessions = () => running.map((each) => each.session)
   const runningOfSession = (session: string) => running.filter((each) => each.session === session)
-  const firstRunning = (session: string) => running.find((each) => each.session === session)
+  const newestRunning = (session: string) => running.findLast((each) => each.session === session)
   const runs = (session: string) => running.some((each) => each.session === session)
-  const pidOf = (session: string) => firstRunning(session)?.pid
+  const pidOf = (session: string) => newestRunning(session)?.pid
   const pidSettled = async (session: string) => (await refreshRunning(), pidOf(session))
 
   let policy = defaultReleasePolicy
@@ -181,7 +181,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     )
 
   const diedAt = async (session: SessionId, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
-    const record = firstRunning(session)
+    const record = newestRunning(session)
     if (record !== undefined) return record.startedAt
     if (registeredSession(session) !== undefined) return undefined
     return (await index.getSession({ session, project, held: [], harnessRunning: runningSessions() }))?.lastAt
@@ -242,7 +242,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const ended: SessionComputer['ended'] = (session, askedAt) =>
     new Promise((resolve) => {
       const check = (isLast: boolean) => {
-        const record = firstRunning(session)
+        const record = newestRunning(session)
         const isWaitingSince = record?.status === 'waiting' && (Date.parse(record.statusSince ?? '') || 0) >= askedAt
         if (record !== undefined && !isWaitingSince && !isLast) return
         clearTimeout(timer)
@@ -346,7 +346,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         })
       },
       async export(session, to, context, signal) {
-        const running = firstRunning(session)
+        const running = newestRunning(session)
         const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions() }) : undefined
         const harness = running?.native.harness ?? found?.harness
         if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -384,7 +384,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const named = action === 'startTask' ? await deviceNamedBy(input) : undefined
         if (named !== undefined) return startOn(named, input as SessionStart, (input as SessionStart).cwd ?? projectOf(session, context, registeredSession), session)
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
-        const harness = firstRunning(session)?.native.harness
+        const harness = newestRunning(session)?.native.harness
         if ((action === 'reloadPlugins' || action === 'reloadSkills') && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot ${action === 'reloadPlugins' ? 'reload plugins' : 'reload skills'}.`)
         if (runs(session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
@@ -437,7 +437,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         return opened
       },
       release: async (session, end) => {
-        if (!ownedBy(firstRunning(session))) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
+        if (!ownedBy(newestRunning(session))) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
         pendingRelease.set(session, end)
         await releasePending()
       },
@@ -495,8 +495,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let isRefreshDue = false
   const isDue = () => isRefreshDue
   const readRunning = (next: readonly Running[]) => {
-    running = next
-    const read = new Map(next.map((each) => [each.session, summaryOf(each)]))
+    running = next.toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
+    const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
     if (isBaseline) {
       known = read
       return

@@ -17,6 +17,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session limited to some `skills` no longer lists the other Skills to Claude. The cmod plugin leaves them out of each Skill listing Claude Code sends the agent, as it already leaves out tools outside `tools`.
 
 ### Fixed
+- On Linux, a session that runs in two Claude Code processes now shows the newer process's title and status. Before, cmod serve could keep the older process's record.
 
 - `<del>`, `<ins>`, `<mark>`, and `<kbd>` around a code span inside a table cell draw in a reply. Before, the table showed the raw tags.
 - A task's answer reaches its parent whole. Before, a long answer reached the parent cut to its first lines.

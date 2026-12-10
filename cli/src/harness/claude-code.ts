@@ -54,7 +54,10 @@ function runningEntries(): RunningEntry[] {
   const started = startTimes(alive.flatMap((record) => (record.procStart === undefined || startedAsRecorded.has(pairOf(record)) ? [] : [record.entry.pid])))
   const checked = new Map(alive.flatMap((record) => (record.procStart === undefined ? [] : [[pairOf(record), startedAsRecorded.get(pairOf(record)) ?? started.get(record.entry.pid) === record.procStart] as const])))
   startedAsRecorded = checked
-  return alive.filter((record) => record.procStart === undefined || checked.get(pairOf(record)) === true).map(({ entry }) => entry)
+  return alive
+    .filter((record) => record.procStart === undefined || checked.get(pairOf(record)) === true)
+    .map(({ entry }) => entry)
+    .toSorted((one, other) => (one.startedAt ?? 0) - (other.startedAt ?? 0))
 }
 
 function registryRecordOf(path: string, known: RegistryRecord | undefined): RegistryRecord | undefined {
