@@ -55,7 +55,7 @@ export function createModFiles({
     async find(glob) {
       const patterns = (typeof glob === 'string' ? [glob] : glob).map((pattern) => resolvedPath(pattern, places))
       const found = await served().find([...patterns])
-      return found.map(({ path, name: declared, description, body, metadata, error, errorLine }): FileMatch => {
+      return found.map(({ path, name: declared, description, body, metadata, data, error, errorLine }): FileMatch => {
         if (error !== undefined && errorLine !== undefined && !logged.has(error)) report({ id: `metadata:${path}`, message: `Skips the metadata of ${path}`, description: error })
         if (error !== undefined) logged.add(error)
         return {
@@ -64,6 +64,7 @@ export function createModFiles({
           ...(description === undefined ? {} : { description }),
           ...(body === undefined ? {} : { body }),
           metadata: ownOf(metadata),
+          data,
           ...(error === undefined ? {} : { error }),
         }
       })

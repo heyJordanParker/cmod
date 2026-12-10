@@ -56,6 +56,16 @@ test('after session.update({ skills: [commit] }), a Skill call of deploy is refu
   expect({ reason: refused.deny, allowed: allowed.deny }).toEqual({ reason: expect.stringContaining('commit'), allowed: undefined })
 })
 
+test('after session.update({ skills: [commit] }), the Skill listing Claude reads names commit and no other Skill', async () => {
+  const tested = await started()
+  await sessions.current.update({ skills: ['commit'] })
+  const listing = ['The following skills are available for use with the Skill tool:', '', '- deploy: Ship it.', '  Run after the gate.', '- commit: Commit the staged work.', '- ship-local (ship): Open a pull request.'].join('\n')
+
+  const answer = (await claudeCodeOf(tested).fire('prompt.attachment', { type: 'skill_listing', text: listing, origin: 'engine' } as never)) as { readonly text?: string }
+
+  expect(answer.text).toBe(['The following skills are available for use with the Skill tool:', '', '- commit: Commit the staged work.'].join('\n'))
+})
+
 test('a beforeTaskStart answer with tools stores the list for the new task', async () => {
   const tested = testMod(
     defineMod({

@@ -513,11 +513,11 @@ A file the mod ships is under `mod.folder`. A file the mod keeps for itself belo
 `find` answers every file a glob matches, each with its metadata, so a mod finds the Skills, agents, scripts, or notes it acts on in one call. `cmod serve` reads the files, so a mod's bundle carries no YAML reader:
 
 ```ts
-type FileMatch = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Readonly<Record<string, JsonValue>>; readonly error?: string }
+type FileMatch = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Readonly<Record<string, JsonValue>>; readonly data: Readonly<Record<string, JsonValue>>; readonly error?: string }
 ```
 
 - A glob starting with `~/.claude` starts at Claude Code's config folder, `CLAUDE_CONFIG_DIR` when it is set. One starting with `~/` starts at home, one starting with `/` is absolute, and any other starts at the project. Several globs answer each file once.
-- `path` is absolute. `name` and `description` are a Markdown file's frontmatter `name` and `description`, and `body` is the Markdown after its frontmatter. `metadata` holds the mod's own value, as `metadata.read` answers it.
+- `path` is absolute. `name` and `description` are a Markdown file's frontmatter `name` and `description`, and `body` is the Markdown after its frontmatter. `metadata` holds the mod's own value, as `metadata.read` answers it. `data` holds the whole frontmatter, parsed from YAML with its lists and maps, as gray-matter's `data` does, so a mod reads keys of its own file format, such as a mode's `tools: [Edit, Write]`, with no YAML reader of its own.
 - `find` follows symbolic links into the folders they point at, once each. It skips `.git` and `node_modules` unless the glob names them.
 - A file whose metadata cmod cannot read comes back with empty `metadata` and an `error` naming the line, and cmod logs it once. A file cmod cannot open comes back the same way, with an `error` naming the reason.
 - A folder cmod cannot list, such as one it has no permission to read, is left out, and `cmod serve` writes a warning to the Log.

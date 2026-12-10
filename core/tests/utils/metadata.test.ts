@@ -19,8 +19,8 @@ test('formatOf picks frontmatter for Markdown, a comment block for scripts and c
 test("readMetadata reads each mod's value as JSON, with the frontmatter's name, description, and body", () => {
   const skill = ['---', 'name: commit', 'description: Commit the staged work', 'metadata:', '  modes:', '    modes: [build, review]', '    order: 2', '    draft: false', '---', 'Body', ''].join('\n')
 
-  expect(readMetadata(skill, markdown, bunYaml)).toEqual({ metadata: { modes: { modes: ['build', 'review'], order: 2, draft: false } }, name: 'commit', description: 'Commit the staged work', body: 'Body\n' })
-  expect(readMetadata('# Title\n', markdown, bunYaml)).toEqual({ metadata: {}, body: '# Title\n' })
+  expect(readMetadata(skill, markdown, bunYaml)).toEqual({ metadata: { modes: { modes: ['build', 'review'], order: 2, draft: false } }, data: { name: 'commit', description: 'Commit the staged work', metadata: { modes: { modes: ['build', 'review'], order: 2, draft: false } } }, name: 'commit', description: 'Commit the staged work', body: 'Body\n' })
+  expect(readMetadata('# Title\n', markdown, bunYaml)).toEqual({ metadata: {}, data: {}, body: '# Title\n' })
 })
 
 test('readMetadata reads an older mod.key line as text under that mod', () => {
@@ -30,8 +30,8 @@ test('readMetadata reads an older mod.key line as text under that mod', () => {
 })
 
 test('readMetadata reads the comment block after a shebang, and a sidecar', () => {
-  expect(readMetadata('#!/bin/sh\n# /// metadata\n# modes:\n#   mode: build\n# ///\necho hi\n', shell, bunYaml)).toEqual({ metadata: { modes: { mode: 'build' } } })
-  expect(readMetadata('metadata:\n  modes: { mode: review }\n', sidecar, bunYaml)).toEqual({ metadata: { modes: { mode: 'review' } } })
+  expect(readMetadata('#!/bin/sh\n# /// metadata\n# modes:\n#   mode: build\n# ///\necho hi\n', shell, bunYaml)).toEqual({ metadata: { modes: { mode: 'build' } }, data: { modes: { mode: 'build' } } })
+  expect(readMetadata('metadata:\n  modes: { mode: review }\n', sidecar, bunYaml)).toEqual({ metadata: { modes: { mode: 'review' } }, data: { metadata: { modes: { mode: 'review' } } } })
 })
 
 test('readMetadata names the line it cannot read', () => {

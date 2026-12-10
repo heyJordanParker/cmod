@@ -167,12 +167,26 @@ export type ProcessStatus = 'starting' | 'ready' | 'running' | 'waiting' | 'stop
 
 export type ProcessRunner = { readonly kind: 'terminal'; readonly terminal: string } | { readonly kind: 'detached' }
 
+export type Job = {
+  readonly id: string
+  readonly type: string
+  readonly status: string
+  readonly description: string
+  readonly command?: string
+  readonly agentType?: string
+  readonly server?: string
+  readonly tool?: string
+  readonly name?: string
+  readonly startedAt?: string
+}
+
 export type SessionProcess = {
   readonly id: ProcessId
   readonly pid: number
   readonly startedAt: string
   readonly status: ProcessStatus
   readonly statusSince?: string
+  readonly jobs: readonly Job[]
   readonly hasBackgroundWork: boolean
   readonly runner: ProcessRunner
   readonly isOwned: boolean

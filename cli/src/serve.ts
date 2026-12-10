@@ -8,7 +8,7 @@ import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardHostInterface, harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -18,6 +18,8 @@ import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
+import type { BoardHost, OpenedBoard } from './board.js'
+import { serveBoard } from './board-served.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
@@ -159,10 +161,16 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
   }
 
+  const parentRowOf = (session: SessionId): { readonly parent?: SessionId } => {
+    const parent = mail.parentOf(session)
+    return parent === undefined ? {} : { parent }
+  }
+
   const sessionData = (session: IndexedSession | SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData =>
     withProcess(
       {
         ...wireOf(session),
+        ...(session.parent === undefined ? parentRowOf(session.id) : {}),
         ...here,
         isRunning: session.isRunning || told.has(session.id),
         release: withRelease(policy, mail.releaseOf(session.id)),
@@ -249,8 +257,34 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
 
   let isClosed = false
   const supervised = new Map<string, Supervised>()
+  const reportBoard = (error: unknown) => report('missed a message of the Board', error, 'warning')
+  const openedBoard = async (host: BoardHost | undefined) => (await import('./board.js')).openBoard({ store: storeFolder(process.env), host, wake: (session, text) => routing.call(SessionId.parse(session), 'send', { type: 'note', text }), report: reportBoard })
+  let boardOpen: Promise<OpenedBoard> | undefined
+  let boardReads = Promise.resolve()
+  const boardHost = async (): Promise<BoardHost | undefined> => {
+    const [provider] = await routing.providers.list(boardHostInterface, (await device).device?.id ?? noDevice)
+    if (provider === undefined) return undefined
+    const answer = await routing.providers.call({ interface: boardHostInterface, method: 'host', args: [], ...provider })
+    return isObject(answer) && typeof answer['url'] === 'string' && typeof answer['token'] === 'string' ? { url: answer['url'], token: answer['token'] } : undefined
+  }
+  const reopenBoard = () =>
+    (boardReads = boardReads.then(async () => {
+      const host = await boardHost().catch((error: unknown) => (reportBoard(error), undefined))
+      const previous = boardOpen === undefined ? undefined : await boardOpen
+      if (previous === undefined || (host?.url === previous.host?.url && host?.token === previous.host?.token)) return
+      boardOpen = openedBoard(host)
+      await previous.close()
+    }))
+  const currentBoard = async () => {
+    await boardReads
+    boardOpen ??= boardHost()
+      .catch((error: unknown) => (reportBoard(error), undefined))
+      .then(openedBoard)
+    return (await boardOpen).handle
+  }
   const routing = routeSessions({
-    onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : undefined),
+    board: serveBoard(currentBoard),
+    onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : name === boardHostInterface ? void reopenBoard().catch(reportBoard) : undefined),
     device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
@@ -311,12 +345,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           record: recordScopeOf(options['record']),
         })
       },
-      async export(session, to, context) {
+      async export(session, to, context, signal) {
         const running = firstRunning(session)
         const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions() }) : undefined
         const harness = running?.native.harness ?? found?.harness
         if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        return (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), to)
+        return (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), to, signal)
       },
       async import(from) {
         const harness = await harnessOfExports(from.paths)
@@ -444,7 +478,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   })
 
   const localProviders = async () => routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)
-  const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }))
+  const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
   const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
   const harnessOfExports = async (paths: readonly string[]): Promise<Harness> => {
     const names = [...new Set(await Promise.all(paths.map(harnessOfExport)))]
@@ -638,6 +672,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
+      void boardOpen?.then((opened) => opened.close()).catch(reportBoard)
     },
   }
 }

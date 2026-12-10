@@ -8,6 +8,7 @@ export type Entries = Readonly<Record<string, JsonValue>>
 
 export type ReadFile = {
   readonly metadata: Entries
+  readonly data: Entries
   readonly name?: string
   readonly description?: string
   readonly body?: string
@@ -50,19 +51,21 @@ export function readMetadata(text: string, format: MetadataFormat, yaml: Yaml): 
   const lines = text.split('\n')
   if (format.type === 'comment') {
     const region = commentRegion(lines, format.prefix)
-    if (region === undefined) return { metadata: {} }
-    return { metadata: entriesOf(mapOf(yaml, region.lines, region.start + 2, 'the metadata block'), region.start + 1) }
+    if (region === undefined) return { metadata: {}, data: {} }
+    const map = mapOf(yaml, region.lines, region.start + 2, 'the metadata block')
+    return { metadata: entriesOf(map, region.start + 1), data: jsonOf(map) }
   }
   if (format.type === 'sidecar') {
     const map = mapOf(yaml, lines, 1, 'the file')
-    return { metadata: entriesOf(map['metadata'], metadataLine(lines, 1)) }
+    return { metadata: entriesOf(map['metadata'], metadataLine(lines, 1)), data: jsonOf(map) }
   }
   const region = frontmatterRegion(lines)
-  if (region === undefined) return { metadata: {}, body: text }
+  if (region === undefined) return { metadata: {}, data: {}, body: text }
   const map = mapOf(yaml, region.lines, 2, 'the frontmatter')
   const { name, description } = map
   return {
     metadata: entriesOf(map['metadata'], metadataLine(region.lines, 2)),
+    data: jsonOf(map),
     ...(typeof name === 'string' ? { name } : {}),
     ...(typeof description === 'string' ? { description } : {}),
     body: lines.slice(region.end + 1).join('\n'),
@@ -176,6 +179,10 @@ function entriesOf(value: unknown, line: number): Entries {
     entries[key] = isMap(kept) && isMap(each) ? { ...kept, ...(each as Record<string, JsonValue>) } : (each as JsonValue)
   }
   return entries
+}
+
+function jsonOf(map: Readonly<Record<string, unknown>>): Entries {
+  return JSON.parse(JSON.stringify(map)) as Entries
 }
 
 function isMap(value: unknown): value is Record<string, unknown> {

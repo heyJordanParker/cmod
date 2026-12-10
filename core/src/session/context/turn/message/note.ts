@@ -7,6 +7,7 @@ export const Note = 'note'
 export type Note = MessageOf<typeof Note> & {
   readonly text: string
   readonly from: Sender
+  readonly result?: string
 }
 
 export const modNoteBlock = new RegExp(`<(${pluginName.source.slice(1, -1)})_mod>\\n([\\s\\S]*?)\\n</\\1_mod>`, 'g')

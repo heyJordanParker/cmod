@@ -983,6 +983,7 @@ function claudeCodeAnswer(event: RoutedEvent, e: unknown): unknown {
     return { message, uuid }
   }
   if (event === 'tool.offer' || event === 'agent.offer') return { isOffered: true }
+  if (event === 'prompt.attachment') return { text: (e as Args<'prompt.attachment'>).text }
   if (event !== 'prompt.submit') return {}
   const { text, context, origin } = e as Args<'prompt.submit'>
   return { text, ...(context === undefined ? {} : { context }), origin }

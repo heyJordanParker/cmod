@@ -233,7 +233,7 @@ test('a session reads the running, ready, and waiting process status its provide
 test('a session whose process says its status and background work reads them as they are', async () => {
   const session = await listedSession({ process: { pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true } })
 
-  expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'ready', hasBackgroundWork: true, runner: { kind: 'detached' }, isOwned: false })
+  expect(session.process).toEqual({ id: ProcessId.of(7, processStart), pid: 7, startedAt: processStart, status: 'ready', jobs: [], hasBackgroundWork: true, runner: { kind: 'detached' }, isOwned: false })
 })
 
 test("a session's process reads the id, runner, and ownership its provider sends", async () => {

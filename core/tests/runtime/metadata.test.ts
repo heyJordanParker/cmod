@@ -32,10 +32,16 @@ test("find returns each matching file with its name, description, body, and this
   })
 
   expect(await fs.find(['~/.claude/agents/**/*.md', '.claude/skills/*/SKILL.md'])).toEqual([
-    { path: '/test/home/.claude/agents/plain.md', name: 'plain', body: '', metadata: {} },
-    { path: '/test/home/.claude/agents/reviewer.md', name: 'code-reviewer', description: 'Reviews code', body: 'Review it.\n', metadata: { modes: ['review'] } },
-    { path: '/work/app/.claude/skills/commit/SKILL.md', name: 'commit', description: 'A skill', body: 'Do it.\n', metadata: { mode: 'build' } },
+    { path: '/test/home/.claude/agents/plain.md', name: 'plain', body: '', metadata: {}, data: { name: 'plain' } },
+    { path: '/test/home/.claude/agents/reviewer.md', name: 'code-reviewer', description: 'Reviews code', body: 'Review it.\n', metadata: { modes: ['review'] }, data: { name: 'code-reviewer', description: 'Reviews code', metadata: { demo: { modes: ['review'] }, other: { mode: 'x' } } } },
+    { path: '/work/app/.claude/skills/commit/SKILL.md', name: 'commit', description: 'A skill', body: 'Do it.\n', metadata: { mode: 'build' }, data: { name: 'commit', description: 'A skill', metadata: { demo: { mode: 'build' } } } },
   ])
+})
+
+test('find answers the whole frontmatter as data, with its YAML lists and maps parsed', async () => {
+  await started({ projectRoot: '/work/app', files: { '/work/app/.claude/modes/build.md': ['---', 'name: build', 'tools:', '  - Edit', '  - Write', 'skills: [tdd, commit]', 'when:', '  agent: main', '---', 'Build it.', ''].join('\n') } })
+
+  expect((await fs.find('.claude/modes/*.md')).map(({ data }) => data)).toEqual([{ name: 'build', tools: ['Edit', 'Write'], skills: ['tdd', 'commit'], when: { agent: 'main' } }])
 })
 
 test('find reads an older demo.key line as text under this mod', async () => {
@@ -132,7 +138,7 @@ test('a file cmod cannot read comes back with the line, read throws it, and cmod
   const [found] = await fs.find('.claude/agents/*.md')
   await fs.find('.claude/agents/*.md')
 
-  expect(found).toEqual({ path, metadata: {}, error })
+  expect(found).toEqual({ path, metadata: {}, data: {}, error })
   await expect(metadata.read(path)).rejects.toThrow(`demo: ${path} line 2:`)
   await tested.settle()
   expect(tested.shown.toasts.filter(({ description }) => description?.includes('line 2') === true)).toEqual([{ type: 'error', message: `Skips the metadata of ${path}`, description: error }])
@@ -154,7 +160,7 @@ test('a file cmod cannot open comes back from find with its error, and read and 
   tested.fakes.fs.read = async (file) => (file === path ? Promise.reject(new Error(`EACCES: permission denied, read '${path}'`)) : (read?.(file) ?? ''))
   const writes = countingWrites(tested)
 
-  expect(await fs.find('*.md')).toEqual([{ path, metadata: {}, error: `${path} EACCES: permission denied, read '${path}'` }])
+  expect(await fs.find('*.md')).toEqual([{ path, metadata: {}, data: {}, error: `${path} EACCES: permission denied, read '${path}'` }])
   await expect(metadata.read(path)).rejects.toThrow(`EACCES: permission denied, read '${path}'`)
   await expect(metadata.update(path, () => ({ mode: 'review' }))).rejects.toThrow(`EACCES: permission denied, read '${path}'`)
   expect(writes()).toBe(0)

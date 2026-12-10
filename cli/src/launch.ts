@@ -20,7 +20,7 @@ export type Harness = {
   fork(source: NativeId, options: { readonly at?: string }): Promise<string>
   stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
   list(): Promise<readonly HarnessRunning[]>
-  exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }): Promise<{ readonly cursor: string }>
+  exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
   readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
 }
@@ -77,14 +77,14 @@ export async function prepareDevelopment(session: SessionId, pluginDirs: readonl
 
 const intentFields = ['model', 'effort', 'agentType'] as const
 
-export function harnessThrough(call: (method: string, args: readonly unknown[]) => Promise<unknown>): Harness {
+export function harnessThrough(call: (method: string, args: readonly unknown[], signal?: AbortSignal) => Promise<unknown>): Harness {
   return {
     capabilities: () => call('capabilities', []) as Promise<{ readonly harness: string }>,
     launch: (intent) => call('launch', [intent]) as Promise<LaunchSpec>,
     fork: (source, options) => call('fork', [source, options]) as Promise<string>,
     stop: (native) => call('stop', [native]) as Promise<{ readonly isStopped: boolean }>,
     list: () => call('list', []) as Promise<readonly HarnessRunning[]>,
-    exportSession: (native, to) => call('exportSession', [native, to]) as Promise<{ readonly cursor: string }>,
+    exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,
     readExports: (exports, part, options) => call('readExports', [exports, part, options]),
   }

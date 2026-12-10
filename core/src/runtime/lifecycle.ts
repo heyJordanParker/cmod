@@ -19,6 +19,7 @@ import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields,
 import type { PermissionRoutes } from './permission-check.js'
 import { cmodError, cmodStore, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
 import { createListing } from './listing.js'
+import { createModBoard } from './board.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
 import { fitsOption } from '../options.js'
 import { createInstaller, type Installer } from './installer.js'
@@ -32,7 +33,7 @@ import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { boardInterface, createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -1033,6 +1034,7 @@ async function createMod<State extends object, Declared extends Options>(definit
         await toaster.copy(text)
       },
     },
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id() }),
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
     },

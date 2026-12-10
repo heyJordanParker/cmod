@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { Message, searchText, type Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import { AttachedFile } from '@cmodjs/core/src/session/context/turn/message/attached-file.js'
 import { InstructionFile } from '@cmodjs/core/src/session/context/turn/message/instruction-file.js'
+import { Command } from '@cmodjs/core/src/session/context/turn/message/command.js'
 import { Note } from '@cmodjs/core/src/session/context/turn/message/note.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { Person, type Sender } from '@cmodjs/core/src/session/context/turn/message/sender.js'
@@ -880,6 +881,7 @@ function lineText(message: SessionMessage): string {
   if (message.type === ToolCall) return `${message.name}  ${JSON.stringify(message.input)}`
   if (message.type === InstructionFile) return message.path
   if (message.type === AttachedFile) return `${message.attachmentType}  ${message.path}`
+  if (message.type === Command) return message.name === '' ? message.output : `${message.name} ${message.args}`.trim()
   if (message.type === ToolResult) return typeof message.output === 'string' ? message.output : JSON.stringify(message.output)
   return message.text
 }

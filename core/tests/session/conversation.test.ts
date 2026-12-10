@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { ContextEnd, ContextStart } from '../../src/session/context/context.js'
 import { deviceNote, type Device } from '../../src/session/context/turn/device.js'
 import { AttachedFile, attachedPathOf } from '../../src/session/context/turn/message/attached-file.js'
+import { Command } from '../../src/session/context/turn/message/command.js'
 import { InstructionFile } from '../../src/session/context/turn/message/instruction-file.js'
 import { instructionPathOf, Message, rowOfAppend, rowOfLine, withTexts, type Row } from '../../src/session/context/turn/message/message.js'
 import { Note } from '../../src/session/context/turn/message/note.js'
@@ -176,12 +177,13 @@ test('an instruction file Claude Code adds as it runs names its path, with or wi
   expect(instructionPathOf('Contents of /Users/me/Dropbox (Personal)/app/CLAUDE.md (project instructions, checked into the codebase):\n\nUse tabs.')).toBe('/Users/me/Dropbox (Personal)/app/CLAUDE.md')
 })
 
-test('a slash command reads as the command a person typed, and its local output adds no message', () => {
+test('a slash command reads as the command a person typed once the next row arrives, and its local output adds no Prompt', () => {
   const conversation = createConversation(emptyConversation(s1))
   const textOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message && change.message.type === Prompt ? [change.message.text] : []))
 
-  expect(textOf(typed('<command-name>/review</command-name>\n<command-args>12</command-args>'))).toEqual(['/review 12'])
-  expect(textOf(typed('<local-command-stdout>Reviewed.</local-command-stdout>'))).toEqual([])
+  expect(textOf(typed('<command-name>/review</command-name>\n<command-args>12</command-args>'))).toEqual([])
+  expect(textOf(typed('<local-command-stdout>Reviewed.</local-command-stdout>'))).toEqual(['/review 12'])
+  expect(textOf(typed('<local-command-stdout>Done.</local-command-stdout>'))).toEqual([])
 })
 
 test('a slash command a plugin ran adds no prompt, so mods never hear it as one', () => {
@@ -443,4 +445,62 @@ test("a message another session sends opens a turn as a Prompt from that session
   expect(kinds(opened)).toEqual([ContextStart, TurnStart, GoalChange, Prompt])
   expect(opened.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text, from: { type: 'session' } } })
   expect(kinds(ended)).toEqual([TurnEnd])
+})
+
+test('a prompt with a pasted image holds the image beside its text', () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const pasted = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+
+  const opened = conversation.add(line({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: "[Image #3] I'm getting popups." }, pasted] } }))
+
+  expect(opened.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text: "[Image #3] I'm getting popups.", images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] } })
+})
+
+test('a local command and its output read as Commands, and open no turn', () => {
+  const conversation = createConversation(emptyConversation(s1))
+
+  const ran = conversation.add(line({ type: 'system', subtype: 'local_command', content: '<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>' }))
+  const answered = conversation.add(line({ type: 'system', subtype: 'local_command', content: '<local-command-stdout> Context usage\n48.8k/400k tokens (12%)</local-command-stdout>' }))
+  const effort = conversation.add(line({ type: 'user', rowSource: 'local', message: { role: 'user', content: '<command-name>/effort</command-name>\n            <command-message>effort</command-message>\n            <command-args>high</command-args>' } }))
+
+  expect(ran.find((change) => change.type === Message)).toMatchObject({ message: { type: Command, name: '/context', args: '', output: '' } })
+  expect(answered.find((change) => change.type === Message)).toMatchObject({ message: { type: Command, name: '', args: '', output: 'Context usage\n48.8k/400k tokens (12%)' } })
+  expect(effort.find((change) => change.type === Message)).toMatchObject({ message: { type: Command, name: '/effort', args: 'high' } })
+  expect([ran, answered, effort].flat().some((change) => change.type === TurnStart)).toBe(false)
+})
+
+test('a typed /context that Claude Code ran itself reads as one Command, with no Prompt and no turn', () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const invocation = '<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>'
+
+  const typedRow = conversation.add(line({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: invocation } }))
+  const interrupted = conversation.add(line({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }))
+  const ran = conversation.add(line({ type: 'system', subtype: 'local_command', content: invocation }))
+  const answered = conversation.add(line({ type: 'system', subtype: 'local_command', content: '<local-command-stdout>Context usage</local-command-stdout>' }))
+
+  const changes = [typedRow, interrupted, ran, answered].flat()
+  expect(changes.flatMap((change) => (change.type === Message ? [change.message.type] : []))).toEqual([Command, Command])
+  expect(changes.some((change) => change.type === TurnStart || change.type === GoalChange)).toBe(false)
+})
+
+test('a typed command that no local_command row follows still opens its turn as a Prompt, after the next row', () => {
+  const conversation = createConversation(emptyConversation(s1))
+
+  const held = conversation.add(typed('<command-name>/review</command-name>\n<command-args>12</command-args>', { kind: 'human' }))
+  const resumed = createConversation(conversation.state)
+  const answered = resumed.add(said({ type: 'text', text: 'Reviewing.' }))
+
+  expect(held.some((change) => change.type === Message)).toBe(false)
+  expect(kinds(answered).filter((kind) => kind === Prompt || kind === Reply)).toEqual([Prompt, Reply])
+  expect(answered.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text: '/review 12' } })
+  expect(kinds(answered)).toContain(TurnStart)
+})
+
+test("a task notification's result stays whole beside its summary", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const result = '**Findings.**\n\n## 1. Prices\n\n| id | Source |\n|---|---|\n| `unit_amount` | Stripe |'
+
+  const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: `<task-notification>\n<task-id>a178bd40030a9f4cd</task-id>\n<status>completed</status>\n<summary>Agent "Map price capture" finished</summary>\n<note>It may notify more than once.</note>\n<result>${result}</result>\n</task-notification>` } }))
+
+  expect(notified.find((change) => change.type === Message)).toMatchObject({ message: { type: Note, text: 'Agent "Map price capture" finished', result, from: { type: 'task' } } })
 })

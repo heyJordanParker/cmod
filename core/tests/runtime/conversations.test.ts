@@ -2614,8 +2614,8 @@ test("a session whose Claude Code record says shell after its cmod plugin told i
   const busy = await servedWithProcess({ process: shell })
   await busy.router.dispatch('turn.start', { text: 'Deploy', turnId: 'turn-1' }, async () => ({}) as never)
 
-  expect((await idle.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'ready', hasBackgroundWork: true })
-  expect((await busy.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: true })
+  expect((await idle.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'ready', hasBackgroundWork: true, jobs: [] })
+  expect((await busy.listed()).process).toEqual({ pid: 5, startedAt: processStartedAt, status: 'running', hasBackgroundWork: true, jobs: [] })
 })
 
 test("a session lists its process as running, ready, and waiting from its cmod plugin's turn and permission prompt when Claude Code's record names no status", async () => {
@@ -2631,6 +2631,31 @@ test("a session lists its process as running, ready, and waiting from its cmod p
   await called
 
   expect([ready, running, waiting]).toEqual(['ready', 'running', 'waiting'])
+})
+
+test('a Stop with a background shell lists it as a job, and its task-notification removes it', async () => {
+  const { fake, router, listed } = await servedWithProcess({})
+  const bodies: string[] = []
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return fake.serve.fetch(url, init)
+  }
+  const told = async () => {
+    await fake.settle()
+    const messages = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly jobs?: readonly unknown[]; readonly hasBackgroundWork?: boolean } }[]
+    return messages.filter((message) => message.method === '$/status').at(-1)?.params
+  }
+  const job = { id: 'b1', type: 'shell', status: 'running', description: 'dev server', command: 'bun dev' }
+
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Started it.', background_tasks: [job] } as never, async () => ({}))
+  const during = await told()
+  const listedDuring = (await listed()).process?.jobs
+  const notification = { uuid: 'n1', door: 'delivery', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>dev server exited</summary>\n</task-notification>' } }
+  await router.dispatch('session.append', notification as never, async () => notification as never)
+  const after = await told()
+
+  expect([during?.jobs, during?.hasBackgroundWork, listedDuring]).toEqual([[job], true, [job]])
+  expect([after?.jobs, after?.hasBackgroundWork]).toEqual([[], false])
 })
 
 test('a session with an open background task lists hasBackgroundWork, and lists none again once the task closes', async () => {

@@ -33,7 +33,7 @@ export type SessionData = {
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly effort?: string
-  readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
+  readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'jobs' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
   readonly release?: Partial<ReleasePolicy>
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number
@@ -94,6 +94,7 @@ export type ConversationState = {
   readonly tasks: Readonly<Record<string, RunningTask>>
   readonly taskTurns: Readonly<Record<string, TurnData>>
   readonly openCalls?: Readonly<Record<string, OpenCall>>
+  readonly held?: Row
 }
 
 type OpenCall = Pick<ToolCall, 'name' | 'input' | 'cwd'>
@@ -108,6 +109,7 @@ export type Conversation = {
   changeAgentType(agentType: string): void
   changeMetadata(metadata: SessionMetadata): void
   readonly state: ConversationState
+  readonly held: Row | undefined
 }
 
 export const taskVariable = 'CMOD_TASK'
@@ -158,6 +160,19 @@ export function emptyConversation(session: SessionId): ConversationState {
   return { session, context: 0, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {} }
 }
 
+function isTypedCommand(row: Row): boolean {
+  const [first] = messagesOf(row, false)
+  return row.type === 'user' && first?.type === Prompt && tagOf(textOf(row.content), 'command-name') !== undefined
+}
+
+function isSilent(row: Row): boolean {
+  return row.type === 'user' && messagesOf(row, false).length === 0
+}
+
+function isRunOf(typedRow: Row, row: Row): boolean {
+  return row.type === 'system' && row.name === 'local_command' && tagOf(textOf(row.content), 'command-name') === tagOf(textOf(typedRow.content), 'command-name')
+}
+
 export function createConversation(start: ConversationState): Conversation {
   let { agentType, context, contextOpenedAt, turn, goal, device, metadata, isHeadless } = start
   const agentCalls = new Set(start.agentCalls)
@@ -165,6 +180,7 @@ export function createConversation(start: ConversationState): Conversation {
   const tasks = new Map(Object.entries(start.tasks))
   const taskTurns = new Map(Object.entries(start.taskTurns))
   const openCalls = new Map(Object.entries(start.openCalls ?? {}))
+  let held = start.held
 
   const endTaskTurn = (task: TaskId, at: string, ending: TurnEnding = {}): SessionChange[] => {
     const open = taskTurns.get(task)
@@ -233,52 +249,69 @@ export function createConversation(start: ConversationState): Conversation {
     return [{ type: GoalChange, goal: { text } }]
   }
 
+  const place = (row: Row, task: TaskId | undefined): SessionChange[] => {
+    const changes: SessionChange[] = []
+    if (task === undefined && context === 0) changes.push(...startContext(row.at))
+    if (task === undefined && row.entrypoint !== undefined) isHeadless = headlessEntrypoint.test(row.entrypoint)
+    if (task === undefined && row.type === 'system') metadata = sessionMetadataOf(textOf(row.content)) ?? metadata
+    if (task === undefined && row.type === 'system' && row.name === 'turn_duration') return [...changes, ...endTurn(row.at)]
+    if (row.type === 'system' && row.name === 'compact_boundary') return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]
+    const owner = task === undefined ? undefined : tasks.get(task)
+    const placedIn = owner?.context ?? context
+    const agent = task === undefined ? agentType : owner?.agentType
+    const ofAgent = agent === undefined ? {} : { agentType: agent }
+    for (const unplaced of messagesOf(row, task !== undefined)) {
+      if (task === undefined && unplaced.type === Note) device = deviceOf(unplaced) ?? device
+      if (unplaced.type === Prompt) {
+        changes.push(...(task === undefined ? endTurn(row.at) : endTaskTurn(task, row.at)))
+        const ranOn = task === undefined ? device : owner?.device
+        const opened: TurnData = { prompt: { ...unplaced, session: start.session, context: placedIn, turn: unplaced.id, ...(task === undefined ? {} : { task }), ...ofAgent }, context: placedIn, openedAt: row.at, ...(owner?.closedAt === undefined ? {} : { closedAt: owner.closedAt }), ...(ranOn === undefined ? {} : { device: ranOn }) }
+        if (task === undefined) turn = opened
+        else taskTurns.set(task, opened)
+        changes.push({ type: TurnStart, turn: opened })
+        if (task === undefined && goal === undefined) changes.push(...changeGoal(unplaced.text))
+      }
+      const open = task === undefined ? turn : taskTurns.get(task)
+      const call = unplaced.type === ToolResult ? openCalls.get(unplaced.callId) : undefined
+      if (unplaced.type === ToolCall) openCalls.set(unplaced.callId, { name: unplaced.name, input: unplaced.input, cwd: unplaced.cwd })
+      if (unplaced.type === ToolResult) openCalls.delete(unplaced.callId)
+      const placed = {
+        ...unplaced,
+        ...call,
+        session: start.session,
+        context: placedIn,
+        ...(open === undefined ? {} : { turn: open.prompt.id }),
+        ...(task === undefined ? {} : { task }),
+        ...ofAgent,
+      } as Message
+      changes.push({ type: Message, message: placed })
+      if (placed.type === ToolCall && agentTools.includes(placed.name)) agentCalls.add(placed.callId)
+      if (placed.type === ToolResult && agentCalls.has(placed.callId) && !String(placed.output).startsWith(asyncLaunch)) changes.push(...endCall(placed.callId, row.at, undefined, placed.isError ? 'failed' : 'completed'))
+      if (placed.type === ToolResult && placed.name === stopTool && !placed.isError && typeof placed.input['task_id'] === 'string') {
+        const stopped = tasks.get(placed.input['task_id'])
+        if (stopped !== undefined) changes.push(...close(stopped, row.at, 'killed'))
+      }
+      if (placed.type === Note && placed.from.type === Task) changes.push(...notified(textOf(row.content), row.at))
+    }
+    return changes
+  }
+
   return {
     add(row, task) {
-      const changes: SessionChange[] = []
-      if (task === undefined && context === 0) changes.push(...startContext(row.at))
-      if (task === undefined && row.entrypoint !== undefined) isHeadless = headlessEntrypoint.test(row.entrypoint)
-      if (task === undefined && row.type === 'system') metadata = sessionMetadataOf(textOf(row.content)) ?? metadata
-      if (task === undefined && row.type === 'system' && row.name === 'turn_duration') return [...changes, ...endTurn(row.at)]
-      if (row.type === 'system' && row.name === 'compact_boundary') return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]
-      const owner = task === undefined ? undefined : tasks.get(task)
-      const placedIn = owner?.context ?? context
-      const agent = task === undefined ? agentType : owner?.agentType
-      const ofAgent = agent === undefined ? {} : { agentType: agent }
-      for (const unplaced of messagesOf(row, task !== undefined)) {
-        if (task === undefined && unplaced.type === Note) device = deviceOf(unplaced) ?? device
-        if (unplaced.type === Prompt) {
-          changes.push(...(task === undefined ? endTurn(row.at) : endTaskTurn(task, row.at)))
-          const ranOn = task === undefined ? device : owner?.device
-          const opened: TurnData = { prompt: { ...unplaced, session: start.session, context: placedIn, turn: unplaced.id, ...(task === undefined ? {} : { task }), ...ofAgent }, context: placedIn, openedAt: row.at, ...(owner?.closedAt === undefined ? {} : { closedAt: owner.closedAt }), ...(ranOn === undefined ? {} : { device: ranOn }) }
-          if (task === undefined) turn = opened
-          else taskTurns.set(task, opened)
-          changes.push({ type: TurnStart, turn: opened })
-          if (task === undefined && goal === undefined) changes.push(...changeGoal(unplaced.text))
-        }
-        const open = task === undefined ? turn : taskTurns.get(task)
-        const call = unplaced.type === ToolResult ? openCalls.get(unplaced.callId) : undefined
-        if (unplaced.type === ToolCall) openCalls.set(unplaced.callId, { name: unplaced.name, input: unplaced.input, cwd: unplaced.cwd })
-        if (unplaced.type === ToolResult) openCalls.delete(unplaced.callId)
-        const placed = {
-          ...unplaced,
-          ...call,
-          session: start.session,
-          context: placedIn,
-          ...(open === undefined ? {} : { turn: open.prompt.id }),
-          ...(task === undefined ? {} : { task }),
-          ...ofAgent,
-        } as Message
-        changes.push({ type: Message, message: placed })
-        if (placed.type === ToolCall && agentTools.includes(placed.name)) agentCalls.add(placed.callId)
-        if (placed.type === ToolResult && agentCalls.has(placed.callId) && !String(placed.output).startsWith(asyncLaunch)) changes.push(...endCall(placed.callId, row.at, undefined, placed.isError ? 'failed' : 'completed'))
-        if (placed.type === ToolResult && placed.name === stopTool && !placed.isError && typeof placed.input['task_id'] === 'string') {
-          const stopped = tasks.get(placed.input['task_id'])
-          if (stopped !== undefined) changes.push(...close(stopped, row.at, 'killed'))
-        }
-        if (placed.type === Note && placed.from.type === Task) changes.push(...notified(textOf(row.content), row.at))
+      if (task !== undefined) return place(row, task)
+      const waiting = held
+      if (waiting !== undefined && isSilent(row)) return place(row, undefined)
+      held = undefined
+      if (waiting !== undefined && isRunOf(waiting, row)) return place(row, undefined)
+      const before = waiting === undefined ? [] : place(waiting, undefined)
+      if (isTypedCommand(row)) {
+        held = row
+        return before
       }
-      return changes
+      return [...before, ...place(row, undefined)]
+    },
+    get held() {
+      return held
     },
     startTask(data) {
       if (tasks.has(data.id)) return []
@@ -322,6 +355,7 @@ export function createConversation(start: ConversationState): Conversation {
         tasks: Object.fromEntries(tasks),
         taskTurns: Object.fromEntries(taskTurns),
         openCalls: Object.fromEntries(openCalls),
+        ...(held === undefined ? {} : { held }),
       }
     },
   }

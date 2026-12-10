@@ -281,7 +281,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       if (action === 'open') {
         session.data = { ...session.data, isRunning: true }
         changed(session.data.id, 'running')
-        return { id: ProcessId.of(1, session.data.startedAt), pid: 1, startedAt: session.data.startedAt, status: 'ready', hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: true } satisfies SessionProcess
+        return { id: ProcessId.of(1, session.data.startedAt), pid: 1, startedAt: session.data.startedAt, status: 'ready', jobs: [], hasBackgroundWork: false, runner: { kind: 'detached' }, isOwned: true } satisfies SessionProcess
       }
       if (!isLive) throw new Error(`session ${task ?? session.data.id} has ended`)
       if (action === 'abort') {

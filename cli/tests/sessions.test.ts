@@ -629,7 +629,7 @@ test.concurrent("cmod sessions export writes a session's files, read --exports r
   receiving.child.kill()
 
   const messages = [
-    { id: 'u1', type: 'prompt', at: at(0), session, context: 1, turn: 'u1', text: 'Rename the tree pane', from: { type: 'person' } },
+    { id: 'u1', type: 'prompt', at: at(0), session, context: 1, turn: 'u1', text: 'Rename the tree pane', from: { type: 'person' }, images: [] },
     { id: 'a1', type: 'reply', at: at(1), session, context: 1, turn: 'u1', text: 'I will find it first.' },
   ]
   expect([exported.exitCode, exported.stderr, (JSON.parse(exported.stdout) as { session: string }).session]).toEqual([0, '', session])
@@ -757,4 +757,33 @@ esac
   expect(JSON.parse(await readFile(join(store, 'development', `${id}.json`), 'utf8'))).toEqual({ pluginDirs: [await realpath(folder)] })
   expect(await readFile(join(store, 'development', id, 'programs', 'hello'), 'utf8')).toBe('#!/bin/sh\necho developed\n')
   expect(await readFile(join(store, 'programs', 'hello'), 'utf8')).toBe('#!/bin/sh\necho installed\n')
+})
+
+test("an export its caller abandons stops copying within one chunk, so the harness writes no further chunk after the cancel", async () => {
+  const home = await temporaryHome()
+  const session = '7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19'
+  const project = join(home, 'work/app')
+  const folder = project.replace(/[^A-Za-z0-9]/g, '-')
+  const size = 40 * 1024 * 1024
+  const row = (text: string) => `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: session, timestamp: '2026-12-09T10:00:00.000Z', cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })}\n`
+  await writeFiles(home, { [`.claude/projects/${folder}/${session}.jsonl`]: `${row('Fix the cart')}${row('x'.repeat(size))}` })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const pipe = join(home, 'pipe')
+  await Bun.spawn(['mkfifo', pipe]).exited
+  const reading = Bun.spawn(['sh', '-c', `exec 3<${pipe}; head -c 1048576 <&3 > /dev/null; echo first; read go; cat <&3 | wc -c`], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+  const exporting = startCmodWith(home, outside, 'sessions', 'export', session, '--output', pipe)
+  const lines = reading.stdout.pipeThrough(new TextDecoderStream()).getReader()
+  await lines.read()
+
+  exporting.child.kill()
+  await exporting.child.exited
+  await reading.stdin.write('go\n')
+  await reading.stdin.end()
+  const received = Number((await lines.read()).value?.trim())
+  await reading.exited
+  serving.child.kill()
+
+  expect(received).toBeGreaterThan(0)
+  expect(received).toBeLessThan(size / 2)
 })

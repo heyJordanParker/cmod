@@ -37,7 +37,11 @@ type Summary = { startedAt: string; lastAt: string; project: string; cwd: string
 
 type Meta = { readonly task: AgentId; readonly title: string; readonly agentType: string; readonly call: string }
 
-type Step = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw; readonly changes: readonly SessionChange[] }
+type Where = { readonly transcript: Transcript; readonly line: Line; readonly raw: Raw }
+
+type Step = Where & { readonly changes: readonly SessionChange[]; readonly released?: Where; readonly holding?: Where }
+
+type Located = { readonly file: number; readonly line: Line; readonly row: string }
 
 export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
 
@@ -56,7 +60,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 22
+const indexVersion = 23
 
 const parseVersion = 1
 
@@ -461,20 +465,26 @@ export function readSession(history: History, transcripts: readonly Transcript[]
     let summary = emptySummary()
     const reached = new Map<string, number>()
     let pending = 0
+    let holding: Where | undefined
+    const resting = (path: string, offset: number) => (holding?.transcript.path === path ? holding.line.offset : offset)
+    const located = ({ transcript, line, raw }: Where): Located => ({ file: files.get(transcript.path) ?? 0, line, row: typeof raw['uuid'] === 'string' ? raw['uuid'] : '' })
     const save = () => {
       saveSummary(catalog, main.session, summary)
       summary = emptySummary()
-      catalog.query('update sessions set state = ?, metadata = ? where id = ?').run(JSON.stringify(conversation.state), JSON.stringify(metadataOf(conversation.state)), main.session)
-      for (const [path, offset] of reached) catalog.query('update files set offset = ? where path = ?').run(offset, path)
+      const state = Object.fromEntries(Object.entries(conversation.state).filter(([key]) => key !== 'held'))
+      catalog.query('update sessions set state = ?, metadata = ? where id = ?').run(JSON.stringify(state), JSON.stringify(metadataOf(conversation.state)), main.session)
+      for (const [path, offset] of reached) catalog.query('update files set offset = ? where path = ?').run(resting(path, offset), path)
     }
     const commit = () => {
       writes.commit()
       catalog.exec('commit')
       boundWal(catalog)
     }
-    const ended = stepThrough(conversation, transcripts, offsets, ({ transcript, line, raw, changes }) => {
+    const ended = stepThrough(conversation, transcripts, offsets, (step) => {
+      const { transcript, line, raw, changes } = step
       if (transcript.task === undefined) noteRow(summary, main.session, raw)
-      saveChanges(history, writes, { session: main.session, file: files.get(transcript.path) ?? 0, line, row: typeof raw['uuid'] === 'string' ? raw['uuid'] : '' }, changes)
+      saveChanges(history, writes, main.session, located(step), step.released === undefined ? undefined : located(step.released), changes)
+      holding = step.holding
       reached.set(transcript.path, line.offset + line.length + 1)
       pending += line.length
       if (pending < batchBytes) return true
@@ -483,7 +493,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
       commit()
       catalog.exec('begin immediate')
       const now = offsetsOf(catalog)
-      return [...reached].every(([path, offset]) => now.get(path) === offset)
+      return [...reached].every(([path, offset]) => now.get(path) === resting(path, offset))
     })
     if (ended === undefined) {
       commit()
@@ -575,6 +585,7 @@ function stepThrough(conversation: Conversation, transcripts: readonly Transcrip
   const metas = metasOf(transcripts.filter((transcript) => transcript.task !== undefined && !isStarted(transcript.task)))
   const reached = new Map<string, number>()
   const run = { isStopped: false }
+  let holding: Where | undefined
   for (const transcript of transcripts) {
     if (run.isStopped) return undefined
     const { task } = transcript
@@ -586,6 +597,7 @@ function stepThrough(conversation: Conversation, transcripts: readonly Transcrip
         if (task === undefined && raw['type'] === 'agent-setting' && typeof raw['agentSetting'] === 'string') conversation.changeAgentType(raw['agentSetting'])
         const row = rowOfLine(raw)
         const changes: SessionChange[] = []
+        const released = holding
         if (row !== undefined) {
           if (task !== undefined && !isStarted(task)) changes.push(...conversation.startTask(taskData([...metas.values()].find((meta) => meta.task === task) ?? { task, title: '', agentType: 'general-purpose', call: '' }, row.at, conversation.state.session)))
           const added = conversation.add(row, task)
@@ -595,7 +607,9 @@ function stepThrough(conversation: Conversation, transcripts: readonly Transcrip
             if (meta !== undefined && !isStarted(meta.task)) changes.push(...conversation.startTask(taskData(meta, row.at, conversation.state.session, task)))
           }
         }
-        run.isStopped = onStep({ transcript, line, raw, changes }) === false
+        if (conversation.held === undefined) holding = undefined
+        else if (conversation.held.id === raw['uuid']) holding = { transcript, line, raw }
+        run.isStopped = onStep({ transcript, line, raw, changes, ...(released === undefined ? {} : { released }), ...(holding === undefined ? {} : { holding }) }) === false
         return !run.isStopped
       }),
     )
@@ -618,12 +632,12 @@ function taskData(meta: Meta, at: string, session: SessionId, parent?: AgentId):
   return { id: meta.task, title: meta.title, ...ownerOfSpawn(meta.agentType, session), openedBy: meta.call, openedAt: at, ...(parent === undefined ? {} : { parent }) }
 }
 
-function saveChanges(history: History, writes: ShardWrites, place: { readonly session: SessionId; readonly file: number; readonly line: Line; readonly row: string }, changes: readonly SessionChange[]): void {
+function saveChanges(history: History, writes: ShardWrites, session: SessionId, current: Located, released: Located | undefined, changes: readonly SessionChange[]): void {
   const { catalog } = history
-  const { session, file, line, row } = place
   for (const change of changes) {
     if (change.type === Message) {
       const { message } = change
+      const { file, line, row } = released !== undefined && (message.id === released.row || message.id.startsWith(`${released.row}:`)) ? released : current
       const week = weekOf(message.at)
       const shard = writes.shard(week)
       catalog.query('insert into session_weeks (session, week) values (?, ?) on conflict do nothing').run(session, week)

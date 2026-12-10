@@ -10,7 +10,7 @@ import { RpcError, rpcCodes } from './rpc.js'
 
 export type FileSystem = Pick<Claude['fs'], 'read' | 'write' | 'list' | 'stat'>
 
-export type FoundFile = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Entries; readonly error?: string; readonly errorLine?: number }
+export type FoundFile = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Entries; readonly data: Entries; readonly error?: string; readonly errorLine?: number }
 
 export type FileEntries = { readonly metadata: Entries; readonly signature: string }
 
@@ -56,7 +56,7 @@ export function serveFiles({ fs, yaml, warn }: { readonly fs: FileSystem; readon
       read = readMetadata(await textOf(located.holder), located.format, yaml)
     } catch (error) {
       if (!(error instanceof MetadataError)) throw error
-      read = { metadata: {}, error: `${located.holder} ${error.message}`, errorLine: error.line }
+      read = { metadata: {}, data: {}, error: `${located.holder} ${error.message}`, errorLine: error.line }
     }
     cache.set(path, { signature: located.signature, read })
     return { located, read }
@@ -116,7 +116,7 @@ export function serveFiles({ fs, yaml, warn }: { readonly fs: FileSystem; readon
         kept.map(async (path): Promise<FoundFile> => {
           const read = await readEntry(path).then(
             (entry) => entry.read,
-            (error: unknown): Read => ({ metadata: {}, error: `${path} ${messageOf(error)}` }),
+            (error: unknown): Read => ({ metadata: {}, data: {}, error: `${path} ${messageOf(error)}` }),
           )
           return { path, ...read }
         }),

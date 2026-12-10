@@ -122,7 +122,8 @@ function exported(path: string): { readonly header: Header; readonly body: strin
   return { header: header as unknown as Header, body: second === undefined || second === '' ? undefined : second }
 }
 
-export async function exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }): Promise<{ readonly cursor: string }> {
+export async function exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal): Promise<{ readonly cursor: string }> {
+  signal?.throwIfAborted()
   const session = readSession(fakePath(native))
   if (session === undefined) throw new Error(`The fake harness holds no session ${native}. It keeps each one in ${fakePath(native)}.`)
   const body = readFileSync(fakePath(native), 'utf8').trimEnd()

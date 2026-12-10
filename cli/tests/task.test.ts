@@ -527,3 +527,23 @@ test('cmod task start outside Claude Code names the session it needs, and starts
 
   expect([started.exitCode, started.stderr]).toEqual([1, 'cmod task: cmod task start runs inside Claude Code, which names the session the task belongs to in CLAUDE_CODE_SESSION_ID.\n'])
 })
+
+test('cmod sessions list --running right after cmod sessions start lists the new session with the parent it started under, before Claude Code writes the parent into its transcript', async () => {
+  const home = await backgroundHome()
+  const [id, parent] = ['4d5e6f70-0000-4000-8000-000000000004', '2b3c4d5e-0000-4000-8000-000000000002']
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '{"pid":${process.pid},"sessionId":"${id}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/1.json"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--id', id, '--parent', parent, '--cwd', join(home, 'work'), '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+
+  expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
+  expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
+})

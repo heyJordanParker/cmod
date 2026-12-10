@@ -5,12 +5,13 @@ import type { SessionData, TaskData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
 import { Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
+import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { TaskStatus } from '../session/goal/task.js'
 import type { EndReason, ListOptions, ProcessStatus, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
-import { callSummary, messageOf } from '../utils/text.js'
+import { callSummary, firstLine, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
@@ -118,6 +119,10 @@ export const programsInterface = 'cmod/Programs'
 
 export const filesInterface = 'cmod/Files'
 
+export const boardInterface = 'cmod/Board'
+
+export const boardHostInterface = 'cmod/BoardHost'
+
 export type ProgramsChange = { readonly mod: string; readonly program: string }
 
 export type ListenKind = 'on' | 'before'
@@ -208,6 +213,19 @@ export function wantsPart({ matcher }: Pick<Listening, 'matcher'>, wanted: Sessi
 
 export type Implementation = Readonly<Record<string, (...args: never[]) => unknown>>
 
+const cancellableMark = Symbol('cancellable')
+
+export function cancellable<Method extends (...args: never[]) => unknown>(method: Method): Method {
+  return Object.defineProperty(method, cancellableMark, { value: true })
+}
+
+function argumentsOf(run: (...args: never[]) => unknown, params: unknown, signal: AbortSignal): unknown[] {
+  const given = Array.isArray(params) ? (params as unknown[]) : []
+  if (!(cancellableMark in run)) return given
+  const own = Math.max(run.length - 1, 0)
+  return [...given.slice(0, own), ...Array<undefined>(Math.max(own - given.length, 0)), signal]
+}
+
 export type InterfaceServer = {
   handler(connection: Pick<Peer, 'request' | 'notify'>): RpcHandler
   emit(name: string, event: string, payload: unknown, args?: readonly unknown[]): void
@@ -271,7 +289,7 @@ export function interfaceServer({
       const implementation = dot === -1 ? undefined : implementations[method.slice(0, dot)]
       const run = implementation === undefined ? undefined : Object.hasOwn(implementation, method.slice(dot + 1)) ? implementation[method.slice(dot + 1)] : undefined
       if (run === undefined) throw new RpcError(rpcCodes.methodNotFound, `This program answers no ${method}.`)
-      return (run as (...args: unknown[]) => unknown)(...(Array.isArray(params) ? params : []))
+      return (run as (...args: unknown[]) => unknown)(...argumentsOf(run, params, signal))
     },
     emit(name, event, payload, args = []) {
       const key = keyOf(name, event)
@@ -423,7 +441,7 @@ export type SessionComputer = {
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   read(session: SessionId, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
-  export(session: SessionId, to: { readonly path: string; readonly since?: string }, context: SessionContext): Promise<{ readonly cursor: string }>
+  export(session: SessionId, to: { readonly path: string; readonly since?: string }, context: SessionContext, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   import: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, context: SessionContext) => Promise<{ readonly session: SessionId }>
   unheld(session: SessionId, action: string, input: unknown, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<unknown>
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
@@ -523,6 +541,7 @@ export function routeSessions({
   programs,
   terminals,
   files,
+  board,
   onProvidersChange = () => undefined,
 }: {
   readonly computer: SessionComputer
@@ -534,6 +553,7 @@ export function routeSessions({
   readonly programs?: ProgramReach
   readonly terminals?: SessionTerminals
   readonly files?: Implementation
+  readonly board?: Implementation
   readonly onProvidersChange?: (name: string) => void
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
@@ -599,7 +619,7 @@ export function routeSessions({
     },
   }
 
-  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface)
+  const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface)
 
   const endOf = (reason: EndReason, by?: string, message?: string): SessionEnd => sessionEnd(reason, now(), by, message)
 
@@ -1046,9 +1066,27 @@ export function routeSessions({
     return found === undefined ? { to: 'wait' } : { to: 'wake', ended: found }
   }
 
-  const moveTask = async (child: SessionId, data: SessionData) => {
-    const moved = await computer.moveTask(child, (task) => taskMoveOf(task, data), new Date(now()).toISOString())
+  const answers = new Map<SessionId, { readonly at: string; readonly text: string }>()
+
+  const answerOf = async (child: SessionId, data: SessionData, messages: () => Promise<unknown>): Promise<string | undefined> => {
+    const turn = data.lastTurn
+    if (turn?.reason !== 'answered' || turn.reply === undefined) return undefined
+    const known = answers.get(child)
+    if (known?.at === turn.at) return known.text
+    const read = await messages().catch((error: unknown) => {
+      report(new Error(`cmod could not read the answer of task ${child}, so its wake holds the answer's first line: ${messageOf(error)}`))
+      return []
+    })
+    const text = wholeAnswerOf(read, turn.reply)
+    if (text !== undefined) answers.set(child, { at: turn.at, text })
+    return text
+  }
+
+  const moveTask = async (child: SessionId, data: SessionData, messages: () => Promise<unknown>) => {
+    const answer = await answerOf(child, data, messages)
+    const moved = await computer.moveTask(child, (task) => taskMoveOf(task, data, answer), new Date(now()).toISOString())
     if (moved === undefined) return
+    if (settledTasks.includes(moved.task.status)) answers.delete(child)
     if (moved.isChanged) changed({ session: moved.task.parent, part: 'tasks' })
     if (moved.task.status === 'ended') {
       follows.get(child)?.remove()
@@ -1063,7 +1101,7 @@ export function routeSessions({
     const [task] = await computer.tasks({ child })
     if (task === undefined || task.device !== undefined) return
     const found = await computer.session(child, registeredSession, toldAt())
-    if (found !== undefined) await moveTask(child, await viewOf(found))
+    if (found !== undefined) await moveTask(child, await viewOf(found), async () => computer.read(child, 'messages', { last: answerMessages }, registeredSession))
   }
 
   const follows = new Map<SessionId, Subscription>()
@@ -1080,7 +1118,7 @@ export function routeSessions({
       if (startedBy === undefined && !(await isRunner())) continue
       const check = async () => {
         const current = await findSession(ask, task.child)
-        if (current !== undefined) await moveTask(task.child, current)
+        if (current !== undefined) await moveTask(task.child, current, () => ask('read', [task.child, 'messages', { last: answerMessages }]))
       }
       const heard = await providers.hear(listeningOf(sessionsInterface, 'on', 'Change', [task.child], { part: ['running', 'status', 'tasks', 'mail'] }), runner, () => void check().catch(report))
       follows.get(task.child)?.remove()
@@ -1190,7 +1228,7 @@ export function routeSessions({
     const statusSince = isRecorded || told.status === undefined || statusAt === 0 ? listed.process?.statusSince : new Date(statusAt).toISOString()
     const recorded = listed.waitingFor
     const waitingFor = settled !== 'waiting' || told.waitingFor === undefined ? recorded : { ...told.waitingFor, ...(recorded === undefined ? {} : { dialog: recorded.dialog }) }
-    const process = listed.process === undefined || settled === undefined ? {} : { process: { ...listed.process, status: settled, hasBackgroundWork: listed.process.hasBackgroundWork === true || told.hasBackgroundWork === true, ...(statusSince === undefined ? {} : { statusSince }) } }
+    const process = listed.process === undefined || settled === undefined ? {} : { process: { ...listed.process, status: settled, hasBackgroundWork: listed.process.hasBackgroundWork === true || told.hasBackgroundWork === true, jobs: told.jobs ?? listed.process.jobs ?? [], ...(statusSince === undefined ? {} : { statusSince }) } }
     return { ...listed, ...process, ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || settled === 'ready' ? {} : { openCall: told.openCall }) }
   }
 
@@ -1217,10 +1255,10 @@ export function routeSessions({
       if (missed !== undefined) return { sequence: latestOf(session), changes: missed }
       return { sequence: before, changes: [], snapshot: await viewOf(found) }
     },
-    export: async (session: unknown, to: unknown, context?: unknown) => {
+    export: cancellable(async (session: unknown, to: unknown, context: unknown, signal?: AbortSignal) => {
       if (!isObject(to) || typeof to['path'] !== 'string' || (to['since'] !== undefined && typeof to['since'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.export takes where to write the export as { path, since? }.`)
-      return computer.export(SessionId.parse(session), to as { readonly path: string; readonly since?: string }, isObject(context) ? context : {})
-    },
+      return computer.export(SessionId.parse(session), to as { readonly path: string; readonly since?: string }, isObject(context) ? context : {}, signal)
+    }),
     import: async (from: unknown, context?: unknown) => {
       if (!isObject(from) || !Array.isArray(from['paths']) || from['paths'].length === 0 || !from['paths'].every((path) => typeof path === 'string') || ['cwd', 'id', 'title'].some((key) => from[key] !== undefined && typeof from[key] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.import takes the export files to read as { paths, cwd?, id?, title? }.`)
       const { import: importSession } = computer
@@ -1323,7 +1361,7 @@ export function routeSessions({
 
   const interfaces = interfaceServer({
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
-    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
         if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, and Close.`)
@@ -1479,10 +1517,10 @@ export function isNotHeld(error: unknown): boolean {
   return error instanceof RpcError && (error.code === rpcCodes.notHeld || error.code === rpcCodes.methodNotFound)
 }
 
-function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
+function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefined): TaskMove | undefined {
   const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
   const turn = data.lastTurn
-  const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn) : undefined
+  const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn, answer) : undefined
   const settledMove = ({ status, body }: SettledTurn): TaskMove => (task.acknowledged ? { status, key: `${task.round}:${status}` } : woken(status, `${task.round}:${status}`, body))
   if (!data.isRunning) {
     if (task.pausedWith !== undefined || data.restore !== undefined || !openTasks.includes(task.status)) return undefined
@@ -1502,8 +1540,15 @@ function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
   return status === undefined || status === 'starting' || status === 'ready' || task.status === 'running' ? undefined : { status: 'running' }
 }
 
-function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>): SettledTurn {
-  if (turn.reason === 'answered') return { status: 'answered', body: turn.reply ?? 'It answered with no text.' }
+const answerMessages = 20
+
+function wholeAnswerOf(read: unknown, preview: string): string | undefined {
+  const last = (Array.isArray(read) ? read : []).findLast((message): message is { readonly text: string } => isObject(message) && message['type'] === Reply && typeof message['text'] === 'string')
+  return last !== undefined && firstLine(last.text) === preview ? last.text : undefined
+}
+
+function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>, answer: string | undefined): SettledTurn {
+  if (turn.reason === 'answered') return { status: 'answered', body: answer ?? turn.reply ?? 'It answered with no text.' }
   if (turn.reason === 'failed') return { status: 'failed', body: turn.failure ?? 'Its turn failed with no error text.' }
   return { status: 'stopped', body: 'Its turn was stopped before it answered.' }
 }

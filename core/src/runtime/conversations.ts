@@ -1,11 +1,11 @@
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, TaskId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
 import { claudeCodeHarness, coreVersion, dataFolder, isObject, listNames, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withLists, withMetadataEntry, type SessionMetadata } from '../records.js'
-import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
+import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
-import { Session, UsageChange, type BeforeEvent, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
+import { Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/goal/goal.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
 import { TaskEnd, TaskStart } from '../session/goal/task.js'
@@ -151,11 +151,46 @@ export function serveConversations({
     void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
     return claude.prompt.submit({ text: line })
   }
+  type BackgroundTaskSummary = NonNullable<Args<'classic.Stop'>['background_tasks']>[number]
+  const reportedJobs = new Map<string, readonly Job[]>()
+  const jobOf = (summary: BackgroundTaskSummary): Job => ({
+    id: summary.id,
+    type: summary.type,
+    status: summary.status,
+    description: summary.description,
+    ...(summary.command === undefined ? {} : { command: summary.command }),
+    ...(summary.agent_type === undefined ? {} : { agentType: summary.agent_type }),
+    ...(summary.server === undefined ? {} : { server: summary.server }),
+    ...(summary.tool === undefined ? {} : { tool: summary.tool }),
+    ...(summary.name === undefined ? {} : { name: summary.name }),
+  })
+  const jobsNow = (): readonly Job[] => {
+    const reported = [...reportedJobs.values()].flat()
+    const known = new Set(reported.map((job) => job.id))
+    const tracked = openTasks()
+      .filter((task) => !known.has(task.id))
+      .map((task): Job => ({ id: task.id, type: 'subagent', status: 'running', description: task.title, ...(task.agentType === undefined ? {} : { agentType: task.agentType }), startedAt: task.openedAt }))
+    return [...reported, ...tracked]
+  }
+  const reportJobs = (agent: string, summaries: readonly BackgroundTaskSummary[] | undefined) => {
+    if (summaries === undefined) return
+    reportedJobs.set(agent, summaries.map(jobOf))
+    tellStatus()
+  }
+  const endJobOf = (row: Row) => {
+    const text = textOf(row.content).trim()
+    if (!text.startsWith('<task-notification')) return
+    const id = tagOf(text, 'task-id')
+    if (id === undefined) return
+    for (const [agent, jobs] of reportedJobs) if (jobs.some((job) => job.id === id)) reportedJobs.set(agent, jobs.filter((job) => job.id !== id))
+    tellStatus()
+  }
   const tellStatus = () => {
     if (session === '') return
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: openTasks().length > 0, ...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies ToldWire & { readonly session: string })
+    const jobs = jobsNow()
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies ToldWire & { readonly session: string })
   }
   const heardMode = (e: { readonly permission_mode?: string; readonly agent_id?: string }) => {
     if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode) return
@@ -298,7 +333,10 @@ export function serveConversations({
     await claude.store.delete(carriesOnKey())
     await claude.prompt.submit({ text: carriedOn(command) })
   }
-  router.add('classic.Stop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted))
+  router.add('classic.Stop', async (e, next) => {
+    reportJobs('', e.background_tasks)
+    return endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) })(await next(e), next.signal.aborted)
+  })
   router.add('classic.StopFailure', async (e, next) => {
     const text = e.error_details ?? e.last_assistant_message ?? String(e.error)
     failedWith = text
@@ -308,7 +346,10 @@ export function serveConversations({
     }
     return endTurn({ reason: 'failed', failure: text })(await next(e))
   })
-  router.add('classic.SubagentStop', async (e, next) => endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted))
+  router.add('classic.SubagentStop', async (e, next) => {
+    reportJobs(e.agent_id, e.background_tasks)
+    return endTurn({ reason: 'answered', ...(e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message }) }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted)
+  })
   router.add('classic.Stop', async (e, next) => {
     const below = await next(e)
     if (below.block === undefined && !next.signal.aborted) {
@@ -846,6 +887,7 @@ export function serveConversations({
       for (const each of waiting) dispatch(conversation.add(each, task))
       return
     }
+    endJobOf(row)
     dispatch(conversation.add(row, task))
     if (task !== undefined || row.type !== 'system' || row.name !== 'turn_duration' || lastTurn === undefined) return
     closings.set(row.id, lastTurn)

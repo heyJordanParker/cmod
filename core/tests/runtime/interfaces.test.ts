@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, TaskId } from '../../src/ids.js'
 import { claudeCodeHarness } from '../../src/records.js'
+import { Reply } from '../../src/session/context/turn/message/reply.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
@@ -3111,7 +3112,7 @@ test("subscribe with a sequence of another epoch, or older than the last 256 cha
 })
 
 test('opening a session tells a running Change, so a stream of the session resumes with it', async () => {
-  const opened = { id: ProcessId.of(7, '2026-11-20T10:00:00.000Z'), pid: 7, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const, hasBackgroundWork: false, runner: { kind: 'detached' as const }, isOwned: true }
+  const opened = { id: ProcessId.of(7, '2026-11-20T10:00:00.000Z'), pid: 7, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const, jobs: [], hasBackgroundWork: false, runner: { kind: 'detached' as const }, isOwned: true }
   const computer = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? sessionNamed('worker', false) : undefined), open: async () => opened } })
   const app = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const { sequence } = await app.request<SessionSubscribed>(methodName(sessionsInterface, 'subscribe'), ['worker'])
@@ -3504,6 +3505,35 @@ test("a task whose session ends after its answer, while background work held the
   serve.close()
 })
 
+test("a task's wake carries its session's whole answer, as a notification carries the message a list previews in one line", async () => {
+  const watched = watchedMail()
+  const report = 'Upgraded 12 packages.\n\n- lodash 4.17.21 to 4.18.0\n- react 19.1.0 to 19.2.0\n\nThe suite passes.'
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: {
+      ...noSessions,
+      ...watched.mailbox,
+      session: (id: string) => (id === 'planner' || id === 'worker' ? sessionNamed(id, true) : undefined),
+      start: startsWorker,
+      read: (id: string, part: string) => (id === 'worker' && part === 'messages' ? [{ id: 'reply-1', at: answeredAt, type: Reply, text: report }] : []),
+    } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await watched.deliveredTimes(1)
+
+  expect((await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text)).toEqual([`Task worker (Upgrade) [answered]:\n${report}`])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
 test('a prompt to an ended task starts its next round while its resume runs, so the task never reads ended and the session reads as coming back', async () => {
   const watched = watchedMail()
   let isWorkerRunning = true
@@ -3733,4 +3763,55 @@ test("a provider that provided with session a is answered to session a's $/provi
   expect(await listedFor('a')).toEqual([undefined, 'a'])
   expect(await asker.client.request(providerActs.provider, { interface: 'demo/Echo', mod: 'demo', program: 'echo', session: 'a' })).toMatchObject({ mod: 'demo', program: 'echo', session: 'a' })
   expect(await asker.client.request(providerActs.provider, { interface: 'demo/Echo', mod: 'demo', program: 'echo' })).not.toHaveProperty('session')
+})
+
+test('a method marked cancellable gets the request signal as its last declared argument, whatever number of arguments the caller sent', async () => {
+  const seen: unknown[][] = []
+  const server = interfaceServer({ implementations: { 'demo/Platform': { machines: cancellable((region: string, zone: string, signal?: AbortSignal) => seen.push([region, zone, signal])), plain: (region: string, zone: string) => seen.push([region, zone]) } } })
+  const handle = server.handler({ request: async () => null as never, notify: () => undefined })
+  const cancelling = new AbortController()
+
+  await handle('demo/Platform.machines', ['eu'], cancelling.signal)
+  await handle('demo/Platform.machines', ['eu', 'a', 'extra'], cancelling.signal)
+  await handle('demo/Platform.plain', ['eu'], cancelling.signal)
+
+  expect(seen).toEqual([['eu', undefined, cancelling.signal], ['eu', 'a', cancelling.signal], ['eu']])
+})
+
+test('a cmod/Sessions.export a caller cancels, and one whose caller leaves, aborts the signal its computer exports under', async () => {
+  const signals: (AbortSignal | undefined)[] = []
+  const aborted: Promise<void>[] = []
+  const began: (() => void)[] = []
+  const beginnings = [new Promise<void>((resolve) => began.push(resolve)), new Promise<void>((resolve) => began.push(resolve))]
+  const { serve, fetch, reported } = servedComputer({}, {}, {
+    computer: {
+      ...noSessions,
+      export: (_session, _to, _context, signal) => {
+        signals.push(signal)
+        aborted.push(new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve())))
+        began[signals.length - 1]?.()
+        return new Promise(() => undefined)
+      },
+    },
+  })
+  const cancelling = new AbortController()
+  const { app: cancelled } = appOn(fetch)
+  const { app: leaving } = appOn(fetch)
+
+  const asked = cancelled.request(methodName(sessionsInterface, 'export'), ['worker', { path: '/tmp/out' }, {}], cancelling.signal).catch((error: unknown) => error)
+  await beginnings[0]
+  const isAbortedBefore = signals[0]?.aborted
+  cancelling.abort()
+  await aborted[0]
+  void leaving.request(methodName(sessionsInterface, 'export'), ['worker', { path: '/tmp/out' }, {}]).catch(() => undefined)
+  await beginnings[1]
+  const isLeavingAbortedBefore = signals[1]?.aborted
+  await leaving.close()
+  await aborted[1]
+
+  expect([isAbortedBefore, signals[0]?.aborted, (await asked as RpcError).code]).toEqual([false, true, rpcCodes.cancelled])
+  expect([isLeavingAbortedBefore, signals[1]?.aborted]).toEqual([false, true])
+  expect(reported).toEqual([])
+  await cancelled.close()
+  serve.close()
 })

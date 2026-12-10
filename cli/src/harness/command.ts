@@ -1,7 +1,7 @@
 import { provide } from '@cmodjs/core/src/mod.js'
 import { claudeCodeHarness } from '@cmodjs/core/src/records.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
-import { harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
@@ -37,7 +37,7 @@ type Adapter = {
   readonly fork: (source: string, options?: { readonly at?: string }) => Promise<string> | Promise<never>
   readonly stop: (native: string) => Promise<{ readonly isStopped: boolean }>
   readonly list: () => HarnessRunning[]
-  readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string }) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
+  readonly exportSession: (native: string, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal) => Promise<{ readonly cursor: string }> | { readonly cursor: string }
   readonly importSession: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }) => Promise<{ readonly native: string }> | { readonly native: string }
   readonly readExports: (exports: readonly string[], part: string, options?: Readonly<Record<string, unknown>>) => unknown
   readonly follow: (tell: (change: HarnessChange) => void, report: (error: unknown) => void) => { close(): void }
@@ -54,7 +54,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
     stop: (native) => stop(NativeId.parse(native)),
     list,
-    exportSession: (native, to) => exportSession(NativeId.parse(native), to),
+    exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
     importSession: (from) => importSession(from),
     readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
     follow: followClaudeCode,
@@ -65,7 +65,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     fork: () => fake.fork(),
     stop: (native) => fake.stop(NativeId.parse(native)),
     list: fake.list,
-    exportSession: (native, to) => fake.exportSession(NativeId.parse(native), to),
+    exportSession: (native, to, signal) => fake.exportSession(NativeId.parse(native), to, signal),
     importSession: (from) => fake.importSession(from),
     readExports: (exports, part) => fake.readExports(exports, part),
     follow: fake.followFake,
@@ -100,7 +100,7 @@ export async function run(argv: string[]): Promise<number> {
     fork: (source, options) => adapter.fork(source, options),
     stop: adapter.stop,
     list: adapter.list,
-    exportSession: adapter.exportSession,
+    exportSession: cancellable(adapter.exportSession),
     importSession: adapter.importSession,
     readExports: (exports, part, options) => adapter.readExports(exports, part, options ?? {}),
   })

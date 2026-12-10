@@ -114,7 +114,7 @@ const json = async (home: string, ...args: string[]): Promise<unknown> => {
 }
 
 function firstTurn() {
-  return { id: 'u1', type: 'prompt', at: at(0), session: 's1', context: 1, turn: 'u1', text: 'Rename the tree pane', from: { type: 'person' } }
+  return { id: 'u1', type: 'prompt', at: at(0), session: 's1', context: 1, turn: 'u1', text: 'Rename the tree pane', from: { type: 'person' }, images: [] }
 }
 
 function mainMessages(project: string) {
@@ -123,7 +123,7 @@ function mainMessages(project: string) {
     { id: 'a1:0', type: 'reply', at: at(1), session: 's1', context: 1, turn: 'u1', text: 'I will find it first.' },
     { id: 'a1:1', type: 'toolCall', at: at(1), session: 's1', context: 1, turn: 'u1', callId: 'toolu_1', name: 'Agent', input: { prompt: 'find the pane file' }, cwd: project, files: { read: [], changed: [] } },
     { id: 'r1', type: 'toolResult', at: at(5), session: 's1', context: 1, turn: 'u1', callId: 'toolu_1', name: 'Agent', input: { prompt: 'find the pane file' }, cwd: project, files: { read: [], changed: [] }, output: 'found src/panes/tree.tsx', isError: false },
-    { id: 'p1', type: 'prompt', at: at(6), session: 's1', context: 1, turn: 'p1', text: 'Switch to build mode', from: { type: 'mod', name: 'demo' } },
+    { id: 'p1', type: 'prompt', at: at(6), session: 's1', context: 1, turn: 'p1', text: 'Switch to build mode', from: { type: 'mod', name: 'demo' }, images: [] },
   ]
 }
 
@@ -222,7 +222,7 @@ test('messages reads a conversation as typed messages placed in their context an
   const { project } = await writeHistory(home)
 
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(mainMessages(project))
-  expect(await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7')).toEqual([{ id: 'x1', type: 'prompt', at: at(2), session: 's1', context: 1, task: 'a7', agentType: 'explorer', turn: 'x1', text: 'find the pane file', from: { type: 'task' } }])
+  expect(await json(home, 'read', 'messages', 's1', '--project', project, '--task', 'a7')).toEqual([{ id: 'x1', type: 'prompt', at: at(2), session: 's1', context: 1, task: 'a7', agentType: 'explorer', turn: 'x1', text: 'find the pane file', from: { type: 'task' }, images: [] }])
   expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--last', '1'))).toEqual(['p1'])
   expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--after', 'a1:1'))).toEqual(['r1', 'p1'])
   expect(ids(await json(home, 'read', 'messages', 's1', '--project', project, '--turn', 'p1'))).toEqual(['p1'])
@@ -339,7 +339,7 @@ test("--task reads the agent a task runs like a conversation: its turns, context
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
   await appendFile(join(home, `${projectFolder(project)}/s1/subagents/agent-a7.jsonl`), lines([{ type: 'assistant', uuid: 'x2', timestamp: at(3), message: { role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'It is src/panes/tree.tsx.' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]))
-  const prompt = { id: 'x1', type: 'prompt', at: at(2), session: 's1', context: 1, task: 'a7', agentType: 'explorer', turn: 'x1', text: 'find the pane file', from: { type: 'task' } }
+  const prompt = { id: 'x1', type: 'prompt', at: at(2), session: 's1', context: 1, task: 'a7', agentType: 'explorer', turn: 'x1', text: 'find the pane file', from: { type: 'task' }, images: [] }
 
   expect(await json(home, 'read', 'turns', 's1', '--project', project, '--task', 'a7')).toEqual([{ prompt, context: 1, openedAt: at(2), closedAt: at(5) }])
   expect(await json(home, 'read', 'contexts', 's1', '--project', project, '--task', 'a7')).toEqual([{ number: 1, openedAt: at(1), closedAt: at(5), task: 'a7' }])
@@ -378,7 +378,7 @@ test('a compaction closes the context and opens the next, and a turn closes when
     { number: 1, openedAt: at(0), closedAt: at(4) },
     { number: 2, openedAt: at(4) },
   ])
-  expect(await json(home, 'read', 'turns', 's1', '--project', project, '--context', '2')).toEqual([{ prompt: { id: 'u2', type: 'prompt', at: at(7), session: 's1', context: 2, turn: 'u2', text: 'Now the file pane', from: { type: 'person' } }, context: 2, openedAt: at(7) }])
+  expect(await json(home, 'read', 'turns', 's1', '--project', project, '--context', '2')).toEqual([{ prompt: { id: 'u2', type: 'prompt', at: at(7), session: 's1', context: 2, turn: 'u2', text: 'Now the file pane', from: { type: 'person' }, images: [] }, context: 2, openedAt: at(7) }])
   expect((await json(home, 'read', 'turns', 's1', '--project', project, '--context', '1')) as unknown[]).toEqual([{ prompt: firstTurn(), context: 1, openedAt: at(0), closedAt: at(3) }])
 })
 
@@ -798,7 +798,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(22)
+  expect(version).toBe(23)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -814,12 +814,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 23')
+  newer.exec('pragma user_version = 24')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 23, and this cmod reads version 22. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 24, and this cmod reads version 23. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -1083,6 +1083,32 @@ test("a reader that finds another reader's offsets past its own after a write ba
     history.close()
     process.env['XDG_DATA_HOME'] = before
   }
+})
+
+test("a typed command waits for the next row to decide it, and the index keeps each message at its own row across reads", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  const invocation = '<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>'
+  const row = (fields: object) => ({ cwd: project, ...fields })
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s1.jsonl`]: lines([
+      row({ type: 'user', uuid: 'c1', timestamp: at(1), origin: { kind: 'human' }, message: { role: 'user', content: invocation } }),
+      row({ type: 'system', subtype: 'local_command', uuid: 'c2', timestamp: at(2), content: invocation }),
+      row({ type: 'system', subtype: 'local_command', uuid: 'c3', timestamp: at(3), content: '<local-command-stdout>Context usage</local-command-stdout>' }),
+      row({ type: 'user', uuid: 'r1', timestamp: at(4), origin: { kind: 'human' }, message: { role: 'user', content: '<command-name>/review</command-name>\n<command-args>12</command-args>' } }),
+    ]),
+  })
+  await indexed(home)
+
+  const waiting = await json(home, 'read', 'messages', 's1', '--project', project)
+  appendFileSync(path, lines([row({ type: 'assistant', uuid: 'a1', timestamp: at(5), message: { role: 'assistant', model: 'claude-test', content: [{ type: 'text', text: 'Reviewing.' }] } })]))
+  await indexed(home)
+  const decided = await json(home, 'read', 'messages', 's1', '--project', project)
+
+  expect(ids(waiting)).toEqual(['c2', 'c3'])
+  expect(ids(decided)).toEqual(['c2', 'c3', 'r1', 'a1'])
+  expect((decided as { id: string; type: string; text?: string }[]).filter((message) => message.id === 'r1')).toMatchObject([{ type: 'prompt', text: '/review 12' }])
 })
 
 test('a conversation whose transcript was deleted leaves the sessions list and the search', async () => {

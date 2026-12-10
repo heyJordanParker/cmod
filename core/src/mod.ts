@@ -23,7 +23,7 @@ import { checkOptions, type Option, type Options, type OptionValues } from './op
 import { bound } from './runtime/bound.js'
 import type { Device } from './session/context/turn/device.js'
 import { Mod as modSender } from './session/context/turn/message/sender.js'
-import type { BeforeMethod, CommandRun, CommandRunAnswer, HarnessRunning, JsonValue, LaunchIntent, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions, SessionStart, TaskStartArgs } from './session/session.js'
+import type { BeforeMethod, CommandRun, CommandRunAnswer, HarnessRunning, Job as SessionJob, JsonValue, LaunchIntent, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions, SessionStart, TaskStartArgs } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
 import type { Page, PageInit, Pane, PaneInit, View, ViewInit } from './ui/panes.js'
 import type { Kind, Style, StyleInit } from './ui/styles.js'
@@ -80,6 +80,7 @@ export type FileMatch = {
   readonly description?: string
   readonly body?: string
   readonly metadata: Metadata
+  readonly data: Metadata
   readonly error?: string
 }
 
@@ -123,10 +124,108 @@ export type AgentInfo = { readonly name: string; readonly description: string; r
 
 export type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
 
-type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
+type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; jobs?: readonly SessionJob[]; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
+
+export type BoardActor = { actor: string; principal: string; profile: string | null }
+
+export type BoardMessage = {
+  id: string
+  channel: string
+  text: string
+  re: string | null
+  replyTo: string | null
+  thread: string
+  labels: Record<string, string>
+  reactions: Record<string, JsonValue>
+  by: BoardActor
+  noSync: boolean
+  createdAt: string
+  editedAt: string | null
+  deleted: boolean
+  attachments: JsonValue[]
+  links: JsonValue[]
+  version: number
+  revision: number
+  author: { kind: string; handle: string; name: string; avatar: string | null }
+  task?: Record<string, JsonValue>
+}
+
+export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[] }
+
+export type BoardReply = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[]; after?: string }
+
+export type BoardFilters = { channel?: string; label?: Record<string, string> | string[]; [filter: string]: JsonValue | undefined }
+
+export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; cursor: string }
+
+export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null }
+
+export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
+
+export type BoardEvents = { events: BoardEvent[]; cursor: string }
+
+export type BoardClaim = { task: BoardMessage; epoch: number; token: string; until: string }
+
+export type BoardTaskOptions = { needs?: string[]; for?: string | null; claim?: boolean; lease?: number; token?: string }
+
+export type BoardTasks = { tasks: BoardMessage[]; cursor: string | null; [field: string]: JsonValue | BoardMessage[] | null | undefined }
+
+export type BoardInboxItem = { id: string; [field: string]: JsonValue }
+
+export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
+
+export type BoardSchedule = { text: string; in?: string; at?: string; every?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean }
+
+export type BoardThreadsQuery = BoardFilters & { limit?: number; before?: string }
+
+export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[] } & BoardTaskOptions)
+
+export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
+
+export type BoardClaimTarget = string | { channel: string; label?: Record<string, string>; from?: string[]; wait?: number; lease?: number; token?: string }
+
+export type BoardEventsQuery = BoardFilters & { after?: string; wait?: number; all?: boolean; last?: number }
+
+
+export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
+
+export type BoardHttpInit = { method?: string; headers?: Record<string, string>; body?: string }
 
 declare module 'claude-code' {
   interface CmodInterfaces {
+    'cmod/Board': {
+      methods: {
+        post(as: string | null, channel: string, input: BoardPost): BoardMessage
+        reply(as: string | null, id: string, input: BoardReply): BoardMessage
+        edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
+        label(as: string | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
+        react(as: string | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
+        schedule(as: string | null, target: string | { re: string }, input: BoardSchedule): Record<string, JsonValue>
+        thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
+        threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
+        tasksCreate(as: string | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
+        tasksList(as: string | null, query?: BoardTasksQuery): BoardTasks
+        tasksClaim(as: string | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
+        tasksRenew(as: string | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
+        tasksComplete(as: string | null, id: string, proof: { epoch: number; token: string }, result?: string): BoardMessage
+        tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
+        tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksUnblock(as: string | null, id: string): BoardMessage
+        tasksCancel(as: string | null, id: string, reason: string): BoardMessage
+        tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage
+        poll(as: string | null, query?: BoardEventsQuery): BoardEvents
+        inboxItems(as: string | null, query?: BoardInboxQuery): BoardInboxPage
+        inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem
+        inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
+        inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
+        request(as: string | null, path: string, init: BoardHttpInit): { status: number; headers: Record<string, string>; body: string }
+      }
+      events: {}
+    }
+    'cmod/BoardHost': {
+      methods: { host(): { url: string; token: string } }
+      events: {}
+    }
     'cmod/Sessions': {
       methods: {
         sessions(scope?: { project?: string; everyProject?: boolean; running?: boolean; since?: string; metadata?: Record<string, JsonValue> }):SessionWire[]
@@ -141,7 +240,7 @@ declare module 'claude-code' {
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
         start(task: SessionStart): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
         update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
-        open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
+        open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
         usage(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } }
@@ -174,7 +273,7 @@ declare module 'claude-code' {
     }
     'cmod/Files': {
       methods: {
-        find(patterns: string[]): { path: string; name?: string; description?: string; body?: string; metadata: Record<string, JsonValue>; error?: string; errorLine?: number }[]
+        find(patterns: string[]): { path: string; name?: string; description?: string; body?: string; metadata: Record<string, JsonValue>; data: Record<string, JsonValue>; error?: string; errorLine?: number }[]
         read(path: string): { metadata: Record<string, JsonValue>; signature: string }
         write(path: string, mod: string, value: JsonValue | null, signature: string): { isWritten: boolean }
       }
@@ -296,6 +395,35 @@ export type Imports = {
   readonly device: { read(): Promise<Device> }
   readonly clipboard: { write(text: string): Promise<void> }
   readonly mods: { isLoaded(name: string): Promise<boolean> }
+  readonly board: {
+    post(channel: string, input: BoardPost): Promise<BoardMessage>
+    reply(id: string, input: BoardReply): Promise<BoardMessage>
+    edit(id: string, text: string, options?: { revision?: number }): Promise<{ ok: true }>
+    label(id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): Promise<{ ok: true }>
+    react(id: string, emoji: string, options?: { remove?: boolean }): Promise<{ ok: true }>
+    schedule(target: string | { re: string }, input: BoardSchedule): Promise<Record<string, JsonValue>>
+    thread(id: string, range?: { after?: string; limit?: number }): Promise<BoardThread>
+    threads(query?: BoardThreadsQuery): Promise<BoardThreads>
+    readonly tasks: {
+      create(target: string | { re: string }, input?: BoardTaskInput): Promise<{ task: BoardMessage; claim?: BoardClaim }>
+      list(query?: BoardTasksQuery): Promise<BoardTasks>
+      claim(target: BoardClaimTarget, options?: { lease?: number; token?: string }): Promise<BoardClaim | null>
+      renew(claim: BoardClaim, lease?: number): Promise<BoardClaim | null>
+      complete(claim: BoardClaim, result?: string): Promise<BoardMessage>
+      fail(claim: BoardClaim, reason: string): Promise<BoardMessage>
+      block(target: string | BoardClaim, reason: string, options?: { kind?: string }): Promise<BoardMessage>
+      unblock(id: string): Promise<BoardMessage>
+      cancel(id: string, reason: string): Promise<BoardMessage>
+      assign(id: string, actor: string | null): Promise<BoardMessage>
+    }
+    readonly inbox: {
+      items(query?: BoardInboxQuery): Promise<BoardInboxPage>
+      mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
+      snooze(id: string, until: string | null): Promise<BoardInboxItem>
+      follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
+    }
+    poll(query?: BoardEventsQuery): Promise<BoardEvents>
+  }
   provide<Name extends InterfaceName>(name: Name, methods: InterfaceMethods<Name>): Provided<Name>
   providers<Name extends InterfaceName>(name: Name): Promise<InterfaceProvider<Name>[]>
 }
@@ -357,6 +485,36 @@ export const fs: Imports['fs'] = {
   list: (path) => bound().fs.list(path),
   stat: (path, options) => bound().fs.stat(path, options),
   onChange: (matcher, listener) => bound().fs.onChange(matcher, listener),
+}
+
+export const board: Imports['board'] = {
+  post: (channel, input) => bound().board.post(channel, input),
+  reply: (id, input) => bound().board.reply(id, input),
+  edit: (id, text, options) => bound().board.edit(id, text, options),
+  label: (id, change) => bound().board.label(id, change),
+  react: (id, emoji, options) => bound().board.react(id, emoji, options),
+  schedule: (target, input) => bound().board.schedule(target, input),
+  thread: (id, range) => bound().board.thread(id, range),
+  threads: (query) => bound().board.threads(query),
+  tasks: {
+    create: (target, input) => bound().board.tasks.create(target, input),
+    list: (query) => bound().board.tasks.list(query),
+    claim: (target, options) => bound().board.tasks.claim(target, options),
+    renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
+    complete: (claim, result) => bound().board.tasks.complete(claim, result),
+    fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
+    block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
+    unblock: (id) => bound().board.tasks.unblock(id),
+    cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
+    assign: (id, actor) => bound().board.tasks.assign(id, actor),
+  },
+  inbox: {
+    items: (query) => bound().board.inbox.items(query),
+    mark: (id, options) => bound().board.inbox.mark(id, options),
+    snooze: (id, until) => bound().board.inbox.snooze(id, until),
+    follow: (target) => bound().board.inbox.follow(target),
+  },
+  poll: (query) => bound().board.poll(query),
 }
 
 export const metadata: Imports['metadata'] = {
@@ -474,13 +632,14 @@ export { AbovePrompt, BelowPrompt, Dashboard, TurnEnd, Working, type Area, type 
 export type { Step } from './installer.js'
 export type { SlashCommand } from './jobs/slash-command.js'
 export type { Tool } from './jobs/tool.js'
-export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type HarnessCapabilities, type HarnessChange, type HarnessRunning, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type TaskOwner, type SessionStart, type TaskStartArgs, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart } from './session/session.js'
+export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type HarnessCapabilities, type HarnessChange, type HarnessRunning, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type TaskOwner, type SessionStart, type TaskStartArgs, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type Job as SessionJob, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart } from './session/session.js'
 export { AgentId, DeviceId, HarnessId, MailId, MessageId, NativeId, ProcessId, Sequence, SessionId, TaskId, type HarnessRef } from './ids.js'
 export type { Context } from './session/context/context.js'
 export type { Turn } from './session/context/turn/turn.js'
 export type { Device } from './session/context/turn/device.js'
 export type { Message, MessageType } from './session/context/turn/message/message.js'
-export { Prompt } from './session/context/turn/message/prompt.js'
+export { Prompt, type Image } from './session/context/turn/message/prompt.js'
+export { Command } from './session/context/turn/message/command.js'
 export { Note } from './session/context/turn/message/note.js'
 export { Reply } from './session/context/turn/message/reply.js'
 export { ToolCall } from './session/context/turn/message/tool-call.js'

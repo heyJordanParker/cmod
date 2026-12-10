@@ -3190,6 +3190,7 @@ test('a table with a tag draws through Claude Code with the tag turned into mark
 
   expect(asMarkdown('| Step | State |\n| --- | --- |\n| Deploy | <mark>Done</mark> |')).toBe('| Step | State |\n| --- | --- |\n| Deploy | **Done** |')
   expect(asMarkdown('Press <kbd>ctrl+o</kbd>, <del>not</del> <ins>this</ins> `<mark>kept</mark>` <small>aside</small>')).toBe('Press `ctrl+o`, ~~not~~ this `<mark>kept</mark>` aside')
+  expect(asMarkdown('| Member | Change |\n| --- | --- |\n| <del>`goal`</del> | <ins>`task`</ins> |')).toBe('| Member | Change |\n| --- | --- |\n| ~~`goal`~~ | `task` |')
 })
 
 async function pressDetails(tested: ReturnType<typeof testMod>, props: object, label: string) {

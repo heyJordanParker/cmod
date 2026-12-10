@@ -81,12 +81,17 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   const refusedFor = (kind: string, name: string, allowed: readonly string[]) => `This agent may use only these ${kind}: ${allowed.join(', ')}. ${name} is not one of them.`
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: TaskId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
-  const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false) }, undefined, false)
-  const received = (e: Frozen<Args<'session.receive'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: 'session' } }, agentOf(e.agentId), false)
+  const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false)
+  const received = (e: Frozen<Args<'session.receive'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: 'session' }, images: [] }, agentOf(e.agentId), false)
   const refusedOnFailure = (event: BeforeEvent, change: (where: Place) => SessionChange | undefined, error: Error, next: { readonly called: boolean }) => (next.called ? undefined : failedBefore(event, change, error)?.refuse)
   const toolCalled = (e: Frozen<Args<'tool.call'>>, cwd: string) => (where: Place) => message(where, { id: MessageId.parse(e.tool_use_id), at: now(), type: ToolCall, callId: e.tool_use_id, name: e.tool, input: toolInputOf(e), cwd, files: noFiles }, agentOf(e.agentId))
   const cwdOf = async (agentId: string | undefined) => (agentId === undefined ? undefined : agentFolders.get(agentId)) ?? (await claude.session.cwd())
   const startedTask = (e: Frozen<Args<'agent.spawn'>>, where: Place): RunningTask => ({ id: unsavedTask, title: e.description, ...ownerOfSpawn(e.subagentType, where.session), model: e.model ?? e.parentModel, openedBy: e.tool_use_id, openedAt: now(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }), context: where.context })
+  const withListedSkills = (e: Frozen<Args<'prompt.attachment'>>, allowed: readonly string[] | undefined): Frozen<Args<'prompt.attachment'>> => {
+    if (allowed === undefined) return e
+    const kept = skillEntriesOf(e.text).filter(({ name }) => name === undefined || allowed.includes(name))
+    return { ...e, text: kept.map(({ lines }) => lines.join('\n')).join('\n') }
+  }
   const attachmentOf = (e: Frozen<Args<'prompt.attachment'>>): { readonly event: BeforeEvent; readonly found: Unplaced } | undefined => {
     if (e.type === 'nested_memory') return { event: InstructionFile, found: { id: unsavedMessage, at: now(), type: InstructionFile, path: instructionPathOf(e.text), text: e.text, isRule: isRulePath(instructionPathOf(e.text)) } }
     const attachmentType = attachmentTypeOf(e.type)
@@ -179,7 +184,8 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       const answer = await asked(Skill, message(where, { id: unsavedMessage, at: now(), type: Skill, name: e.skill, text: e.text }, undefined), fold(next.signal))
       return answer.text === undefined ? next(e) : { text: answer.text }
     }),
-    router.add('prompt.attachment', async (e, next) => {
+    router.add('prompt.attachment', async (given, next) => {
+      const e = given.type === 'skill_listing' ? withListedSkills(given, await allowedOf('skills', given.agentId)) : given
       const attachment = attachmentOf(e)
       if (attachment === undefined || !(await wants(attachment.event))) return next(e)
       const answer = await asked(attachment.event, message(await place(), attachment.found, agentOf(e.agentId)), fold(next.signal))
@@ -192,7 +198,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
     }),
     router.add('session.append', async (e, next) => {
       if (e.door === 'queue') return next(e)
-      const wanted = new Set((await Promise.all(appended.map(async (event) => ((await wants(event)) ? [event] : [])))).flat())
+      const wanted = new Set<string>((await Promise.all(appended.map(async (event) => ((await wants(event)) ? [event] : [])))).flat())
       if (wanted.size === 0) return next(e)
       const row = rowOfAppend({ uuid: e.uuid, door: e.door, origin: e.origin, message: e.message }, now(), '')
       const found = messagesOf(row, e.agentId !== undefined)
@@ -201,8 +207,9 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       const texts = new Map<number, string>()
       const decide = fold(next.signal)
       for (const [part, unplaced] of found.entries()) {
-        if (!wanted.has(unplaced.type)) continue
-        const answer = await asked(unplaced.type, message(where, unplaced, agentOf(e.agentId)), decide)
+        const event = appended.find((each) => each === unplaced.type)
+        if (event === undefined || !wanted.has(event)) continue
+        const answer = await asked(event, message(where, unplaced, agentOf(e.agentId)), decide)
         if (answer.text !== undefined) texts.set(part, answer.text)
       }
       return next(texts.size === 0 ? e : { ...e, message: { ...e.message, content: withTexts(row, texts) as typeof e.message.content } })
@@ -284,7 +291,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       const open = where.taskTurns[e.agent_id]?.prompt
       const text = open?.text ?? prompt
       if (text === undefined) return next(e)
-      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task } }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal))
+      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal))
       return withNote(await next(e), answer.note)
     }),
     router.add('classic.SubagentStop', async (e, next) => {
@@ -387,4 +394,14 @@ export async function foldAnswers<Change, Answer extends object>(method: string,
     }
   }
   return result as Answer | undefined
+}
+
+function skillEntriesOf(text: string): { readonly name?: string; readonly lines: string[] }[] {
+  const entries: { name?: string; lines: string[] }[] = [{ lines: [] }]
+  for (const line of text.split('\n')) {
+    const name = /^- ([^\s:(]+)(?: \([^)]*\))?:/.exec(line)?.[1]
+    if (name !== undefined) entries.push({ name, lines: [line] })
+    else entries.at(-1)?.lines.push(line)
+  }
+  return entries.filter(({ name, lines }) => name !== undefined || lines.length > 0)
 }
