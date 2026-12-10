@@ -157,7 +157,7 @@ test('install <name>@<marketplace> installs that plugin through Claude Code, pri
 
   expect(installed.exitCode).toBe(0)
   expect(installed.stdout).toContain('✔ Installed demo@market into Claude Code\n')
-  expect(installed.stdout).toContain('✔ demo 0.1.0 is ready\n  Start Claude Code to use demo. A session that is running starts it on its own.\n')
+  expect(installed.stdout).toContain('✔ demo 0.1.0 is ready\n  Start Claude Code to use demo. A session that is already running loads it once you press Reload in its Plugins changed toast.\n')
   expect(installed.stdout).not.toContain(claudeCodeLine)
   expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin install demo@market --json\n')
 

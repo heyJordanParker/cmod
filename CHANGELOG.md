@@ -8,7 +8,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- A read of a session's messages, turns, contexts, tasks, or goal answers within 2 seconds while the conversation index is busy, such as during the rebuild after an update. It answers what the index holds, and the session's new lines are saved once the index is free. Before, a read waited for the whole session to be indexed again, which took minutes for a long session after an update and ran a mod's `beforeTurnEnd` listener past Claude Code's 10 s hook budget.
+- `cmod install`, `cmod update`, and `cmod setup` say that a running session loads the mod once you press Reload in its Plugins changed toast. Before, they said a running session starts it on its own, which it never did.
+- A read of a session's messages, turns, contexts, tasks, or goal answers within 2 seconds while the conversation index is busy, such as during the rebuild after an update. It answers what the index holds, and the session's new lines are saved once the index is free. A session the index has not read yet still waits for its whole first read, so it never answers part of a session. Before, a read waited for the whole session to be indexed again, which took minutes for a long session after an update and ran a mod's `beforeTurnEnd` listener past Claude Code's 10 s hook budget.
 
 ## [18.0.3] - 2026-12-10
 

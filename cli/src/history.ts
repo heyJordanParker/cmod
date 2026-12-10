@@ -148,7 +148,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -202,22 +202,25 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     return changed
   }
   const indexed = async (sessions: readonly SessionId[]) => told(await written('indexSessions')(sessions))
-  const refreshing = new Map<SessionId, Promise<void>>()
-  const refreshOf = (session: SessionId, project: string): Promise<void> => {
+  const refreshing = new Map<SessionId, { readonly isHeld: Promise<boolean>; readonly refreshed: Promise<void> }>()
+  const refreshOf = (session: SessionId, project: string) => {
     const running = refreshing.get(session)
     if (running !== undefined) return running
-    const started = written('refreshSession')(session, project).then((changed) => {
+    const isHeld = reads.ask('isIndexed', [session]) as Promise<boolean>
+    const refreshed = written('refreshSession')(session, project).then((changed) => {
       refreshing.delete(session)
       if (changed) told([session])
     })
+    const started = { isHeld, refreshed }
     refreshing.set(session, started)
     return started
   }
   const refresh = async (session: SessionId, project: string) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)))
+    const { isHeld, refreshed } = refreshOf(session, project)
     try {
-      await Promise.race([refreshOf(session, project), late])
+      await ((await isHeld) ? Promise.race([refreshed, late]) : refreshed)
     } catch (error) {
       refreshing.delete(session)
       throw error
@@ -380,6 +383,10 @@ export function indexPaths(history: History, paths: readonly string[]): SessionI
   const read = [...wholeFolders].flatMap((folder) => readTranscripts(history, [folder], true))
   const readSessions = [...sessions].filter(([folder]) => !wholeFolders.has(folder)).flatMap(([folder, only]) => readTranscripts(history, [folder], true, new Set(), only))
   return [...new Set([...forgetDeleted(history, paths), ...read, ...readSessions])]
+}
+
+export function isIndexed(history: History, session: SessionId): boolean {
+  return history.catalog.query<{ id: string }, [string]>('select id from sessions where id = ?').get(session) !== null
 }
 
 export function refreshSession(history: History, session: SessionId, project: string): boolean {

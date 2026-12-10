@@ -990,6 +990,30 @@ test("a read waits for its session's refresh only as long as the index allows, t
   }
 })
 
+test('a read of a session the index does not hold yet waits for its whole first index, however short the wait the index allows', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const long = 'x'.repeat(2_000_000)
+  const rows = Array.from({ length: 12 }, (_, index) => ({ type: 'user', uuid: `u${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Step ${index} ${long}` } }))
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  try {
+    expect(await index.listSessions({ project, everyProject: false, since: undefined })).toEqual([])
+    await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows) })
+    const [first, second] = await Promise.all([index.readMessages({ session: s1, project }), index.readMessages({ session: s1, project })])
+
+    expect([ids(first), ids(second)]).toEqual([rows.map((row) => row.uuid), rows.map((row) => row.uuid)])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test("sessions read state reads the lines the index has not yet saved while another cmod holds the index's write lock", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

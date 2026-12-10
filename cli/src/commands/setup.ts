@@ -328,5 +328,5 @@ async function saveUninstall(plugin: Plugin, folder: string): Promise<boolean> {
 
 export function noteNextStep(plugin: Plugin, progress: Progress, isCmodNew = false): void {
   if (isCmodNew) progress.note(`Start Claude Code to use ${plugin.name}. In a session that is already open, run /reload-plugins once, so it loads the cmod plugin and ${plugin.name}.`)
-  else progress.note(`Start Claude Code to use ${plugin.name}. A session that is running starts it on its own.`)
+  else progress.note(`Start Claude Code to use ${plugin.name}. A session that is already running loads it once you press Reload in its Plugins changed toast.`)
 }

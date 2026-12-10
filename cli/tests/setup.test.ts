@@ -584,7 +584,7 @@ test('a current mod whose approval is gone sets up without asking', async () => 
   const result = await cmod(home, 'setup', root)
 
   expect(result.exitCode).toBe(0)
-  expect(result.stdout).toBe('✔ demo 0.1.0 is already set up\n  Start Claude Code to use demo. A session that is running starts it on its own.\n')
+  expect(result.stdout).toBe('✔ demo 0.1.0 is already set up\n  Start Claude Code to use demo. A session that is already running loads it once you press Reload in its Plugins changed toast.\n')
   expect(await readFile(join(home, '.local/share/cmod/data/demo/runs'), 'utf8')).toBe(`ran in ${root} at 0.1.0\n`)
 })
 
