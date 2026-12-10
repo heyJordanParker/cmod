@@ -148,7 +148,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<IndexReads> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -236,6 +236,7 @@ export function openIndex(): HistoryIndex {
       return () => listeners.delete(listener)
     },
     listSessions,
+    findSession: readGetSession,
     async getSession(request) {
       const found = await readGetSession(request)
       if (found !== undefined || !hasTranscript(request.session, request.project)) return found

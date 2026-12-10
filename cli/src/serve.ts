@@ -292,7 +292,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const held = registeredSession(session)
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
-        const found = (await index.getSession({ session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() })) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })
+        const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
+        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })
         if (found === undefined) return undefined
         return sessionData(found, here, visits, records, told)
       },

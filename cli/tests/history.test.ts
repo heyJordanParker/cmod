@@ -1219,3 +1219,26 @@ test('closing the conversation index fails each call still waiting, so cmod serv
     }
   }
 })
+
+test("findSession answers only what the index already holds, so cmod serve accepts a running session's mail while the index rebuilds, and getSession indexes the transcript first", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const index = openIndex()
+    const request = { session: s1, project, held: [] }
+
+    const found = await index.findSession(request)
+    const got = await index.getSession(request)
+    await index.close()
+
+    expect({ found, got: got?.id }).toEqual({ found: undefined, got: s1 })
+  } finally {
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
