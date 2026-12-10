@@ -3479,6 +3479,31 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   serve.close()
 })
 
+test("a task whose session ends after its answer, while background work held the task open, wakes the parent with that answer, as a shell's wait reports a job's last state when it exits", async () => {
+  const watched = watchedMail()
+  let isWorkerRunning = true
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorkerRunning) : undefined), start: startsWorker } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', hasBackgroundWork: true, lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'prompt_input_exit' })
+  isWorkerRunning = false
+  await worker.plugin.close()
+  await watched.deliveredTimes(1)
+
+  expect({ tasks: (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => task.status), mail: (await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text) }).toEqual({ tasks: ['answered'], mail: ['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'] })
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
 test('a prompt to an ended task starts its next round while its resume runs, so the task never reads ended and the session reads as coming back', async () => {
   const watched = watchedMail()
   let isWorkerRunning = true

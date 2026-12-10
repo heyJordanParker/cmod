@@ -462,9 +462,11 @@ export type TaskState = 'running' | 'waiting' | 'answered' | 'failed' | 'stopped
 
 export type StartedTask = { readonly child: SessionId; readonly parent: SessionId; readonly title: string; readonly openedAt: string; readonly device?: DeviceId }
 
-export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly round: number; readonly acknowledged: boolean; readonly pausedWith?: SessionId; readonly key?: string; readonly wake?: MailId; readonly wakeText?: string; readonly wakeDeliveredAt?: string }
+export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: string; readonly round: number; readonly acknowledged: boolean; readonly pausedWith?: SessionId; readonly key?: string; readonly wake?: MailId; readonly wakeText?: string; readonly wakeDeliveredAt?: string; readonly held?: SettledTurn }
 
-export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string }
+export type SettledTurn = { readonly status: 'answered' | 'failed' | 'stopped'; readonly body: string }
+
+export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string; readonly held?: SettledTurn }
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
@@ -1479,8 +1481,13 @@ export function isNotHeld(error: unknown): boolean {
 
 function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
   const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
+  const turn = data.lastTurn
+  const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn) : undefined
+  const settledMove = ({ status, body }: SettledTurn): TaskMove => (task.acknowledged ? { status, key: `${task.round}:${status}` } : woken(status, `${task.round}:${status}`, body))
   if (!data.isRunning) {
     if (task.pausedWith !== undefined || data.restore !== undefined || !openTasks.includes(task.status)) return undefined
+    const answer = settled ?? task.held
+    if (answer !== undefined) return settledMove(answer)
     return data.end?.reason === 'lost' ? woken('lost', 'lost', "Its session's process went away before it answered, and nobody ended it. Message it to resume it.") : woken('ended', 'ended', 'Its session ended before it answered.')
   }
   const status = data.process?.status
@@ -1488,17 +1495,14 @@ function taskMoveOf(task: KeptTask, data: SessionData): TaskMove | undefined {
   if (waiting?.question !== undefined) return woken('waiting', `waiting:${waiting.question}`, `It asks the person: ${waiting.question}\n${leaveItBe}`)
   if (waiting?.tool !== undefined) return woken('waiting', `waiting:${waiting.tool}:${JSON.stringify(waiting.input)}`, `It waits for the person to allow ${waiting.tool}: ${callSummary(waiting.input ?? {})}\n${leaveItBe}`)
   if (waiting !== undefined) return woken('waiting', `waiting:${waiting.dialog}`, `It waits for the person in its terminal. ${leaveItBe}`)
-  const turn = data.lastTurn
-  const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn) : undefined
   if (settled !== undefined) {
-    if (data.process?.hasBackgroundWork === true) return task.status === 'running' ? undefined : { status: 'running' }
-    const key = `${task.round}:${settled.status}`
-    return task.acknowledged ? { status: settled.status, key } : woken(settled.status, key, settled.body)
+    if (data.process?.hasBackgroundWork === true) return task.status === 'running' && JSON.stringify(task.held) === JSON.stringify(settled) ? undefined : { status: 'running', held: settled }
+    return settledMove(settled)
   }
   return status === undefined || status === 'starting' || status === 'ready' || task.status === 'running' ? undefined : { status: 'running' }
 }
 
-function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>): { readonly status: 'answered' | 'failed' | 'stopped'; readonly body: string } {
+function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>): SettledTurn {
   if (turn.reason === 'answered') return { status: 'answered', body: turn.reply ?? 'It answered with no text.' }
   if (turn.reason === 'failed') return { status: 'failed', body: turn.failure ?? 'Its turn failed with no error text.' }
   return { status: 'stopped', body: 'Its turn was stopped before it answered.' }

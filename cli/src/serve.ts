@@ -8,7 +8,7 @@ import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -789,7 +789,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
 
 type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null }
 
-type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null }
+type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
 
 type SessionRow = { session: string; isTurnOpen: number; pausedWith: string | null; continuations: number; continuedAt: string | null; at: string; endedAt: string | null; endReason: EndReason | null; endedBy: string | null; endMessage: string | null; exitCode: number | null; exitSignal: string | null }
 
@@ -840,6 +840,9 @@ pragma user_version = 7;`
 const mailEndMessages = `alter table sessions add column endMessage text;
 pragma user_version = 8;`
 
+const mailHeld = `alter table tasks add column held text;
+pragma user_version = 9;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -868,6 +871,7 @@ function keptTaskOf(row: TaskRow): KeptTask {
     ...(row.wake === null ? {} : { wake: MailId.parse(row.wake) }),
     ...(row.wakeText === null ? {} : { wakeText: row.wakeText }),
     ...(row.wakeDeliveredAt === undefined || row.wakeDeliveredAt === null ? {} : { wakeDeliveredAt: row.wakeDeliveredAt }),
+    ...(row.held === null ? {} : { held: JSON.parse(row.held) as SettledTurn }),
   }
 }
 
@@ -903,6 +907,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 5) db.transaction(() => db.exec(mailSessions))()
   if (version() === 6) db.transaction(() => db.exec(mailEnds))()
   if (version() === 7) db.transaction(() => db.exec(mailEndMessages))()
+  if (version() === 8) db.transaction(() => db.exec(mailHeld))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>('select * from tasks where child = ?').get(child)
   const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>) =>
     MailId.parse(
@@ -966,7 +971,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
           }
           if (move.wake === undefined) {
             const key = move.key ?? (task.key?.startsWith('waiting:') ? null : (task.key ?? null))
-            db.query('update tasks set status = ?, at = ?, key = ? where child = ?').run(move.status, move.status === 'running' ? task.at : sentAt, key, child)
+            db.query('update tasks set status = ?, at = ?, key = ?, held = coalesce(?, held) where child = ?').run(move.status, move.status === 'running' ? task.at : sentAt, key, move.held === undefined ? null : JSON.stringify(move.held), child)
             const moved = keptTaskOf(taskRow(child) as TaskRow)
             return { task: moved, isChanged: moved.status !== task.status }
           }
@@ -981,7 +986,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         db.transaction((): KeptTask | undefined => {
           const row = taskRow(child)
           if (row === null || !settledTasks.includes(row.status)) return undefined
-          db.query("update tasks set status = 'running', at = ?, round = round + 1, acknowledged = 0, key = null, wake = null, wakeText = null where child = ?").run(sentAt, child)
+          db.query("update tasks set status = 'running', at = ?, round = round + 1, acknowledged = 0, key = null, wake = null, wakeText = null, held = null where child = ?").run(sentAt, child)
           return keptTaskOf(taskRow(child) as TaskRow)
         })(),
       acknowledge: async (child, reason) =>

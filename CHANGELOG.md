@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.7] - 2026-12-10
+
+### Fixed
+
+- A task that answered while its session still ran background work, such as a background shell, now wakes its parent with that answer when its session ends. Before, the answer waited for the background work, and an end before it, such as the idle release, woke the parent with `Its session ended before it answered.` The task keeps the answer it holds in `mail.sqlite`, so a `cmod serve` restart keeps it too.
+
 ## [18.0.6] - 2026-12-10
 
 ### Fixed

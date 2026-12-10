@@ -107,7 +107,7 @@ export function memoryMail(): Mailbox {
       if (move.wake === undefined) {
         const key = move.key ?? (task.key?.startsWith('waiting:') ? undefined : task.key)
         const { key: _key, ...rest } = task
-        const moved: KeptTask = { ...rest, status: move.status, at: move.status === 'running' ? task.at : sentAt, ...(key === undefined ? {} : { key }) }
+        const moved: KeptTask = { ...rest, status: move.status, at: move.status === 'running' ? task.at : sentAt, ...(key === undefined ? {} : { key }), ...(move.held === undefined ? {} : { held: move.held }) }
         tasks.set(child, moved)
         return { task: moved, isChanged: moved.status !== task.status }
       }
@@ -121,7 +121,7 @@ export function memoryMail(): Mailbox {
     startRound: async (child, sentAt) => {
       const task = tasks.get(child)
       if (task === undefined || !settledTasks.includes(task.status)) return undefined
-      const { key: _key, ...rest } = withoutWake(task)
+      const { key: _key, held: _held, ...rest } = withoutWake(task)
       const started: KeptTask = { ...rest, status: 'running', at: sentAt, round: task.round + 1, acknowledged: false }
       tasks.set(child, started)
       return started

@@ -410,7 +410,7 @@ pragma user_version = 4;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
   expect(migrated.query('select child, round, acknowledged, wakeText from tasks order by child').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
@@ -440,7 +440,7 @@ pragma user_version = 5;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
   expect(migrated.query('select child, status, pausedWith from tasks').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
   expect(migrated.query('select count(*) as sessions from sessions').get()).toEqual({ sessions: 0 })
   migrated.close()
@@ -469,9 +469,36 @@ pragma user_version = 6;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 8 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 9 })
   expect(migrated.query('select session, isTurnOpen from sessions').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
   expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).slice(-6)).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal', 'endMessage'])
+  migrated.close()
+})
+
+test('cmod serve migrates a version 8 mail.sqlite to version 9 in place, keeping each task with no held answer', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
+  await rm(join(home, 'bin/hc'))
+  const path = join(home, '.local/share/cmod/mail.sqlite')
+  await mkdir(dirname(path), { recursive: true })
+  const old = new Database(path)
+  old.exec(`create table mail (id integer primary key autoincrement, session text not null, "from" text, fromTitle text, caller text, type text not null, text text not null, replyTo integer, asUser integer not null, sentAt text not null, deliveredAt text, failure text, task text);
+create index mail_by_session on mail (session, deliveredAt, id);
+create table releases (session text primary key, release text not null);
+create table tasks (child text primary key, parent text not null, title text not null, openedAt text not null, device text, status text not null, at text not null, key text, wake integer, round integer not null default 1, acknowledged integer not null default 0, wakeText text, pausedWith text);
+create index tasks_by_parent on tasks (parent);
+create table sessions (session text primary key, isTurnOpen integer not null, pausedWith text, continuations integer not null default 0, continuedAt text, at text not null, endedAt text, endReason text, endedBy text, exitCode integer, exitSignal text, endMessage text);
+pragma user_version = 8;`)
+  old.query("insert into tasks (child, parent, title, openedAt, status, at) values ('ui', 'starter', 'UI', '2026-12-09T10:00:00.000Z', 'running', '2026-12-09T10:00:00.000Z')").run()
+  old.close()
+
+  const serving = startCmodWith(home, { PATH: homePath(home) }, 'serve')
+  await serving.firstLine()
+  serving.child.kill()
+  await serving.child.exited
+
+  const migrated = new Database(path, { readonly: true })
+  expect({ version: migrated.query('pragma user_version').get(), tasks: migrated.query('select child, status, held from tasks').all() }).toEqual({ version: { user_version: 9 }, tasks: [{ child: 'ui', status: 'running', held: null }] })
   migrated.close()
 })
 
