@@ -1,5 +1,6 @@
 import type { FileChange } from '../mod.js'
 import { ifMissing } from '../utils/paths.js'
+import { picomatch } from '../vendor.js'
 import type { Subscription } from '../utils/subscription.js'
 import type { Claude } from './claude.js'
 import type { Failure } from './toaster.js'
@@ -24,22 +25,27 @@ export function createWatches(claude: Claude, report: (failure: Failure) => void
     const stamps = new Map<string, number>()
     const missing = new Set<string>()
     const skipped = ticks % missingEvery === 0 ? new Set<string>() : watch.missing
-    const visit = async (path: string): Promise<void> => {
+    const visit = async (path: string, isMatch: (path: string) => boolean, depthLeft: number): Promise<void> => {
       const stat = await claude.fs.stat(path).catch(ifMissing(undefined))
       if (stat === undefined) return
       if (stat.kind !== 'dir') {
+        if (!isMatch(path)) return
         if (stamps.size === watchedFiles) throw new Error(`fs.onChange watches at most ${watchedFiles} files, and ${paths.join(', ')} holds more, so it stopped. Watch a smaller folder.`)
         return void stamps.set(path, stat.mtimeMs)
       }
-      for (const entry of await claude.fs.list(path).catch(ifMissing([]))) await visit(`${path}/${entry.name}`)
+      if (depthLeft === 0) return
+      for (const entry of await claude.fs.list(path).catch(ifMissing([]))) await visit(`${path}/${entry.name}`, isMatch, depthLeft - 1)
     }
     for (const path of paths) {
-      if (skipped.has(path)) {
-        missing.add(path)
+      const scanned = picomatch.scan(path)
+      const base = scanned.isGlob ? scanned.base : path
+      if (skipped.has(base)) {
+        missing.add(base)
         continue
       }
-      await visit(path)
-      if (![...stamps.keys()].some((seen) => seen === path || seen.startsWith(`${path}/`))) missing.add(path)
+      if (scanned.isGlob) await visit(base, picomatch(path, { dot: true }), scanned.glob.includes('**') ? Number.POSITIVE_INFINITY : scanned.glob.split('/').length)
+      else await visit(path, () => true, Number.POSITIVE_INFINITY)
+      if (![...stamps.keys()].some((seen) => seen === base || seen.startsWith(`${base}/`))) missing.add(base)
     }
     watch.missing = missing
     return stamps

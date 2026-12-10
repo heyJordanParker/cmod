@@ -106,7 +106,7 @@ export function createListing({
         watching[kind] = undefined
         if (listeners[kind].size === 0) return
         const folders = await foldersOf(kind)
-        if (listeners[kind].size > 0) watching[kind] = watches.add(folders.map(({ folder }) => folder), () => notify(kind))
+        if (listeners[kind].size > 0) watching[kind] = watches.add(folders.map(({ folder }) => `${folder}/${globOf[kind]}`), () => notify(kind))
       })
       .catch((error: unknown) => report({ id: `${kind}:onChange`, message: `Could not watch the ${kind} files`, error }))
   }

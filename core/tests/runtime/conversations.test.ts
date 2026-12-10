@@ -582,6 +582,24 @@ test("a delivery that only looks like cmod's relay still meets a mod's before(Pr
   expect(await claudeCodeOf(tested).fire('session.receive', { origin: { kind: 'slack-ping' }, text } as never, { text } as never)).toEqual({ consumed: 'blocked' })
 })
 
+test("a message from another session meets a mod's before(Prompt) once, at its delivery, though Claude Code raises prompt.submit for it again as it starts the turn", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const asked: string[] = []
+  tested.fakes.cmod.call = async ({ input }) => {
+    asked.push(String((input as { readonly change?: { readonly message?: { readonly text?: unknown } } }).change?.message?.text))
+    return { text: 'Rerun the deploy on staging', title: 'Staging deploy' }
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt' }] }, caller: 'demo' } as never)
+
+  await claudeCodeOf(tested).fire('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text: 'Rerun the deploy' } as never, { text: 'Rerun the deploy' } as never)
+  await claudeCodeOf(tested).fire('prompt.submit', { origin: { kind: 'peer' }, text: 'Rerun the deploy on staging' } as never, { text: 'Rerun the deploy on staging' } as never)
+  const titled = await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Rerun the deploy on staging' } as never)
+  await claudeCodeOf(tested).fire('prompt.submit', { origin: { kind: 'composer' }, text: 'Rerun the deploy on staging' } as never, { text: 'Rerun the deploy on staging' } as never)
+
+  expect({ asked, titled }).toEqual({ asked: ['Rerun the deploy', 'Rerun the deploy on staging'], titled: expect.objectContaining({ sessionTitle: 'Staging deploy' }) })
+})
+
 async function resumedOnLockedIndex(fetch?: Claude['http']['fetch']) {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   Object.assign(fake.fakes.fs, fakeFiles({}))

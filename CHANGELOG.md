@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.3] - 2026-12-10
+
+### Fixed
+
+- `skills.onChange` and `agents.onChange` no longer stop with `fs.onChange watches at most 2000 files` when the Skill and agent folders hold many files. They watch only the files that define a Skill or an agent, each `SKILL.md` and each agent's `.md` file, and still run within seconds of a change.
+- `beforePrompt` runs once for a message from another session, at its delivery. Claude Code raises the message again as it starts the turn, and cmod asked every mod a second time there, so a mod that rewrote the text rewrote it twice. A `title` it answers at the delivery still names the session.
+
 ## [18.0.2] - 2026-12-10
 
 ### Fixed

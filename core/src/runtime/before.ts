@@ -98,6 +98,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   }
   const turnEnded = (turn: TurnData | undefined, isAfterRefusal = false): SessionChange | undefined => (turn === undefined ? undefined : { type: TurnEnd, turn: { ...turn, closedAt: now(), ...(isAfterRefusal ? { isAfterRefusal } : {}) } })
   const titles = new Map<string, string>()
+  const delivered = new Set<string>()
   const spawned = new Map<string, { readonly prompt: string; readonly agentType: string }>()
   const startedBy = new Map<string, string>()
   const startingSpawn = (agentId: string, agentType: string) => {
@@ -136,7 +137,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   }
   const added: Subscription[] = [
     router.add('prompt.submit', async (e, next) => {
-      if (!(await wants(Prompt))) return next(e)
+      if (delivered.delete(e.text) || !(await wants(Prompt))) return next(e)
       const answer = await asked(Prompt, submitted(e)(await place()), fold(next.signal))
       if (answer.refuse !== undefined) return { drop: answer.refuse }
       const text = answer.text ?? e.text
@@ -165,6 +166,8 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       if (!(await wants(Prompt)) || relayOf(e) !== undefined) return next(e)
       const answer = await asked(Prompt, received(e)(await place()), fold(next.signal))
       if (answer.refuse !== undefined) return { consumed: answer.refuse }
+      if (e.agentId === undefined) delivered.add(answer.text ?? e.text)
+      if (e.agentId === undefined && answer.title !== undefined) titles.set(answer.text ?? e.text, answer.title)
       return next(answer.text === undefined ? e : { ...e, text: answer.text })
     }, (e, error, next) => {
       const refusal = relayOf(e) === undefined ? refusedOnFailure(Prompt, received(e), error, next) : undefined
