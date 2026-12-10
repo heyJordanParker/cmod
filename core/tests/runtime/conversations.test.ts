@@ -2644,7 +2644,7 @@ test("a resumed session's background tasks from its earlier process end as kille
     const router = createRouter()
     fake.fakes.fs = fakeFiles({})
     fake.fakes.process.spawn = () => printed('[]')
-    const opened = (id: string) => ({ id, title: `Write ${id}`, openedBy: 'toolu_1', openedAt: '2026-12-05T14:09:36.991Z', isBackground: true, context: 1 })
+    const opened = (id: string) => ({ id, title: `Write ${id}`, openedBy: 'toolu_1', openedAt: new Date(Date.now() - 60_000).toISOString(), isBackground: true, context: 1 })
     const state = { ...emptyConversation(SessionId.parse('here')), context: 1, contextOpenedAt: '2026-12-05T14:00:00.000Z', tasks: { dead: opened('dead'), live: opened('live') } }
     fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: processStartedAt } }]
     fake.fakes.serve.read = async (_session, part) => (part === 'state' ? state : [])
@@ -2654,16 +2654,17 @@ test("a resumed session's background tasks from its earlier process end as kille
       wasAsked()
       return running.map((id) => fakeAgent({ id, description: `Write ${id}`, type: 'general-purpose', status: 'running' }))
     }
-    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    const reported: unknown[] = []
+    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: (...failure) => reported.push(failure.map(String)), clear: () => {} })
     await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'resume' } as never, async () => ({}))
     await asked
     await fake.settle()
     const call = async (method: string, input: unknown) => ((await served.answer({ to: 'cmod', method, input, caller: 'demo' })) as { readonly value: unknown }).value
     const listed = ((await call(conversationMethods.sessions, {})) as readonly SessionData[])[0]?.process?.hasBackgroundWork
     const tasks = ((await call(conversationMethods.tasks, { session: 'here', options: { all: true } })) as readonly TaskData[]).map((task): unknown[] => [task.id, task.status, task.closedAt === undefined])
-    return { listed, tasks }
+    return { listed, tasks, reported }
   }
 
-  expect(await resumed(['live'])).toEqual({ listed: true, tasks: [['dead', 'killed', false], ['live', 'running', true]] })
-  expect(await resumed([])).toEqual({ listed: false, tasks: [['dead', 'killed', false], ['live', 'killed', false]] })
+  expect(await resumed(['live'])).toEqual({ reported: [], listed: true, tasks: [['dead', 'killed', false], ['live', 'running', true]] })
+  expect(await resumed([])).toEqual({ reported: [], listed: false, tasks: [['dead', 'killed', false], ['live', 'killed', false]] })
 })
