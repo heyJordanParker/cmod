@@ -265,6 +265,30 @@ test("mail the cmod plugin appended beside its one-line prompt reads back as one
   expect(note.flatMap((change) => (change.type === Message ? [change.message] : []))).toMatchObject([{ type: Prompt, text: mail, from: { type: 'mod', name: 'cmod' } }])
 })
 
+test("a prompt typed while Claude works reads as the person's Prompt at the queued row's time, whether its words are a string or blocks", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  conversation.add(typed('Run the suite'))
+
+  const queued = line({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Also fix the tree pane', commandMode: 'prompt' } })
+  const blocks = line({ type: 'attachment', attachment: { type: 'queued_command', prompt: [{ type: 'text', text: 'And the footer' }] } })
+  const empty = line({ type: 'attachment', attachment: { type: 'queued_command', prompt: '' } })
+  const messagesOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message ? [change.message] : []))
+
+  expect(messagesOf(queued)).toMatchObject([{ type: Prompt, id: queued.id, at: queued.at, text: 'Also fix the tree pane', from: { type: Person } }])
+  expect(messagesOf(blocks)).toMatchObject([{ type: Prompt, at: blocks.at, text: 'And the footer', from: { type: Person } }])
+  expect(messagesOf(empty)).toEqual([])
+})
+
+test("a task notification queued while Claude works reads as the Note a task-notification user row does", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  conversation.add(typed('Run the suite'))
+  const notification = '<task-notification>\n<summary>Background task finished</summary>\n</task-notification>'
+
+  const queued = conversation.add(line({ type: 'attachment', attachment: { type: 'queued_command', prompt: notification } })).flatMap((change) => (change.type === Message ? [change.message] : []))
+
+  expect(queued).toMatchObject([{ type: Note, text: 'Background task finished' }])
+})
+
 test("a plugin's appended note reads back as a Note from the mod its tag names", () => {
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Ship it'))

@@ -1,6 +1,6 @@
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, TaskId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
-import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, coreVersion, dataFolder, isObject, listNames, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withLists, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
@@ -332,7 +332,8 @@ export function serveConversations({
       .filter((task) => request['all'] === true || task.parent === request['task'])
       .map((task) => (task.closedAt === undefined ? (closed.get(task.id) ?? task) : task))
     const running = await claude.agent.list().catch((error: unknown) => (claude.ui.warn('tasks:status', `cmod: the tasks show no status, because Claude Code listed no agents: ${messageOf(error)}`), []))
-    const background = saved.flatMap(({ id, status, isBackground }) => (status === undefined || isBackground !== true ? [] : [{ id, status }]))
+    const endedHere = new Map(kept.flatMap((task) => (task.closedAt === undefined || task.status === undefined ? [] : [[task.id, task.status] as const])))
+    const background = saved.flatMap(({ id, status, isBackground }) => (status === undefined || isBackground !== true ? [] : [{ id, status: endedHere.get(id) ?? status }]))
     return tasksWithAgents(merged(saved, kept, (task) => task.id), [...running, ...background])
   }
 
@@ -453,6 +454,7 @@ export function serveConversations({
     ...(provider === undefined ? {} : { provider }),
     tell,
     sessionCode,
+    session: () => (session === noSession ? undefined : session),
     device: async () => {
       const { id, name } = await claude.device.read().catch((error: unknown) => {
         if (error instanceof MissingMachineId) return { id: noDevice, name: '' }
@@ -681,6 +683,13 @@ export function serveConversations({
     claude,
     router,
     hooks: {
+      lists: async () => {
+        await starting
+        return heldMetadata()
+      },
+      keepLists: async (task, lists) => {
+        await describe((held) => withLists(held, lists, task))
+      },
       place: async () => {
         await starting
         return place()
@@ -713,6 +722,7 @@ export function serveConversations({
     failedWith = undefined
     turnMoved(false)
     const isNew = source === 'startup' || source === 'clear'
+    const enteredAt = new Date().toISOString()
     if (!isNew) readColor(id)
     starting = isNew
       ? Promise.resolve(dispatch(conversation.startContext(new Date().toISOString())))
@@ -736,6 +746,7 @@ export function serveConversations({
     listening = Promise.all([restored, registering]).then(() => undefined)
     listenToServe()
     void readEndedTasks()
+    if (!isNew) void starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error: unknown) => report('tasks', 'Could not end the background tasks of its earlier process', error))
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
     void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
@@ -781,9 +792,10 @@ export function serveConversations({
     await tellMetadata(id)
   }
 
-  const update = async (caller: string, input: unknown) => {
+  const update = async (caller: string, input: unknown, task?: string) => {
     const changes = updateOf(input)
     const { metadata } = changes
+    const isListed = listNames.some((name) => changes[name] !== undefined)
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {
       const value = changes[setting as keyof typeof settingCommands]
@@ -791,12 +803,23 @@ export function serveConversations({
       if (engineTurns.has('')) settingsAfterTurn.set(command, value)
       else await claude.command.run({ command, args: value })
     }
-    if (metadata === undefined) return null
-    return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
+    if (metadata === undefined && !isListed) return null
+    return describe((held) => {
+      const described = metadata === undefined ? held : { ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }
+      return isListed ? withLists(described, changes, task) : described
+    })
   }
 
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
   const openTask = (id: string) => openTasks().find((task) => task.id === id)
+
+  const endTasksOfEarlierProcess = async (id: SessionId, enteredAt: string) => {
+    const earlier = openTasks().filter((task) => task.openedAt < enteredAt)
+    if (earlier.length === 0) return
+    const running = new Set((await claude.agent.list()).map((agent) => agent.id))
+    if (session !== id) return
+    for (const task of earlier) if (!running.has(task.id)) dispatch(conversation.endTask({ ...task, status: 'killed' }, enteredAt))
+  }
 
   const readEndedTasks = async () => {
     if (session === '') return
@@ -929,7 +952,7 @@ export function serveConversations({
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
-    if (action === 'update') return update(caller, input)
+    if (action === 'update') return update(caller, input, task)
     if (action === 'end') {
       endMessage = isObject(input) && typeof input['message'] === 'string' ? input['message'] : undefined
       if (engineTurns.has('')) {

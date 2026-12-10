@@ -10,7 +10,7 @@ import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
-import { changeLinks } from './store.js'
+import { changeLinks, storePath } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
 
@@ -134,6 +134,85 @@ export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
     delete links.turnedOff[plugin.name]
     return true
   })
+}
+
+export const releasesMarketplace = 'cmod-releases'
+
+type ReleaseEntry = { readonly name: string; readonly description: string; readonly source: { readonly source: 'url'; readonly url: string; readonly ref: string } }
+
+export async function installRelease(mod: string, version: string): Promise<string> {
+  const id = `${mod}@${releasesMarketplace}`
+  const { url, description } = await releaseOf(mod)
+  const tag = `${mod}--v${version}`
+  await requireTag(url, mod, tag)
+  const folder = storePath('releases')
+  return changeLinks(async (links) => {
+    const entries = (await releaseEntries(folder)).filter((entry) => entry.name !== mod)
+    await writeReleases(folder, [...entries, { name: mod, description, source: { source: 'url', url, ref: tag } }])
+    const isPinned = (await listPlugins()).some((each) => each.id === id)
+    if ((await listMarketplaces()).some((marketplace) => marketplace.name === releasesMarketplace)) await run([claudeCode(), 'plugin', 'marketplace', 'update', releasesMarketplace])
+    else await addMarketplace(folder)
+    await changePlugin(isPinned ? 'update' : 'install', id)
+    const others = (await listPlugins()).filter((each) => each.name === mod && each.id !== id && each.enabled)
+    for (const each of others) await changePlugin('disable', each.id)
+    links.releases[mod] = [...new Set([...(links.releases[mod] ?? []), ...others.map((each) => each.id)])]
+    return id
+  })
+}
+
+export async function removeRelease(mod: string): Promise<void> {
+  const folder = storePath('releases')
+  await changeLinks(async (links) => {
+    const kept = (await releaseEntries(folder)).filter((entry) => entry.name !== mod)
+    await changePlugin('uninstall', `${mod}@${releasesMarketplace}`)
+    if (kept.length > 0) {
+      await writeReleases(folder, kept)
+      await run([claudeCode(), 'plugin', 'marketplace', 'update', releasesMarketplace])
+    } else {
+      const dependency = `${cmodPluginEntry.name}@${releasesMarketplace}`
+      if ((await listPlugins()).some((each) => each.id === dependency)) await changePlugin('uninstall', dependency)
+      await run([claudeCode(), 'plugin', 'marketplace', 'remove', releasesMarketplace], { cwd: folder })
+      await rm(folder, { recursive: true, force: true })
+    }
+    const installed = new Set((await listPlugins()).map((each) => each.id))
+    for (const id of links.releases[mod] ?? []) if (installed.has(id)) await changePlugin('enable', id)
+    delete links.releases[mod]
+  })
+}
+
+async function releaseOf(mod: string): Promise<{ url: string; description: string }> {
+  const copies = (await listPlugins()).filter((each) => each.name === mod)
+  const copy = copies.find((each) => each.id !== `${mod}@${releasesMarketplace}`) ?? copies[0]
+  if (copy === undefined) throw new Error(`Claude Code holds no plugin named ${mod}, so cmod cannot tell where its releases live. Install it first, then run cmod install ${mod}@<version>.`)
+  const manifest = await readJson(join(copy.installPath, '.claude-plugin', 'plugin.json'))
+  const repository = isObject(manifest) ? manifest['repository'] : undefined
+  const text = isObject(repository) ? repository['url'] : repository
+  const match = typeof text === 'string' ? /^(?:github:|(?:git\+)?https?:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(text) : null
+  if (match === null) throw new Error(`${mod} names no GitHub repository in its .claude-plugin/plugin.json, so cmod cannot find its release tags. Add "repository": "https://github.com/<owner>/<repo>" to it, publish, then run cmod install ${mod}@<version> again.`)
+  return { url: `https://github.com/${match[1]}/${match[2]}.git`, description: isObject(manifest) && typeof manifest['description'] === 'string' ? manifest['description'] : mod }
+}
+
+async function requireTag(url: string, mod: string, tag: string): Promise<void> {
+  const found = await tagsOf(url, tag)
+  if (found.length > 0) return
+  const versions = (await tagsOf(url, `${mod}--v*`)).map((each) => each.slice(`${mod}--v`.length)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  throw new Error(`${url} has no tag ${tag}. ${versions.length === 0 ? `It has no ${mod}--v<version> tag.` : `It has the versions ${versions.join(', ')}.`}`)
+}
+
+async function tagsOf(url: string, pattern: string): Promise<string[]> {
+  const listed = await capture(['git', 'ls-remote', '--tags', url, `refs/tags/${pattern}`])
+  if (listed.exitCode !== 0) throw new Error(`git ls-remote --tags ${url} failed: ${listed.stderr.trim() || `exit ${listed.exitCode}`}`)
+  return [...new Set(listed.stdout.split('\n').flatMap((line) => (line.includes('refs/tags/') ? [line.slice(line.indexOf('refs/tags/') + 'refs/tags/'.length).replace(/\^\{\}$/, '')] : [])))]
+}
+
+async function releaseEntries(folder: string): Promise<ReleaseEntry[]> {
+  const manifest = await readJson(linkedMarketplaceFile(folder))
+  const plugins: unknown[] = isObject(manifest) && Array.isArray(manifest['plugins']) ? manifest['plugins'] : []
+  return plugins.filter((plugin): plugin is ReleaseEntry => isObject(plugin) && typeof plugin['name'] === 'string' && plugin['name'] !== cmodPluginEntry.name)
+}
+
+async function writeReleases(folder: string, entries: readonly ReleaseEntry[]): Promise<void> {
+  await writeAtomically(linkedMarketplaceFile(folder), `${JSON.stringify({ name: releasesMarketplace, owner: { name: 'cmod install' }, plugins: [...entries, cmodPluginEntry] }, null, 2)}\n`)
 }
 
 export async function relinkPluginFolders(): Promise<void> {
@@ -280,7 +359,7 @@ export async function activeSessions(): Promise<ReadonlySet<string>> {
   return new Set((await listAgents()).flatMap((entry) => (typeof entry['sessionId'] === 'string' ? [entry['sessionId']] : [])))
 }
 
-function pluginDirArguments(pluginDirs: readonly string[]): string[] {
+export function pluginDirArguments(pluginDirs: readonly string[]): string[] {
   return pluginDirs.flatMap((dir) => ['--plugin-dir', dir])
 }
 

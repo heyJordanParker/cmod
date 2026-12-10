@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { claudeCodeHarness, dataFolder, isObject, storeFolder } from '@cmodjs/core/src/records.js'
@@ -8,7 +8,7 @@ import { NativeId, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
-import { backgroundAgents, claudeCode } from '../claude.js'
+import { backgroundAgents, claudeCode, pluginDirArguments } from '../claude.js'
 import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths } from '../history.js'
 import { exportFormat, exportVersion } from '../launch.js'
 import { observe } from '../observer.js'
@@ -147,6 +147,7 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...(intent.model === undefined ? [] : ['--model', intent.model]),
     ...(intent.effort === undefined ? [] : ['--effort', intent.effort]),
     ...(intent.title === undefined ? [] : ['--name', intent.title]),
+    ...pluginDirArguments(intent.pluginDirs ?? []),
     ...settingsOf(intent, compactAt, permissionMode, now),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
@@ -162,7 +163,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
     ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
   }
-  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
+  if (intent.parent === undefined && intent.metadata === undefined && intent.lists === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
   const task: Omit<TaskData, 'id'> & { readonly session: string } = {
     session: intent.parent ?? '',
     title: intent.title ?? '',
@@ -173,7 +174,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     openedAt: now.toISOString(),
     isBackground: true,
   }
-  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
+  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.lists === undefined ? {} : { lists: intent.lists }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
   return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
 }
 
@@ -337,7 +338,7 @@ function checkoutOf(cwd: string): string {
   }
 }
 
-export function exportSession(session: NativeId, to: { readonly path: string; readonly since?: string }, given: Roots | Machine = machineHere()): { readonly cursor: string } {
+export async function exportSession(session: NativeId, to: { readonly path: string; readonly since?: string }, given: Roots | Machine = machineHere(), signal?: AbortSignal): Promise<{ readonly cursor: string }> {
   const before: Cursor = to.since === undefined ? { marks: {}, named: [] } : cursorOf(to.since)
   const main = transcriptOf(session, given.claude, before)
   if (main === undefined) throw new Error(`No Claude Code transcript is named ${session}.jsonl under ${join(given.claude, 'projects')}.`)
@@ -348,37 +349,42 @@ export function exportSession(session: NativeId, to: { readonly path: string; re
   const isScanned = to.since === undefined || appended.length > 0
   const plans = isScanned ? filesUnder(join(roots.claude, 'plans')) : []
   const pastes = isScanned ? filesUnder(join(roots.claude, 'paste-cache'), 1) : []
-  const found = namedIn(appended.map(({ file, from, end }) => ({ path: file.path, from, end })), plans, pastes)
+  const found = await namedIn(appended.map(({ file, from, end }) => ({ path: file.path, from, end })), plans, pastes, signal)
   const whole = (path: string): SessionFile => ({ name: `claude/${relative(roots.claude, path)}`, path, mode: 'whole' })
   const candidates = isScanned ? [...plans, ...pastes].map(whole).filter((file) => found.has(file.path) || before.named.includes(file.name)) : before.named.map((name) => whole(join(roots.claude, name.slice('claude/'.length))))
   const named = candidates.flatMap((file) => seen(file, before.marks) ?? [])
-  const out = openSync(to.path, 'w')
+  signal?.throwIfAborted()
+  const out = await open(to.path, 'w')
   const marks: Record<string, string> = {}
   try {
     const header: Header = { format: exportFormat, version: exportVersion, harness: claudeCodeHarness, session, roots, cwd }
-    writeSync(out, `${JSON.stringify(header)}\n`)
+    await out.writeFile(`${JSON.stringify(header)}\n`)
     for (const { file, size, mtimeMs, from, end } of [...owned, ...named]) {
+      signal?.throwIfAborted()
       if (file.mode === 'whole') {
         const mark = `${mtimeMs}:${size}`
         marks[file.name] = mark
-        if (before.marks[file.name] !== mark) copyInto(out, { name: file.name, from: 0, length: size }, file.path)
+        if (before.marks[file.name] !== mark) await copyInto(out, { name: file.name, from: 0, length: size }, file.path, signal)
         continue
       }
       marks[file.name] = `${size}:${end}`
       if (file.mode === 'appended') {
-        if (end > from) copyInto(out, { name: file.name, from, length: end - from }, file.path)
+        if (end > from) await copyInto(out, { name: file.name, from, length: end - from }, file.path, signal)
         continue
       }
-      const lines = end > from ? linesOf(file.path, from, end, session) : Buffer.alloc(0)
+      const lines = end > from ? await linesOf(file.path, from, end, session) : Buffer.alloc(0)
       if (lines.length === 0) continue
-      writeSync(out, `${JSON.stringify({ name: file.name, from, length: lines.length, kind: 'lines' } satisfies Entry)}\n`)
-      writeSync(out, lines)
+      await out.writeFile(`${JSON.stringify({ name: file.name, from, length: lines.length, kind: 'lines' } satisfies Entry)}\n`)
+      await out.writeFile(lines)
     }
     for (const name of Object.keys(before.marks)) {
-      if (name !== historyName && marks[name] === undefined) writeSync(out, `${JSON.stringify({ name, isRemoved: true } satisfies Entry)}\n`)
+      if (name !== historyName && marks[name] === undefined) await out.writeFile(`${JSON.stringify({ name, isRemoved: true } satisfies Entry)}\n`)
     }
+  } catch (error) {
+    await rm(to.path, { force: true })
+    throw error
   } finally {
-    closeSync(out)
+    await out.close()
   }
   return { cursor: Buffer.from(JSON.stringify({ marks, named: named.map(({ file }) => file.name), cwd } satisfies Cursor)).toString('base64url') }
 }
@@ -514,17 +520,18 @@ const hashMarks = [Buffer.from('contentHash":"'), Buffer.from('contentHash\\":\\
 
 const markOverlapBytes = 512
 
-function namedIn(appended: readonly { readonly path: string; readonly from: number; readonly end: number }[], plans: readonly string[], pastes: readonly string[]): Set<string> {
+async function namedIn(appended: readonly { readonly path: string; readonly from: number; readonly end: number }[], plans: readonly string[], pastes: readonly string[], signal?: AbortSignal): Promise<Set<string>> {
   const named = new Set<string>()
   const planNames = plans.map((path) => ({ path, name: Buffer.from(basename(path)) }))
   const pasteOf = new Map(pastes.map((path) => [basename(path).replace(/\.[^.]*$/, ''), path]))
   const buffer = Buffer.alloc(chunkBytes + markOverlapBytes)
   for (const { path: transcript, from, end } of appended) {
     if (end <= from) continue
-    const handle = openSync(transcript, 'r')
+    const handle = await open(transcript, 'r')
     try {
       for (let at = from; at < end; at += chunkBytes) {
-        const chunk = buffer.subarray(0, readSync(handle, buffer, 0, Math.min(buffer.length, end - at), at))
+        signal?.throwIfAborted()
+        const chunk = buffer.subarray(0, (await handle.read(buffer, 0, Math.min(buffer.length, end - at), at)).bytesRead)
         for (const { path, name } of planNames) if (chunk.includes(name)) named.add(path)
         for (const mark of hashMarks) {
           for (let found = chunk.indexOf(mark); found >= 0; found = chunk.indexOf(mark, found + 1)) {
@@ -535,23 +542,23 @@ function namedIn(appended: readonly { readonly path: string; readonly from: numb
         }
       }
     } finally {
-      closeSync(handle)
+      await handle.close()
     }
   }
   return named
 }
 
-function linesOf(path: string, from: number, end: number, session: string): Buffer {
+async function linesOf(path: string, from: number, end: number, session: string): Promise<Buffer> {
   const bytes = Buffer.alloc(end - from)
-  const handle = openSync(path, 'r')
+  const handle = await open(path, 'r')
   try {
     for (let done = 0; done < bytes.length; ) {
-      const read = readSync(handle, bytes, done, bytes.length - done, from + done)
-      if (read === 0) throw new Error(`${path} ended at byte ${from + done} while cmod exported it.`)
-      done += read
+      const { bytesRead } = await handle.read(bytes, done, bytes.length - done, from + done)
+      if (bytesRead === 0) throw new Error(`${path} ended at byte ${from + done} while cmod exported it.`)
+      done += bytesRead
     }
   } finally {
-    closeSync(handle)
+    await handle.close()
   }
   const own = bytes.toString('utf8').split('\n').filter((line) => {
     const row = line.includes(session) ? leadingJson(line) : undefined
@@ -609,19 +616,20 @@ function lastLineEnd(path: string, size: number): number {
   }
 }
 
-function copyInto(out: number, entry: Copied, path: string): void {
-  writeSync(out, `${JSON.stringify(entry)}\n`)
-  const handle = openSync(path, 'r')
+async function copyInto(out: FileHandle, entry: Copied, path: string, signal?: AbortSignal): Promise<void> {
+  await out.writeFile(`${JSON.stringify(entry)}\n`)
+  const handle = await open(path, 'r')
   try {
     const buffer = Buffer.alloc(Math.min(chunkBytes, Math.max(entry.length, 1)))
     for (let done = 0; done < entry.length; ) {
-      const read = readSync(handle, buffer, 0, Math.min(buffer.length, entry.length - done), entry.from + done)
-      if (read === 0) throw new Error(`${path} ended at byte ${entry.from + done} while cmod exported it.`)
-      writeSync(out, buffer.subarray(0, read))
-      done += read
+      signal?.throwIfAborted()
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, entry.length - done), entry.from + done)
+      if (bytesRead === 0) throw new Error(`${path} ended at byte ${entry.from + done} while cmod exported it.`)
+      await out.writeFile(buffer.subarray(0, bytesRead))
+      done += bytesRead
     }
   } finally {
-    closeSync(handle)
+    await handle.close()
   }
 }
 

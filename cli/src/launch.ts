@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
+import { developmentPath, isObject, storeFolder, type AgentLists, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
 import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
+import { readPlugin } from './plugin.js'
+import { installDevelopmentProgram } from './program.js'
 import { runningOf } from './running.js'
 import { capture, inLoginShell } from './process.js'
 import { takeLock } from './store.js'
@@ -58,10 +61,18 @@ export type SessionStart = {
   readonly cwd: string
   readonly fields?: Readonly<Record<string, string>>
   readonly metadata?: JsonValue
+  readonly lists?: AgentLists
   readonly color?: string
   readonly parent?: SessionId
   readonly fork?: { readonly source: SessionId; readonly at?: string }
   readonly forkedFrom?: SessionId
+  readonly pluginDirs?: readonly string[]
+}
+
+export async function prepareDevelopment(session: SessionId, pluginDirs: readonly string[]): Promise<void> {
+  const real = await Promise.all(pluginDirs.map((folder) => realpath(folder)))
+  await writeAtomically(developmentPath(storeFolder(process.env), session), `${JSON.stringify({ pluginDirs: real })}\n`)
+  for (const folder of real) await installDevelopmentProgram(await readPlugin(folder), session)
 }
 
 const intentFields = ['model', 'effort', 'agentType'] as const
@@ -115,15 +126,19 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, start.fork.at === undefined ? {} : { at: start.fork.at }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
   const parentTerminal = start.parent === undefined ? undefined : await terminalOfPid(await pidOf(start.parent))
+  const native = forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id
+  if (start.pluginDirs !== undefined) await prepareDevelopment(sessionOfNative({ harness: harnessId, id: native }), start.pluginDirs)
   const intent: LaunchIntent = {
     kind: forked === undefined ? 'start' : 'resume',
-    native: forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id,
+    native,
+    ...(start.pluginDirs === undefined ? {} : { pluginDirs: start.pluginDirs }),
     cwd: start.cwd,
     ...(start.prompt === undefined || start.prompt === '' ? {} : { prompt: start.prompt }),
     ...(start.title === undefined || start.title.trim() === '' ? {} : { title: start.title }),
     ...Object.fromEntries(intentFields.flatMap((field) => (fields[field] === undefined ? [] : [[field, fields[field]]]))),
     ...(Object.keys(options).length === 0 ? {} : { options }),
     ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
+    ...(start.lists === undefined ? {} : { lists: start.lists }),
     ...(start.color === undefined ? {} : { color: start.color }),
     ...(start.parent === undefined ? {} : { parent: start.parent }),
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
@@ -134,10 +149,13 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string }, pidOf: PidOf): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[] }, pidOf: PidOf): Promise<void> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, cwd, prompt, model, agentType, effort, options, owner } = resumed
-  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
+  if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
+  const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
+  const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
+  const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
   await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   await claimProcess(session)
 }

@@ -29,10 +29,12 @@ import type {
   RenderSurface,
   ResolveInput,
   SessionUsage,
+  SessionUsageArgs,
   Settings,
   SettingsReadArgs,
   Timer,
   ToastOptions,
+  ToolInfo,
   ToolSpec,
   UiCopyArgs,
   UiFocusArgs,
@@ -97,7 +99,7 @@ export type Claude = {
     root(): Promise<string>
     cwd(): Promise<string>
     model(): Promise<string>
-    usage(): Promise<SessionUsage>
+    usage(args?: SessionUsageArgs): Promise<SessionUsage>
     surfaces(): Promise<readonly RenderSurface[]>
     isInteractive(): Promise<boolean>
     version(): Promise<string>
@@ -110,7 +112,7 @@ export type Claude = {
   readonly turn: { abort: EngineInterface['turn']['abort'] }
   readonly model: { complete: EngineInterface['model']['complete'] }
   readonly command: { register(command: CommandSpec): Promise<{ command: string }>; list(): Promise<readonly CommandInfo[]>; run(args: CommandRunArgs): Promise<CommandRunResult> }
-  readonly tool: { register(tool: ToolSpec): Promise<{ tool: string }>; call: EngineInterface['tool']['call'] }
+  readonly tool: { register(tool: ToolSpec): Promise<{ tool: string }>; list(): Promise<ToolInfo[]>; call: EngineInterface['tool']['call'] }
   readonly agent: {
     list(): Promise<AgentInfo[]>
     spawn(args: AgentSpawnArgs): Promise<AgentSpawnResult>

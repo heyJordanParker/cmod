@@ -4,6 +4,8 @@ import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
 import { devicesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { bunYaml } from '../runtime/bun.js'
+import { serveFiles, type FileSystem } from '../runtime/files.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
 import type { Device } from '../session/context/turn/device.js'
 
@@ -205,10 +207,11 @@ export function fakeServe(
     programs,
     clock = realClock,
     terminals,
+    files,
     report = (error) => {
       throw error
     },
-  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly report?: (error: unknown) => void },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -219,6 +222,7 @@ export function fakeServe(
   const routing = routeSessions({
     device,
     ...(terminals === undefined ? {} : { terminals }),
+    ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),
     programs: {
       store: programs?.store ?? '/test/store',
       files: programs?.files ?? { list: async () => [], read: async () => undefined },

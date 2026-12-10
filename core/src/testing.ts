@@ -539,6 +539,8 @@ export function testMod<State extends object, Declared extends Options = Options
     claude: fake.claude,
     router: cmodPlugin,
     hooks: {
+      lists: async () => conversations.lists(),
+      keepLists: async (task, lists) => conversations.keepLists(task, lists),
       place: async () => conversations.place(),
       wants: async (event) => conversations.wants(name, event),
       fold: decide,
@@ -979,6 +981,7 @@ function claudeCodeAnswer(event: RoutedEvent, e: unknown): unknown {
     const { message, uuid } = e as Args<'session.append'>
     return { message, uuid }
   }
+  if (event === 'tool.offer' || event === 'agent.offer') return { isOffered: true }
   if (event !== 'prompt.submit') return {}
   const { text, context, origin } = e as Args<'prompt.submit'>
   return { text, ...(context === undefined ? {} : { context }), origin }

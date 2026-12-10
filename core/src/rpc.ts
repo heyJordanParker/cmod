@@ -24,11 +24,14 @@ const modVariable = 'CMOD_MOD'
 
 const programVariable = 'CMOD_PROGRAM'
 
+const sessionVariable = 'CMOD_SESSION'
+
 export async function connect(): Promise<Connection> {
   const mod = process.env[modVariable]
   if (mod === undefined || mod === '') throw new Error(`connect() names its mod by ${modVariable}, which cmod program sets for every program it starts, and ${modVariable} is not set. Start this program from a program job with singleInstance or isService.`)
   const report = (error: unknown) => void process.stderr.write(`${mod}: ${messageOf(error)}\n`)
   const socket = serveSocketPath(storeFolder(process.env))
+  const developing = process.env[sessionVariable] ?? ''
   const listeners = interfaceListeners({ report })
   let isWaitTold = false
   let connected: () => void = () => undefined
@@ -60,7 +63,7 @@ export async function connect(): Promise<Connection> {
     const timer = setTimeout(run, ms)
     return { cancel: () => clearTimeout(timer) }
   }
-  const served = serveProviders({ serve: client, listeners, provider: { mod, program: process.env[programVariable] || mod }, tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal), sessionCode: () => [], after, report })
+  const served = serveProviders({ serve: client, listeners, provider: { mod, program: process.env[programVariable] || mod, ...(developing === '' ? {} : { session: developing }) }, session: () => (developing === '' ? undefined : developing), tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal), sessionCode: () => [], after, report })
   const provided = createProviders({ name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod}'s program reaches no ${method}.`)), changed: () => undefined, after, report })
   bind(importsOnly({ provide: (name, methods) => served.provide(name, methods), providers: (name) => provided.providers(name) as never }, `${mod}'s program`))
   await isConnected

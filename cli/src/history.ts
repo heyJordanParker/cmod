@@ -56,7 +56,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 20
+const indexVersion = 21
 
 const parseVersion = 1
 
@@ -78,7 +78,7 @@ const tailBytes = 65_536
 
 const analysisRows = 400
 
-const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"forkedFrom"']
+const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"queued_command"', '"forkedFrom"']
 
 export type History = { readonly catalog: Database; readonly shards: Shards; close(): void }
 

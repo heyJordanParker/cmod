@@ -8,7 +8,7 @@ import { ToolResult } from './context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { GoalChange } from './goal/goal.js'
 import { Task, TaskEnd, TaskStart, type TaskStatus } from './goal/task.js'
-import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, isObject, sessionMetadataOf, type AgentLists, type Metadata, type SessionMetadata } from '../records.js'
 import type { ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type TaskId } from '../ids.js'
 
@@ -23,6 +23,8 @@ export type SessionData = {
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
+  readonly lists?: AgentLists
+  readonly taskLists?: Readonly<Record<string, AgentLists>>
   readonly startedAt: string
   readonly lastAt: string
   readonly forkedFrom?: SessionId
@@ -118,8 +120,8 @@ export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadle
 
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
-  const { session, forkedFrom, metadata, settings } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly forkedFrom?: unknown; readonly metadata?: unknown; readonly settings?: unknown }
-  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), ...(SessionId.is(forkedFrom) ? { forkedFrom } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}) }
+  const { session, forkedFrom, metadata, settings, lists } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly forkedFrom?: unknown; readonly metadata?: unknown; readonly settings?: unknown; readonly lists?: unknown }
+  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), ...(SessionId.is(forkedFrom) ? { forkedFrom } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}), ...(isObject(lists) ? { lists } : {}) }
 }
 
 export function startedColor(env: unknown): string | undefined {
@@ -291,7 +293,7 @@ export function createConversation(start: ConversationState): Conversation {
     endTask(data, at) {
       const open = tasks.get(data.id) ?? { ...data, context }
       if (open.closedAt !== undefined) return []
-      const ended = { ...open, closedAt: at }
+      const ended = { ...open, closedAt: at, ...(data.status === undefined ? {} : { status: data.status }) }
       tasks.set(data.id, ended)
       return [...endTaskTurn(data.id, at), { type: TaskEnd, task: ended }]
     },

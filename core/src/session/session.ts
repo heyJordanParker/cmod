@@ -17,7 +17,7 @@ import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Goal, GoalChange } from './goal/goal.js'
 import type { Task, TaskEnd, TaskStart } from './goal/task.js'
-import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
+import type { AgentLists, JsonValue, Metadata, SessionUpdate } from '../records.js'
 import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, TaskId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
@@ -61,7 +61,7 @@ export type BeforeAnswer = {
   readonly toolCall: { readonly input?: Readonly<Record<string, unknown>>; readonly note?: string } | { readonly result: unknown; readonly note?: string } | Refusal
   readonly toolResult: { readonly output?: unknown; readonly isError?: true; readonly note?: string }
   readonly notice: { readonly text: string }
-  readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
+  readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: AgentLists & { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
   readonly turnEnd: { readonly note: string } | Refusal
   readonly contextEnd: { readonly summary: string } | Refusal
 }
@@ -208,8 +208,10 @@ export type LaunchIntent = {
   readonly parent?: SessionId
   readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue
+  readonly lists?: AgentLists
   readonly color?: string
   readonly options?: Readonly<Record<string, string>>
+  readonly pluginDirs?: readonly string[]
   readonly isBackground?: boolean
 }
 
@@ -230,7 +232,7 @@ export type HarnessRunning = {
   readonly isHosted: boolean
 }
 
-type StartSettings = {
+type StartSettings = AgentLists & {
   readonly model?: string
   readonly effort?: string
   readonly agentType?: string
@@ -239,7 +241,7 @@ type StartSettings = {
   readonly options?: Readonly<Record<string, string>>
 }
 
-export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId }
+export type SessionStart = StartSettings & { readonly id?: SessionId; readonly prompt?: string; readonly title?: string; readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly parent?: SessionId; readonly fork?: { readonly source: SessionId; readonly at?: string }; readonly forkedFrom?: SessionId; readonly pluginDirs?: readonly string[] }
 
 export type TaskStartArgs = StartSettings & { readonly prompt: string; readonly title: string; readonly isBackground?: boolean } & (
     | { readonly harness?: string; readonly cwd?: string; readonly device?: string; readonly fork?: never }
@@ -263,6 +265,9 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
+  readonly tools?: readonly string[]
+  readonly agentTypes?: readonly string[]
+  readonly skills?: readonly string[]
   readonly cwd: string
   readonly isRunning: boolean
   readonly startedAt: string
@@ -287,6 +292,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
   startTask(task: TaskStartArgs): Promise<Task>
+  task(id: string): Promise<Task | undefined>
   update(changes: SessionUpdate): Promise<void>
   compact(options?: { readonly keep?: string }): Promise<CommandRunsAt>
   mail(options?: { readonly last?: number }): Promise<Mail[]>
@@ -306,7 +312,7 @@ export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
 
-export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'update' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
+export type TaskOwner = Omit<Session, 'startTask' | 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'task' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

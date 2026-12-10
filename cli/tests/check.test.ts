@@ -439,13 +439,13 @@ test('cmod check names the line of a metadata block it cannot read', async () =>
   await writeFiles(root, {
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
     'package.json': JSON.stringify({ name: 'demo' }),
-    'skills/commit/SKILL.md': '---\nname: commit\nmetadata:\n  demo.mode:\n    - build\n---\n',
+    'skills/commit/SKILL.md': '---\nname: commit\nmetadata: build\n---\n',
     'agents/reviewer.md': '---\nname: reviewer\nmetadata: { demo.mode: review }\n---\n',
   })
 
   const shown = await cmod(home, 'check', root)
 
-  expect(shown.stdout).toContain('Reading the metadata…\n✘ 1 file with metadata cmod cannot read\n    fix: skills/commit/SKILL.md line 5: a metadata value holds a list or a map.')
+  expect(shown.stdout).toContain('Reading the metadata…\n✘ 1 file with metadata cmod cannot read\n    fix: skills/commit/SKILL.md line 3: metadata holds a single value. Write a map of each mod\'s name to its value, such as metadata: { mymod: { key: value } }.')
 })
 
 test('cmod check type-checks tests/ with tests/tsconfig.json beside the root config', async () => {

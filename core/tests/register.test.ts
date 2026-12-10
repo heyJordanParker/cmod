@@ -154,7 +154,7 @@ test("a mod's command.describe hook that throws still answers its hotkey command
   expect(described).toEqual({ description: 'Switch mode', isHidden: true })
 })
 
-test('a mod with no panes, styles, toasts, or listeners registers 42 Claude Code events once each and no permission check, and the cmod plugin 49', () => {
+test('a mod with no panes, styles, toasts, or listeners registers 43 Claude Code events once each and no permission check, and the cmod plugin 52', () => {
   const bare = fakeOn()
   const cmod = fakeOn()
 
@@ -193,6 +193,7 @@ test('a mod with no panes, styles, toasts, or listeners registers 42 Claude Code
     'classic.WorktreeCreate',
     'classic.WorktreeRemove',
     'tool.call',
+    'tool.list',
     'prompt.submit',
     'prompt.context',
     'command.run',
@@ -206,8 +207,8 @@ test('a mod with no panes, styles, toasts, or listeners registers 42 Claude Code
     'ui.render',
   ]
   expect(bare.registrations.map((registration) => registration.pattern)).toEqual(everyMod)
-  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'prompt.attachment', 'turn.start', 'turn.complete'])
-  expect([bare.registrations.length, cmod.registrations.length]).toEqual([42, 49])
+  expect(cmod.registrations.map((registration) => registration.pattern)).toEqual([...everyMod, 'session.append', 'session.receive', 'session.end', 'agent.spawn', 'tool.offer', 'agent.offer', 'prompt.attachment', 'turn.start', 'turn.complete'])
+  expect([bare.registrations.length, cmod.registrations.length]).toEqual([43, 52])
 })
 
 test("the cmod plugin's ui.render matches only the components it draws, so its redraws never reach the transcript, and a mod's matches only the components core draws for a mod", () => {

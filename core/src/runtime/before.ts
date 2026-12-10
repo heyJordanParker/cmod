@@ -22,6 +22,7 @@ import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { resolve } from '../vendor.js'
+import type { AgentLists, HeldLists, listNames } from '../records.js'
 
 export type Place = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'contextOpenedAt' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
 
@@ -37,12 +38,14 @@ export type Answers = {
   readonly input: Readonly<Record<string, unknown>>
   readonly result: unknown
   readonly prompt: string
-  readonly owner: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }
+  readonly owner: AgentLists & { readonly agentType?: string; readonly model?: string; readonly cwd?: string }
   readonly isAsync: boolean
   readonly summary: string
 }
 
 export type BeforeHooks = {
+  readonly lists: () => Promise<HeldLists>
+  readonly keepLists: (task: string, lists: AgentLists) => Promise<void>
   readonly place: () => Promise<Place>
   readonly wants: (event: BeforeEvent) => Promise<boolean>
   readonly fold: (cancel: AbortSignal) => Decide
@@ -69,8 +72,13 @@ export function relayOf(e: Frozen<Args<'session.receive'>>): string | undefined 
 }
 
 export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): Subscription {
-  const { place, wants, fold, failedBefore } = hooks
+  const { lists, keepLists, place, wants, fold, failedBefore } = hooks
   const now = () => new Date().toISOString()
+  const allowedOf = async (name: (typeof listNames)[number], agentId: string | undefined) => {
+    const held = await lists()
+    return (agentId === undefined ? held.lists : held.taskLists?.[agentId])?.[name]
+  }
+  const refusedFor = (kind: string, name: string, allowed: readonly string[]) => `This agent may use only these ${kind}: ${allowed.join(', ')}. ${name} is not one of them.`
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: TaskId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
   const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false) }, undefined, false)
@@ -196,7 +204,18 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       }
       return next(texts.size === 0 ? e : { ...e, message: { ...e.message, content: withTexts(row, texts) as typeof e.message.content } })
     }),
+    router.add('tool.offer', async (e, next) => {
+      const allowed = await allowedOf('tools', e.agentId)
+      return allowed === undefined || allowed.includes(e.tool) ? next(e) : { isOffered: false }
+    }, (e, _error, next) => next(e)),
+    router.add('agent.offer', async (e, next) => {
+      const allowed = await allowedOf('agentTypes', undefined)
+      return allowed === undefined || allowed.includes(e.agent) ? next(e) : { isOffered: false }
+    }, (e, _error, next) => next(e)),
     router.add('tool.call', async (e, next) => {
+      const skill = e.tool === 'Skill' ? toolInputOf(e)['skill'] : undefined
+      const allowedSkills = typeof skill === 'string' ? await allowedOf('skills', e.agentId) : undefined
+      if (typeof skill === 'string' && allowedSkills !== undefined && !allowedSkills.includes(skill)) return { deny: refusedFor('Skills', skill, allowedSkills) }
       if (!(await wants(ToolCall))) return next(e)
       const where = await place()
       const answer = await asked(ToolCall, toolCalled(e, await cwdOf(e.agentId))(where), fold(next.signal))
@@ -211,9 +230,12 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       return refusal === undefined ? undefined : { deny: refusal }
     }),
     router.add('agent.spawn', async (e, next) => {
+      const allowed = await allowedOf('agentTypes', e.parentAgentId)
+      if (allowed !== undefined && !allowed.includes(e.subagentType)) return { deny: refusedFor('agent types', e.subagentType, allowed) }
       spawned.set(e.tool_use_id, { prompt: e.prompt, agentType: e.subagentType })
-      const start = async (args: typeof e) => {
+      const start = async (args: typeof e, given?: AgentLists) => {
         const started = await next(args)
+        if (started.agentId !== undefined && given !== undefined && Object.keys(given).length > 0) await keepLists(started.agentId, given)
         if (started.agentId === undefined) spawned.delete(e.tool_use_id)
         else if (spawned.has(e.tool_use_id)) startedBy.set(started.agentId, e.tool_use_id)
         const folder = args.isTeammate === true ? undefined : (args.cwd ?? (args.parentAgentId === undefined ? undefined : agentFolders.get(args.parentAgentId)))
@@ -229,7 +251,8 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       }
       if (e.workflow !== undefined) return start(e)
       const isFork = task.forkedFrom !== undefined
-      const { agentType, model, cwd } = (isFork ? undefined : answer.owner) ?? {}
+      const { agentType, model, cwd, tools, agentTypes, skills } = (isFork ? undefined : answer.owner) ?? {}
+      const given: AgentLists = { ...(tools === undefined ? {} : { tools }), ...(agentTypes === undefined ? {} : { agentTypes }), ...(skills === undefined ? {} : { skills }) }
       const isAsync = isFork ? undefined : answer.isAsync
       const answered = {
         ...e,
@@ -241,7 +264,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
         ...(isAsync === undefined ? {} : { background: isAsync }),
       }
       spawned.set(e.tool_use_id, { prompt: answered.prompt, agentType: answered.subagentType })
-      return start(answered)
+      return start(answered, given)
     }, (e, error, next) => {
       const refusal = refusedOnFailure(TaskStart, (where) => ({ type: TaskStart, task: startedTask(e, where) }), error, next)
       if (refusal === undefined) return undefined

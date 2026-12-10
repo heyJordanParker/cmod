@@ -189,11 +189,12 @@ type Mod<State, Options, Hotkeys> = {
 Everything that is Claude Code's or the computer's rather than the mod's is an import from `mod.js`, so a function in any file calls it without being handed `mod`:
 
 ```ts
-import { clipboard, commands, config, device, fs, http, metadata, model, process, providers, sessions, settings } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, clipboard, commands, config, device, fs, http, metadata, model, process, providers, sessions, settings, skills, tools } from '../node_modules/@cmodjs/core/mod.js'
 ```
 
 - `sessions` is the conversations: the one the mod runs in, every other one, and search across them. Everything that happens in a session, from a prompt to a permission dialog, is a method on it ([session.md](session.md)).
 - `commands` is every slash command: it lists them, runs one, and hears or changes each run.
+- `tools`, `agents`, and `skills` list what the session has, each with the file's metadata for an agent type or a Skill, and tell a change.
 - `settings` is Claude Code's `settings.json` files: the person's, the project's, and the project's local one.
 - `config` is the rows of Claude Code's `/config` menu.
 - `model` asks a model one question, outside the conversation.
@@ -337,6 +338,45 @@ commands.onRun({ name: 'model' }, (run) => mod.log(`model set to ${run.args}`))
 
 A command of the mod's own is a `slashCommand` job ([jobs.md](jobs.md#slashcommand)).
 
+## tools: the session's tools
+
+```ts
+tools.list(): Promise<ToolInfo[]>
+tools.onChange(listener: () => unknown): Subscription
+
+type ToolInfo = { readonly name: string; readonly description: string; readonly inputSchema?: JsonValue }
+```
+
+- `list` answers every tool the session has: Claude Code's own, each plugin's, and each MCP server's. `inputSchema` is the tool's input as a JSON schema, and it is absent for a tool the session lists without one.
+- `onChange` runs when Claude Code rebuilds its tools, which it does when plugins, settings, or MCP servers change.
+
+## agents: the session's agent types
+
+```ts
+agents.list(): Promise<AgentInfo[]>
+agents.onChange(listener: () => unknown): Subscription
+
+type AgentInfo = { readonly name: string; readonly description: string; readonly path?: string; readonly metadata: Metadata; readonly error?: string }
+```
+
+- `list` answers every custom agent type Claude Code lists for the session, from the person's `agents` folder, the project's `.claude/agents` folder, and each plugin's `agents` folder. `name` is the type as the Agent tool names it, `<plugin>:<agent>` for a plugin's.
+- `path` is the file that defines the agent. It is absent for a type no file defines. In a session `cmod sessions start --plugin-dir` started, a plugin's files come from the folder the session loads.
+- `description` is the file's `description`, and `metadata` is this mod's own value from the file, as `fs.find` answers it ([`metadata`](#metadata-a-file-s-own-value)). `error` is the file's `FileMatch.error`, which the file's metadata sets when it cannot be read.
+- `onChange` runs when Claude Code rebuilds its tools, and when a file in those folders changes, is added, or goes.
+
+## skills: the session's Skills
+
+```ts
+skills.list(): Promise<SkillInfo[]>
+skills.onChange(listener: () => unknown): Subscription
+
+type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
+```
+
+- `list` answers every Skill Claude Code lists for the session that a `SKILL.md` file defines, from the person's `skills` folder, the project's `.claude/skills` folder, and each plugin's `skills` folder. A built-in Skill has no file, so it is not listed.
+- `path`, `description`, `metadata`, and `error` are the file's, as for `agents.list`.
+- `onChange` runs when Claude Code rebuilds its tools, and when a file in those folders changes, is added, or goes.
+
 ## settings: Claude Code's settings files
 
 ```ts
@@ -470,32 +510,32 @@ fs.onChange({ path: `${mod.dataFolder}/history` }, ({ path, type }) => mod.toast
 
 A file the mod ships is under `mod.folder`. A file the mod keeps for itself belongs in `mod.dataFolder`, or in `mod.cacheFolder` when the mod can build it again.
 
-`find` answers every file a glob matches, each with its metadata, so a mod finds the Skills, agents, scripts, or notes it acts on in one call:
+`find` answers every file a glob matches, each with its metadata, so a mod finds the Skills, agents, scripts, or notes it acts on in one call. `cmod serve` reads the files, so a mod's bundle carries no YAML reader:
 
 ```ts
-type FileMatch = { readonly path: string; readonly name?: string; readonly metadata: Readonly<Record<string, string>>; readonly error?: string }
+type FileMatch = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Readonly<Record<string, JsonValue>>; readonly error?: string }
 ```
 
 - A glob starting with `~/.claude` starts at Claude Code's config folder, `CLAUDE_CONFIG_DIR` when it is set. One starting with `~/` starts at home, one starting with `/` is absolute, and any other starts at the project. Several globs answer each file once.
-- `path` is absolute. `name` is a Markdown file's frontmatter `name`. `metadata` holds the mod's own keys, bare, as `metadata.read` answers them.
+- `path` is absolute. `name` and `description` are a Markdown file's frontmatter `name` and `description`, and `body` is the Markdown after its frontmatter. `metadata` holds the mod's own value, as `metadata.read` answers it.
 - `find` follows symbolic links into the folders they point at, once each. It skips `.git` and `node_modules` unless the glob names them.
 - A file whose metadata cmod cannot read comes back with empty `metadata` and an `error` naming the line, and cmod logs it once. A file cmod cannot open comes back the same way, with an `error` naming the reason.
-- A folder cmod cannot list, such as one it has no permission to read, is left out, and cmod writes `<mod>: fs.find skipped <folder>: <reason>` to Claude Code's debug log once.
+- A folder cmod cannot list, such as one it has no permission to read, is left out, and `cmod serve` writes a warning to the Log.
 - cmod keeps what it read of each file until the file's modified time or size changes.
 
 ```ts
 const skills = await fs.find(['~/.claude/skills/*/SKILL.md', '.claude/skills/*/SKILL.md'])
-const planning = skills.filter((skill) => skill.metadata['tags']?.split(' ').includes('plan'))
+const planning = skills.filter((skill) => (skill.metadata['tags'] as string[] | undefined)?.includes('plan'))
 ```
 
-## metadata: a file's own keys
+## metadata: a file's own value
 
 ```ts
-metadata.read(path: string): Promise<Readonly<Record<string, string>>>
-metadata.update(path: string, change: (metadata: Record<string, string>) => void): Promise<void>
+metadata.read(path: string): Promise<Readonly<Record<string, JsonValue>>>
+metadata.update(path: string, change: (entry: JsonValue | undefined) => JsonValue | undefined): Promise<void>
 ```
 
-Metadata is a file's own set of string keys, kept in the file, so it moves and is committed with the file. Each mod reads and writes its own keys only: the file stores them as `<mod>.<key>`, and the mod sees them bare. A value is one line of text, and a list is one space-separated string.
+Metadata is each mod's own JSON value kept in a file, so it moves and is committed with the file, as VS Code's `ExtensionContext.workspaceState` keeps one value per extension. The file stores every mod's value under `metadata:`, one key per mod, in YAML, and each mod reads and writes only its own.
 
 Where a file keeps its metadata depends on its type:
 
@@ -503,29 +543,30 @@ Where a file keeps its metadata depends on its type:
 ---
 name: plan
 metadata:
-  my-mod.tags: plan build
+  my-mod:
+    tags: [plan, build]
 ---
 ```
 
 ```sh
 #!/bin/sh
 # /// metadata
-# my-mod.tags: plan build
+# my-mod:
+#   tags: [plan, build]
 # ///
 ```
 
 - A Markdown file keeps it in its frontmatter, under `metadata:`.
 - A `.sh`, `.py`, `.ts`, `.js`, `.yaml`, or `.toml` file keeps it in a `/// metadata` comment block after any shebang, in the file's own comment, `#` or `//`, the way PEP 723 keeps a Python script's dependencies.
-- Any other file keeps it in a sidecar, `<file>.meta`.
+- Any other file keeps it in a sidecar, `<file>.meta`, under `metadata:`.
+- A `my-mod.tags: plan build` line, which cmod before 18.0.0 wrote, reads as `{ tags: 'plan build' }`, and cmod rewrites it in the new form only when the mod updates that file.
 
-`update` hands `change` the mod's current keys, and writes what `change` leaves. It changes only the metadata block, keeps other mods' keys, writes nothing when nothing changed, and removes an empty block. It writes through a symbolic link to the file it points at. A key is letters, digits, `_`, `.`, and `-`, and `update` rejects any other key and a value with a line break.
+`read` answers the mod's value when it is a map, and `{}` when the file holds none. `update` hands `change` the mod's current value, or `undefined`, and writes what `change` returns, and `undefined` removes the mod's value. It changes only the metadata block, keeps other mods' values, writes nothing when nothing changed, and removes an empty block. It writes through a symbolic link to the file it points at. When the file changes between the read and the write, `update` reads it again and runs `change` again, as an HTTP `If-Match` write does, up to 5 times.
 
 `read` rejects when cmod cannot open the file or read its metadata, with the reason or the line. `update` rejects the same way and writes nothing, so it never overwrites metadata it could not read.
 
 ```ts
-await metadata.update('.claude/skills/plan/SKILL.md', (keys) => {
-  keys['tags'] = 'plan build'
-})
+await metadata.update('.claude/skills/plan/SKILL.md', (entry) => ({ ...(entry as object), tags: ['plan', 'build'] }))
 ```
 
 `cmod check` reads the metadata of every file the mod ships, and fails one cmod cannot read.

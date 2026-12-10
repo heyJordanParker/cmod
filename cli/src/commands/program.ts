@@ -3,7 +3,7 @@ import { mkdir, open, readdir, rm, utimes } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as after } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { instancePath, interfaceName, processTypes, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
+import { developmentProgramPath, instancePath, interfaceName, processTypes, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
 import { connectServe, hearServe, tellServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, methodName, programsInterface, providerActs, storeInterface, type ProgramsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
@@ -18,7 +18,7 @@ import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnv
 
 export const summary = "Run one copy of a mod's program for every session."
 
-export const help = `Usage: cmod program <mod> [--web-app] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service] -- <command…>
+export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service] -- <command…>
 
 ${summary}
 
@@ -49,6 +49,12 @@ program holds it, and the holder exits with the copy. The next cmod program
 starts the new file. Every session runs one once the instance file is gone, and
 a service's manager runs one at once. A copy an earlier holder left running gets
 SIGTERM, then SIGKILL after 5 seconds, before the new holder starts its own.
+
+With --development <session>, which a program job passes in a session whose development/<session>.json lists
+its mod's folder, it holds instances/<mod>/<program>@<session>.json.lock instead, runs
+development/<session>/programs/<program> in the cmod store in place of the programs folder's copy, and gives
+the command CMOD_SESSION, which connect() sends so only that session reaches it. Nothing is installed
+and no service is written.
 
 With --service, which a session passes for a program job with isService, it
 makes the holder a service of the computer, com.claudemodmanager.<mod>.<program>:
@@ -122,6 +128,7 @@ export async function run(argv: string[]): Promise<number> {
       'web-app': { type: 'boolean', default: false },
       provides: { type: 'string', multiple: true, default: [] },
       'process-type': { type: 'string' },
+      development: { type: 'string' },
     },
   })
   const unnamed = values.provides.find((name) => !interfaceName.test(name))
@@ -129,6 +136,8 @@ export async function run(argv: string[]): Promise<number> {
   const processType = values['process-type']
   if (processType !== undefined && !(processTypes as readonly string[]).includes(processType)) throw new Error(`cmod program --process-type takes ${processTypes.join(' or ')}, not ${processType}.`)
   if (processType !== undefined && !values.service) throw new Error('cmod program --process-type names the launchd class of a service, so it goes with --service.')
+  const development = values.development
+  if (development !== undefined && values.service) throw new Error('cmod program --development runs a copy for one session, so it takes no --service.')
   const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name])]
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
@@ -139,7 +148,7 @@ export async function run(argv: string[]): Promise<number> {
     }
     return 0
   }
-  const file = instancePath(storeFolder(process.env), mod, basename(executable))
+  const file = instancePath(storeFolder(process.env), mod, basename(executable), development)
   const lockPath = `${file}.lock`
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
@@ -158,7 +167,7 @@ export async function run(argv: string[]): Promise<number> {
       await lock[Symbol.asyncDispose]()
     }
   }
-  if (values['no-wait'] && (await serviceNames(mod)).includes(basename(executable))) {
+  if (values['no-wait'] && development === undefined && (await serviceNames(mod)).includes(basename(executable))) {
     await touchHolders(lockPath)
     process.stdout.write('held\n')
     return 0
@@ -179,7 +188,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tellPrograms({ mod, program: basename(executable) })
@@ -216,7 +225,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides }: { readonly isWebApp: boolean; readonly provides: readonly string[] }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -225,8 +234,8 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   }
   await trimLog(log)
   const tailnet = isWebApp ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
-  const linked = join(programsFolder(), executable)
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
+  const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
   const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit' })
   const stopping = () => {
     child.kill('SIGTERM')

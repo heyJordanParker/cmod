@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { changePlugin, listPlugins, type InstalledPlugin } from '../claude.js'
+import { changePlugin, listPlugins, releasesMarketplace, removeRelease, type InstalledPlugin } from '../claude.js'
 import { usesCmod } from '../plugin.js'
 import { capture } from '../process.js'
 import { startProgress, type Progress } from '../progress.js'
@@ -17,7 +17,8 @@ ${summary}
 
 Updates the named plugin, or every plugin Claude Code has installed, through
 Claude Code, then runs the install step of each mod whose version or scripts
-changed. A linked plugin is skipped, because saving its files updates it. When
+changed. Given a mod installed as name@version, it removes that release and turns
+the copies cmod install turned off back on, then updates them. A linked plugin is skipped, because saving its files updates it. When
 Claude Code fails to update a plugin, cmod update names it, updates the rest,
 and exits 1. An updated cmod plugin also downloads its cmod program, as a
 session start does, and cmod serve starts again on it. Every running session
@@ -27,10 +28,18 @@ export async function run(argv: string[]): Promise<number> {
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   if (positionals.length > 1) throw new Error(`cmod update takes at most one name.\n\n${help}`)
   const name = positionals[0]
-  const plugins = (await listPlugins()).filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
+  const progress = startProgress()
+  let current = await listPlugins()
+  const pinned = name === undefined ? undefined : current.find((plugin) => plugin.id.endsWith(`@${releasesMarketplace}`) && (plugin.name === name || plugin.id === name))
+  if (pinned !== undefined) {
+    progress.step(`Returning ${pinned.name} to its newest release`)
+    await removeRelease(pinned.name)
+    progress.succeed(`Removed the pinned ${pinned.name} ${pinned.version}`)
+    current = await listPlugins()
+  }
+  const plugins = current.filter((plugin) => name === undefined || plugin.name === name || plugin.id === name)
   if (plugins.length === 0) throw new Error(name === undefined ? 'Claude Code has no plugins installed.' : `No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 
-  const progress = startProgress()
   let exitCode = 0
   const updated: string[] = []
   for (const { id, name: pluginName, isLinked, installPath } of plugins) {

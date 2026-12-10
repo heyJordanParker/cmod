@@ -910,3 +910,17 @@ test.concurrent('cmod program --service where the service manager refuses runs t
   first.child.kill()
   expect((await first.done).stderr).toContain('Domain does not support specified action')
 })
+
+test.concurrent('cmod program --development <session> runs development/<session>/programs/<program> with CMOD_SESSION, holds its own @<session> instance file, and leaves the shared instance file alone', async () => {
+  const home = await serverHome()
+  const developed = join(home, '.local/share/cmod/development/s1/programs/fake-server')
+  await writeFiles(home, { '.local/share/cmod/development/s1/programs/fake-server': `#!/bin/sh\necho "dev $CMOD_SESSION $CMOD_MOD $CMOD_PROGRAM" >> "$HOME/server-log"\necho "unix:$HOME/dev.sock"\nwhile :; do sleep 0.1; done\n` })
+  await chmod(developed, 0o755)
+
+  const holder = startCmod(home, 'program', 'demo', '--development', 's1', '--no-wait', '--', 'fake-server')
+
+  expect(await holder.firstLine()).toBe(`unix:${home}/dev.sock`)
+  expect(serverLog(home)).toEqual(['dev s1 demo fake-server'])
+  expect(readdirSync(instances(home)).filter((name) => name.endsWith('.json'))).toEqual(['fake-server@s1.json'])
+  expect(existsSync(join(instances(home), 'fake-server.json.lock'))).toBe(false)
+})

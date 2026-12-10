@@ -1,5 +1,6 @@
 import { serveSocketPath, storeFolder } from '../records.js'
 import { interfaceListeners, onMethod, type Listening } from './interfaces.js'
+import type { Yaml } from '../utils/metadata.js'
 import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
 
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> }
@@ -9,6 +10,10 @@ declare function fetch(url: string, init: { readonly method?: string; readonly b
 declare function setTimeout(run: () => void, ms: number): { unref(): unknown }
 
 declare function clearTimeout(timer: unknown): void
+
+declare const Bun: { readonly YAML: { parse(text: string): unknown; stringify(value: unknown, replacer: null, space: number): string } }
+
+export const bunYaml: Yaml = { parse: (text) => Bun.YAML.parse(text), stringify: (value) => Bun.YAML.stringify(value, null, 2) }
 
 export function bunClock(keepsAlive: boolean): RpcClock {
   return {

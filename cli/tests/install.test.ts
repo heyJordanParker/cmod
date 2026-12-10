@@ -640,3 +640,111 @@ test('cmod list shows the cmod plugin ready when the cmod program is its version
   expect(behind.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  99.0.0   the cmod program is ${cmodVersion}: start a Claude Code session to fetch 99.0.0\n`)
   expect(existsSync(storeOf(home))).toBe(false)
 })
+
+async function pinnableHome(): Promise<{ home: string; env: Record<string, string>; releases: string }> {
+  const home = await temporaryHome()
+  const copy = join(home, 'cache/demo/1.2.0')
+  const work = join(home, 'work')
+  const git = (...args: string[]) => spawned(['git', '-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { stdout: 'ignore', stderr: 'ignore' }).exited
+  await writeFiles(home, {
+    'cache/demo/1.2.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.2.0', repository: 'https://github.com/owner/demo' }),
+    'cache/pinned/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0', repository: 'https://github.com/owner/demo' }),
+    'claude-uninstalled': 'demo@cmod-releases\n',
+    'bin/claude': claudeAnswering([
+      ...cmodPluginListed,
+      { id: 'demo@market', version: '1.2.0', scope: 'user', enabled: true, installPath: copy },
+      { id: 'demo@cmod-releases', version: '1.0.0', scope: 'user', enabled: true, installPath: join(home, 'cache/pinned') },
+    ]).replace('  "plugin "*) exit 1 ;;', '  "plugin disable demo@market --json"|"plugin enable demo@market --json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;'),
+  })
+  expect(await spawned(['git', 'init', '-q', work]).exited).toBe(0)
+  expect(await git('commit', '-q', '--allow-empty', '-m', 'release')).toBe(0)
+  for (const tag of ['demo--v1.0.0', 'demo--v1.1.0', 'other--v9.9.9']) expect(await git('tag', tag)).toBe(0)
+  const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${work}.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/owner/demo.git' }
+  return { home, env, releases: join(home, '.local/share/cmod/releases') }
+}
+
+const releasesFile = (releases: string) => join(releases, '.claude-plugin/marketplace.json')
+
+const demoEntry = (version: string) => ({ name: 'demo', description: 'demo', source: { source: 'url', url: 'https://github.com/owner/demo.git', ref: `demo--v${version}` } })
+
+test('cmod install <mod>@<version> lists that release in the cmod-releases marketplace, installs it from there, and turns the other copy off', async () => {
+  const { home, env, releases } = await pinnableHome()
+
+  const installed = await cmodWith(home, env, 'install', 'demo@1.0.0')
+
+  expect(installed.stderr).toBe('')
+  expect(installed.exitCode).toBe(0)
+  expect(installed.stdout).toContain('✔ Installed demo@cmod-releases into Claude Code')
+  expect(JSON.parse(await readFile(releasesFile(releases), 'utf8')).plugins.filter((plugin: { name: string }) => plugin.name === 'demo')).toEqual([demoEntry('1.0.0')])
+  const calls = await readFile(join(home, 'claude-calls'), 'utf8')
+  expect(calls).toContain(`plugin marketplace add ${releases} --scope local\n`)
+  expect(calls).toContain('plugin install demo@cmod-releases --json\n')
+  expect(calls).toContain('plugin disable demo@market --json\n')
+  expect(JSON.parse(await readFile(join(home, '.local/share/cmod/links.json'), 'utf8'))).toEqual({ marketplaces: {}, turnedOff: {}, releases: { demo: ['demo@market'] } })
+})
+
+test('cmod install <mod>@<version> while another release is pinned replaces the entry, updates the marketplace, and updates the pinned copy', async () => {
+  const { home, env, releases } = await pinnableHome()
+  expect((await cmodWith(home, env, 'install', 'demo@1.0.0')).exitCode).toBe(0)
+  await writeFiles(home, { 'claude-calls': '' })
+
+  const replaced = await cmodWith(home, env, 'install', 'demo@1.1.0')
+
+  expect(replaced.stderr).toBe('')
+  expect(replaced.exitCode).toBe(0)
+  expect(JSON.parse(await readFile(releasesFile(releases), 'utf8')).plugins.filter((plugin: { name: string }) => plugin.name === 'demo')).toEqual([demoEntry('1.1.0')])
+  const calls = await readFile(join(home, 'claude-calls'), 'utf8')
+  expect(calls).toContain('plugin marketplace update cmod-releases\n')
+  expect(calls).toContain('plugin update demo@cmod-releases --json\n')
+  expect(calls).not.toContain('plugin install demo@cmod-releases')
+})
+
+test('cmod update <mod> uninstalls the pinned release, removes the cmod-releases marketplace, turns the recorded copy back on, and updates it', async () => {
+  const { home, env, releases } = await pinnableHome()
+  expect((await cmodWith(home, env, 'install', 'demo@1.0.0')).exitCode).toBe(0)
+  await writeFiles(home, { 'claude-calls': '' })
+
+  const updated = await cmodWith(home, env, 'update', 'demo')
+
+  expect(updated.stderr).toBe('')
+  expect(updated.exitCode).toBe(0)
+  const calls = await readFile(join(home, 'claude-calls'), 'utf8')
+  expect(calls).toContain('plugin uninstall demo@cmod-releases --json\n')
+  expect(calls).toContain('plugin marketplace remove cmod-releases\n')
+  expect(calls).toContain('plugin enable demo@market --json\n')
+  expect(calls).toContain('plugin update demo@market --json\n')
+  expect(calls.indexOf('plugin enable demo@market')).toBeLessThan(calls.indexOf('plugin update demo@market'))
+  expect(existsSync(releases)).toBe(false)
+  expect(existsSync(join(home, '.local/share/cmod/links.json'))).toBe(false)
+})
+
+test('cmod install <mod>@<version> of a version with no tag fails naming the versions the repository does tag, and installs nothing', async () => {
+  const { home, env, releases } = await pinnableHome()
+
+  const installed = await cmodWith(home, env, 'install', 'demo@9.9.9')
+
+  expect(installed.exitCode).toBe(1)
+  expect(installed.stderr).toContain('https://github.com/owner/demo.git has no tag demo--v9.9.9. It has the versions 1.0.0, 1.1.0.')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).not.toContain('plugin install')
+  expect(existsSync(releases)).toBe(false)
+})
+
+test('cmod install <mod>@<version> of a mod with no repository says so and names the fix', async () => {
+  const { home, env } = await pinnableHome()
+  await writeFiles(home, { 'cache/demo/1.2.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.2.0' }) })
+
+  const installed = await cmodWith(home, env, 'install', 'demo@1.0.0')
+
+  expect(installed.exitCode).toBe(1)
+  expect(installed.stderr).toContain('demo names no GitHub repository in its .claude-plugin/plugin.json')
+  expect(installed.stderr).toContain('"repository"')
+})
+
+test('cmod install <mod>@<marketplace> still names a marketplace, because only digits and dots after the last @ are a version', async () => {
+  const { home, env } = await pinnableHome()
+
+  const installed = await cmodWith(home, env, 'install', 'demo@claude-modes')
+
+  expect(installed.exitCode).toBe(1)
+  expect(installed.stderr).toContain('Claude Code holds no plugin named demo@claude-modes')
+})

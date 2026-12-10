@@ -1,5 +1,6 @@
-import { mkdir, readdir, readlink, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
+import type { FileSystem } from '@cmodjs/core/src/runtime/files.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 
 export async function readText(path: string): Promise<string | undefined> {
@@ -53,4 +54,25 @@ export async function writeAtomically(path: string, text: string, { mode = 0o664
   await rm(temporary, { force: true })
   await writeFile(temporary, text, { mode, flag: 'wx' })
   await rename(temporary, path)
+}
+
+const kindOf = (entry: { isFile(): boolean; isDirectory(): boolean }) => (entry.isFile() ? 'file' : entry.isDirectory() ? 'dir' : 'other')
+
+export const nodeFiles: FileSystem = {
+  read: (path) => readFile(path, 'utf8'),
+  write: async (path, text) => {
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, text)
+  },
+  list: async (path) =>
+    Promise.all(
+      (await readdir(path ?? process.cwd(), { withFileTypes: true })).map(async (entry) => {
+        const found = await lstat(join(entry.parentPath, entry.name))
+        return { name: entry.name, kind: kindOf(entry), size: found.size, mtimeMs: found.mtimeMs, isLink: entry.isSymbolicLink() }
+      }),
+    ),
+  stat: async (path, options) => {
+    const [found, linked] = await Promise.all([stat(path), lstat(path)])
+    return { kind: kindOf(found), size: found.size, mtimeMs: found.mtimeMs, isLink: linked.isSymbolicLink(), ...(options?.resolve === true ? { realPath: await realpath(path) } : {}) }
+  },
 }

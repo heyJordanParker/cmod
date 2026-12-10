@@ -1,5 +1,5 @@
 import { MessageId, noSession, ProcessId, Sequence, SessionId, TaskId, unsavedTask } from '../ids.js'
-import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withLists, withMetadataEntry, type AgentLists, type HeldLists, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
 import { Message, messagesOf, noFiles, searchText, skillPrefix, type Row } from '../session/context/turn/message/message.js'
@@ -69,6 +69,8 @@ export type FakeSessions = {
   start(id: string): void
   color(): SessionColor
   metadata(): ToldMetadata
+  lists(): HeldLists
+  keepLists(task: string, lists: AgentLists): void
   recolor(color: string | undefined): SessionColor
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: SessionId; readonly task?: TaskId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
@@ -137,7 +139,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
 
-  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata })
+  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, lists, taskLists } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(lists === undefined ? {} : { lists }), ...(taskLists === undefined ? {} : { taskLists }) })
 
   const place = (): Place => {
     const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
@@ -268,11 +270,13 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       if (action === 'usage') return { model: task === undefined ? session.data.model : (taskOf(session, task).model ?? session.data.model), contextWindow: {} }
       if (action === 'surfaces') return isLive ? ['terminal'] : []
       if (action === 'update') {
-        const { metadata, release, ...settings } = updateOf(input)
+        const { metadata, release, tools, agentTypes, skills, ...settings } = updateOf(input)
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
+        const isListed = [tools, agentTypes, skills].some((list) => list !== undefined)
+        if (isListed) session.data = withLists(session.data, { tools, agentTypes, skills }, task)
         session.data = { ...(release === undefined ? session.data : withOverride(session.data, release)), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
-        return metadata === undefined ? null : metadataOf(session)
+        return metadata === undefined && !isListed ? null : metadataOf(session)
       }
       if (action === 'open') {
         session.data = { ...session.data, isRunning: true }
@@ -381,6 +385,11 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     },
     color: () => colorOf(currentSession()),
     metadata: () => metadataOf(currentSession()),
+    lists: () => ({ ...(currentSession().data.lists === undefined ? {} : { lists: currentSession().data.lists }), ...(currentSession().data.taskLists === undefined ? {} : { taskLists: currentSession().data.taskLists }) }),
+    keepLists(task, lists) {
+      const session = currentSession()
+      session.data = withLists(session.data, lists, task)
+    },
     recolor(color) {
       const session = currentSession()
       const { color: _color, ...data } = session.data

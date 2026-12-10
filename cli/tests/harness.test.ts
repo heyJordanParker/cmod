@@ -32,13 +32,13 @@ test("a session exports whole, then only what changed after the cursor, and impo
   await writeFiles(source.cmod, { [`goals/${session}.txt`]: 'Ship the cart fix' })
   const exports = await temporaryHome()
 
-  const whole = exportSession(session, { path: join(exports, 'whole') }, source)
+  const whole = await exportSession(session, { path: join(exports, 'whole') }, source)
   importSession({ paths: [join(exports, 'whole')] }, target)
   const moved = join(target.claude, 'projects/-Users-ana-shop', `${session}.jsonl`)
   const afterWhole = readFileSync(moved, 'utf8')
 
   appendFileSync(transcript, `id":"u3","cwd":"/home/ana/shop","message":{"role":"user","content":"Deploy"}}\n${row('u4', '/home/ana/shop', 'Tag it').trimEnd()}`)
-  const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
+  const next = await exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
   importSession({ paths: [join(exports, 'next')] }, target)
   const refused = (() => {
     try {
@@ -90,7 +90,7 @@ test('a session exports every file it owns and imports onto another computer wit
   const file = join(exports, 'cart')
   const exported = async (filler: number) => {
     await writeFiles(source.claude, { [sourceTranscript]: `${cart({ cwd, claude: source.claude, tmp: '/tmp/claude-1000/shop' })}${big(marker, filler)}` })
-    exportSession(session, { path: file }, source)
+    await exportSession(session, { path: file }, source)
     return readFileSync(file).indexOf(marker)
   }
   const first = await exported(edge)
@@ -125,9 +125,9 @@ test('an export after a cursor where nothing changed writes only its header, tho
   await writeFiles(source.cmod, { [`goals/${session}.txt`]: 'Ship it' })
   await writeFiles(source.claude, { 'history.jsonl': `${JSON.stringify({ display: 'fix', project: '/home/ana/shop', sessionId: session })}\n` })
   const exports = await temporaryHome()
-  const whole = exportSession(session, { path: join(exports, 'whole') }, source)
+  const whole = await exportSession(session, { path: join(exports, 'whole') }, source)
 
-  const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
+  const next = await exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
 
   const lines = readFileSync(join(exports, 'next'), 'utf8').split('\n')
   expect([lines.length, JSON.parse(lines[0] as string).session, lines[1]]).toEqual([2, session, ''])
@@ -145,19 +145,19 @@ test('an export after a cursor names a file that went away, and import deletes i
     'plans/cart-plan.md': 'Plan one',
   })
   const exports = await temporaryHome()
-  const whole = exportSession(session, { path: join(exports, 'whole') }, source)
+  const whole = await exportSession(session, { path: join(exports, 'whole') }, source)
   importSession({ paths: [join(exports, 'whole')] }, target)
 
   await rm(join(source.claude, `file-history/${session}/abc@v1`))
   await writeFiles(source.claude, { 'plans/cart-plan.md': 'Plan two, edited' })
   appendFileSync(transcript, row('u2', cwd, 'Go on'))
-  const next = exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
+  const next = await exportSession(session, { path: join(exports, 'next'), since: whole.cursor }, source)
   const afterEdit = readFileSync(join(exports, 'next'), 'utf8')
   importSession({ paths: [join(exports, 'next')] }, target)
   const afterRemoval = [existsSync(join(target.claude, `file-history/${session}/abc@v1`)), readFileSync(join(target.claude, `file-history/${session}/def@v1`), 'utf8'), readFileSync(join(target.claude, 'plans/cart-plan.md'), 'utf8')]
 
   await rm(join(source.claude, 'plans/cart-plan.md'))
-  exportSession(session, { path: join(exports, 'last'), since: next.cursor }, source)
+  await exportSession(session, { path: join(exports, 'last'), since: next.cursor }, source)
   const afterPlan = readFileSync(join(exports, 'last'), 'utf8')
   importSession({ paths: [join(exports, 'last')] }, target)
 
@@ -169,6 +169,31 @@ test('an export after a cursor names a file that went away, and import deletes i
   expect(afterRemoval).toEqual([false, 'second', 'Plan two, edited'])
   expect(afterPlan).toContain('{"name":"claude/plans/cart-plan.md","isRemoved":true}\n')
   expect(existsSync(join(target.claude, 'plans/cart-plan.md'))).toBe(false)
+})
+
+test('an export that is aborted between chunks stops, deletes its partial file, and the next export of the same process completes', async () => {
+  const source = await rootsIn('/home/ana')
+  const chunk = 8 * 1024 * 1024
+  await writeFiles(source.claude, { [`projects/-home-ana-shop/${session}.jsonl`]: `${row('u1', '/home/ana/shop', 'Fix the cart')}${row('u2', '/home/ana/shop', 'x'.repeat(chunk * 3))}` })
+  const exports = await temporaryHome()
+  const pipe = join(exports, 'pipe')
+  await Bun.spawn(['mkfifo', pipe]).exited
+  const cancel = new AbortController()
+  const exporting = exportSession(session, { path: pipe }, source, cancel.signal).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  const reader = Bun.spawn(['cat', pipe], { stdout: 'pipe' }).stdout.getReader()
+  await reader.read()
+  cancel.abort()
+  while (!(await reader.read()).done);
+  const stopped = await exporting
+
+  const next = await exportSession(session, { path: join(exports, 'next') }, source)
+
+  expect([(stopped as Error | undefined)?.name, existsSync(pipe)]).toEqual(['AbortError', false])
+  expect(next.cursor).not.toBe('')
+  expect(readFileSync(join(exports, 'next')).length).toBeGreaterThan(chunk * 3)
 })
 
 test('a launch starts Claude Code on the id it names, with the model, effort, agent, title, and settings the start asked for', () => {

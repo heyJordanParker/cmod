@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdir, readdir, rename, rm, rmdir, stat, symlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { cacheFolder, dataFolder, instancePath, isObject, linkedProgramPath, pluginName, programPath, storeFolder, type ProgramInstance, type RunnerEvent } from '@cmodjs/core/src/records.js'
+import { cacheFolder, dataFolder, developmentPath, developmentProgramPath, instancePath, isObject, linkedProgramPath, pluginName, programPath, storeFolder, type ProgramInstance, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { home, ifMissing, readJson, readLink, readText, tilde, writeAtomically } from './files.js'
@@ -180,7 +180,7 @@ async function bunTemporaries(folder: string): Promise<string[]> {
 }
 
 export async function installProgram(program: Program, version: string, progress: Progress, environment: Readonly<Record<string, string | undefined>> = process.env): Promise<void> {
-  const { target, isChanged } = await storeBuild(program, version, progress, environment)
+  const { target, isChanged } = await storeBuild(program, linkedProgramPath(storeFolder(process.env), program.name, version), progress, environment)
   const entry = await linkProgram(program.name, target)
   if (isChanged) progress.succeed(`Installed ${program.name} ${version}: Claude Code runs ${tilde(join(programsFolder(), program.name))}, which runs ${tilde(target)}`)
   const note = terminalNote(program.name, entry)
@@ -188,8 +188,19 @@ export async function installProgram(program: Program, version: string, progress
   else if (entry !== undefined && !(process.env['PATH'] ?? '').split(':').includes(dirname(entry))) progress.note(`Add ~/.local/bin to PATH to run ${program.name} in a terminal.`)
 }
 
-async function storeBuild(program: Program, version: string, progress: Progress, environment: Readonly<Record<string, string | undefined>>): Promise<{ target: string; isChanged: boolean }> {
-  const target = linkedProgramPath(storeFolder(process.env), program.name, version)
+export async function installDevelopmentProgram(plugin: Plugin, session: string): Promise<void> {
+  const program = await readProgram(plugin)
+  if (program === undefined) return
+  await storeBuild(program, developmentProgramPath(storeFolder(process.env), session, program.name), reporting(() => undefined), process.env)
+}
+
+export async function removeDevelopment(session: string): Promise<void> {
+  const store = storeFolder(process.env)
+  await rm(developmentPath(store, session), { force: true })
+  await rm(dirname(dirname(developmentProgramPath(store, session, 'program'))), { recursive: true, force: true })
+}
+
+async function storeBuild(program: Program, target: string, progress: Progress, environment: Readonly<Record<string, string | undefined>>): Promise<{ target: string; isChanged: boolean }> {
   return buildProgram(
     program,
     [machine],
@@ -231,7 +242,7 @@ async function scriptEntry(program: Program): Promise<string | undefined> {
 export async function fetchProgram(plugin: Plugin, name: string, emit: (event: RunnerEvent) => void): Promise<void> {
   const built = linkedProgramPath(storeFolder(process.env), name, plugin.version)
   const checkout = existsSync(built) || !(await isLinked(plugin.root)) ? undefined : await readProgram(plugin)
-  if (checkout?.name === name) await buildUnlessFailed(checkout, () => storeBuild(checkout, plugin.version, reporting(emit), process.env))
+  if (checkout?.name === name) await buildUnlessFailed(checkout, () => storeBuild(checkout, built, reporting(emit), process.env))
   const target = await programOf(plugin, name)
   if (!existsSync(target)) {
     if (plugin.repository === undefined) throw new Error(`${plugin.root}/.claude-plugin/plugin.json names no "repository", so cmod has no release to download ${name} from. Add "repository": "https://github.com/<owner>/<repo>".`)
@@ -318,8 +329,8 @@ export async function stopCopy(pid: number, started: string): Promise<NodeJS.Sig
   return sent
 }
 
-export async function hasExited(mod: string, name: string): Promise<boolean> {
-  const file = instancePath(storeFolder(process.env), mod, name)
+export async function hasExited(mod: string, name: string, session?: string): Promise<boolean> {
+  const file = instancePath(storeFolder(process.env), mod, name, session)
   const copy = (await readJson(file)) as ProgramInstance | undefined
   if (copy !== undefined) return !(await isHolding(copy.pid, copy.started))
   return existsSync(dirname(file)) && !(await isLockHeld(`${file}.lock`))

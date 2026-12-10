@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { isObject } from '@cmodjs/core/src/records.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addMarketplace, changePlugin, configurePlugin, listMarketplaces, listPlugins, optionValues, type InstalledPlugin } from '../claude.js'
+import { addMarketplace, changePlugin, configurePlugin, installRelease as pinRelease, listMarketplaces, listPlugins, optionValues, type InstalledPlugin } from '../claude.js'
 import { readJson, tilde } from '../files.js'
 import { readDeclared, readPlugin, sourceOf, usesCmod } from '../plugin.js'
 import { startProgress, type Progress } from '../progress.js'
@@ -13,6 +13,7 @@ export const summary = "Install any plugin through Claude Code, and run a mod's 
 
 export const help = `Usage: cmod install <owner/repo | path> [name]
        cmod install <name | name@marketplace>
+       cmod install <name>@<version>
 
 ${summary}
 
@@ -30,10 +31,14 @@ updates it. A path holds a "/", such as ./my-mod. A folder's marketplace is
 declared in that folder's .claude/settings.local.json, so the settings.json you
 share between computers holds no path of this one, and the folder's
 .git/info/exclude lists that file. An owner/repo marketplace is declared in
-settings.json.
+settings.json. Given <name>@<version>, such as modes@1.3.1, installs that
+release of an installed mod from its git tag <name>--v<version> for every
+project, and turns its other copies off until cmod update <name>.
 
 Options:
   --option key=value    Set one of the plugin's options, as /config does. Repeat it for each option`
+
+const versionPattern = /^\d+(\.\d+)*(-[\w.-]+)?$/
 
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { option: { type: 'string', multiple: true } } })
@@ -43,6 +48,8 @@ export async function run(argv: string[]): Promise<number> {
   const progress = startProgress()
   if (!argument.includes('/')) {
     if (chosen !== undefined) throw new Error(`${argument} names a plugin, so cmod install takes nothing after it. Run cmod install ${argument}.`)
+    const at = argument.lastIndexOf('@')
+    if (at > 0 && versionPattern.test(argument.slice(at + 1))) return installRelease(argument.slice(0, at), argument.slice(at + 1), options, progress)
     return installByName(argument, options, progress)
   }
   const source = sourceOf(argument)
@@ -75,9 +82,19 @@ async function installByName(argument: string, options: readonly string[], progr
   throw new Error(`Claude Code holds no plugin named ${argument}. Install one from <owner/repo>, a path such as ./${name}, or ${name}@<marketplace> of a marketplace Claude Code has added. cmod list shows every plugin.`)
 }
 
+async function installRelease(mod: string, version: string, options: readonly string[], progress: Progress): Promise<number> {
+  progress.step(`Installing ${mod} ${version} into Claude Code`)
+  const id = await pinRelease(mod, version)
+  return installedPlugin(id, options, progress)
+}
+
 async function installPlugin(id: string, options: readonly string[], progress: Progress): Promise<number> {
   progress.step(`Installing ${id} into Claude Code`)
   await changePlugin('install', id)
+  return installedPlugin(id, options, progress)
+}
+
+async function installedPlugin(id: string, options: readonly string[], progress: Progress): Promise<number> {
   const installed = (await listPlugins()).find((plugin) => plugin.id === id)
   if (installed === undefined) throw new Error(`Claude Code installed ${id} but claude plugin list does not show it.`)
   progress.succeed(`Installed ${id} into Claude Code`)

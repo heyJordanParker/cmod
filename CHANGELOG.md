@@ -4,6 +4,30 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.0] - 2026-12-10
+
+### Added
+
+- `cmod install <mod>@<version>` puts a named release of an installed mod back in every project, as `npm install <name>@<version>` does, and `cmod update <mod>` returns it to the newest.
+- `cmod sessions start --plugin-dir <folder>` starts a session that loads the folder in place of its installed copy, and `cmod sessions restart --plugin-dir <folder>` restarts one that way, keeping its conversation. In that session alone, each program the folder declares runs as its own copy built from the folder, and `providers()` and `provider(name)` reach it, while every other session keeps the installed copy and nothing is installed.
+- `tools.list()`, `agents.list()`, and `skills.list()` answer what the session has, each agent type and Skill with the file that defines it and the mod's own metadata from that file, and `onChange` on each runs when that list changes, as VS Code's `extensions.all` and `onDidChange` do.
+- A mod decides which tools, agent types, and Skills each agent of a session may use: `session.update({ tools, agentTypes, skills })` for the main agent, `session.task(id).update(...)` for a task's agent, the same lists on `startTask`, and a `beforeTaskStart` answer for a task another mod starts, with `null` to allow everything again. Claude never sees a tool outside its agent's list, and a subagent of a type outside it, or a Skill outside it, is refused with a reason that names what is allowed. Claude Code still lists every Skill, and lists every agent type to a subagent, so those two are refused at the call.
+- `fs.find` answers a Markdown file's `description` and `body` beside its `name`, so a mod reads a Skill or an agent in one call.
+
+### Changed
+
+- A mod's metadata is one JSON value per mod, kept under `metadata: <mod>:` in a file's frontmatter, `/// metadata` block, or `.meta` sidecar. `metadata.read` answers `Record<string, JsonValue>`, and `metadata.update(path, (entry) => next)` returns the new value, or `undefined` to remove it, instead of changing a map of strings in place. A `<mod>.<key>: text` line an older cmod wrote reads as a string value, and the mod's next update rewrites it in the new form.
+- `metadata.update` reads the file again and runs `change` again when another writer changed it in between, up to 5 times, so two sessions never overwrite each other's values.
+
+### Fixed
+
+- `provider(name)` of a running program that never provides the interface rejects after 60 seconds, naming the program and its state, instead of waiting for good.
+- An action on a session that started in the last 20 seconds, such as `cmod sessions call-tool` right after `cmod sessions start`, waits for the session's cmod plugin to reach `cmod serve` instead of failing with `no cmod plugin in it reaches cmod serve`.
+- `cmod sessions restart --plugin-dir` refuses a session another computer holds before it ends anything, because the folders are on this computer.
+- A prompt the person types while Claude works now reads as their Prompt in `cmod sessions read messages` and `sessions.current.messages()`, where Claude Code's `queued_command` row left it out, and the conversation index rebuilds once on each computer to add the ones it missed.
+- A resumed session no longer lists background work, or `running` tasks, for the background agents of its earlier Claude Code, which ended with that process. Each one Claude Code no longer runs ends as `killed` when the session resumes, and a task that `cmod serve` ends now carries how it ended in its `taskEnd`.
+- `cmod sessions export` of a large session no longer fails with `passed its 30 s deadline` and waits until the export ends, and the Claude Code harness copies the files with asynchronous reads and writes, so `cmod serve` still lists, stops, and hears changes for every other session while one exports.
+
 ## [17.2.1] - 2026-12-10
 
 ### Fixed

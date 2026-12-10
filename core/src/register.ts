@@ -92,7 +92,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
       root: () => $.session.root(),
       cwd: () => $.session.cwd(),
       model: () => $.session.model(),
-      usage: () => $.session.usage(),
+      usage: (args) => $.session.usage(args),
       surfaces: () => $.session.surfaces(),
       isInteractive: async () => eventInput.isInteractive,
       version: async () => (await $.session.version()).version,
@@ -105,7 +105,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
     turn: { abort: (args) => $.turn.abort(args) },
     model: { complete: (request, options) => $.model.complete(request, options) },
     command: { register: (command) => $.command.register(command), list: () => $.command.list(), run: (args) => $.command.run(args) },
-    tool: { register: (tool) => $.tool.register(tool), call: (input: ToolCallArgs) => $.tool.call(input) },
+    tool: { register: (tool) => $.tool.register(tool), list: () => $.tool.list(), call: (input: ToolCallArgs) => $.tool.call(input) },
     agent: {
       list: () => $.agent.list(),
       spawn: (args) => $.agent.spawn(args),
@@ -179,6 +179,8 @@ export function registerCmodPlugin<State extends object, Declared extends Option
   addHook('session.receive', routeToMod).catch(routeFailure)
   addHook('session.end', routeToMod).catch(routeFailure)
   addHook('agent.spawn', routeToMod).catch(routeFailure)
+  addHook('tool.offer', routeToMod).catch(routeFailure)
+  addHook('agent.offer', routeToMod).catch(routeFailure)
   addHook('prompt.attachment', routeToMod).catch(routeFailure)
   addHook('turn.start', routeToMod).catch(routeFailure)
   addHook('turn.complete', routeToMod).catch(routeFailure)
@@ -219,6 +221,7 @@ function registerHooks<State extends object, Declared extends Options>(addHook: 
   addHook('classic.WorktreeCreate', routeToMod).catch(routeFailure)
   addHook('classic.WorktreeRemove', routeToMod).catch(routeFailure)
   addHook('tool.call', routeToMod).catch(routeFailure)
+  addHook('tool.list', routeToMod).catch(routeFailure)
   addHook('prompt.submit', routeToMod).catch(routeFailure)
   addHook('prompt.context', routeToMod).catch(routeFailure)
   addHook('command.run', routeToMod).catch(routeFailure)

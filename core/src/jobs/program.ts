@@ -1,5 +1,5 @@
 import type { InterfaceName, InterfaceProvider, Job } from '../mod.js'
-import { instancePath, processTypes, type ProcessType } from '../records.js'
+import { developmentPath, developmentProgramPath, instancePath, processTypes, type ProcessType } from '../records.js'
 import { cmodPluginName, isUnanswered } from '../runtime/dependencies.js'
 import { engineOf } from '../runtime/engine.js'
 import { interfaceMethods, programsInterface, type ProviderIdentity } from '../runtime/interfaces.js'
@@ -23,6 +23,8 @@ const leaseCheckMs = 5000
 const staleMs = 15_000
 
 const retryWithinMs = 1000
+
+const provideWithinMs = 60_000
 
 export function program(options: {
   readonly command: readonly string[]
@@ -57,13 +59,34 @@ export function program(options: {
     let instance: Promise<string> | undefined
     let leaseCheck: Promise<void> | undefined
 
-    const spawn = (isOwnService: boolean) => {
+    let development: Promise<string | undefined> | undefined
+
+    const developmentSession = () =>
+      (development ??= (async () => {
+        const session = await claude.session.id()
+        const listed = await claude.fs.read(developmentPath(await cmodStore(claude), session)).catch(ifMissing(undefined))
+        if (listed === undefined) return undefined
+        const { pluginDirs } = JSON.parse(listed) as { readonly pluginDirs?: unknown }
+        const root = (await claude.fs.stat(claude.plugin.root, { resolve: true })).realPath
+        return Array.isArray(pluginDirs) && pluginDirs.includes(root) ? session : undefined
+      })())
+
+    const developmentBuild = async (session: string | undefined) => {
+      if (session === undefined) return undefined
+      const build = developmentProgramPath(await cmodStore(claude), session, basename(executable))
+      return (await claude.fs.stat(build).catch(ifMissing(undefined)))?.kind === 'file' ? build : undefined
+    }
+
+    const spawn = async (isOwnService: boolean, session: string | undefined) => {
       if (isOwnService) return spawnCmod(['program', mod.name, ...holderFlags, '--service', ...serviceClass, ...Object.keys(environment ?? {}).flatMap((name) => ['--env', name]), '--', ...command], environment)
-      return isElected ? spawnCmod(['program', mod.name, ...holderFlags, '--no-wait', '--', ...command], environment) : claude.process.spawn(request)
+      const developing = session === undefined ? [] : ['--development', session]
+      if (isElected) return spawnCmod(['program', mod.name, ...holderFlags, ...developing, '--no-wait', '--', ...command], environment)
+      const build = await developmentBuild(session)
+      return claude.process.spawn(build === undefined ? request : { ...request, argv: [build, ...command.slice(1)] })
     }
 
     const instanceFile = () =>
-      (instance ??= cmodStore(claude).then((store) => instancePath(store, mod.name, basename(executable))))
+      (instance ??= Promise.all([cmodStore(claude), isElected ? developmentSession() : undefined]).then(([store, session]) => instancePath(store, mod.name, basename(executable), session)))
 
     const following = (run: Promise<unknown>) => void run.catch((error: unknown) => report({ id: `program:${executable}:follow`, message: `Could not follow the ${executable} program`, error }))
 
@@ -83,18 +106,21 @@ export function program(options: {
     }
 
     const ownProvider = async (name: string) => {
-      const found = (await claude.cmod.call({ to: cmodPluginName, method: interfaceMethods.provider, input: { interface: name, mod: mod.name, program: basename(executable) } })) as ProviderIdentity | null
+      const session = await developmentSession()
+      const found = (await claude.cmod.call({ to: cmodPluginName, method: interfaceMethods.provider, input: { interface: name, mod: mod.name, program: basename(executable), ...(session === undefined ? {} : { session }) } })) as ProviderIdentity | null
       if (found === null) return undefined
-      return (await interfaces.providers(name)).find((each) => each['mod'] === found.mod && each['program'] === found.program && (each['device'] as ProviderIdentity['device'])?.id === found.device?.id)
+      return (await interfaces.providers(name)).find((each) => each['mod'] === found.mod && each['program'] === found.program && each['session'] === found.session && (each['device'] as ProviderIdentity['device'])?.id === found.device?.id)
     }
 
     const providedHere = async (name: string): Promise<unknown> => {
+      const deadline = (await claude.clock.now()) + provideWithinMs
       while (state !== 'fatal') {
         const own = await ownProvider(name).catch((error: unknown) => {
           if (isUnanswered(error)) return undefined
           throw error
         })
         if (own !== undefined) return own
+        if ((await claude.clock.now()) >= deadline) throw new Error(`${mod.name}: the ${executable} program did not provide ${name} within ${provideWithinMs / 1000} s, and it is ${state}.`)
       }
       throw failure
     }
@@ -162,12 +188,13 @@ export function program(options: {
       let lastError = ''
       let isShown = false
       try {
-        const isOwnService = isService && (await isInstalledCopy())
+        const session = await developmentSession()
+        const isOwnService = isService && session === undefined && (await isInstalledCopy())
         if (isElected && !isOwnService) {
           const file = await instanceFile()
           if (await isHeld(claude, `${file}.lock`, staleMs)) return await follow(file)
         }
-        for await (const piece of spawn(isOwnService)) {
+        for await (const piece of await spawn(isOwnService, session)) {
           if (piece.stream === 'stderr') {
             lastError = piece.text.trim().split('\n').at(-1) ?? lastError
             continue

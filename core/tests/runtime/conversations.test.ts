@@ -15,7 +15,7 @@ import { partMethods } from '../../src/runtime/ui.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { createConversation, emptyConversation, type SessionData } from '../../src/session/conversation.js'
+import { createConversation, emptyConversation, type SessionData, type TaskData } from '../../src/session/conversation.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -1354,7 +1354,7 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   expect(whileRunning).toEqual([{ type: 'taskStart', task: { ...started, context: 1 } }])
   expect(heard).toEqual([
     { type: 'taskStart', task: { ...started, context: 1 } },
-    { type: 'taskEnd', task: { ...started, context: 1, closedAt: '2026-10-23T10:05:00.000Z' } },
+    { type: 'taskEnd', task: { ...started, context: 1, closedAt: '2026-10-23T10:05:00.000Z', status: 'completed' } },
   ])
 })
 
@@ -2480,7 +2480,7 @@ test('session.update runs /rename and /color in that session and refuses a model
   expect(mail).toEqual([])
   expect(plugin.rows()).toHaveLength(1)
   expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
-  expect(empty).toBe('demo: update needs a change: title, color, metadata, or release.')
+  expect(empty).toBe('demo: update needs a change: title, color, metadata, release, tools, agentTypes, or skills.')
   plugin.close()
 })
 
@@ -2636,4 +2636,28 @@ test("a session started with effort high records its settings in its metadata ro
 
   expect(await startedRow(launched)).toEqual([{ effort: 'high' }])
   expect(await startedRow(undefined)).toEqual([undefined])
+})
+
+test("a resumed session's background tasks from its earlier process end as killed, and it lists background work only while Claude Code still runs one", async () => {
+  const resumed = async (running: readonly string[]) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.process.spawn = () => printed('[]')
+    const opened = (id: string) => ({ id, title: `Write ${id}`, openedBy: 'toolu_1', openedAt: '2026-12-05T14:09:36.991Z', isBackground: true, context: 1 })
+    const state = { ...emptyConversation(SessionId.parse('here')), context: 1, contextOpenedAt: '2026-12-05T14:00:00.000Z', tasks: { dead: opened('dead'), live: opened('live') } }
+    fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: processStartedAt } }]
+    fake.fakes.serve.read = async (_session, part) => (part === 'state' ? state : [])
+    fake.fakes.agent.list = async () => running.map((id) => fakeAgent({ id, description: `Write ${id}`, type: 'general-purpose', status: 'running' }))
+    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+    const call = async (method: string, input: unknown) => ((await served.answer({ to: 'cmod', method, input, caller: 'demo' })) as { readonly value: unknown }).value
+    const listed = ((await call(conversationMethods.sessions, {})) as readonly SessionData[])[0]?.process?.hasBackgroundWork
+    const tasks = ((await call(conversationMethods.tasks, { session: 'here', options: { all: true } })) as readonly TaskData[]).map((task): unknown[] => [task.id, task.status, task.closedAt === undefined])
+    return { listed, tasks }
+  }
+
+  expect(await resumed(['live'])).toEqual({ listed: true, tasks: [['dead', 'killed', false], ['live', 'running', true]] })
+  expect(await resumed([])).toEqual({ listed: false, tasks: [['dead', 'killed', false], ['live', 'killed', false]] })
 })

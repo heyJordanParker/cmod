@@ -18,6 +18,9 @@ export type RoutedEvent =
   | `classic.${Hook}`
   | 'tool.check'
   | 'tool.call'
+  | 'tool.list'
+  | 'tool.offer'
+  | 'agent.offer'
   | 'prompt.submit'
   | 'prompt.context'
   | 'prompt.attachment'

@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { chmod, mkdir, readFile, symlink } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, symlink } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
@@ -565,9 +565,10 @@ esac
 
 test.concurrent('cmod serve tells a cmod plugin whose Claude Code process started after another live process of its session which process runs it, and tells the older process nothing', async () => {
   const { home, plugins: [plugin], servePid, stop } = await servedSessions({ planner: {} })
-  const record = (pid: number, startedAt: number) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt })
+  const record = (pid: number, startedAt: number, name: string) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt, name })
   const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
-  await recordedRunning(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z')), '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z')) }, 1)
+  await recordedRunning(home, { '.claude/sessions/1.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z'), 'Twice') }, 1)
+  await recordedRunning(home, { '.claude/sessions/2.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z'), 'Twice again') }, 1, 'title')
 
   const newer = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: servePid })
   const older = await plugin?.request('$/registerSession', { session: 'twice', project: home, cwd: home, pid: process.pid })
@@ -638,6 +639,32 @@ test.concurrent("cmod sessions export writes a session's files, read --exports r
   expect([after.exitCode, after.stderr, JSON.parse(after.stdout)]).toEqual([0, '', messages])
 })
 
+test.concurrent('while a large export waits for its reader, the harness process still exports another session', async () => {
+  const home = await temporaryHome()
+  const [large, small] = ['7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19', '8d2e1b63-4e7f-4c9b-8a32-1f6e5d4c3b2a']
+  const project = join(home, 'work/app')
+  const folder = project.replace(/[^A-Za-z0-9]/g, '-')
+  const row = (session: string, text: string) => `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: session, timestamp: '2026-12-09T10:00:00.000Z', cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })}\n`
+  await writeFiles(home, {
+    [`.claude/projects/${folder}/${large}.jsonl`]: `${row(large, 'Fix the cart')}${row(large, 'x'.repeat(24 * 1024 * 1024))}`,
+    [`.claude/projects/${folder}/${small}.jsonl`]: row(small, 'Rename the tree pane'),
+  })
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const pipe = join(home, 'pipe')
+  await Bun.spawn(['mkfifo', pipe]).exited
+  const exporting = startCmodWith(home, outside, 'sessions', 'export', large, '--output', pipe)
+
+  const exported = await cmodWith(home, outside, 'sessions', 'export', small, '--output', join(home, 'small'))
+  const drain = Bun.spawn(['sh', '-c', `cat ${pipe} > /dev/null`])
+  const finished = await exporting.done
+  await drain.exited
+  serving.child.kill()
+
+  expect([exported.exitCode, exported.stderr]).toEqual([0, ''])
+  expect([finished.exitCode, finished.stderr]).toEqual([0, ''])
+})
+
 test.concurrent('an import under a new id and title holds no row of the old id', async () => {
   const [source, target] = [await temporaryHome(), await temporaryHome()]
   const [old, renamed] = ['7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19', 'a1b2c3d4-0000-4000-8000-00000000abcd']
@@ -699,4 +726,35 @@ test.concurrent("cmod sessions names Claude Code's sandbox settings when the pro
 
   expect(listed.exitCode).toBe(1)
   expect(listed.stderr).toMatch(new RegExp(`^cmod sessions: cmod sessions may not open cmod serve's socket ${socket} \\((EACCES|EPERM)\\)\\. In Claude Code's sandbox, list the socket in sandbox\\.network\\.allowUnixSockets on macOS, turn on sandbox\\.network\\.allowAllUnixSockets on Linux, or list cmod in sandbox\\.excludedCommands\\.\n$`))
+})
+
+test('cmod sessions start --plugin-dir runs claude with the folder, writes development/<session>.json, and builds the folder\'s program under development/<session>/programs, leaving the computer\'s programs link as it was', async () => {
+  const home = await temporaryHome()
+  const folder = join(home, 'dev-mod')
+  const store = join(home, '.local/share/cmod')
+  await writeFiles(home, {
+    'work/.keep': '',
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; id=; previous=; for word; do [ "$previous" = --session-id ] && id=$word; previous=$word; done; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    '.local/share/cmod/programs/hello': '#!/bin/sh\necho installed\n',
+    'dev-mod/.claude-plugin/plugin.json': JSON.stringify({ name: 'dev-mod', version: '0.1.0' }),
+    'dev-mod/package.json': JSON.stringify({ name: 'dev-mod' }),
+    'dev-mod/cli/package.json': JSON.stringify({ name: 'hello', version: '0.1.0', bin: { hello: 'hello.sh' }, cmod: { build: `mkdir -p out && printf '#!/bin/sh\\necho developed\\n' > out/hello-${process.platform}-${process.arch} && chmod +x out/hello-${process.platform}-${process.arch}`, output: 'out' } }),
+  })
+  expect(await startCmodWith(home, {}, 'serve').firstLine()).toBe(`unix:${join(store, 'serve.sock')}`)
+
+  const started = await cmodWith(home, outside, 'sessions', 'start', 'hi', '--plugin-dir', folder, '--cwd', join(home, 'work'), '--json')
+  const { id } = JSON.parse(started.stdout) as { readonly id: string }
+  const args = (await readFile(join(home, 'hc-args'), 'utf8')).trimEnd().split('\n')
+
+  expect(started.stderr).toBe('')
+  expect(args.slice(args.indexOf('--plugin-dir'), args.indexOf('--plugin-dir') + 2)).toEqual(['--plugin-dir', folder])
+  expect(JSON.parse(await readFile(join(store, 'development', `${id}.json`), 'utf8'))).toEqual({ pluginDirs: [await realpath(folder)] })
+  expect(await readFile(join(store, 'development', id, 'programs', 'hello'), 'utf8')).toBe('#!/bin/sh\necho developed\n')
+  expect(await readFile(join(store, 'programs', 'hello'), 'utf8')).toBe('#!/bin/sh\necho installed\n')
 })

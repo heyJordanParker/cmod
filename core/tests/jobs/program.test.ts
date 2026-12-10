@@ -592,3 +592,76 @@ test('two singleInstance programs with one executable in a mod throw at mod.use'
 
   await expect(tested.start()).rejects.toThrow('demo: the single instance of preview-server is already added. Give each singleInstance program its own executable.')
 })
+
+const developmentFile = '/test/home/.local/share/cmod/development/test-session.json'
+
+const developmentInstance = '/test/home/.local/share/cmod/instances/demo/preview-server@test-session.json'
+
+const heldAt = (path: string) => ({ [path]: '{"address":"unix:/tmp/dev.sock","pid":4242,"started":"Mon Nov  2 09:00:00 2026"}\n' })
+
+async function developing(listed: readonly string[], isService: boolean, files: Record<string, string>) {
+  const spawned: ProcessSpawnRequest[] = []
+  let handle: Program | undefined
+  const tested = testMod(
+    defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'], singleInstance: !isService, isService }))) }),
+    { files: { '/test/plugins/demo/.claude-plugin/plugin.json': '{}', [developmentFile]: JSON.stringify({ pluginDirs: listed }), ...files } },
+  )
+  tested.fakes.clock.every = () => ({ cancel: () => undefined })
+  tested.fakes.process.spawn = (request) => {
+    spawned.push(request)
+    return written([{ stream: 'stdout', text: 'held\n' }], true)
+  }
+  await tested.start()
+  return { spawned, address: await (handle as Program).ready() }
+}
+
+test("a singleInstance program in a session whose development file lists the mod's root spawns cmod program --development and follows that session's own instance file", async () => {
+  const { spawned, address } = await developing(['/test/plugins/demo'], false, heldAt(developmentInstance))
+
+  expect(spawned.map(({ argv }) => argv)).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--development', 'test-session', '--no-wait', '--', 'preview-server', '--port', '0']])
+  expect(address).toEqual({ url: 'http://localhost', socketPath: '/tmp/dev.sock' })
+})
+
+test('an isService program in a development session runs as a singleInstance one, with no --service', async () => {
+  const { spawned, address } = await developing(['/test/plugins/demo'], true, heldAt(developmentInstance))
+
+  expect(spawned.map(({ argv }) => argv)).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--development', 'test-session', '--no-wait', '--', 'preview-server', '--port', '0']])
+  expect(address).toEqual({ url: 'http://localhost', socketPath: '/tmp/dev.sock' })
+})
+
+test("a session whose development file does not list the mod's root spawns as before and follows the shared instance file", async () => {
+  const { spawned, address } = await developing(['/test/plugins/other'], false, heldAt(instanceFile))
+
+  expect(spawned.map(({ argv }) => argv)).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--no-wait', '--', 'preview-server', '--port', '0']])
+  expect(address).toEqual({ url: 'http://localhost', socketPath: '/tmp/dev.sock' })
+})
+
+test("a per-session program in a development session runs the build of the session's folder", async () => {
+  const build = '/test/home/.local/share/cmod/development/test-session/programs/preview-server'
+  const spawned: ProcessSpawnRequest[] = []
+  let handle: Program | undefined
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'] }))) }), {
+    files: { '/test/plugins/demo/.claude-plugin/plugin.json': '{}', [developmentFile]: JSON.stringify({ pluginDirs: ['/test/plugins/demo'] }), [build]: '' },
+  })
+  tested.fakes.process.spawn = (request) => {
+    spawned.push(request)
+    return written([{ stream: 'stdout', text: 'unix:/tmp/dev.sock\n' }], false)
+  }
+  await tested.start()
+
+  expect(await (handle as Program).ready()).toEqual({ url: 'http://localhost', socketPath: '/tmp/dev.sock' })
+  expect(spawned.map(({ argv }) => argv)).toEqual([[build, '--port', '0']])
+})
+
+test('provider(name) of a running program that never provides it rejects after 60 s with the reason', async () => {
+  const { tested, ready } = preview(() => written([{ stream: 'stdout', text: 'provided\n' }], false), true)
+  let now = 0
+  tested.fakes.clock.now = async () => (now += 10_000)
+  tested.fakes.clock.after = (_ms, fn) => {
+    void Promise.resolve().then(fn)
+    return { cancel: () => undefined }
+  }
+  const started = await ready()
+
+  await expect(started.provider('demo/Echo')).rejects.toThrow('demo: the preview-server program did not provide demo/Echo within 60 s, and it is running.')
+})

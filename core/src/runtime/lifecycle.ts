@@ -2,7 +2,7 @@ import { SessionId } from '../ids.js'
 import type { Args, Caught, ClassicHookInputs, EventResult, Frozen, PluginOptions, RenderElement, Timer, UiPressArgument } from 'claude-code'
 import type { Step } from '../installer.js'
 
-import type { Imports, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
+import type { Imports, InterfaceProvider, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
 import type { Options, OptionValues } from '../options.js'
 import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
@@ -18,6 +18,7 @@ import { keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
 import { cmodError, cmodStore, locatingPrograms, newestCmodVersion, readLines, runCmod, spawnCmod, type Programs } from './programs.js'
+import { createListing } from './listing.js'
 import { createModFiles, resolvedPath, type Places } from './metadata.js'
 import { fitsOption } from '../options.js'
 import { createInstaller, type Installer } from './installer.js'
@@ -31,7 +32,7 @@ import { createState } from './state.js'
 import { createToaster, type Failure, type ShownToast, type Toaster } from './toaster.js'
 import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
-import { createProviders, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
+import { createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
@@ -837,7 +838,6 @@ async function createMod<State extends object, Declared extends Options>(definit
   const [session, root, startCwd, home, configHome, cacheHome] = await Promise.all([claude.session.id().then(SessionId.parse), claude.session.root(), claude.session.cwd(), claude.env.home(), claude.env.configHome(), claude.env.cacheHome()])
   const configRoot = configHome ?? (home === undefined ? undefined : `${home}/.claude`)
   const places: Places = { home, configRoot, projectRoot: () => modState.root }
-  const files = createModFiles({ name: definition.name, claude, places, report })
   let cwd = startCwd
   let loadedCwd = startCwd
   let staleCwd: string | undefined
@@ -859,6 +859,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
   })
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided() })
+  const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
   const askParent = async (): Promise<SessionId | undefined> => {
     if (definition.name === cmodPluginName) return undefined
     try {
@@ -900,6 +901,21 @@ async function createMod<State extends object, Declared extends Options>(definit
   })
   let followed: Parameters<typeof client.follow>[0] | undefined
   const watches = createWatches(claude, report)
+  const listing = createListing({
+    claude,
+    files,
+    places,
+    watches,
+    run: (listener) => {
+      bind(imports)
+      return listener()
+    },
+    report,
+  })
+  router.add('tool.list', (e, next) => {
+    listing.changed()
+    return next(e)
+  })
   const followFolders = (project: string, folder: string) => {
     if (followed === undefined) return
     followed = { ...followed, project, cwd: folder }
@@ -947,6 +963,9 @@ async function createMod<State extends object, Declared extends Options>(definit
       beforeRun: (...args: unknown[]) => client.listen('beforeRun', args),
       onRun: (...args: unknown[]) => client.listen('onRun', args),
     },
+    tools: listing.tools,
+    agents: listing.agents,
+    skills: listing.skills,
     config: {
       list: async () =>
         (await claude.config.list()).map(({ key, label, description, kind, value, options, provider, isLocked }) => ({

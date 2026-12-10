@@ -72,11 +72,13 @@ export type Toast = {
   dismiss(id?: ToastId): void
 }
 
-export type Metadata = Readonly<Record<string, string>>
+export type Metadata = Readonly<Record<string, JsonValue>>
 
 export type FileMatch = {
   readonly path: string
   readonly name?: string
+  readonly description?: string
+  readonly body?: string
   readonly metadata: Metadata
   readonly error?: string
 }
@@ -115,6 +117,12 @@ export type CommandInfo = { readonly name: string; readonly description: string;
 
 export type CommandRunResult = { readonly text?: string; readonly note?: string }
 
+export type ToolInfo = { readonly name: string; readonly description: string; readonly inputSchema?: JsonValue }
+
+export type AgentInfo = { readonly name: string; readonly description: string; readonly path?: string; readonly metadata: Metadata; readonly error?: string }
+
+export type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
+
 type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
 
 declare module 'claude-code' {
@@ -132,7 +140,7 @@ declare module 'claude-code' {
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
         start(task: SessionStart): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
-        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null }, context?: { project?: string; caller?: string }): void
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
@@ -163,6 +171,14 @@ declare module 'claude-code' {
     'cmod/Programs': {
       methods: { changed(mod: string, program: string): void }
       events: { Change: { readonly mod: string; readonly program: string } }
+    }
+    'cmod/Files': {
+      methods: {
+        find(patterns: string[]): { path: string; name?: string; description?: string; body?: string; metadata: Record<string, JsonValue>; error?: string; errorLine?: number }[]
+        read(path: string): { metadata: Record<string, JsonValue>; signature: string }
+        write(path: string, mod: string, value: JsonValue | null, signature: string): { isWritten: boolean }
+      }
+      events: {}
     }
     'cmod/Devices': {
       methods: {
@@ -245,6 +261,9 @@ export type Imports = {
     readonly beforeRun: BeforeMethod<CommandRun, CommandRunAnswer>
     readonly onRun: OnMethod<CommandRun>
   }
+  readonly tools: { list(): Promise<ToolInfo[]>; onChange(listener: () => unknown): Subscription }
+  readonly agents: { list(): Promise<AgentInfo[]>; onChange(listener: () => unknown): Subscription }
+  readonly skills: { list(): Promise<SkillInfo[]>; onChange(listener: () => unknown): Subscription }
   readonly config: { list(): Promise<ConfigRow[]> }
   readonly settings: {
     readonly user: SettingsFile
@@ -267,7 +286,7 @@ export type Imports = {
   }
   readonly metadata: {
     read(path: string): Promise<Metadata>
-    update(path: string, change: (metadata: Record<string, string>) => void): Promise<void>
+    update(path: string, change: (entry: JsonValue | undefined) => JsonValue | undefined): Promise<void>
   }
   readonly process: {
     run(argv: readonly string[], options?: ProcessRunOptions): Promise<ProcessRunResult>
@@ -305,6 +324,21 @@ export const commands: Imports['commands'] = {
   run: (name, args) => bound().commands.run(name, args),
   beforeRun: ((...args: never[]) => (bound().commands.beforeRun as (...each: never[]) => Subscription)(...args)) as Imports['commands']['beforeRun'],
   onRun: ((...args: never[]) => (bound().commands.onRun as (...each: never[]) => Subscription)(...args)) as Imports['commands']['onRun'],
+}
+
+export const tools: Imports['tools'] = {
+  list: () => bound().tools.list(),
+  onChange: (listener) => bound().tools.onChange(listener),
+}
+
+export const agents: Imports['agents'] = {
+  list: () => bound().agents.list(),
+  onChange: (listener) => bound().agents.onChange(listener),
+}
+
+export const skills: Imports['skills'] = {
+  list: () => bound().skills.list(),
+  onChange: (listener) => bound().skills.onChange(listener),
 }
 
 export const config: Imports['config'] = {

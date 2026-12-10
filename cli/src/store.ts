@@ -205,7 +205,7 @@ async function readConsent(): Promise<Record<string, string[]>> {
   return parseConsent(await readJson(path), path)
 }
 
-export type LinksChange = { marketplaces: Record<string, string>; turnedOff: Record<string, string[]> }
+export type LinksChange = { marketplaces: Record<string, string>; turnedOff: Record<string, string[]>; releases: Record<string, string[]> }
 
 export async function readLinks(): Promise<Links> {
   const path = linksPath(storeFolder(process.env))
@@ -215,15 +215,18 @@ export async function readLinks(): Promise<Links> {
 export async function changeLinks<Result>(change: (links: LinksChange) => Promise<Result>): Promise<Result> {
   const lock = await takeLock(storePath('links.json.lock'))
   try {
-    const links = structuredClone(await readLinks()) as LinksChange
+    const read = (await readLinks()) as Partial<LinksChange>
+    const links = structuredClone({ ...read, releases: read.releases ?? {} }) as LinksChange
     const before = JSON.stringify(links)
     try {
       return await change(links)
     } finally {
       const path = linksPath(storeFolder(process.env))
-      const isEmpty = Object.keys(links.marketplaces).length === 0 && Object.keys(links.turnedOff).length === 0
+      const hasReleases = Object.keys(links.releases).length > 0
+      const isEmpty = Object.keys(links.marketplaces).length === 0 && Object.keys(links.turnedOff).length === 0 && !hasReleases
+      const { releases, ...unreleased } = links
       if (JSON.stringify(links) !== before) {
-        await (isEmpty ? rm(path, { force: true }) : writeAtomically(path, `${JSON.stringify(links, null, 2)}\n`))
+        await (isEmpty ? rm(path, { force: true }) : writeAtomically(path, `${JSON.stringify(hasReleases ? { ...unreleased, releases } : unreleased, null, 2)}\n`))
         await markStoreChanged('links')
       }
     }

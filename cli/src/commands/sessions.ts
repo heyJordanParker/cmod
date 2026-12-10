@@ -15,18 +15,20 @@ import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from
 import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry, type Metadata } from '@cmodjs/core/src/records.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, mailTtlMs, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { SessionId, TaskId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
-import { harnessFieldsOf, pidThrough, runningOn, startSession } from '../launch.js'
+import { harnessFieldsOf, pidThrough, resumeSession, runningOn, startSession } from '../launch.js'
+import { removeDevelopment } from '../program.js'
 import { currentSession } from '../harness/claude-code.js'
 import { runningOf, type Running } from '../running.js'
 import { attach } from '../attach.js'
 import { whenParentEnds } from '../process.js'
-import { withScript, type Script } from '../script.js'
+import { withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
 export const summary = 'Find, read, and drive Claude Code sessions on every device cmod reaches.'
@@ -50,7 +52,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions export <session> --output <file> [--since <cursor>] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--<field> <value>]... [--json]
+       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--<field> <value>]... [--json]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--goal <text>] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
@@ -65,7 +67,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions compact [<session>] [--keep <text>]
        cmod sessions reload-plugins [<session>]
        cmod sessions reload-skills [<session>]
-       cmod sessions restart [<session>]
+       cmod sessions restart [<session>] [--plugin-dir <folder>]...
        cmod sessions delete <session>
        cmod sessions follow [<session>...] [--running] [--json]
        cmod sessions index
@@ -186,7 +188,10 @@ already runs or has a conversation answers that session and starts nothing, so
 a caller that records the id first can retry. --attach
 then runs attach on the new session in this terminal, as docker start --attach
 does, so a terminal app's claude command opens a session cmod releases when it
-idles and opens again on a key.
+idles and opens again on a key. --plugin-dir <folder>, repeatable, loads each
+plugin folder in place of its installed copy for that session only, builds its
+program into development/<session>/programs in the cmod store, and runs each
+program job's copy for that session alone, with nothing installed.
 The Claude Code harness trusts the folder a session starts in. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
@@ -218,9 +223,11 @@ once while no turn runs, or once its running turn ends, and say which. One
 asked during the turn then prompts Claude to carry on, even after the restart.
 Claude Code restarts a session only for a /restart typed at its prompt, so
 restart types it in the session's terminal, and fails for a session no
-terminal runs, as one claude --bg started.
+terminal runs, as one claude --bg started. restart --plugin-dir <folder> ends
+the session and resumes it with each folder loaded, as start --plugin-dir does,
+keeping its conversation.
 delete deletes a session that ended: its
-transcripts, goal, tasks, and index rows.
+transcripts, goal, tasks, index rows, and development files.
 
 open prints the Claude Code process that runs the session: its id, status, and
 whether cmod opened it. A session that ended resumes first, with its model and
@@ -309,6 +316,7 @@ const options = {
   cwd: { type: 'string' },
   device: { type: 'string' },
   metadata: { type: 'string', multiple: true },
+  'plugin-dir': { type: 'string', multiple: true },
   harness: { type: 'string' },
   effort: { type: 'string' },
   color: { type: 'string' },
@@ -401,7 +409,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (typeof output !== 'string') throw new Error('cmod sessions export takes --output <file>, where the export is written.')
     const session = await named('export')
     const path = resolve(output)
-    const { cursor } = await (script.serve(sessionsInterface) as SessionsServed).export(session, { path, ...(typeof values['since'] === 'string' ? { since: values['since'] } : {}) })
+    const { cursor } = await withServe('sessions', (client) => client.request<{ readonly cursor: string }>(methodName(sessionsInterface, 'export'), [session, { path, ...(typeof values['since'] === 'string' ? { since: values['since'] } : {}) }]), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod sessions answers no ${called}.`)))
     print({ session, cursor }, () => `Exported session ${session} to ${path}. Its cursor is ${cursor}.\n`)
     return 0
   }
@@ -501,11 +509,24 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
-  if (command === 'start' && own === undefined && rest.length <= 1) {
+  const pluginDirs = pluginDirsOf(values)
+  if (command === 'restart' && pluginDirs !== undefined) {
+    if (rest.length > 1) throw new Error('cmod sessions restart takes one session.')
+    const session = await named('restart')
+    const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
+    if (reached === undefined || !hasTranscript(session, reached.project)) throw new Error(`cmod sessions restart --plugin-dir loads folders of this computer, and session ${session} has no conversation here, so run it on the computer that holds the session. cmod sessions list names each session's device.`)
+    const harnesses = () => script.providers(harnessInterface)
+    await act(session, 'end', null)
+    await (await script.sessions.get(session)).wait({})
+    await resumeSession(harnesses, { harness: reached.harness, session, cwd: reached.cwd, pluginDirs }, pidThrough(harnesses))
+    process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
+    return 0
+  }
+  if (command === 'start' && (own === undefined || pluginDirs !== undefined) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
-    const parent = values['parent'] === undefined ? {} : { parent: await resolved(String(values['parent'])) }
-    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }
+    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
     if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
     print(started, () => `${started.id}  ${started.title}\n`)
@@ -625,6 +646,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'delete') {
     const session = await named('delete')
     await act(session, 'delete', null)
+    await removeDevelopment(session)
     process.stdout.write(`Deleted session ${session}.\n`)
     return 0
   }
@@ -749,6 +771,16 @@ function onlyStarting<Session extends { readonly id: string }>(given: string, se
 
 function startingHere(given: string): SessionId {
   return SessionId.parse(isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`))
+}
+
+function pluginDirsOf(values: Values): string[] | undefined {
+  const given = values['plugin-dir'] as readonly string[] | undefined
+  if (given === undefined) return undefined
+  return given.map((folder) => {
+    const path = resolve(folder)
+    if (!existsSync(join(path, '.claude-plugin/plugin.json'))) throw new Error(`--plugin-dir takes a plugin folder, and ${path} holds no .claude-plugin/plugin.json.`)
+    return path
+  })
 }
 
 function titleOf(values: Values, verb: string): string {

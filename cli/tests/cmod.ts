@@ -7,7 +7,7 @@ import { readSteps, scriptsSha256, serveSocketPath, storeFolder } from '@cmodjs/
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { listenMethod, methodName, onMethod, type Heard } from '@cmodjs/core/src/runtime/interfaces.js'
 import { addressCall, connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
-import { ifMissing, listFiles, readText } from '../src/files.js'
+import { ifMissing, listFiles, readText, writeAtomically } from '../src/files.js'
 import { capture, type Captured, type RunOptions } from '../src/process.js'
 import { cmodBinary } from './cmod-binary.js'
 
@@ -85,9 +85,9 @@ case "$*" in
   "plugin update "*" --json") echo '{"outcome":"ok"}' ;;
   "plugin marketplace list --json") "${process.execPath}" -e '${marketplaces}' list ;;
   "plugin marketplace add "*) "${process.execPath}" -e '${marketplaces}' add "$4" "$5" "$6" ;;
-  "plugin marketplace remove "*"-linked") "${process.execPath}" -e '${marketplaces}' remove "$4" ;;
-  "plugin marketplace update "*"-linked") ;;
-  "plugin install cmod@"*" --json"|"plugin install "*"-linked --json"|"plugin uninstall "*"-linked --json") echo '{"outcome":"ok","message":"Installed '"$3"'"}' ;;
+  "plugin marketplace remove "*"-linked"|"plugin marketplace remove cmod-releases") "${process.execPath}" -e '${marketplaces}' remove "$4" ;;
+  "plugin marketplace update "*"-linked"|"plugin marketplace update cmod-releases") ;;
+  "plugin install cmod@"*" --json"|"plugin install "*"-linked --json"|"plugin uninstall "*"-linked --json"|"plugin install "*"@cmod-releases --json"|"plugin uninstall "*"@cmod-releases --json") echo '{"outcome":"ok","message":"Installed '"$3"'"}' ;;
   "plugin validate "*" --strict") "${process.execPath}" -e '${validates}' "$3" ;;
   "plugin "*) exit 1 ;;
   *)
@@ -490,7 +490,7 @@ export function serveChanges(home: string) {
   }
 }
 
-export async function recordedRunning(home: string, files: Record<string, string>, sessions: number, part: 'running' | 'status' = 'running'): Promise<void> {
+export async function recordedRunning(home: string, files: Record<string, string>, sessions: number, part: 'running' | 'status' | 'title' = 'running'): Promise<void> {
   const changed = await serveChanges(home).listen('cmod/Sessions', { part })
   await writeFiles(home, files)
   for (let each = 0; each < sessions; each += 1) await changed()
@@ -499,7 +499,9 @@ export async function recordedRunning(home: string, files: Record<string, string
 export const fakeHarness = { CMOD_HARNESSES: 'claude-code,fake' }
 
 export async function fakeSession(home: string, native: string, fields: Readonly<Record<string, unknown>> = {}): Promise<void> {
-  await writeFiles(home, { [`.local/share/cmod/harness-fake/${native}.json`]: JSON.stringify({ native, cwd: join(home, 'work'), status: 'ready', startedAt: new Date().toISOString(), ...fields }) })
+  const path = join(home, `.local/share/cmod/harness-fake/${native}.json`)
+  await mkdir(dirname(path), { recursive: true })
+  await writeAtomically(path, JSON.stringify({ native, cwd: join(home, 'work'), status: 'ready', startedAt: new Date().toISOString(), ...fields }))
 }
 
 export async function fakeRunning(home: string, sessions: Readonly<Record<string, Readonly<Record<string, unknown>>>>, part: 'running' | 'status' = 'running'): Promise<void> {

@@ -8,6 +8,7 @@ import { partMethods } from '../runtime/ui.js'
 import { untagged } from '../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
 import { fakeFiles } from './fake-files.js'
+import type { FileSystem } from '../runtime/files.js'
 import { fakeServe, type FakeServe } from './fake-serve.js'
 import type { SessionComputer } from '../runtime/interfaces.js'
 
@@ -30,7 +31,7 @@ export type Fakes = {
   agent: { list?: Claude['agent']['list']; spawn?: Claude['agent']['spawn'] }
   clock: { now?: Claude['clock']['now']; after?: Claude['clock']['after']; every?: Claude['clock']['every'] }
   cmod: { call?: Claude['cmod']['call'] }
-  tool: { call?: Claude['tool']['call'] }
+  tool: { list?: Claude['tool']['list']; call?: Claude['tool']['call'] }
   device: { read?: Claude['device']['read'] }
   serve: Partial<SessionComputer>
 }
@@ -78,7 +79,14 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
   const unplacedPanes = new Set<string>()
   let focusedPane: string | undefined
   const store = new Map<string, unknown>()
+  const disk: FileSystem = {
+    read: (path) => (fakes.fs.read ?? emptyDisk.read)(path),
+    write: (path, text) => (fakes.fs.write ?? emptyDisk.write)(path, text),
+    list: (path) => (fakes.fs.list ?? emptyDisk.list)(path),
+    stat: (path, options) => (fakes.fs.stat ?? emptyDisk.stat)(path, options),
+  }
   const serve = fakeServe(() => fakes.serve, {
+    files: disk,
     device: async () => {
       const { id, name } = await (fakes.device.read ?? (async () => testDevice))()
       return { id, name }
@@ -233,7 +241,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       root: async () => plugin.root,
       cwd: async () => plugin.root,
       model: async () => 'test-model',
-      usage: () => fakes.session.usage?.() ?? Promise.resolve({ startedAt: Date.parse('2026-01-01T00:00:00.000Z'), context: { window: 200000 }, rateLimits: [], cost: { usd: 0 } }),
+      usage: (args) => fakes.session.usage?.(args) ??Promise.resolve({ startedAt: Date.parse('2026-01-01T00:00:00.000Z'), context: { window: 200000 }, rateLimits: [], cost: { usd: 0 } }),
       surfaces: () => fakes.session.surfaces?.() ?? Promise.resolve(['terminal']),
       isInteractive: () => fakes.session.isInteractive?.() ?? Promise.resolve(true),
       version: async () => '2.1.317',
@@ -259,6 +267,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
         shown.tools.push(tool.name)
         return { tool: `mcp__${plugin.name}__${tool.name}` }
       },
+      list: rejected('tool.list', () => fakes.tool.list ?? (async () => shown.tools.map((name) => ({ name: `mcp__${plugin.name}__${name}`, description: '', mcp: true })))),
       call: rejected('tool.call', () => fakes.tool.call ?? scheduleTools) as Claude['tool']['call'],
     },
     env: {

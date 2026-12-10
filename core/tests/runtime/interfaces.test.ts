@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
-import { acceptMs, createProviders, mailTtlMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, TaskId } from '../../src/ids.js'
@@ -1907,6 +1907,30 @@ test('a cmod plugin from before 12.0.0 registers its session with $/hold', async
   serve.close()
 })
 
+test('an action on a session that started moments ago waits for its cmod plugin to register, as systemd holds a socket until its service starts, and one on a session started long ago is refused at once', async () => {
+  const unheld: unknown[] = []
+  const startedAt = new Map<string, string>()
+  const { serve, fetch, clock } = servedComputer({}, {}, {
+    computer: { ...noSessions, session: (id) => (startedAt.has(id) ? { ...sessionNamed(id, true), process: { pid: 1, startedAt: startedAt.get(id) ?? '' } } : undefined), unheld: async (session, action) => void unheld.push([session, action]) },
+  })
+  startedAt.set('worker', new Date(clock.now()).toISOString())
+  startedAt.set('old', new Date(clock.now() - registerWithinMs).toISOString())
+  const worker = heldBy(fetch, 'worker')
+  const { app } = appOn(fetch)
+
+  const updated = app.request('cmod/Sessions.update', ['worker', { title: 'Ship' }])
+  await app.request('cmod/Sessions.update', ['old', { title: 'Ship' }])
+  clock.pass(1000)
+  await worker.hold(true)
+  await updated
+
+  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  expect(unheld).toEqual([['old', 'update']])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test("cmod serve keeps a session's release policy itself, and hands the session's cmod plugin only the title, color, or metadata of the same update", async () => {
   const kept: unknown[] = []
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepRelease: async (session, release) => void kept.push([session, release]) } })
@@ -3667,4 +3691,21 @@ test("a session's own $/sessionEnd with reason exit after a cmod end keeps the e
   await app.close()
   await worker.plugin.close()
   serve.close()
+})
+
+test("a provider that provided with session a is answered to session a's $/provider and listed for session a, and left out of session b's $/providers and of a caller that sends no session", async () => {
+  const { connect } = servedComputer()
+  const shared = connect('shared', { mod: 'demo', program: 'echo' })
+  const development = connect('development', { mod: 'demo', program: 'echo', session: 'a' })
+  const asker = connect('asker')
+  shared.served.provide('demo/Echo', { echo: (text: string) => text })
+  development.served.provide('demo/Echo', { echo: (text: string) => text })
+  const listedFor = async (session?: string) => ((await asker.client.request(providerActs.providers, { interface: 'demo/Echo', ...(session === undefined ? {} : { session }) })) as { readonly session?: string }[]).map((each) => each.session)
+  await listedFor()
+
+  expect(await listedFor()).toEqual([undefined])
+  expect(await listedFor('b')).toEqual([undefined])
+  expect(await listedFor('a')).toEqual([undefined, 'a'])
+  expect(await asker.client.request(providerActs.provider, { interface: 'demo/Echo', mod: 'demo', program: 'echo', session: 'a' })).toMatchObject({ mod: 'demo', program: 'echo', session: 'a' })
+  expect(await asker.client.request(providerActs.provider, { interface: 'demo/Echo', mod: 'demo', program: 'echo' })).not.toHaveProperty('session')
 })

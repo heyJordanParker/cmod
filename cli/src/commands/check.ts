@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/src/records.js'
+import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { addClaudeApi, listPlugins, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
@@ -243,7 +244,7 @@ async function checkMetadata(plugin: Plugin): Promise<Result> {
     if (!existsSync(holder)) continue
     const text = (await readText(holder)) ?? ''
     try {
-      if (Object.keys(readMetadata(text, format).metadata).length > 0) count += 1
+      if (Object.keys(readMetadata(text, format, bunYaml).metadata).length > 0) count += 1
     } catch (error) {
       problems.push(`${relative(plugin.root, holder)} ${messageOf(error)}`)
     }

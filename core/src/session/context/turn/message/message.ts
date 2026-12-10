@@ -16,6 +16,8 @@ export const Message = 'message'
 
 const pluginNote = 'plugin_note'
 
+const queuedCommand = 'queued_command'
+
 export type MessageType = typeof Prompt | typeof Note | typeof Reply | typeof ToolCall | typeof ToolResult | typeof Skill | typeof InstructionFile | typeof AttachedFile | typeof Notice
 
 export type MessageOf<Type extends MessageType> = {
@@ -91,6 +93,7 @@ export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefin
 
 function attachedContentOf(attachment: Readonly<Record<string, unknown>>): unknown {
   if (attachment['type'] === 'edited_text_file') return attachment['snippet']
+  if (attachment['type'] === queuedCommand) return attachment['prompt']
   const file = isObject(attachment['content']) ? attachment['content']['file'] : undefined
   return attachment['type'] === 'file' && isObject(file) ? file['content'] : attachment['content']
 }
@@ -135,7 +138,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   }
   if (row.type === 'attachment' && row.name === pluginNote) return text === '' ? [] : appendedOf(row, text, senderOf(row.origin, isInTask))
   if (row.type === 'attachment' && row.name === 'nested_memory') return [{ ...base, type: InstructionFile, path: row.path ?? '', text, isRule: isRulePath(row.path ?? '') }]
-  if (row.type === 'attachment') {
+  if (row.type === 'attachment' && row.name !== queuedCommand) {
     const attachmentType = attachmentTypeOf(row.name)
     return attachmentType === undefined ? [] : [{ ...base, type: AttachedFile, path: row.path ?? '', attachmentType, text }]
   }
@@ -171,7 +174,7 @@ function appendedOf(row: Row, text: string, from: Sender): Unplaced[] {
 
 function isModNotesRow(row: Row): boolean {
   const text = textOf(row.content)
-  return row.type === 'user' && !row.content.some(isToolResultBlock) && modNotesIn(text).length > 0 && text.replace(modNoteBlock, '').trim() === ''
+  return (row.type === 'user' || row.name === queuedCommand) && !row.content.some(isToolResultBlock) && modNotesIn(text).length > 0 && text.replace(modNoteBlock, '').trim() === ''
 }
 
 function withNoteTexts(entries: readonly unknown[], texts: ReadonlyMap<number, string>): unknown[] {

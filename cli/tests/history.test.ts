@@ -280,6 +280,20 @@ test("a plugin's appended note is indexed, so read and search show the mail the 
   expect(found.stdout).toContain('n1')
 })
 
+test("a prompt the person typed while Claude worked, which Claude Code writes as a queued_command attachment row, is indexed as their Prompt at the row's time", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const queuedRow = { type: 'attachment', uuid: 'q1', timestamp: at(2), attachment: { type: 'queued_command', prompt: 'Also fix the footer', commandMode: 'prompt' } }
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([conversation(project)[0] as object, queuedRow]) })
+
+  const read = (await json(home, 'read', 'messages', 's1', '--project', project)) as readonly { readonly id: string; readonly type: string; readonly at: string; readonly text: string; readonly from: unknown }[]
+
+  expect(read.map(({ id, type, at, text, from }) => ({ id, type, at, text, from }))).toEqual([
+    { id: 'u1', type: 'prompt', at: at(0), text: 'Rename the tree pane', from: { type: 'person' } },
+    { id: 'q1', type: 'prompt', at: at(2), text: 'Also fix the footer', from: { type: 'person' } },
+  ])
+})
+
 test("each turn ran on the device the cmod plugin's last note before it names, and a transcript without such a note has turns without a device", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -784,7 +798,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(20)
+  expect(version).toBe(21)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -800,12 +814,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 21')
+  newer.exec('pragma user_version = 22')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 21, and this cmod reads version 20. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 22, and this cmod reads version 21. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {

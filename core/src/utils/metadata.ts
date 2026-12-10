@@ -1,8 +1,16 @@
+import type { JsonValue } from 'claude-code'
+
 export type MetadataFormat = { readonly type: 'frontmatter' } | { readonly type: 'comment'; readonly prefix: string } | { readonly type: 'sidecar' }
 
-export type ReadMetadata = {
-  readonly metadata: Readonly<Record<string, string>>
+export type Yaml = { readonly parse: (text: string) => unknown; readonly stringify: (value: unknown) => string }
+
+export type Entries = Readonly<Record<string, JsonValue>>
+
+export type ReadFile = {
+  readonly metadata: Entries
   readonly name?: string
+  readonly description?: string
+  readonly body?: string
 }
 
 export class MetadataError extends Error {
@@ -36,36 +44,44 @@ export function formatOf(path: string, firstLine: string | undefined): MetadataF
 
 type Region = { readonly start: number; readonly end: number; readonly lines: readonly string[] }
 
-type Entry = { readonly key: string; readonly value: string }
+type Block = { readonly start: number; readonly end: number }
 
-type Block = { readonly start: number; readonly end: number; readonly entries: readonly Entry[] }
-
-export function readMetadata(text: string, format: MetadataFormat): ReadMetadata {
+export function readMetadata(text: string, format: MetadataFormat, yaml: Yaml): ReadFile {
   const lines = text.split('\n')
   if (format.type === 'comment') {
     const region = commentRegion(lines, format.prefix)
-    return { metadata: region === undefined ? {} : asRecord(mapEntries(region.lines, region.start + 2, 0)) }
+    if (region === undefined) return { metadata: {} }
+    return { metadata: entriesOf(mapOf(yaml, region.lines, region.start + 2, 'the metadata block'), region.start + 1) }
   }
-  const region = format.type === 'frontmatter' ? frontmatterRegion(lines) : { start: -1, end: lines.length, lines }
-  if (region === undefined) return { metadata: {} }
-  const block = metadataBlock(region)
-  const name = format.type === 'frontmatter' ? topLevelScalar(region, 'name') : undefined
-  return { metadata: block === undefined ? {} : asRecord(block.entries), ...(name === undefined ? {} : { name }) }
+  if (format.type === 'sidecar') {
+    const map = mapOf(yaml, lines, 1, 'the file')
+    return { metadata: entriesOf(map['metadata'], metadataLine(lines, 1)) }
+  }
+  const region = frontmatterRegion(lines)
+  if (region === undefined) return { metadata: {}, body: text }
+  const map = mapOf(yaml, region.lines, 2, 'the frontmatter')
+  const { name, description } = map
+  return {
+    metadata: entriesOf(map['metadata'], metadataLine(region.lines, 2)),
+    ...(typeof name === 'string' ? { name } : {}),
+    ...(typeof description === 'string' ? { description } : {}),
+    body: lines.slice(region.end + 1).join('\n'),
+  }
 }
 
-export function writeMetadata(text: string, format: MetadataFormat, metadata: Readonly<Record<string, string>>): string {
+export function writeMetadata(text: string, format: MetadataFormat, metadata: Entries, yaml: Yaml): string {
   const lines = text.split('\n')
-  const entries = Object.entries(metadata)
+  const written = Object.keys(metadata).length === 0 ? [] : yaml.stringify(metadata).trimEnd().split('\n')
   if (format.type === 'comment') {
     const { prefix } = format
-    const block = entries.length === 0 ? [] : [`${prefix} /// metadata`, ...entries.map(([key, value]) => `${prefix} ${scalar(key)}: ${scalar(value)}`), `${prefix} ///`]
+    const block = written.length === 0 ? [] : [`${prefix} /// metadata`, ...written.map((line) => (line === '' ? prefix : `${prefix} ${line}`)), `${prefix} ///`]
     const region = commentRegion(lines, prefix)
     if (region !== undefined) return [...lines.slice(0, region.start), ...block, ...lines.slice(region.end + 1)].join('\n')
     if (block.length === 0) return text
     const at = lines[0]?.startsWith('#!') === true ? 1 : 0
     return [...lines.slice(0, at), ...block, ...lines.slice(at)].join('\n')
   }
-  const map = entries.length === 0 ? [] : ['metadata:', ...entries.map(([key, value]) => `  ${scalar(key)}: ${scalar(value)}`)]
+  const map = written.length === 0 ? [] : ['metadata:', ...written.map((line) => (line === '' ? '' : `  ${line}`))]
   if (format.type === 'sidecar') {
     const block = metadataBlock({ start: -1, end: lines.length, lines })
     const rest = block === undefined ? lines : [...lines.slice(0, block.start), ...lines.slice(block.end)]
@@ -81,7 +97,7 @@ export function writeMetadata(text: string, format: MetadataFormat, metadata: Re
 }
 
 function frontmatterRegion(lines: readonly string[]): Region | undefined {
-  if (lines[0]?.replace(/^\uFEFF/, '').trimEnd() !== '---') return undefined
+  if (lines[0]?.replace(/^﻿/, '').trimEnd() !== '---') return undefined
   const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---')
   if (end === -1) throw new MetadataError(1, 'the frontmatter starts with --- and never ends. Close it with a --- line.')
   return { start: 0, end, lines: lines.slice(1, end) }
@@ -103,142 +119,69 @@ function commentRegion(lines: readonly string[], prefix: string): Region | undef
 function metadataBlock(region: Region): Block | undefined {
   const at = region.lines.findIndex((line) => /^metadata\s*:/.test(line))
   if (at === -1) return undefined
-  const lineNumber = region.start + 2 + at
-  const rest = withoutComment((region.lines[at] ?? '').replace(/^metadata\s*:/, '')).trim()
-  const start = region.start + 1 + at
-  if (rest.startsWith('{')) return { start, end: start + 1, entries: flowEntries(rest, lineNumber) }
-  if (rest !== '') throw new MetadataError(lineNumber, 'metadata holds a single value. Write a map of names to text, such as metadata: { mymod.key: value }.')
   let index = at + 1
   while (index < region.lines.length && (/^\s/.test(region.lines[index] ?? '') || (region.lines[index] ?? '').trim() === '')) index += 1
   while (index > at + 1 && (region.lines[index - 1] ?? '').trim() === '') index -= 1
-  const children = region.lines.slice(at + 1, index)
-  return { start, end: region.start + 1 + index, entries: mapEntries(children, lineNumber + 1, indentOf(children)) }
+  return { start: region.start + 1 + at, end: region.start + 1 + index }
 }
 
-function indentOf(lines: readonly string[]): number {
-  const first = lines.find((line) => line.trim() !== '' && !line.trim().startsWith('#'))
-  return first === undefined ? 0 : (/^\s*/.exec(first)?.[0].length ?? 0)
+function metadataLine(lines: readonly string[], firstLine: number): number {
+  const at = lines.findIndex((line) => /^metadata\s*:/.test(line))
+  return at === -1 ? firstLine : firstLine + at
 }
 
-function mapEntries(lines: readonly string[], firstLine: number, indent: number): Entry[] {
-  const entries: Entry[] = []
-  lines.forEach((raw, index) => {
-    const lineNumber = firstLine + index
-    const line = withoutComment(raw)
-    if (line.trim() === '') return
-    const depth = /^\s*/.exec(line)?.[0].length ?? 0
-    if (depth !== indent) throw new MetadataError(lineNumber, 'a metadata value holds a list or a map. Each value is one line of text, and a list is one space-separated text.')
-    const body = line.trim()
-    if (body.startsWith('- ')) throw new MetadataError(lineNumber, 'metadata holds a list. Write a map of names to text, and a list as one space-separated text.')
-    entries.push(entryOf(body, lineNumber))
-  })
+function mapOf(yaml: Yaml, lines: readonly string[], firstLine: number, what: string): Readonly<Record<string, unknown>> {
+  let parsed: unknown
+  try {
+    parsed = yaml.parse(lines.join('\n'))
+  } catch (error) {
+    throw new MetadataError(firstLine + failingLine(yaml, lines), `${what} is not YAML: ${reasonOf(error)}`)
+  }
+  if (parsed === null || parsed === undefined) return {}
+  if (!isMap(parsed)) throw new MetadataError(firstLine, `${what} is not a map of names to values.`)
+  return parsed
+}
+
+function failingLine(yaml: Yaml, lines: readonly string[]): number {
+  for (let count = 1; count <= lines.length; count += 1) {
+    try {
+      yaml.parse(lines.slice(0, count).join('\n'))
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      return count - 1
+    }
+  }
+  return 0
+}
+
+function reasonOf(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.replace(/^YAML Parse error: /, '')
+}
+
+function entriesOf(value: unknown, line: number): Entries {
+  if (value === null || value === undefined) return {}
+  if (!isMap(value)) throw new MetadataError(line, "metadata holds a single value. Write a map of each mod's name to its value, such as metadata: { mymod: { key: value } }.")
+  const entries: Record<string, JsonValue> = {}
+  for (const [key, each] of Object.entries(value)) {
+    const dot = key.indexOf('.')
+    if (dot > 0 && isScalar(each)) {
+      const mod = key.slice(0, dot)
+      const kept = entries[mod]
+      if (kept !== undefined && !isMap(kept)) continue
+      entries[mod] = { ...kept, [key.slice(dot + 1)]: each === null ? '' : String(each) }
+      continue
+    }
+    const kept = entries[key]
+    entries[key] = isMap(kept) && isMap(each) ? { ...kept, ...(each as Record<string, JsonValue>) } : (each as JsonValue)
+  }
   return entries
 }
 
-function flowEntries(text: string, lineNumber: number): Entry[] {
-  if (!text.endsWith('}')) throw new MetadataError(lineNumber, 'the metadata map starts with { and does not end on the same line. Close it with }, or write one entry per line.')
-  const body = text.slice(1, -1).trim()
-  if (body === '') return []
-  return splitOutsideQuotes(body, ',', lineNumber)
-    .map((part) => part.trim())
-    .filter((part) => part !== '')
-    .map((part) => entryOf(part, lineNumber))
+function isMap(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function entryOf(text: string, lineNumber: number): Entry {
-  const [keyText, ...rest] = splitOutsideQuotes(text, ':', lineNumber, true)
-  if (keyText === undefined || rest.length === 0) throw new MetadataError(lineNumber, `"${text}" has no ":". Write each entry as name: value.`)
-  const valueText = rest.join(':').trim()
-  if (valueText.startsWith('{') || valueText.startsWith('[') || valueText === '|' || valueText === '>') throw new MetadataError(lineNumber, `${keyText.trim()} holds a list or a map. Each value is one line of text, and a list is one space-separated text.`)
-  return { key: unquoted(keyText.trim(), lineNumber), value: unquoted(valueText, lineNumber) }
-}
-
-function splitOutsideQuotes(text: string, separator: string, lineNumber: number, needsSpace = false): string[] {
-  const parts: string[] = []
-  let quote: string | undefined
-  let current = ''
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index] as string
-    if (quote !== undefined) {
-      current += char
-      if (char === '\\' && quote === '"') {
-        current += text[index + 1] ?? ''
-        index += 1
-      } else if (char === quote) quote = undefined
-      continue
-    }
-    const before = current.trimEnd().at(-1)
-    if ((char === '"' || char === "'") && (before === undefined || before === ':')) quote = char
-    const next = text[index + 1]
-    if (char === separator && (!needsSpace || next === undefined || next === ' ' || next === '\t')) {
-      parts.push(current)
-      current = ''
-      if (needsSpace) {
-        parts.push(text.slice(index + 1))
-        return parts
-      }
-      continue
-    }
-    current += char
-  }
-  if (quote !== undefined) throw new MetadataError(lineNumber, `a ${quote === '"' ? 'double' : 'single'} quote never closes.`)
-  parts.push(current)
-  return parts
-}
-
-function withoutComment(line: string): string {
-  let quote: string | undefined
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index]
-    if (quote !== undefined) {
-      if (char === '\\' && quote === '"') index += 1
-      else if (char === quote) quote = undefined
-      continue
-    }
-    if (char === '"' || char === "'") quote = char
-    if (char === '#' && (index === 0 || /\s/.test(line[index - 1] ?? ''))) return line.slice(0, index)
-  }
-  return line
-}
-
-function unquoted(text: string, lineNumber: number): string {
-  if (text.startsWith('"')) {
-    if (!text.endsWith('"') || text.length < 2) throw new MetadataError(lineNumber, `${text} opens a double quote that never closes.`)
-    try {
-      return JSON.parse(text) as string
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error
-      throw new MetadataError(lineNumber, `${text} is not a double-quoted text. Escape a " inside it as \\".`)
-    }
-  }
-  if (text.startsWith("'")) {
-    if (!text.endsWith("'") || text.length < 2) throw new MetadataError(lineNumber, `${text} opens a single quote that never closes.`)
-    return text.slice(1, -1).replaceAll("''", "'")
-  }
-  return text
-}
-
-function topLevelScalar(region: Region, key: string): string | undefined {
-  const at = region.lines.findIndex((line) => line.startsWith(`${key}:`))
-  if (at === -1) return undefined
-  const text = withoutComment((region.lines[at] ?? '').slice(key.length + 1)).trim()
-  if (text === '') return undefined
-  try {
-    return unquoted(text, region.start + 2 + at)
-  } catch (error) {
-    if (error instanceof MetadataError) return undefined
-    throw error
-  }
-}
-
-function asRecord(entries: readonly Entry[]): Readonly<Record<string, string>> {
-  return Object.freeze(Object.fromEntries(entries.map(({ key, value }) => [key, value])))
-}
-
-const plain = /^[A-Za-z0-9_./+~$%^()=\\][^#]*$/
-const special = /^(true|false|yes|no|on|off|null|~|[-+]?(\d[\d_]*)?\.?\d+([eE][-+]?\d+)?|0x[0-9a-fA-F]+|\.inf|\.nan)$/i
-
-function scalar(text: string): string {
-  const isPlain = plain.test(text) && text === text.trim() && !text.includes(': ') && !text.endsWith(':') && !text.includes(' #') && !special.test(text) && !/["',{}[\]]/.test(text)
-  return isPlain ? text : JSON.stringify(text)
+function isScalar(value: unknown): boolean {
+  return value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
 }

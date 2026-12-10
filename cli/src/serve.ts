@@ -3,8 +3,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
-import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
+import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, listNames, runningSettings, sessionMetadataText, updateOf, withLists, withMetadataEntry, type AgentLists, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
+import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, TaskId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -18,7 +19,7 @@ import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
-import { ifMissing, readJson, writeAtomically } from './files.js'
+import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
 import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
@@ -36,7 +37,12 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', ...listNames])
+
+function listsOfStart(task: SessionStart): { readonly lists?: AgentLists } {
+  const { lists } = withLists<{ readonly lists?: AgentLists }>({}, task)
+  return lists === undefined ? {} : { lists }
+}
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -95,7 +101,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { session }
   }
 
-  const update = async (session: SessionId, project: string, input: unknown, caller: unknown) => {
+  const update = async (session: SessionId, project: string, input: unknown, caller: unknown, task?: unknown) => {
     const changes = updateOf(input)
     const live = runningSettings.filter((setting) => changes[setting] !== undefined)
     if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
@@ -105,8 +111,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const path = found.transcriptPath
     const rows: Record<string, unknown>[] = []
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
-    if (changes.metadata !== undefined) {
-      const metadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
+    if (changes.metadata !== undefined || listNames.some((name) => changes[name] !== undefined)) {
+      const kept: SessionMetadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(found.lists === undefined ? {} : { lists: found.lists }), ...(found.taskLists === undefined ? {} : { taskLists: found.taskLists }) }
+      const metadata = withLists(kept, changes, typeof task === 'string' ? task : undefined)
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
@@ -179,7 +186,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
-    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }) }, pidSettled)
+    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...listsOfStart(task),...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
     await refreshRunning()
     return started
   }
@@ -250,6 +257,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     report: (error) => (isClosed ? undefined : report('missed a message between sessions, programs, and devices', error, 'warning')),
     aliases: olderPluginNames,
     terminals: herdrTerminals(pidOf),
+    files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
     programs: {
       store: storeFolder(process.env),
       files: {
@@ -258,9 +266,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       },
       fetch: bunFetch,
       clock: bunClock(true),
-      hasExited: async (mod, program) => {
+      hasExited: async (mod, program, session) => {
         const adapter = mod === cmodPluginName && adapters.some((each) => each.program === program)
-        return adapter ? supervised.get(program)?.isRunning() !== true : hasExited(mod, program)
+        return adapter ? supervised.get(program)?.isRunning() !== true : hasExited(mod, program, session)
       },
     },
     computer: {
@@ -350,7 +358,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (action === 'surfaces') return []
         if (action === 'end') return null
         if (action === 'send') return resume(session, project, input)
-        if (action === 'update') return update(session, project, input, context['caller'])
+        if (action === 'update') return update(session, project, input, context['caller'], context['task'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },
       async visit(session, at, registeredSession) {
