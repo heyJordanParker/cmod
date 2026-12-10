@@ -2648,9 +2648,15 @@ test("a resumed session's background tasks from its earlier process end as kille
     const state = { ...emptyConversation(SessionId.parse('here')), context: 1, contextOpenedAt: '2026-12-05T14:00:00.000Z', tasks: { dead: opened('dead'), live: opened('live') } }
     fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: processStartedAt } }]
     fake.fakes.serve.read = async (_session, part) => (part === 'state' ? state : [])
-    fake.fakes.agent.list = async () => running.map((id) => fakeAgent({ id, description: `Write ${id}`, type: 'general-purpose', status: 'running' }))
+    let wasAsked = () => {}
+    const asked = new Promise<void>((resolve) => (wasAsked = resolve))
+    fake.fakes.agent.list = async () => {
+      wasAsked()
+      return running.map((id) => fakeAgent({ id, description: `Write ${id}`, type: 'general-purpose', status: 'running' }))
+    }
     const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
     await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'resume' } as never, async () => ({}))
+    await asked
     await fake.settle()
     const call = async (method: string, input: unknown) => ((await served.answer({ to: 'cmod', method, input, caller: 'demo' })) as { readonly value: unknown }).value
     const listed = ((await call(conversationMethods.sessions, {})) as readonly SessionData[])[0]?.process?.hasBackgroundWork
