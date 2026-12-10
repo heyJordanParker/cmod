@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.5] - 2026-12-10
+
+### Fixed
+
+- A tool that `cmod sessions call-tool` or `Session.callTool` runs in a session can use `fs.find`, `providers`, `sessions`, and every other part of a mod that asks the cmod plugin. Before, each of those calls failed at once with `cmod did not answer in time, so Claude Code went on without it.`, because Claude Code counted it as the cmod plugin calling itself. The tool now runs as the session's main agent calls it, so the session's permission rules and every mod's tool listeners meet it, as they meet Claude's own call.
+
 ## [18.0.4] - 2026-12-10
 
 ### Fixed

@@ -25,7 +25,7 @@ import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from '.
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, readSteps, type Steps } from './records.js'
 import { heldInput, type Claude } from './runtime/claude.js'
-import { answerCall, cmodPluginName, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
+import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
@@ -200,7 +200,7 @@ export function testMod<State extends object, Declared extends Options = Options
   fake.claude.session.root = async () => projectRoot
   fake.claude.session.cwd = async () => cwd
   const conversations = fakeSessions({
-    callTool: (args: Parameters<Claude["tool"]["call"]>[0]) => fake.claude.tool.call(args),
+    callTool: (args) => fake.claude.agent.call(args),
     listAgents: () => fake.fakes.agent.list?.() ?? Promise.resolve([]),
     project: () => projectRoot,
     cwd: () => cwd,
@@ -560,6 +560,7 @@ export function testMod<State extends object, Declared extends Options = Options
     }
     const origin = (input as { readonly origin?: { readonly kind?: string; readonly name?: string } }).origin
     const isOwnRaise = event === 'prompt.submit' && origin?.kind === 'plugin' && origin.name === name
+    if (event === 'cmod.call' && (input as Args<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventResult<N>
     const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal)), signal)
     await fake.settle()
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)

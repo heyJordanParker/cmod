@@ -1008,7 +1008,7 @@ export function serveConversations({
     }
     if (action === 'visit' || action === 'delete') return actOn(session, action, input, { caller })
     const { name, input: toolInput } = input as ToolCallArgs
-    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.tool.call({ ...toolInput, tool: name } as never))
+    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.agent.call({ tool: name, input: toolInput }))
   }
 
   const abortTurn = async (input: unknown, task: string | undefined) => {

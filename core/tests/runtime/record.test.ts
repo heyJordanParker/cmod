@@ -848,7 +848,7 @@ test('callTool runs a tool in this session and answers its result', async () => 
   const result = await sessions.current.callTool({ name: 'Bash', input: { command: 'bun run build' } })
 
   expect([result.type, result.name, result.input, result.output, result.isError, result.session]).toEqual(['toolResult', 'Bash', { command: 'bun run build' }, { stdout: 'ok' }, false, 'test-session'])
-  expect(tested.calls.filter((call) => call.call === 'tool.call').map((call) => call.args[0])).toEqual([{ command: 'bun run build', tool: 'Bash' }])
+  expect(tested.calls.filter((call) => call.call === 'agent.call').map((call) => call.args[0])).toEqual([{ tool: 'Bash', input: { command: 'bun run build' } }])
 })
 
 test('surfaces() names the Claude apps showing the session, and an ended session shows in none', async () => {

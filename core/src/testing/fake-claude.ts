@@ -64,6 +64,7 @@ export type FakeClaude = {
   readonly serve: FakeServe
   settle(): Promise<void>
   placePane(id: string): void
+  isInOwnToolCall(): boolean
 }
 
 export function calledAnswer(caller: string, answer: EventResult<'cmod.call'>): unknown {
@@ -109,6 +110,8 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
   }
 
   const cmodCall = rejected('cmod.call', () => fakes.cmod.call ?? cmodTakesParts)
+  const toolCall = rejected('tool.call', () => fakes.tool.call ?? scheduleTools) as Claude['tool']['call']
+  let ownToolCalls = 0
   const fetchFake = rejected('http.fetch', () => fakes.http.fetch)
   const spawnFake = faked('process.spawn', () => fakes.process.spawn)
 
@@ -220,6 +223,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     agent: {
       list: rejected('agent.list', () => fakes.agent.list),
       spawn: rejected('agent.spawn', () => fakes.agent.spawn),
+      call: (args) => (calls.push({ call: 'agent.call', args: [args] }), toolCall({ ...args.input, tool: args.tool } as never)),
     },
     store: {
       get: async (key) => store.get(key),
@@ -268,7 +272,14 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
         return { tool: `mcp__${plugin.name}__${tool.name}` }
       },
       list: rejected('tool.list', () => fakes.tool.list ?? (async () => shown.tools.map((name) => ({ name: `mcp__${plugin.name}__${name}`, description: '', mcp: true })))),
-      call: rejected('tool.call', () => fakes.tool.call ?? scheduleTools) as Claude['tool']['call'],
+      call: (async (args: never) => {
+        ownToolCalls += 1
+        try {
+          return await toolCall(args)
+        } finally {
+          ownToolCalls -= 1
+        }
+      }) as Claude['tool']['call'],
     },
     env: {
       home: async () => '/test/home',
@@ -297,7 +308,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     if (unplacedPanes.delete(id)) shown.openPanes.add(id)
   }
 
-  return { claude, calls, fakes, shown, store, serve, settle, placePane }
+  return { claude, calls, fakes, shown, store, serve, settle, placePane, isInOwnToolCall: () => ownToolCalls > 0 }
 }
 
 const fetchBodyLimit = 4_194_304

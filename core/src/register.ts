@@ -109,6 +109,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
     agent: {
       list: () => $.agent.list(),
       spawn: (args) => $.agent.spawn(args),
+      call: (args, options) => $.agent.call(args, options),
     },
     env: {
       home: () => $.env.get('HOME'),

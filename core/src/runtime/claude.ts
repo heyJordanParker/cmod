@@ -116,6 +116,7 @@ export type Claude = {
   readonly agent: {
     list(): Promise<AgentInfo[]>
     spawn(args: AgentSpawnArgs): Promise<AgentSpawnResult>
+    call: EngineInterface['agent']['call']
   }
   readonly env: {
     home(): Promise<string | undefined>

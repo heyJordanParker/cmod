@@ -455,7 +455,7 @@ await sessions.current.startTask({ title: 'Upgrade dependencies', prompt, isBack
 | `startTask` with `fork` | absent | a subagent of this session, `forkedFrom` this session |
 | `startTask` with `fork` and `isBackground` | `true` | a new session whose `id` is the task's, `forkedFrom` this session |
 | `startTask` with `isBackground` | `true` | a new session whose `id` is the task's |
-- `callTool` runs a tool in the session, such as `{ name: 'Bash', input: { command: 'bun test' } }`, and resolves its `ToolResult`.
+- `callTool` runs a tool in the session, such as `{ name: 'Bash', input: { command: 'bun test' } }`, and resolves its `ToolResult`. It runs as the main agent's own call does: the session's permission rules and every mod's tool listeners meet it, and the tool's own calls to cmod are answered.
 - `usage` answers the session's model, its context window's fill, its rate limits, and its cost so far, as the status line shows them: `{ model, contextWindow: { tokenCount?, size?, percent? }, rateLimits?: { type, percent, resetsAt? }[], cost?: { usd } }`. Each rate limit is one window of the account's plan: its `type`, such as `five_hour`, `seven_day`, or a Claude gateway's `spend_limit`, how much of it is used, 0 to 100, and when it resets, as an ISO 8601 time. For an ended session and a task's owner it answers the model and the tokens of its last reply, from its transcript, with no rate limits.
 - `surfaces` answers the Claude apps showing the session now: `'terminal'`, `'desktop'`, `'mobile'`, and `'vscode'`. An ended session shows in none.
 

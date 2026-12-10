@@ -1505,6 +1505,17 @@ test('a relayed act names an action of @cmodjs/core 4.0.0 or 4.1.0, which this c
   expect(answers.filter(({ deny }) => deny?.includes('which has no') === true)).toEqual([])
 })
 
+test("a tool another session runs in this one reaches the cmod plugin from inside the call, as the tool does in Claude's own turn", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  tested.fakes.tool.call = async () => ({ result: await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'probe' } as never) })
+  const text = `<cmod-relay>${JSON.stringify({ kind: 'act', id: 'other:1', from: 'other', caller: 'probe', action: 'callTool', input: { name: 'mcp__probe__find', input: {} } })}</cmod-relay>`
+  await claudeCodeOf(tested).fire('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text } as never, { text } as never)
+  await tested.settle()
+
+  const answers = tested.calls.filter((call) => call.call === 'session.send').map((call) => JSON.parse(/<cmod-relay>(.*)<\/cmod-relay>/s.exec((call.args[0] as { text: string }).text)?.[1] ?? '{}') as { value?: { output?: unknown } })
+  expect(answers.map((answer) => answer.value?.output)).toEqual([{ value: { isHeld: false, stylers: [] } }])
+})
+
 test("the cmod plugin tells each mod of its session the color the index holds at the session's start, and each color /color picks", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const indexed = { id: SessionId.parse('test-session'), title: 'Fix the login bug', project: '/test/project', cwd: '/test/project', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, device: { id: testDevice.id, name: 'test-computer' } }

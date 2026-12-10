@@ -77,7 +77,7 @@ export type FakeSessions = {
   readonly ended: { readonly session: SessionId; readonly message?: string }[]
 }
 
-export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['tool']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide }): FakeSessions {
+export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide }): FakeSessions {
   const kept = new Map<string, Kept>()
   const ended: FakeSessions['ended'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
@@ -327,7 +327,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         const metadata = isObject(input['metadata']) ? (input['metadata'] as Metadata) : undefined
         return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(metadata === undefined ? {} : { metadata }) })
       }
-      if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ ...input['input'] as object, tool: String(input['name']) } as never))
+      if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ tool: String(input['name']), input: input['input'] as Record<string, unknown> }))
       return { id: '', type: ToolResult, at: now(), session: session.data.id, context: session.conversation.state.context, callId: '', name: '', input: {}, cwd: project(), files: noFiles, output: '', isError: false }
     },
     [conversationMethods.subscribe](request, caller) {
