@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.0.1] - 2026-12-10
+
+### Fixed
+
+- A message to a running session whose cmod plugin has not connected yet is accepted at once, while the conversation index rebuilds after an update. It waited minutes for the index to read the whole conversation first.
+
 ## [18.0.0] - 2026-12-10
 
 ### Added
