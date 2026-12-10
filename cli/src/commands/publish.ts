@@ -42,11 +42,12 @@ each other mod plugin.json depends on, from the release branch of the GitHub
 repository its installed or linked copy names in plugin.json "repository", so
 each dependency resolves in the mod's marketplace. It refuses a dependency
 installed nowhere here, or whose plugin.json names no GitHub repository. Then
-commits that file, tags v<version>, tags the release commit
-<name>--v<version>, which Claude Code installs a version range from when a
-marketplace lists the mod from git, pushes both tags and the release branch,
-creates the GitHub release with every file, then pushes the branch with
-marketplace.json, so no update reaches a release without its files. When
+commits that file, pushes the tag v<version>, creates the GitHub release with
+every file, or uploads them again to a release an earlier run created, then
+pushes the tag <name>--v<version> on the release commit, which Claude Code
+installs a version range from when a marketplace lists the mod from git, with
+the release branch, then pushes the branch with marketplace.json, so no update
+reaches a release without its files, and a run GitHub failed runs again. When
 GitHub made the release branch the default, as it does for the first branch
 pushed to an empty repository, it makes that branch the default instead, where
 Claude Code reads marketplace.json. Its notes
@@ -91,9 +92,8 @@ export async function run(argv: string[]): Promise<number> {
   const tag = `v${plugin.version}`
   const isDirty = (await git('status', '--porcelain')).trim() !== ''
   if (!dryRun && isDirty) throw new Error('The working tree has uncommitted changes. Commit them, then run cmod publish again.')
-  for (const existing of [tag, `${plugin.name}--v${plugin.version}`]) {
-    if (!dryRun && (await git('tag', '--list', existing)).trim() !== '') throw new Error(`The tag ${existing} exists. Raise "version" in .claude-plugin/plugin.json, then run cmod publish again.`)
-  }
+  const dependencyTag = `${plugin.name}--v${plugin.version}`
+  if (!dryRun && (await git('tag', '--list', dependencyTag)).trim() !== '') throw new Error(`The tag ${dependencyTag} exists. Raise "version" in .claude-plugin/plugin.json, then run cmod publish again.`)
   const notes = changelogSections(await answer('show', 'HEAD:CHANGELOG.md')).find((section) => section.version === plugin.version)?.text
   if (notes === undefined || notes === '') throw new Error(`The committed CHANGELOG.md has no "## [${plugin.version}]" section with notes. Write what changed for the people who use ${plugin.name} under it, commit it, then run cmod publish again.`)
   const written =(await readJson(`${plugin.root}/.claude-plugin/plugin.json`)) as Record<string, unknown>
@@ -181,11 +181,13 @@ export async function run(argv: string[]): Promise<number> {
   progress.step(`Releasing ${tag}`)
   await git('add', marketplacePath)
   await git('commit', '--message', `release ${tag}`)
-  const dependencyTag = `${plugin.name}--v${plugin.version}`
-  await git('tag', tag)
+  await git('tag', '--force', tag)
+  await git('push', '--force', 'origin', `refs/tags/${tag}`)
+  const isReleased = (await capture(['gh', 'release', 'view', tag, '--repo', repository])).exitCode === 0
+  if (isReleased) await runCommand(['gh', 'release', 'upload', tag, ...assets, '--repo', repository, '--clobber'])
+  else await runCommand(['gh', 'release', 'create', tag, ...assets, '--repo', repository, '--title', `${plugin.name} ${plugin.version}`, '--generate-notes', '--notes', notes])
   await git('tag', dependencyTag, release)
-  await git('push', '--atomic', 'origin', tag, dependencyTag, `${release}:refs/heads/${releaseBranch}`)
-  await runCommand(['gh', 'release', 'create', tag, ...assets, '--repo', repository, '--title', `${plugin.name} ${plugin.version}`, '--generate-notes', '--notes', notes])
+  await git('push', '--atomic', 'origin', dependencyTag, `${release}:refs/heads/${releaseBranch}`)
   await git('push', 'origin', 'HEAD')
   const defaultBranch = (await runCommand(['gh', 'repo', 'view', repository, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])).trim()
   if (defaultBranch === releaseBranch) await runCommand(['gh', 'repo', 'edit', repository, '--default-branch', (await answer('branch', '--show-current')).trim()])

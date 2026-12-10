@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [19.0.3] - 2026-12-11
+
+### Fixed
+
+- `cmod publish` moves the release branch, the one `cmod update` and Claude Code install from, only after the GitHub release holds every file. A GitHub failure in the middle of a publish now leaves people on the previous version instead of one whose program cannot download, and running `cmod publish` again finishes the release.
+
 ## [19.0.2] - 2026-12-10
 
 ### Fixed

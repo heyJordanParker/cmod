@@ -116,10 +116,37 @@ test('publish uploads the release files before it pushes the marketplace, so no 
   const branch = (await new Response(spawned(['git', '-C', root, 'branch', '--show-current'], { stdout: 'pipe' }).stdout).text()).trim()
   const commitOf = async (ref: string) => (await new Response(spawned(['git', '--git-dir', remote, 'rev-parse', `${ref}^{commit}`], { stdout: 'pipe' }).stdout).text()).trim()
   expect(atRelease).toContain('refs/tags/v0.2.0')
-  expect(atRelease).toContain('refs/tags/cmod--v0.2.0')
-  expect(await commitOf('refs/tags/cmod--v0.2.0')).toBe(await commitOf('refs/heads/release'))
+  expect(atRelease).not.toContain('refs/tags/cmod--v0.2.0')
+  expect(atRelease).not.toContain('refs/heads/release')
   expect(atRelease).not.toContain(`refs/heads/${branch}`)
+  expect(after).toContain('refs/tags/cmod--v0.2.0')
+  expect(await commitOf('refs/tags/cmod--v0.2.0')).toBe(await commitOf('refs/heads/release'))
   expect(after).toContain(`refs/heads/${branch}`)
+})
+
+test('a publish GitHub fails to release moves no update to the version, and publishing again releases it', async () => {
+  const home = await temporaryHome()
+  const root = await committedMod(home, `mkdir -p dist && for platform in ${platforms.join(' ')}; do echo "hello $platform" > dist/hello-$platform; done`)
+  const remote = join(home, 'remote.git')
+  await spawned(['git', 'init', '-q', '--bare', remote]).exited
+  await spawned(['git', '-C', root, 'config', `url.${remote}.pushInsteadOf`, 'https://github.com/owner/cmod.git']).exited
+  for (const [key, value] of [['protocol.https.allow', 'never'], ['user.name', 'Test'], ['user.email', 'test@example.com']]) await spawned(['git', '-C', root, 'config', key as string, value as string]).exited
+  await writeFiles(root, { '.git/info/exclude': 'cli/dist/\n' })
+  await writeFiles(home, { 'bin/gh': '#!/bin/sh\n[ "$1 $2" = "release view" ] && exit 1\n[ "$1 $2" = "release create" ] && { echo "HTTP 500" >&2; exit 1; }\n[ "$1 $2" = "repo view" ] && echo main\nexit 0\n' })
+  const refsOf = async () => (await new Response(spawned(['git', '--git-dir', remote, 'for-each-ref', '--format=%(refname)'], { stdout: 'pipe' }).stdout).text()).trim().split('\n')
+
+  const failed = await cmod(home, 'publish', root)
+  const afterFailure = await refsOf()
+  await answerAsGitHub(home, remote, 'main')
+  const released = await cmod(home, 'publish', root)
+
+  expect(failed.exitCode).toBe(1)
+  expect(afterFailure).not.toContain('refs/tags/cmod--v0.2.0')
+  expect(afterFailure).not.toContain('refs/heads/release')
+  expect(released.stderr).toBe('')
+  expect(released.exitCode).toBe(0)
+  expect(await refsOf()).toContain('refs/tags/cmod--v0.2.0')
+  expect(await refsOf()).toContain('refs/heads/release')
 })
 
 test("a first publish into an empty repository, where GitHub made the release branch the default, makes the mod's branch the default, where Claude Code reads marketplace.json", async () => {
@@ -143,6 +170,7 @@ async function answerAsGitHub(home: string, remote: string, defaultBranch: strin
   await writeFiles(home, {
     'bin/gh': `#!/bin/sh
 case "$1 $2" in
+  "release view") exit 1 ;;
   "release create") git --git-dir="${remote}" for-each-ref --format='%(refname)' > "${home}/refs-at-release" ;;
   "repo view") echo ${defaultBranch} ;;
   "repo edit") echo "$*" >> "${home}/gh-edits" ;;
