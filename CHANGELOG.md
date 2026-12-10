@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [19.0.2] - 2026-12-10
+
+### Fixed
+
+- `cmod update cmod` installs again. 19.0.1 reached the release branch, but GitHub failed to create its release, so its cmod program could not download. 19.0.2 carries every change of 19.0.1.
+
 ## [19.0.1] - 2026-12-10
 
 ### Fixed
