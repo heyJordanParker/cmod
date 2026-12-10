@@ -127,19 +127,15 @@ export function hasTag(source: string): boolean {
 }
 
 export function asMarkdown(source: string): string {
+  const spans: string[] = []
   return source
-    .split(/(`+[^`]*?`+)/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part
-            .replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, '**$1**')
-            .replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, '`$1`')
-            .replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, '~~$1~~')
-            .replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, '$2')
-            .replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes: string) => `${numberOf(attributes, 'value') ?? 0}/${numberOf(attributes, 'max') ?? 1}`),
-    )
-    .join('')
+    .replace(/`+[^`]*?`+/g, (span) => `\uE000${spans.push(span) - 1}\uE000`)
+    .replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, '**$1**')
+    .replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, '`$1`')
+    .replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, '~~$1~~')
+    .replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, '$2')
+    .replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes: string) => `${numberOf(attributes, 'value') ?? 0}/${numberOf(attributes, 'max') ?? 1}`)
+    .replace(/\uE000(\d+)\uE000/g, (_placeholder, index: string) => spans[Number(index)] ?? '')
 }
 
 export function paragraphOf(node: Node, look: Look = {}): JSX.Element {

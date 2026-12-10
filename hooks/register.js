@@ -528,8 +528,8 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "18.0.7";
-var oldestCmodVersion = "18.0.0";
+var coreVersion = "18.1.0";
+var oldestCmodVersion = "18.1.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -949,6 +949,8 @@ var processEvents = {
 };
 // node_modules/@cmodjs/core/session/context/turn/message/prompt.js
 var Prompt = "prompt";
+// node_modules/@cmodjs/core/session/context/turn/message/command.js
+var Command = "command";
 // node_modules/@cmodjs/core/session/context/turn/message/note.js
 var Note = "note";
 var modNoteBlock = new RegExp(`<(${pluginName.source.slice(1, -1)})_mod>\\n([\\s\\S]*?)\\n</\\1_mod>`, "g");
@@ -1232,12 +1234,14 @@ function unplacedOf(row, isInTask) {
   const base = { id: row.id, at: row.at };
   const text = textOf(row.content).trim();
   const notesFrom = (each) => each.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } }));
+  if (row.type === "system" && row.name === "local_command")
+    return commandsOf(base, text);
   if (row.type === "system")
     return row.name === "turn_duration" || row.name === "compact_boundary" || text === "" || sessionMetadataOf(text) !== undefined ? [] : [{ ...base, type: Notice, text }];
   if (row.type === "attachment" && row.name === "hook_additional_context") {
     return row.content.flatMap((entry) => {
       const added = typeof entry === "string" ? entry : textOf([entry]);
-      return added.startsWith(`<${mailTag} `) ? [{ ...base, type: Prompt, text: added, from: { type: Mod, name: cmodPluginName } }] : notesFrom(modNotesIn(added));
+      return added.startsWith(`<${mailTag} `) ? [{ ...base, type: Prompt, text: added, from: { type: Mod, name: cmodPluginName }, images: [] }] : notesFrom(modNotesIn(added));
     });
   }
   if (row.type === "attachment" && row.name === pluginNote)
@@ -1269,24 +1273,53 @@ function unplacedOf(row, isInTask) {
   if (text.startsWith(skillPrefix))
     return [{ ...base, type: Skill, name: basename(text.slice(skillPrefix.length).split(`
 `)[0]?.trim() ?? ""), text }];
-  if (text.startsWith("<task-notification"))
-    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Task } }];
+  if (text.startsWith("<task-notification")) {
+    const result = resultOf(text);
+    return [{ ...base, type: Note, text: tagOf(text, "summary") ?? text, from: { type: Task }, ...result === undefined ? {} : { result } }];
+  }
   if (interruption.test(text))
     return [];
   const from = senderOf(row.origin, isInTask);
   if (row.type === "user" && from.type === "session")
-    return [{ ...base, type: Prompt, text, from }];
+    return [{ ...base, type: Prompt, text, from, images: imagesOf(row.content) }];
   if (row.isMeta)
     return appendedOf(row, text, from);
+  const local = row.type === "user" && from.type !== Mod ? commandOf(text) : undefined;
+  if (local !== undefined && (row.source === "local" || local.name === ""))
+    return [{ ...base, type: Command, ...local }];
   const prompt = promptText(text);
   const isPluginCommand = from.type === Mod && tagOf(text, "command-name") !== undefined;
   const isMailLine = from.type === Mod && from.name === cmodPluginName && mailLinePattern.test(text);
-  return prompt === undefined || isPluginCommand || isMailLine ? [] : [{ ...base, type: Prompt, text: prompt, from }];
+  return prompt === undefined || isPluginCommand || isMailLine ? [] : [{ ...base, type: Prompt, text: prompt, from, images: imagesOf(row.content) }];
+}
+function commandOf(text) {
+  const name = tagOf(text, "command-name");
+  if (name !== undefined)
+    return { name, args: tagOf(text, "command-args") ?? "", output: "" };
+  const output = tagOf(text, "local-command-stdout") ?? tagOf(text, "local-command-stderr");
+  return output === undefined || output === "" ? undefined : { name: "", args: "", output };
+}
+function commandsOf(base, text) {
+  const command = commandOf(text);
+  return command === undefined ? [] : [{ ...base, type: Command, ...command }];
+}
+function resultOf(text) {
+  return /<result>([\s\S]*)<\/result>/.exec(text)?.[1]?.trim();
+}
+function imagesOf(content) {
+  return content.filter(isObject).flatMap((block) => {
+    const source = block["type"] === "image" && isObject(block["source"]) ? block["source"] : undefined;
+    if (source === undefined)
+      return [];
+    if (source["type"] === "base64" && typeof source["media_type"] === "string" && typeof source["data"] === "string")
+      return [{ mediaType: source["media_type"], data: source["data"] }];
+    return typeof source["path"] === "string" ? [{ path: source["path"] }] : [];
+  });
 }
 function appendedOf(row, text, from) {
   const base = { id: row.id, at: row.at };
   if (from.type === Mod && from.name === cmodPluginName && text.startsWith(`<${mailTag} `))
-    return [{ ...base, type: Prompt, text, from }];
+    return [{ ...base, type: Prompt, text, from, images: [] }];
   const notes = modNotesIn(text);
   return notes.length > 0 && text.replace(modNoteBlock, "").trim() === "" ? notes.map((note) => ({ ...base, type: Note, text: note.text, from: { type: Mod, name: note.mod } })) : [{ ...base, type: Note, text, from }];
 }
@@ -1443,6 +1476,16 @@ function endedStatusOf(told) {
 function emptyConversation(session) {
   return { session, context: 0, contextOpenedAt: "", agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {} };
 }
+function isTypedCommand(row) {
+  const [first] = messagesOf(row, false);
+  return row.type === "user" && first?.type === Prompt && tagOf(textOf(row.content), "command-name") !== undefined;
+}
+function isSilent(row) {
+  return row.type === "user" && messagesOf(row, false).length === 0;
+}
+function isRunOf(typedRow, row) {
+  return row.type === "system" && row.name === "local_command" && tagOf(textOf(row.content), "command-name") === tagOf(textOf(typedRow.content), "command-name");
+}
 function createConversation(start) {
   let { agentType, context, contextOpenedAt, turn, goal, device, metadata, isHeadless } = start;
   const agentCalls = new Set(start.agentCalls);
@@ -1450,6 +1493,7 @@ function createConversation(start) {
   const tasks = new Map(Object.entries(start.tasks));
   const taskTurns = new Map(Object.entries(start.taskTurns));
   const openCalls = new Map(Object.entries(start.openCalls ?? {}));
+  let held = start.held;
   const endTaskTurn = (task, at, ending = {}) => {
     const open = taskTurns.get(task);
     if (open === undefined)
@@ -1516,67 +1560,86 @@ function createConversation(start) {
     goal = text;
     return [{ type: GoalChange, goal: { text } }];
   };
+  const place = (row, task) => {
+    const changes = [];
+    if (task === undefined && context === 0)
+      changes.push(...startContext(row.at));
+    if (task === undefined && row.entrypoint !== undefined)
+      isHeadless = headlessEntrypoint.test(row.entrypoint);
+    if (task === undefined && row.type === "system")
+      metadata = sessionMetadataOf(textOf(row.content)) ?? metadata;
+    if (task === undefined && row.type === "system" && row.name === "turn_duration")
+      return [...changes, ...endTurn(row.at)];
+    if (row.type === "system" && row.name === "compact_boundary")
+      return [...changes, ...task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at)];
+    const owner = task === undefined ? undefined : tasks.get(task);
+    const placedIn = owner?.context ?? context;
+    const agent = task === undefined ? agentType : owner?.agentType;
+    const ofAgent = agent === undefined ? {} : { agentType: agent };
+    for (const unplaced of messagesOf(row, task !== undefined)) {
+      if (task === undefined && unplaced.type === Note)
+        device = deviceOf(unplaced) ?? device;
+      if (unplaced.type === Prompt) {
+        changes.push(...task === undefined ? endTurn(row.at) : endTaskTurn(task, row.at));
+        const ranOn = task === undefined ? device : owner?.device;
+        const opened = { prompt: { ...unplaced, session: start.session, context: placedIn, turn: unplaced.id, ...task === undefined ? {} : { task }, ...ofAgent }, context: placedIn, openedAt: row.at, ...owner?.closedAt === undefined ? {} : { closedAt: owner.closedAt }, ...ranOn === undefined ? {} : { device: ranOn } };
+        if (task === undefined)
+          turn = opened;
+        else
+          taskTurns.set(task, opened);
+        changes.push({ type: TurnStart, turn: opened });
+        if (task === undefined && goal === undefined)
+          changes.push(...changeGoal(unplaced.text));
+      }
+      const open = task === undefined ? turn : taskTurns.get(task);
+      const call = unplaced.type === ToolResult ? openCalls.get(unplaced.callId) : undefined;
+      if (unplaced.type === ToolCall)
+        openCalls.set(unplaced.callId, { name: unplaced.name, input: unplaced.input, cwd: unplaced.cwd });
+      if (unplaced.type === ToolResult)
+        openCalls.delete(unplaced.callId);
+      const placed = {
+        ...unplaced,
+        ...call,
+        session: start.session,
+        context: placedIn,
+        ...open === undefined ? {} : { turn: open.prompt.id },
+        ...task === undefined ? {} : { task },
+        ...ofAgent
+      };
+      changes.push({ type: Message, message: placed });
+      if (placed.type === ToolCall && agentTools.includes(placed.name))
+        agentCalls.add(placed.callId);
+      if (placed.type === ToolResult && agentCalls.has(placed.callId) && !String(placed.output).startsWith(asyncLaunch))
+        changes.push(...endCall(placed.callId, row.at, undefined, placed.isError ? "failed" : "completed"));
+      if (placed.type === ToolResult && placed.name === stopTool && !placed.isError && typeof placed.input["task_id"] === "string") {
+        const stopped = tasks.get(placed.input["task_id"]);
+        if (stopped !== undefined)
+          changes.push(...close(stopped, row.at, "killed"));
+      }
+      if (placed.type === Note && placed.from.type === Task)
+        changes.push(...notified(textOf(row.content), row.at));
+    }
+    return changes;
+  };
   return {
     add(row, task) {
-      const changes = [];
-      if (task === undefined && context === 0)
-        changes.push(...startContext(row.at));
-      if (task === undefined && row.entrypoint !== undefined)
-        isHeadless = headlessEntrypoint.test(row.entrypoint);
-      if (task === undefined && row.type === "system")
-        metadata = sessionMetadataOf(textOf(row.content)) ?? metadata;
-      if (task === undefined && row.type === "system" && row.name === "turn_duration")
-        return [...changes, ...endTurn(row.at)];
-      if (row.type === "system" && row.name === "compact_boundary")
-        return [...changes, ...task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at)];
-      const owner = task === undefined ? undefined : tasks.get(task);
-      const placedIn = owner?.context ?? context;
-      const agent = task === undefined ? agentType : owner?.agentType;
-      const ofAgent = agent === undefined ? {} : { agentType: agent };
-      for (const unplaced of messagesOf(row, task !== undefined)) {
-        if (task === undefined && unplaced.type === Note)
-          device = deviceOf(unplaced) ?? device;
-        if (unplaced.type === Prompt) {
-          changes.push(...task === undefined ? endTurn(row.at) : endTaskTurn(task, row.at));
-          const ranOn = task === undefined ? device : owner?.device;
-          const opened = { prompt: { ...unplaced, session: start.session, context: placedIn, turn: unplaced.id, ...task === undefined ? {} : { task }, ...ofAgent }, context: placedIn, openedAt: row.at, ...owner?.closedAt === undefined ? {} : { closedAt: owner.closedAt }, ...ranOn === undefined ? {} : { device: ranOn } };
-          if (task === undefined)
-            turn = opened;
-          else
-            taskTurns.set(task, opened);
-          changes.push({ type: TurnStart, turn: opened });
-          if (task === undefined && goal === undefined)
-            changes.push(...changeGoal(unplaced.text));
-        }
-        const open = task === undefined ? turn : taskTurns.get(task);
-        const call = unplaced.type === ToolResult ? openCalls.get(unplaced.callId) : undefined;
-        if (unplaced.type === ToolCall)
-          openCalls.set(unplaced.callId, { name: unplaced.name, input: unplaced.input, cwd: unplaced.cwd });
-        if (unplaced.type === ToolResult)
-          openCalls.delete(unplaced.callId);
-        const placed = {
-          ...unplaced,
-          ...call,
-          session: start.session,
-          context: placedIn,
-          ...open === undefined ? {} : { turn: open.prompt.id },
-          ...task === undefined ? {} : { task },
-          ...ofAgent
-        };
-        changes.push({ type: Message, message: placed });
-        if (placed.type === ToolCall && agentTools.includes(placed.name))
-          agentCalls.add(placed.callId);
-        if (placed.type === ToolResult && agentCalls.has(placed.callId) && !String(placed.output).startsWith(asyncLaunch))
-          changes.push(...endCall(placed.callId, row.at, undefined, placed.isError ? "failed" : "completed"));
-        if (placed.type === ToolResult && placed.name === stopTool && !placed.isError && typeof placed.input["task_id"] === "string") {
-          const stopped = tasks.get(placed.input["task_id"]);
-          if (stopped !== undefined)
-            changes.push(...close(stopped, row.at, "killed"));
-        }
-        if (placed.type === Note && placed.from.type === Task)
-          changes.push(...notified(textOf(row.content), row.at));
+      if (task !== undefined)
+        return place(row, task);
+      const waiting = held;
+      if (waiting !== undefined && isSilent(row))
+        return place(row, undefined);
+      held = undefined;
+      if (waiting !== undefined && isRunOf(waiting, row))
+        return place(row, undefined);
+      const before = waiting === undefined ? [] : place(waiting, undefined);
+      if (isTypedCommand(row)) {
+        held = row;
+        return before;
       }
-      return changes;
+      return [...before, ...place(row, undefined)];
+    },
+    get held() {
+      return held;
     },
     startTask(data) {
       if (tasks.has(data.id))
@@ -1622,7 +1685,8 @@ function createConversation(start) {
         endedCalls: Object.fromEntries(endedCalls),
         tasks: Object.fromEntries(tasks),
         taskTurns: Object.fromEntries(taskTurns),
-        openCalls: Object.fromEntries(openCalls)
+        openCalls: Object.fromEntries(openCalls),
+        ...held === undefined ? {} : { held }
       };
     }
   };
@@ -3212,12 +3276,20 @@ function installBefore({ claude, router, hooks }) {
   const refusedFor = (kind, name, allowed) => `This agent may use only these ${kind}: ${allowed.join(", ")}. ${name} is not one of them.`;
   const asked = async (event, change, decide) => await decide(event, change) ?? {};
   const message = (where, unplaced, task, isInTurn = true, agentType) => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) });
-  const submitted = (e) => (where) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false) }, undefined, false);
-  const received = (e) => (where) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: "session" } }, agentOf(e.agentId), false);
+  const submitted = (e) => (where) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false);
+  const received = (e) => (where) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: "session" }, images: [] }, agentOf(e.agentId), false);
   const refusedOnFailure = (event, change, error, next) => next.called ? undefined : failedBefore(event, change, error)?.refuse;
   const toolCalled = (e, cwd) => (where) => message(where, { id: MessageId.parse(e.tool_use_id), at: now(), type: ToolCall, callId: e.tool_use_id, name: e.tool, input: toolInputOf(e), cwd, files: noFiles }, agentOf(e.agentId));
   const cwdOf = async (agentId) => (agentId === undefined ? undefined : agentFolders.get(agentId)) ?? await claude.session.cwd();
   const startedTask = (e, where) => ({ id: unsavedTask, title: e.description, ...ownerOfSpawn(e.subagentType, where.session), model: e.model ?? e.parentModel, openedBy: e.tool_use_id, openedAt: now(), ...e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }, context: where.context });
+  const withListedSkills = (e, allowed) => {
+    if (allowed === undefined)
+      return e;
+    const kept = skillEntriesOf(e.text).filter(({ name }) => name === undefined || allowed.includes(name));
+    return { ...e, text: kept.map(({ lines }) => lines.join(`
+`)).join(`
+`) };
+  };
   const attachmentOf = (e) => {
     if (e.type === "nested_memory")
       return { event: InstructionFile, found: { id: unsavedMessage, at: now(), type: InstructionFile, path: instructionPathOf(e.text), text: e.text, isRule: isRulePath(instructionPathOf(e.text)) } };
@@ -3321,7 +3393,8 @@ function installBefore({ claude, router, hooks }) {
       const answer = await asked(Skill, message(where, { id: unsavedMessage, at: now(), type: Skill, name: e.skill, text: e.text }, undefined), fold(next.signal));
       return answer.text === undefined ? next(e) : { text: answer.text };
     }),
-    router.add("prompt.attachment", async (e, next) => {
+    router.add("prompt.attachment", async (given, next) => {
+      const e = given.type === "skill_listing" ? withListedSkills(given, await allowedOf("skills", given.agentId)) : given;
       const attachment = attachmentOf(e);
       if (attachment === undefined || !await wants(attachment.event))
         return next(e);
@@ -3348,9 +3421,10 @@ function installBefore({ claude, router, hooks }) {
       const texts = new Map;
       const decide = fold(next.signal);
       for (const [part, unplaced] of found.entries()) {
-        if (!wanted.has(unplaced.type))
+        const event = appended.find((each) => each === unplaced.type);
+        if (event === undefined || !wanted.has(event))
           continue;
-        const answer = await asked(unplaced.type, message(where, unplaced, agentOf(e.agentId)), decide);
+        const answer = await asked(event, message(where, unplaced, agentOf(e.agentId)), decide);
         if (answer.text !== undefined)
           texts.set(part, answer.text);
       }
@@ -3449,7 +3523,7 @@ function installBefore({ claude, router, hooks }) {
       const text = open?.text ?? prompt;
       if (text === undefined)
         return next(e);
-      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task } }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal));
+      const answer = await asked(Prompt, message(where, { id: open?.id ?? unsavedMessage, at: now(), type: Prompt, text, from: open?.from ?? { type: Task }, images: open?.images ?? [] }, AgentId.parse(e.agent_id), false, where.tasks[e.agent_id]?.agentType ?? e.agent_type), fold(next.signal));
       return withNote(await next(e), answer.note);
     }),
     router.add("classic.SubagentStop", async (e, next) => {
@@ -3564,6 +3638,18 @@ async function foldAnswers(method, takes, ends, change, askers, report, applied 
   }
   return result;
 }
+function skillEntriesOf(text) {
+  const entries = [{ lines: [] }];
+  for (const line of text.split(`
+`)) {
+    const name = /^- ([^\s:(]+)(?: \([^)]*\))?:/.exec(line)?.[1];
+    if (name !== undefined)
+      entries.push({ name, lines: [line] });
+    else
+      entries.at(-1)?.lines.push(line);
+  }
+  return entries.filter(({ name, lines }) => name !== undefined || lines.length > 0);
+}
 
 // node_modules/@cmodjs/core/runtime/device.js
 var cmodAppId = "1fd8a8ee972047c4a89640fd51048522";
@@ -3648,13 +3734,15 @@ function processOf(data) {
   if (data.process === undefined)
     return;
   const { pid, startedAt } = data.process;
+  const jobs = data.process.jobs ?? [];
   return {
     id: data.process.id ?? ProcessId.of(pid, startedAt),
     pid,
     startedAt,
     status: data.process.status ?? "starting",
     ...data.process.statusSince === undefined ? {} : { statusSince: data.process.statusSince },
-    hasBackgroundWork: data.process.hasBackgroundWork === true,
+    jobs,
+    hasBackgroundWork: jobs.length > 0 || data.process.hasBackgroundWork === true,
     runner: data.process.runner ?? { kind: "detached" },
     isOwned: data.process.isOwned === true
   };
@@ -4085,6 +4173,7 @@ var providersInterface = "cmod/Providers";
 var storeInterface = "cmod/Store";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
+var boardInterface = "cmod/Board";
 var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
 var providerActs = { provide: "$/provide", unprovide: "$/unprovide", providers: "$/providers", provider: "$/provider", call: "$/call", link: "$/link" };
 var providerHoldMs = hookMs / 4;
@@ -4100,6 +4189,14 @@ function isHeardAt(listening, args, payload) {
   if (wanted.some((each, index) => each !== undefined && each !== "*" && each !== args[index]))
     return false;
   return listening.matcher === undefined || matches(payload, receivedMatcher(listening.matcher));
+}
+var cancellableMark = Symbol("cancellable");
+function argumentsOf(run, params, signal) {
+  const given = Array.isArray(params) ? params : [];
+  if (!(cancellableMark in run))
+    return given;
+  const own = Math.max(run.length - 1, 0);
+  return [...given.slice(0, own), ...Array(Math.max(own - given.length, 0)), signal];
 }
 var keptEvents = 500;
 function interfaceServer({ implementations, onListen, extraMethod, hears = () => true }) {
@@ -4149,7 +4246,7 @@ ${event}`;
       const run = implementation === undefined ? undefined : Object.hasOwn(implementation, method.slice(dot + 1)) ? implementation[method.slice(dot + 1)] : undefined;
       if (run === undefined)
         throw new RpcError(rpcCodes.methodNotFound, `This program answers no ${method}.`);
-      return run(...Array.isArray(params) ? params : []);
+      return run(...argumentsOf(run, params, signal));
     },
     emit(name, event, payload, args = []) {
       const key = keyOf(name, event);
@@ -6822,7 +6919,7 @@ function hookAnswerOf(name, named, answer) {
     return defined({ displayContent: answer["text"] });
   return refuse === undefined ? undefined : { block: refuse };
 }
-function resultOf(where, call, answered) {
+function resultOf2(where, call, answered) {
   const base = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...where.turn === undefined ? {} : { turn: where.turn.prompt.id }, callId: "", name: call.name, input: call.input, cwd: call.cwd, files: noFiles };
   if (answered.deny !== undefined)
     return { ...base, output: answered.deny, isError: true };
@@ -6894,12 +6991,49 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     take(rowOfAppend({ uuid: appended.uuid, door: "note", origin: { kind: "plugin", name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ""), undefined).catch((error) => report("append", "Missed a message", error));
     return claude.prompt.submit({ text: line });
   };
+  const reportedJobs = new Map;
+  const jobOf = (summary) => ({
+    id: summary.id,
+    type: summary.type,
+    status: summary.status,
+    description: summary.description,
+    ...summary.command === undefined ? {} : { command: summary.command },
+    ...summary.agent_type === undefined ? {} : { agentType: summary.agent_type },
+    ...summary.server === undefined ? {} : { server: summary.server },
+    ...summary.tool === undefined ? {} : { tool: summary.tool },
+    ...summary.name === undefined ? {} : { name: summary.name }
+  });
+  const jobsNow = () => {
+    const reported = [...reportedJobs.values()].flat();
+    const known = new Set(reported.map((job) => job.id));
+    const tracked = openTasks().filter((task) => !known.has(task.id)).map((task) => ({ id: task.id, type: "subagent", status: "running", description: task.title, ...task.agentType === undefined ? {} : { agentType: task.agentType }, startedAt: task.openedAt }));
+    return [...reported, ...tracked];
+  };
+  const reportJobs = (agent, summaries) => {
+    if (summaries === undefined)
+      return;
+    reportedJobs.set(agent, summaries.map(jobOf));
+    tellStatus();
+  };
+  const endJobOf = (row) => {
+    const text = textOf(row.content).trim();
+    if (!text.startsWith("<task-notification"))
+      return;
+    const id = tagOf(text, "task-id");
+    if (id === undefined)
+      return;
+    for (const [agent, jobs] of reportedJobs)
+      if (jobs.some((job) => job.id === id))
+        reportedJobs.set(agent, jobs.filter((job) => job.id !== id));
+    tellStatus();
+  };
   const tellStatus = () => {
     if (session === "")
       return;
     const open = [...openCalls.values()].at(-1);
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) };
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: openTasks().length > 0, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode } });
+    const jobs = jobsNow();
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode } });
   };
   const heardMode = (e) => {
     if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode)
@@ -7072,7 +7206,10 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     await claude.store.delete(carriesOnKey());
     await claude.prompt.submit({ text: carriedOn(command) });
   };
-  router.add("classic.Stop", async (e, next) => endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } })(await next(e), next.signal.aborted));
+  router.add("classic.Stop", async (e, next) => {
+    reportJobs("", e.background_tasks);
+    return endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } })(await next(e), next.signal.aborted);
+  });
   router.add("classic.StopFailure", async (e, next) => {
     const text = e.error_details ?? e.last_assistant_message ?? String(e.error);
     failedWith = text;
@@ -7082,7 +7219,10 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     }
     return endTurn({ reason: "failed", failure: text })(await next(e));
   });
-  router.add("classic.SubagentStop", async (e, next) => endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted));
+  router.add("classic.SubagentStop", async (e, next) => {
+    reportJobs(e.agent_id, e.background_tasks);
+    return endTurn({ reason: "answered", ...e.last_assistant_message === undefined ? {} : { answer: e.last_assistant_message } }, AgentId.parse(e.agent_id))(await next(e), next.signal.aborted);
+  });
   router.add("classic.Stop", async (e, next) => {
     const below = await next(e);
     if (below.block === undefined && !next.signal.aborted) {
@@ -7626,6 +7766,7 @@ ${target}`;
         dispatch(conversation.add(each, task));
       return;
     }
+    endJobOf(row);
     dispatch(conversation.add(row, task));
     if (task !== undefined || row.type !== "system" || row.name !== "turn_duration" || lastTurn === undefined)
       return;
@@ -7804,7 +7945,7 @@ ${target}`;
     if (action === "visit" || action === "delete")
       return actOn(session, action, input, { caller });
     const { name, input: toolInput } = input;
-    return resultOf(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.agent.call({ tool: name, input: toolInput }));
+    return resultOf2(place(), { name, input: toolInput, cwd: await claude.session.cwd() }, await claude.agent.call({ tool: name, input: toolInput }));
   };
   const abortTurn = async (input, task) => {
     const turnId = engineTurns.get(task ?? "");
@@ -8416,6 +8557,40 @@ function createListing({ claude, files, places, watches, run, report }) {
   };
 }
 
+// node_modules/@cmodjs/core/runtime/board.js
+function createModBoard({ served, session }) {
+  const proof = ({ epoch, token }) => ({ epoch, token });
+  return {
+    post: async (channel, input) => served().post(await session(), channel, input),
+    reply: async (id, input) => served().reply(await session(), id, input),
+    edit: async (id, text, options) => served().edit(await session(), id, text, options),
+    label: async (id, change) => served().label(await session(), id, change),
+    react: async (id, emoji, options) => served().react(await session(), id, emoji, options),
+    schedule: async (target, input) => served().schedule(await session(), target, input),
+    thread: async (id, range) => served().thread(await session(), id, range),
+    threads: async (query) => served().threads(await session(), query),
+    tasks: {
+      create: async (target, input) => served().tasksCreate(await session(), target, input),
+      list: async (query) => served().tasksList(await session(), query),
+      claim: async (target, options) => served().tasksClaim(await session(), target, options),
+      renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
+      complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
+      fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
+      block: async (target, reason, options) => typeof target === "string" ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) }),
+      unblock: async (id) => served().tasksUnblock(await session(), id),
+      cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
+      assign: async (id, actor) => served().tasksAssign(await session(), id, actor)
+    },
+    inbox: {
+      items: async (query) => served().inboxItems(await session(), query),
+      mark: async (id, options) => served().inboxMark(await session(), id, options),
+      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
+      follow: async (target) => served().inboxFollow(await session(), target)
+    },
+    poll: async (query) => served().poll(await session(), query)
+  };
+}
+
 // node_modules/@cmodjs/core/runtime/metadata.js
 var updateTries = 5;
 function resolvedPath(path, places) {
@@ -8440,7 +8615,7 @@ function createModFiles({ name, served, places, report }) {
     async find(glob) {
       const patterns = (typeof glob === "string" ? [glob] : glob).map((pattern) => resolvedPath(pattern, places));
       const found = await served().find([...patterns]);
-      return found.map(({ path, name: declared, description, body, metadata, error, errorLine }) => {
+      return found.map(({ path, name: declared, description, body, metadata, data, error, errorLine }) => {
         if (error !== undefined && errorLine !== undefined && !logged.has(error))
           report({ id: `metadata:${path}`, message: `Skips the metadata of ${path}`, description: error });
         if (error !== undefined)
@@ -8451,6 +8626,7 @@ function createModFiles({ name, served, places, report }) {
           ...description === undefined ? {} : { description },
           ...body === undefined ? {} : { body },
           metadata: ownOf(metadata),
+          data,
           ...error === undefined ? {} : { error }
         };
       });
@@ -11974,6 +12150,7 @@ async function createMod(definition, runtime) {
         await toaster.copy(text);
       }
     },
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id() }),
     mods: {
       isLoaded: async (name) => await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } }) === true
     },
@@ -12851,7 +13028,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13284,7 +13461,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17285,7 +17462,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17399,7 +17576,8 @@ function hasTag(source) {
   return source.split(/(`+[^`]*?`+)/).some((part, index) => index % 2 === 0 && tagged.test(part));
 }
 function asMarkdown(source) {
-  return source.split(/(`+[^`]*?`+)/).map((part, index) => index % 2 === 1 ? part : part.replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`)).join("");
+  const spans = [];
+  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
 }
 function paragraphOf(node, look = {}) {
   return Text({ wrap: "wrap", children: runsOf2(segmentsOf(node.children ?? [], look)) });
@@ -17418,7 +17596,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -17560,7 +17738,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17676,7 +17854,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17753,7 +17931,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -17943,7 +18121,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18229,7 +18407,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18259,7 +18437,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -18805,7 +18983,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-CoS8af/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-cwSxSg/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

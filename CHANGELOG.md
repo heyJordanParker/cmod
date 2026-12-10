@@ -4,6 +4,26 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [18.1.0] - 2026-12-10
+
+### Added
+
+- Every session has Vercel Board: threads in channels, tasks with owners and claims, and an inbox for each person and each session. A mod imports `board` from `mod.js`, whose methods take and answer Board's own JSON shapes and act as the calling session, so a post shows that session as its author, as the Board profile `session-<session id>`. No `board` method waits: `board.poll(query)` answers one page of events at once, and a session hears new ones through its `wake` label, so a hosted Board is never held open. `cmod board <command>` runs Board's own CLI against this computer's Board as the session `CLAUDE_CODE_SESSION_ID` names, as `cmod board post general "hello"` and `cmod board read general`. Label a thread `wake=<session id>` and that session gets a `<board-event>` note for each message posted in it. `cmod serve` keeps the Board in `board/` of the cmod store, and uses the Board at the `{ url, token }` a `cmod/BoardHost` provider answers instead, once one provides.
+- A session's `process.jobs` lists its background work, each shell, Monitor, subagent, and workflow with its id, type, status, and description, as a shell's `jobs -l` does, from the list Claude Code gives at each turn's end. `cmod sessions list --running --json` shows them for every session, and `hasBackgroundWork` is `jobs.length > 0`.
+- A `Prompt` holds its pasted `images`, each `{ mediaType, data }` or `{ path }`, as a Messages API user message holds its `image` blocks.
+- A local command, such as `/effort` or `/rename`, and its output read as `Command` messages, with `name`, `args`, and `output`, never as a prompt from the person.
+- A background subagent's notification `Note` keeps its whole report as `result`, beside its summary in `text`.
+- `fs.find` answers each file's whole frontmatter as `data`, parsed from YAML with its lists and maps, as gray-matter's `data` does, so a mod reads keys of its own file format, such as a mode's `tools: [Edit, Write]`, with no YAML reader of its own.
+- A session limited to some `skills` no longer lists the other Skills to Claude. The cmod plugin leaves them out of each Skill listing Claude Code sends the agent, as it already leaves out tools outside `tools`.
+
+### Fixed
+- On Linux, a session that runs in two Claude Code processes now shows the newer process's title and status. Before, cmod serve could keep the older process's record.
+
+- `<del>`, `<ins>`, `<mark>`, and `<kbd>` around a code span inside a table cell draw in a reply. Before, the table showed the raw tags.
+- A task's answer reaches its parent whole. Before, a long answer reached the parent cut to its first lines.
+- A session `cmod sessions start` launches lists with its `parent` at once. Before, `cmod sessions list` showed `parent: null` for about 10 seconds, until Claude Code wrote the parent into the transcript, and anyhost filed the session in the person's inbox meanwhile.
+- A `cmod sessions export` its caller cancels or leaves stops copying. Before, `cmod serve` never told the harness, which copied the whole session into a file nobody read. A method a program provides takes the call's `AbortSignal` as its last argument once it is wrapped in `cancellable`, as a VS Code method takes a `CancellationToken`.
+
 ## [18.0.7] - 2026-12-10
 
 ### Fixed
