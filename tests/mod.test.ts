@@ -2189,6 +2189,14 @@ test('forkParent names the session whose last turn ended on this conversation, a
   expect(asked).toEqual([{ last: 8 }, { last: 8 }])
 })
 
+test('forkParent names the source cmod forked this session from, as the session was started with it, before any match of its newest messages', async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  tested.fakes.session.messages = async () => Promise.reject(new Error('forkParent read the newest messages'))
+  tested.fakes.settings.read = async () => ({ enabledPlugins: { 'cmod@fixtures': true }, env: { CMOD_TASK: JSON.stringify({ session: '', title: 'Copy', forkedFrom: 'c5fb1261-0000-4000-8000-000000000001', openedBy: '', openedAt: '2026-12-11T19:48:00.000Z', isBackground: true }) } })
+
+  expect(await tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null })).toEqual({ value: 'c5fb1261-0000-4000-8000-000000000001' })
+})
+
 test("forkParent reads one list of the store's keys and no stored value, however many sessions kept a tip, so every mod of a fork loads its state at once", async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
   const conversation = [

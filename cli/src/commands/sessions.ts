@@ -509,17 +509,19 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'start' && rest.length === 1 && typeof values['fork'] === 'string') {
     const elsewhere = ['harness', 'cwd'].filter((key) => values[key] !== undefined)
     if (elsewhere.length > 0 && values['device'] === undefined) throw new Error(`cmod sessions start --fork runs the copy in the folder and harness of the session it copies, so it takes --${elsewhere.join(' and --')} only with --device, which starts the fork fresh on that device.`)
+    const forkPluginDirs = pluginDirsOf(values)
+    if (forkPluginDirs !== undefined && values['device'] !== undefined) throw new Error('cmod sessions start --fork --plugin-dir loads folders of this computer, so it takes no --device.')
     const source = await resolved(values['fork'])
-    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...givenMetadata('start') }
+    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
     const forkedOnDevice = Object.fromEntries(Object.entries(fork).filter(([field]) => field !== 'at'))
     const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     const forkHere = async () => {
       const reached = await ask<SessionData | undefined>(conversationMethods.session, { session: source })
       if (reached === undefined || !hasTranscript(source, reached.project)) throw new Error(`session ${source} has no conversation on this computer to fork, so run cmod sessions start --fork on the computer that holds it. cmod sessions list names each session's device.`)
-      const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project })) as unknown as SessionData
+      const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project, ...(own === undefined ? {} : { parent: own }) })) as unknown as SessionData
       return { id: started.id, title: started.title, forkedFrom: source, ...(started.model === '' ? {} : { model: started.model }), openedBy: '', openedAt: started.startedAt, isBackground: true }
     }
-    const forked = own !== undefined ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere() : await startForked(forkedOnDevice)
+    const forked = own !== undefined && forkPluginDirs === undefined ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere() : await startForked(forkedOnDevice)
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
