@@ -1022,7 +1022,7 @@ test("an app that asks for the views of a session that runs on this computer wit
   serve.close()
 })
 
-type Echo = { readonly mod: string; readonly program?: string; readonly device?: { readonly id: DeviceId; readonly name: string }; echo(text: string): Promise<string>; onChange(listener: (change: { readonly text: string }) => void): unknown }
+type Echo = { readonly mod: string; readonly program?: string; readonly device?: { readonly id: DeviceId; readonly name: string }; echo(text: string): Promise<string>; onChange(listener: (change: { readonly text: string }) => void): { remove(): void } }
 
 const macDevice = { id: DeviceId.parse('mac-id'), name: 'mac' }
 
@@ -2102,6 +2102,35 @@ test('a session handed a prompt whose turn has not started reads running, so the
   serve.close()
 })
 
+test("a session cmod started on a prompt, or handed a prompt by mail, reads running until a turn begins after it, though Claude Code's own record says ready", async () => {
+  const watched = watchedMail()
+  const record = { ...sessionNamed('worker', true), process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' } }
+  const { serve, fetch, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? record : undefined), start: async () => ({ id: SessionId.parse('worker'), title: 'Count', openedBy: '', openedAt: '2026-11-20T10:00:00.000Z', isBackground: true }) } as never,
+  })
+  const { app, send } = appOn(fetch)
+  const status = async () => (await app.request<{ readonly process: { readonly status: string } }>(methodName(sessionsInterface, 'session'), ['worker'])).process.status
+  const worker = heldBy(fetch, 'worker')
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Count', prompt: 'Count to 200.', cwd: '/work/app', id: 'worker' }])
+  const unregistered = await status()
+  await worker.holdAsking()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  const registered = await status()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  const answered = await status()
+  await send('worker', { type: 'prompt', text: 'Count again.' })
+  await watched.deliveredTimes(1)
+  const mailed = await status()
+
+  expect({ unregistered, registered, answered, mailed }).toEqual({ unregistered: 'running', registered: 'running', answered: 'ready', mailed: 'running' })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test('a session whose cmod plugin does not ask mail, such as an older one, gets its mail delivered with no askMail', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
@@ -2980,6 +3009,26 @@ test("a device whose cmod serve starts again links again over the message channe
   expect(after).toBe('devbox again heard ping')
   expect(await heard).toBe('eu-3')
   expect([...devices.mac.reported, ...again.reported]).toEqual([])
+  await devices.close()
+})
+
+test('a device linked through a cmod/Devices provider drops the moment that provider stops, so nothing sent to it afterwards fills the Log', async () => {
+  const devices = linkedDevices()
+  const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })
+  program.served.provide('demo/Echo', { echo: (text: string) => `devbox heard ${text}` })
+  await program.client.request('$/providers', { interface: 'demo/Echo' })
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const [echo] = (await session.mod.providers('demo/Echo')) as unknown as readonly Echo[]
+  const listening = echo?.onChange(() => undefined)
+
+  await devices.relays.mac.client.close()
+  listening?.remove()
+  const left = await session.mod.providers('demo/Echo')
+  await isDoneWithin(() => devices.mac.reported.length > 0)
+
+  expect(left).toEqual([])
+  expect(devices.mac.reported).toEqual([])
   await devices.close()
 })
 

@@ -380,10 +380,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
-        const launch = launchedSession(session)
-        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true }) ?? launch
+        const launch = record === undefined ? launchedSession(session) : (launched.delete(session), undefined)
+        const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
+        const found = launch === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...launch, ...indexed, isRunning: true, metadata: { ...indexed?.metadata, ...launch.metadata }, ...(launch.forkedFrom === undefined ? {} : { forkedFrom: launch.forkedFrom }) }
         if (found === undefined) return undefined
-        return sessionData(launch === undefined || found.forkedFrom !== undefined || launch.forkedFrom === undefined ? found : { ...found, forkedFrom: launch.forkedFrom }, here, visits, records, told)
+        return sessionData(found, here, visits, records, told)
       },
       async indexed(session) {
         await index.indexSessions([session])
@@ -554,7 +555,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const readRunning = (next: readonly Running[]) => {
     running = next.toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
-    for (const session of read.keys()) void board.openSession(session).catch(reportBoard)
+    for (const session of read.keys()) {
+      launched.delete(session)
+      void board.openSession(session).catch(reportBoard)
+    }
     if (isBaseline) {
       known = read
       return

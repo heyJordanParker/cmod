@@ -4,6 +4,24 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.4.0] - 2026-12-11
+
+### Added
+
+- A Board label filter takes `!key` for a thread that lacks the label, and `key!=a|b` for a thread whose label is none of those values or is missing, in `cmod board threads`, `tasks`, `tasks claim --ready`, `inbox`, and the `board` import. A mod that provides `cmod/Board` for its own channels gets the filter as written.
+
+### Changed
+
+- A mod built on `@cmodjs/core` 20.4.0 needs cmod 20.4.0, and `cmod check` writes `>=20.4.0`, because its `before` listeners await cmod calls only on the 20.3.0 cmod plugin and its negated label filters run only in the 20.4.0 `cmod serve`. Before, `cmod check` wrote `>=20.2.0`.
+
+### Fixed
+
+- A session reads `running` from the moment cmod hands it a prompt, at `sessions.start` or by mail, until a turn ends after that prompt. Before, a session still loading its start prompt read `ready` for 20 seconds or more, so `cmod sessions wait --condition ready` returned before the prompt's turn began.
+- Mail a `beforeMail` listener redirects to a session it just started reaches that session once it is up. Before, a fork that was still starting read as ended, so the mail woke a second copy of it, which branched away and took the mail, and the fork's parent heard that it ended before it answered.
+- A fork that is still starting reads the `metadata` `sessions.start` gave it.
+- The test kit's fork that `sessions.start` started as an `agentType` reads that `agentType`, as a live fork does.
+- A device linked through a program's `cmod/Devices` provider, such as anyhost's, drops the moment that program stops. Before, cmod serve kept the link until it listed the devices again, and every message it tried to send meanwhile added a `carried no message` warning to the Log, hundreds at each anyhost restart.
+
 ## [20.3.1] - 2026-12-11
 
 ### Fixed

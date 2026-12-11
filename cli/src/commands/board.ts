@@ -18,7 +18,7 @@ ${summary}
 
 Messages:
   read [<channel>|<id>]             the latest threads, a channel's, or one thread whole
-                                    [--label k[=v|w]]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
+                                    [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
   post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--no-sync] [--idempotency-key <key>]
   reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--after <id>] [--idempotency-key <key>]
   edit <id> [<text>]                change a message's text [--file <path>|-] [--if-revision n]
@@ -31,9 +31,9 @@ Messages:
   schedules [<id>] [--channel <channel>] [--all]
 
 Tasks:
-  tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]] [--for <profile>] [--after <page>] [--limit n]
+  tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <profile>] [--after <page>] [--limit n]
   tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--claim [--lease 15m]]
-  tasks claim <id>                  or --ready <channel> [--label k=v] [--from <owner>]... [--wait 10m]; [--lease 15m]
+  tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]
   tasks complete <id> [<result>]
   tasks fail <id> <reason>
@@ -43,7 +43,7 @@ Tasks:
   tasks assign <id> [<profile>|--pool]
 
 Inbox:
-  inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]] [--before <page>] [--limit n]
+  inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
   inbox mark <id> [--unread]
   inbox snooze <id> --until <time|duration>
   inbox unsnooze <id>
@@ -399,7 +399,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
     }
     case 'claim': {
       const lease = seconds(values.lease, 'lease')
-      const target = values.ready !== undefined ? { channel: values.ready, ...(values.label === undefined ? {} : { label: labelsOf(values.label) as Record<string, string> }), ...(values.from === undefined ? {} : { from: values.from }), ...(values.wait === undefined ? {} : { wait: seconds(values.wait, 'wait') as number }), ...(lease === undefined ? {} : { lease }) } : first
+      const target = values.ready !== undefined ? { channel: values.ready, ...(values.label === undefined ? {} : { label: values.label }), ...(values.from === undefined ? {} : { from: values.from }), ...(values.wait === undefined ? {} : { wait: seconds(values.wait, 'wait') as number }), ...(lease === undefined ? {} : { lease }) } : first
       if (target === undefined) throw new Error("cmod board tasks claim takes a task's id, or --ready <channel>.")
       const claim = await board.tasksClaim(as, target, lease === undefined ? {} : { lease })
       if (claim === null) {

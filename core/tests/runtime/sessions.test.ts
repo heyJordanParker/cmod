@@ -312,6 +312,16 @@ test('a session sessions.start started in a folder reads the agent type it was s
   expect((await sessions.get(started.id)).agentType).toBe('cto')
 })
 
+test('a fork sessions.start starts as an agent type with a model reads both back, as a live fork does', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
+  await tested.start()
+
+  const started = await sessions.start({ fork: { source: sessions.current.id }, title: 'Answer the probe', agentType: 'recallprobe', model: 'claude-haiku-5-5' })
+  const read = await sessions.get(started.id)
+
+  expect({ agentType: read.agentType, model: read.model, forkedFrom: read.forkedFrom }).toEqual({ agentType: 'recallprobe', model: 'claude-haiku-5-5', forkedFrom: sessions.current.id })
+})
+
 test('a beforeMail listener awaits sessions.start for a fork and redirects the mail to it', async () => {
   const tested = testMod(
     defineMod({

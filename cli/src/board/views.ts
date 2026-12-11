@@ -72,7 +72,7 @@ export function eventView(entry: BoardEntry, cursor: string, message: BoardMessa
   } as BoardEvent
 }
 
-export type LabelFilter = readonly [key: string, values: readonly string[] | null]
+export type LabelFilter = { readonly key: string; readonly values: readonly string[] | null; readonly isNegated: boolean }
 
 export type Filters = {
   readonly channel?: string
@@ -83,15 +83,18 @@ export type Filters = {
   readonly text?: string
 }
 
-const labelFilterShape = /^[a-z0-9][a-z0-9_.-]*(=.*)?$/
+const labelFilterShape = /^(?:!(?<lacking>[a-z0-9][a-z0-9_.-]*)|(?<key>[a-z0-9][a-z0-9_.-]*)(?:(?<not>!?)=(?<values>.*))?)$/
+
+const labelFilterError = 'label filters look like key, key=value, key=a|b, !key, or key!=a|b'
 
 export function labelFiltersOf(label: unknown): LabelFilter[] {
   if (label === undefined) return []
-  const written = Array.isArray(label) ? label : typeof label === 'string' ? [label] : typeof label === 'object' && label !== null ? Object.entries(label).map(([key, value]) => `${key}=${String(value)}`) : refuse('invalid_request', 400, 'label filters look like key, key=value, or key=a|b')
+  const written = Array.isArray(label) ? label : typeof label === 'string' ? [label] : typeof label === 'object' && label !== null ? Object.entries(label).map(([key, value]) => `${key}=${String(value)}`) : refuse('invalid_request', 400, labelFilterError)
   return written.map((each) => {
-    if (typeof each !== 'string' || !labelFilterShape.test(each)) return refuse('invalid_request', 400, 'label filters look like key, key=value, or key=a|b')
-    const equals = each.indexOf('=')
-    return equals === -1 ? [each, null] : [each.slice(0, equals), each.slice(equals + 1).split('|')]
+    const parts = typeof each === 'string' ? labelFilterShape.exec(each)?.groups : undefined
+    if (parts === undefined) return refuse('invalid_request', 400, labelFilterError)
+    if (parts['lacking'] !== undefined) return { key: parts['lacking'], values: null, isNegated: true }
+    return { key: parts['key'] as string, values: parts['values'] === undefined ? null : parts['values'].split('|'), isNegated: parts['not'] === '!' }
   })
 }
 
@@ -106,7 +109,9 @@ export const hasCriteria = (filters: Filters): boolean => Object.keys(filters).l
 
 export const inChannel = (channel: string, wanted: string): boolean => (wanted.endsWith('/') ? channel === wanted.slice(0, -1) || channel.startsWith(wanted) : channel === wanted)
 
-const labelHolds = (labels: Labels, [key, values]: LabelFilter) => (values === null ? key in labels : labels[key] !== undefined && values.includes(labels[key]))
+const labelHolds = (labels: Labels, { key, values }: LabelFilter) => (values === null ? key in labels : labels[key] !== undefined && values.includes(labels[key]))
+
+export const labelsHold = (filters: readonly LabelFilter[], message: Message, root: Message): boolean => filters.every((filter) => (labelHolds(message.labels, filter) || labelHolds(root.labels, filter)) !== filter.isNegated)
 
 export function mentionsOf(text: string): Set<string> {
   const outside = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
@@ -131,7 +136,7 @@ export function matches(message: Message, root: Message, filters: Filters, calle
     if (!wanted.some((each) => mentioned.has(each))) return false
   }
   if (filters.text !== undefined && !message.text.toLowerCase().includes(filters.text.toLowerCase())) return false
-  return (filters.label ?? []).every((filter) => labelHolds(message.labels, filter) || labelHolds(root.labels, filter))
+  return labelsHold(filters.label ?? [], message, root)
 }
 
 export function entryMessage(log: Log, entry: BoardEntry): Message | undefined {

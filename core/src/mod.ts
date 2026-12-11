@@ -217,7 +217,7 @@ export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, 
 
 export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
 
-export type BoardClaimTarget = string | { channel: string; label?: Record<string, string>; from?: string[]; wait?: number; lease?: number; token?: string }
+export type BoardClaimTarget = string | { channel: string; label?: Record<string, string> | string[]; from?: string[]; wait?: number; lease?: number; token?: string }
 
 export type BoardEventsQuery = BoardFilters & { after?: string; wait?: number; all?: boolean; last?: number }
 

@@ -181,6 +181,25 @@ test('threads read only the ones whose root carries a label', async () => {
   expect((await board.threads(null, { channel: 'dev', label: 'kind=bug' })).threads.map((each) => each.message.id)).toEqual([bug.id])
 })
 
+test('a label filter that starts with ! or holds != reads the threads that lack the label or any of its values, and a task claim reads it the same way', async () => {
+  const { board } = await boardOn()
+  const open = await board.post(null, 'dev', { text: 'flaky test', labels: { status: 'open', kind: 'bug' } })
+  const answered = await board.post(null, 'dev', { text: 'renamed flag', labels: { status: 'answered' } })
+  const plain = await board.post(null, 'dev', 'unrelated')
+  const ids = async (label: string | string[]) => (await board.threads(null, { channel: 'dev', label })).threads.map((each) => each.message.id)
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', labels: { step: 'fix' } })
+
+  expect({
+    lacking: await ids('!kind'),
+    notOpen: await ids('status!=open'),
+    neither: await ids('status!=open|answered'),
+    both: await ids(['status', '!kind']),
+    claimed: (await board.tasksClaim(worker, { channel: 'work', label: ['!blocked', 'step!=review'] }))?.task.id,
+  }).toEqual({ lacking: [answered.id, plain.id], notOpen: [answered.id, plain.id], neither: [plain.id], both: [answered.id], claimed: task.id })
+  await expect(board.threads(null, { label: '!kind=bug' })).rejects.toThrow('label filters look like key, key=value, key=a|b, !key, or key!=a|b')
+  expect(open.labels).toEqual({ status: 'open', kind: 'bug' })
+})
+
 test('a post in a thread labeled wake=<session> wakes that session as a prompt the Board sends, except its own posts', async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })

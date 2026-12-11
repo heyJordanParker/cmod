@@ -1014,6 +1014,7 @@ export function routeSessions({
       const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
+      if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
       if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
@@ -1269,11 +1270,24 @@ export function routeSessions({
     for (const task of await computer.tasks({ isElsewhere: true })) if ((isRelinked && task.device === on) || !follows.has(task.child)) await followTask(task).catch(report)
   }
 
-  const startsTurn = ({ connection }: Registration) => {
-    const registration = registrations.get(connection)
-    if (registration === undefined || (registration.told.status !== undefined && registration.told.status !== 'ready')) return
-    registrations.set(connection, { ...registration, told: { ...registration.told, status: 'running' }, toldAt: now() })
-    changed({ session: registration.session, part: 'status' })
+  const prompted = new Map<SessionId, { readonly at: number; process?: string }>()
+
+  const handedPrompt = (session: SessionId) => {
+    prompted.set(session, { at: now() })
+    changed({ session, part: 'status' })
+  }
+
+  const awaitsTurn = (data: SessionData): boolean => {
+    const mark = prompted.get(data.id)
+    if (mark === undefined) return false
+    const process = data.process?.id
+    const isGone = mark.process !== undefined && mark.process !== process
+    if (isGone || (data.lastTurn !== undefined && Date.parse(data.lastTurn.at) >= mark.at)) {
+      prompted.delete(data.id)
+      return false
+    }
+    if (process !== undefined) mark.process = process
+    return true
   }
 
   const asked = new Set<string>()
@@ -1367,7 +1381,7 @@ export function routeSessions({
         const deliveredAt = new Date(now()).toISOString()
         await computer.delivered(mail.id, deliveredAt)
         heardMail({ ...mail, deliveredAt })
-        if (route.to === 'registration' && route.registration.asksMail === true && mail.type === Prompt) startsTurn(route.registration)
+        if (mail.type === Prompt && (route.to === 'wake' || (route.to === 'registration' && route.registration.asksMail === true))) handedPrompt(session)
         changed({ session, part: 'mail' })
         done.push(mail.id)
       }
@@ -1441,7 +1455,8 @@ export function routeSessions({
 
   const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): SessionData => {
     const told = toldStatus(listed, registration)
-    return parents.has(listed.id) && told.process !== undefined ? { ...told, process: { ...told.process, hasBackgroundWork: true } } : told
+    const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}), ...(parents.has(listed.id) ? { hasBackgroundWork: true } : {}) }
+    return process === undefined ? told : { ...told, process }
   }
 
   const toldStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
@@ -1654,6 +1669,7 @@ export function routeSessions({
         if (registration === undefined || registration.session !== session || JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
+        if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })
         return { result: null }
@@ -2266,13 +2282,16 @@ export function routeProviders({
     },
     closed(connection) {
       let listedDevices = false
+      const stopped = new Set<ProviderEnd>()
       for (const end of ends.values()) {
         if (end.connection !== connection) continue
         listedDevices ||= end.names.has(devicesInterface)
         for (const name of end.names) changed(name, undefined)
         end.connection = undefined
         end.names = new Set()
+        stopped.add(end)
       }
+      for (const [id, each] of devices) if (isLinked(each) && stopped.has(each.carrier)) void drop(id, each)
       for (const listener of forwarded.get(connection)?.values() ?? []) listener.remove()
       forwarded.delete(connection)
       if (listedDevices) followDevices()

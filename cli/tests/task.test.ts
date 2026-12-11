@@ -393,6 +393,19 @@ test('a fork cmod sessions start just launched reads the session it copies, befo
   expect(JSON.parse(waited.stdout)).toMatchObject({ id: sessionId, forkedFrom: 'starter' })
 })
 
+test("a fork cmod sessions start launched in a terminal reads as starting with the metadata it gave, not as ended, while its copied conversation waits for Claude Code's process", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '', ...starterFiles(home) })
+  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+
+  const forked = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', PATH: homePath(home) }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--metadata', 'recall={"copyOf":"starter"}', '--json')
+  const { id } = JSON.parse(forked.stdout) as { readonly id: string }
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+
+  expect([forked.stderr, waited.exitCode, waited.stderr]).toEqual(['', 0, ''])
+  expect(JSON.parse(waited.stdout)).toMatchObject({ id, forkedFrom: 'starter', isRunning: true, metadata: { recall: { copyOf: 'starter' } } })
+})
+
 test('a session cmod sessions start just launched as an agent type reads that agent type, before its transcript holds it', async () => {
   const home = await backgroundHome()
 

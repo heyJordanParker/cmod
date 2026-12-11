@@ -193,12 +193,12 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       if (current !== noSession && request['parent'] === current) {
         const fork = isObject(request['fork']) ? request['fork'] : undefined
         const { agentType, model } = request
-        const fresh = fork === undefined ? { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}) } : { forkedFrom: SessionId.parse(fork['source']) }
+        const fresh = { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}), ...(fork === undefined ? {} : { forkedFrom: SessionId.parse(fork['source']) }) }
         return sessionOf((await startBackground(currentSession(), caller, title, fresh, request['metadata'])).id).data
       }
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
-      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' && !isObject(request['fork']) ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}) })
+      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}) })
       return started.data
     },
     [conversationMethods.search](request) {

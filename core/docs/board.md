@@ -34,7 +34,7 @@ A computer that does not answer leaves its threads out of a list, and the list n
 | `board.threads(query?)` | One summary for each thread that matches the filters, the newest last. |
 | `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. |
 
-A label filter is `key`, `key=value`, or `key=a|b`, and a reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
+A label filter is `key`, `key=value`, or `key=a|b`, and `!key` or `key!=a|b` holds for a thread that lacks the label or each of those values. A reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
 
 ## Schedules
 

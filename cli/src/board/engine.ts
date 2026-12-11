@@ -7,7 +7,7 @@ import { deviceKeyOf, formatId, holderKey, holderOf, type Holder } from './ids.j
 import { emptyLog, foldEntry, rootOf, threadOf, type BoardEntry, type By, type Labels, type Log, type Message, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { actorIdOf as namedActor, byOf } from './identity.js'
-import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, matches, messageView, parseCursor, refuse, type Author, type Cursor, type Filters } from './views.js'
+import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
 
@@ -565,7 +565,7 @@ export function createLocalBoard(options: BoardOptions) {
       const owners = new Set([acting.by.principal, ...from])
       const lease = leaseOf(given['lease'] ?? options?.lease)
       const candidates = tasksOf()
-        .filter(({ message }) => stateNow(message.task) === 'ready' && inChannel(message.channel, channel) && labels.every(([key, values]) => (values === null ? key in message.labels : values.includes(message.labels[key] ?? ''))))
+        .filter(({ message }) => stateNow(message.task) === 'ready' && inChannel(message.channel, channel) && labelsHold(labels, message, message))
         .sort((left, right) => byPlace({ at: Date.parse(left.message.createdAt), id: left.message.id }, { at: Date.parse(right.message.createdAt), id: right.message.id }))
       const pick = candidates.find(({ message }) => message.task.for === acting.by.actor && message.task.owner === acting.by.principal) ?? candidates.find(({ message }) => message.task.for === null && owners.has(message.task.owner))
       if (pick === undefined) return null
