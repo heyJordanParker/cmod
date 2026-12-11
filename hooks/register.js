@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.4.0";
+var coreVersion = "20.5.0";
 var oldestCmodVersion = "20.4.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1146,6 +1146,10 @@ var settings = {
   local: { read: () => bound().settings.local.read(), update: (values) => bound().settings.local.update(values) },
   beforeChange: (matcherOrListener, listener) => bound().settings.beforeChange(matcherOrListener, listener),
   onChange: (matcherOrListener, listener) => bound().settings.onChange(matcherOrListener, listener)
+};
+var skills = {
+  list: () => bound().skills.list(),
+  onChange: (listener) => bound().skills.onChange(listener)
 };
 var fs = {
   read: (path) => bound().fs.read(path),
@@ -11724,7 +11728,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12161,7 +12165,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12361,9 +12365,75 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
-var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
+
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/icons.ts
+var icons2 = {
+  check: { nerd: "", plain: "✓" },
+  x: { nerd: "", plain: "✗" },
+  clock: { nerd: "", plain: "◷" },
+  eye: { nerd: "", plain: "◉" },
+  star: { nerd: "", plain: "★" },
+  wrench: { nerd: "", plain: "⚒" },
+  rocket: { nerd: "", plain: "➚" },
+  ban: { nerd: "", plain: "⊘" },
+  shield: { nerd: "", plain: "⛨" },
+  user: { nerd: "", plain: "☻" },
+  branch: { nerd: "", plain: "⑂" },
+  question: { nerd: "", plain: "?" },
+  warning: { nerd: "", plain: "⚠" },
+  spinner: { nerd: "", plain: "◌" },
+  lightbulb: { nerd: "", plain: "✦" },
+  plus: { nerd: "", plain: "+" },
+  pencil: { nerd: "", plain: "✎" },
+  trash: { nerd: "", plain: "⌫" },
+  lock: { nerd: "", plain: "⚿" },
+  search: { nerd: "", plain: "⌕" },
+  terminal: { nerd: "", plain: "›" },
+  folder: { nerd: "", plain: "▤" },
+  file: { nerd: "", plain: "▯" },
+  bolt: { nerd: "", plain: "↯" },
+  "arrow-right": { nerd: "", plain: "→" },
+  undo: { nerd: "", plain: "↺" },
+  list: { nerd: "", plain: "☰" },
+  info: { nerd: "", plain: "ℹ" },
+  gear: { nerd: "", plain: "⚙" },
+  tag: { nerd: "", plain: "⌑" },
+  link: { nerd: "", plain: "↗" },
+  bug: { nerd: "", plain: "✱" },
+  flag: { nerd: "", plain: "⚑" },
+  heart: { nerd: "", plain: "♥" },
+  play: { nerd: "", plain: "▶" },
+  stop: { nerd: "", plain: "■" },
+  history: { nerd: "", plain: "↻" },
+  dollar: { nerd: "", plain: "$" },
+  "thumbs-up": { nerd: "", plain: "✔" },
+  "chain-broken": { nerd: "", plain: "⌿" },
+  "arrow-down": { nerd: "", plain: "↓" },
+  adjust: { nerd: "", plain: "◑" },
+  forward: { nerd: "", plain: "»" },
+  "pencil-square-o": { nerd: "", plain: "✐" },
+  tasks: { nerd: "", plain: "☷" }
+};
+function iconNamed(name) {
+  const icon = name === undefined || !Object.hasOwn(icons2, name) ? undefined : icons2[name];
+  return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
+}
+
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/emphasis.ts
+var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
+var iconTag = /^<icon\b([^>]*?)\/?>$/i;
+var iconClose = /^<\/icon\s*>$/i;
+var iconName = /\bname\s*=\s*["']([^"']*)["']/i;
+function cellsOf(text) {
+  return [...text].length;
+}
+var skillMention = /(?<=^|[\s(])\/([\w:-]*\w)(?=$|[\s.,;:!?)\]}'"])/g;
+var commandNames = new Set;
+function setCommands(names) {
+  commandNames = new Set(names.map((name) => name.replace(/^\//, "")));
+}
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
 var progressCells = 24;
@@ -12378,7 +12448,57 @@ var toneWords = {
   info: []
 };
 var nbsp = " ";
+var wordIcons = {
+  failed: "x",
+  failing: "x",
+  fail: "x",
+  error: "x",
+  rejected: "x",
+  blocked: "ban",
+  broken: "chain-broken",
+  unsafe: "shield",
+  down: "arrow-down",
+  "costs money": "dollar",
+  destructive: "trash",
+  irreversible: "lock",
+  "needs you": "user",
+  decision: "branch",
+  unverified: "question",
+  partial: "adjust",
+  skipped: "forward",
+  "in progress": "spinner",
+  pending: "clock",
+  waiting: "clock",
+  "at risk": "warning",
+  review: "eye",
+  todo: "tasks",
+  stale: "history",
+  draft: "pencil-square-o",
+  done: "check",
+  passed: "check",
+  pass: "check",
+  fixed: "wrench",
+  verified: "check",
+  observed: "eye",
+  shipped: "rocket",
+  live: "rocket",
+  ready: "check",
+  merged: "branch",
+  approved: "thumbs-up",
+  safe: "shield",
+  healthy: "heart",
+  complete: "check",
+  completed: "check",
+  ok: "check",
+  inferred: "lightbulb"
+};
+var knownWords = Object.keys(wordIcons).sort((a, b) => b.length - a.length);
 var codeChip = { color: "permission", backgroundColor: "userMessageBackground" };
+function wordIconOf(label) {
+  const word = label.replace(/\s+/g, " ").trim().toLowerCase();
+  const known = knownWords.find((each) => word === each || word.startsWith(each) && /[ :]/.test(word.charAt(each.length)));
+  return known === undefined ? undefined : iconNamed(wordIcons[known]);
+}
 function toneOf(label, attributes = "") {
   const named = /\bclass\s*=\s*["']?(success|warning|danger|info)\b/i.exec(attributes)?.[1]?.toLowerCase();
   if (named !== undefined)
@@ -12389,11 +12509,7 @@ function toneOf(label, attributes = "") {
       return tone;
   return "info";
 }
-function looksOf(tag, label, attributes) {
-  if (tag === "mark")
-    return { bold: true, color: "inverseText", backgroundColor: toneColors[toneOf(label, attributes)] };
-  if (tag === "kbd")
-    return { bold: true, backgroundColor: "subtle" };
+function looksOf(tag) {
   if (tag === "ins")
     return { color: "success" };
   if (tag === "del")
@@ -12419,7 +12535,54 @@ function progressOf2(attributes) {
   return Progress({ value: percent, width: progressCells, ...named === undefined ? {} : { tone: progressTones[named] } });
 }
 var chip = (text) => `${nbsp}${text.trim().replaceAll(" ", nbsp)}${nbsp}`;
-function segmentsOf(nodes, look = {}) {
+function unbroken(segments) {
+  return segments.map((segment, index) => {
+    if (segment.element !== undefined || segment.look.backgroundColor !== undefined)
+      return segment;
+    const trimmed = index === 0 ? segment.text.trimStart() : segment.text;
+    return { ...segment, text: (index === segments.length - 1 ? trimmed.trimEnd() : trimmed).replaceAll(" ", nbsp) };
+  });
+}
+function framed(nodes, look, frame) {
+  return unbroken(segmentsOf(nodes, look, { isBare: true })).map((segment) => segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment);
+}
+function badgeOf(inside, attributes, look) {
+  const label = inside.map(plainOf).join("");
+  const color = toneColors[toneOf(label, attributes)];
+  const frame = { bold: true, color: "inverseText", backgroundColor: color };
+  const first = inside[0];
+  const hasOwnIcon = first?.type === "html" && iconTag.test(first.value ?? "");
+  const wordIcon = drawnIn().hasNerdFont && !hasOwnIcon ? wordIconOf(label) : undefined;
+  const body = [...wordIcon === undefined ? [] : [{ text: `${wordIcon}${nbsp}`, look: frame }], ...framed(inside, look, frame)];
+  if (drawnIn().hasNerdFont)
+    return [{ text: "", look: { color } }, ...body, { text: "", look: { color } }];
+  return [{ text: nbsp, look: frame }, ...body, { text: nbsp, look: frame }];
+}
+function keyOf(inside, look) {
+  const frame = { bold: true, backgroundColor: "subtle" };
+  return [{ text: nbsp, look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: nbsp, look: { ...look, ...frame } }];
+}
+function mentionsOf(text, look) {
+  const segments = [];
+  let from = 0;
+  for (const mention of text.matchAll(skillMention)) {
+    if (!commandNames.has(mention[1] ?? ""))
+      continue;
+    if (mention.index > from)
+      segments.push({ text: text.slice(from, mention.index), look });
+    segments.push({ text: mention[0], look: { ...look, color: "permission" } });
+    from = mention.index + mention[0].length;
+  }
+  return from === 0 ? [{ text, look }] : [...segments, ...from < text.length ? [{ text: text.slice(from), look }] : []];
+}
+function mentionsSkill(node) {
+  if (node.type === "text")
+    return [...(node.value ?? "").matchAll(skillMention)].some((mention) => commandNames.has(mention[1] ?? ""));
+  if (node.type === "link" || node.type === "inlineCode" || node.type === "code")
+    return false;
+  return (node.children ?? []).some(mentionsSkill);
+}
+function segmentsOf(nodes, look = {}, inner = {}) {
   const segments = [];
   for (let at = 0;at < nodes.length; at += 1) {
     const node = nodes[at];
@@ -12437,16 +12600,25 @@ function segmentsOf(nodes, look = {}) {
       const end = nodes.findIndex((each, index) => index > at && each.type === "html" && closeTag.exec(each.value ?? "")?.[1]?.toLowerCase() === tag);
       if (end !== -1) {
         const inside = nodes.slice(at + 1, end);
-        const tagLook = { ...look, ...looksOf(tag, inside.map(plainOf).join(""), open[2] ?? "") };
-        if (tag === "mark" || tag === "kbd")
-          segments.push({ text: chip(inside.map(plainOf).join("")), look: tagLook });
+        if (tag === "mark")
+          segments.push(...badgeOf(inside, open[2] ?? "", look));
+        else if (tag === "kbd")
+          segments.push(...keyOf(inside, look));
         else
-          segments.push(...segmentsOf(inside, tagLook));
+          segments.push(...segmentsOf(inside, { ...look, ...looksOf(tag) }, inner));
         at = end;
         continue;
       }
     }
-    if (node.type === "text" || node.type === "html")
+    const icon = node.type === "html" ? iconTag.exec(node.value ?? "") : null;
+    const glyph = icon === null ? undefined : iconNamed(iconName.exec(icon[1] ?? "")?.[1]);
+    if (glyph !== undefined) {
+      segments.push({ text: glyph, look });
+      if (nodes[at + 1]?.type === "html" && iconClose.test(nodes[at + 1]?.value ?? ""))
+        at += 1;
+    } else if (node.type === "text" && inner.isPlain !== true)
+      segments.push(...mentionsOf(node.value ?? "", look));
+    else if (node.type === "text" || node.type === "html")
       segments.push({ text: node.value ?? "", look });
     else if (node.type === "break")
       segments.push({ text: `
@@ -12454,15 +12626,17 @@ function segmentsOf(nodes, look = {}) {
     else if (node.type === "inlineCode")
       segments.push({ text: chip(node.value ?? ""), look: { ...look, ...codeChip } });
     else if (node.type === "strong")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, bold: true }));
+      segments.push(...segmentsOf(node.children ?? [], { ...look, bold: true }, inner));
     else if (node.type === "emphasis")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, italic: true }));
+      segments.push(...segmentsOf(node.children ?? [], { ...look, italic: true }, inner));
     else if (node.type === "delete")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, strikethrough: true }));
+      segments.push(...segmentsOf(node.children ?? [], { ...look, strikethrough: true }, inner));
+    else if (node.type === "link" && inner.isBare === true)
+      segments.push(...segmentsOf(node.children ?? [], look, inner));
     else if (node.type === "link")
-      segments.push({ text: (node.children ?? []).map(plainOf).join(""), look, element: Link({ href: node.url ?? "", children: runsOf2(segmentsOf(node.children ?? [], { ...look, color: "suggestion" })) }) });
+      segments.push({ text: (node.children ?? []).map(plainOf).join(""), look, element: Link({ href: node.url ?? "", children: runsOf2(segmentsOf(node.children ?? [], { ...look, color: "suggestion" }, { isPlain: true })) }) });
     else
-      segments.push(...segmentsOf(node.children ?? [], look));
+      segments.push(...segmentsOf(node.children ?? [], look, inner));
   }
   return segments;
 }
@@ -12477,12 +12651,35 @@ function hasTag(source) {
 }
 function asMarkdown(source) {
   const spans = [];
-  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
+  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/<icon\b([^>]*?)\/?>(?:\s*<\/icon\s*>)?/gi, (tag, attributes) => iconNamed(iconName.exec(attributes)?.[1]) ?? tag).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
 }
 function paragraphOf(node, look = {}) {
   return Text({ wrap: "wrap", children: runsOf2(segmentsOf(node.children ?? [], look)) });
 }
 var holds2 = (node, type) => node.type === type || (node.children ?? []).some((child) => holds2(child, type));
+var cellsIn = (text) => text.reduce((sum, { text: each, element }) => sum + (element === undefined ? cellsOf(each) : progressCells), 0);
+function tableOf(table, columns) {
+  const rows = (table.children ?? []).map((row) => (row.children ?? []).map((cell) => segmentsOf(cell.children ?? [])));
+  const count = Math.max(...rows.map((row) => row.length));
+  const widths = Array.from({ length: count }, (_, column) => Math.max(...rows.map((row) => cellsIn(row[column] ?? []))));
+  if (1 + widths.reduce((sum, width) => sum + width + 3, 0) > columns)
+    return;
+  const border = (left, middle, right) => Text({ children: `${left}${widths.map((width) => "─".repeat(width + 2)).join(middle)}${right}` });
+  const line = (row, isHeader) => Text({
+    children: [
+      "│",
+      ...widths.flatMap((width, column) => {
+        const cell = row[column] ?? [];
+        const spare = width - cellsIn(cell);
+        const align = table.align?.[column];
+        const before = isHeader || align === "center" ? Math.floor(spare / 2) : align === "right" ? spare : 0;
+        return [" ".repeat(before + 1), ...runsOf2(cell), `${" ".repeat(spare - before)} │`];
+      })
+    ]
+  });
+  const [header = [], ...body] = rows;
+  return Box({ flexDirection: "column", children: [border("┌", "┬", "┐"), line(header, true), ...body.flatMap((row) => [border("├", "┼", "┤"), line(row, false)]), border("└", "┴", "┘")] });
+}
 function emphasis(mod) {
   mod.styles.add({
     kind: Paragraph,
@@ -12490,13 +12687,21 @@ function emphasis(mod) {
       const [paragraph] = parsed2(source);
       if (paragraph === undefined)
         return Default({});
-      return hasTag(source) || holds2(paragraph, "inlineCode") ? paragraphOf(paragraph) : Default({});
+      return hasTag(source) || holds2(paragraph, "inlineCode") || mentionsSkill(paragraph) ? paragraphOf(paragraph) : Default({});
     }
   });
-  mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
+  mod.styles.add({
+    kind: Table,
+    render: (_current, { source, columns, Default }) => {
+      const [table] = parsed2(source);
+      if (table === undefined || !(hasTag(source) || mentionsSkill(table)))
+        return Default({});
+      return tableOf(table, columns) ?? Default({ source: asMarkdown(source) });
+    }
+  });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -12512,9 +12717,6 @@ var citeOpen = /^<cite\b[^>]*>$/i;
 var citeClose = /^<\/cite\s*>$/i;
 var barRows = 999;
 var calloutHead = /^\[!([A-Za-z][\w-]*)\][+-]?(?:[ \t]+(.*))?$/;
-function cellsOf(text) {
-  return [...text].length;
-}
 function rule(character, columns, color) {
   return Box({ flexGrow: 1, height: 1, overflow: "hidden", children: Text({ color, children: character.repeat(Math.max(columns, 1)) }) });
 }
@@ -12530,7 +12732,7 @@ function headingOf(source, depth, columns) {
     return Box({ columnGap: 1, children: [Box({ flexShrink: 0, children: title }), rule("─", columns, "claude")] });
   return Text({ wrap: "wrap", children: runsOf2(segmentsOf(children, { bold: true, italic: true, underline: true })) });
 }
-function markerOf(list, item, index) {
+function markerOf(list, item, index, isSubitem) {
   if (list.ordered === true)
     return { text: `${(list.start ?? 1) + index}. `, look: {} };
   const hasNerdFont = drawnIn().hasNerdFont;
@@ -12538,6 +12740,8 @@ function markerOf(list, item, index) {
     return { text: hasNerdFont ? "\uDB80\uDD33  " : "☑ ", look: { color: "success" } };
   if (item.checked === false)
     return { text: hasNerdFont ? "\uDB80\uDD30  " : "☐ ", look: {} };
+  if (isSubitem)
+    return { text: "", look: {} };
   return { text: hasNerdFont ? "\uDB80\uDF74  " : "– ", look: {} };
 }
 function sourceOf(text, node) {
@@ -12551,14 +12755,18 @@ function sourceOf(text, node) {
 function blockOf(text, node, look) {
   return node.type === "paragraph" ? paragraphOf(node, look) : Markdown({ text: sourceOf(text, node) });
 }
-function itemsOf(text, list, depth) {
-  return (list.children ?? []).flatMap((item, index) => {
-    const marker = markerOf(list, item, index);
+function itemsOf(text, list, lead, isSubitems) {
+  const items = list.children ?? [];
+  return items.flatMap((item, index) => {
+    const isLast = index === items.length - 1;
+    const marker = markerOf(list, item, index, isSubitems);
+    const connector = isSubitems ? `${lead}${isLast ? "└── " : "├── "}` : lead;
     const look = item.checked === true ? { color: "inactive", strikethrough: true } : {};
-    const indent = depth * 2 + cellsOf(marker.text);
+    const indent = cellsOf(connector) + cellsOf(marker.text);
+    const below = isSubitems ? `${lead}${isLast ? "    " : "│   "}` : " ".repeat(indent);
     const [first, ...rest] = item.children ?? [];
-    const head = Box({ paddingLeft: depth * 2, children: [Box({ flexShrink: 0, children: Text({ ...marker.look, children: marker.text }) }), first === undefined ? Text({ children: "" }) : Box({ flexGrow: 1, flexDirection: "column", children: blockOf(text, first, look) })] });
-    return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(text, child, depth + 1) : [Box({ paddingLeft: indent, flexDirection: "column", children: blockOf(text, child, look) })])];
+    const head = Box({ children: [...connector === "" ? [] : [Box({ flexShrink: 0, children: Text({ color: "inactive", children: connector }) })], Box({ flexShrink: 0, children: Text({ ...marker.look, children: marker.text }) }), first === undefined ? Text({ children: "" }) : Box({ flexGrow: 1, flexDirection: "column", children: blockOf(text, first, look) })] });
+    return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(text, child, below, true) : [Box({ paddingLeft: indent, flexDirection: "column", children: blockOf(text, child, look) })])];
   });
 }
 function calloutOf(source) {
@@ -12620,7 +12828,7 @@ function blocks(mod) {
     kind: List2,
     render: (_current, { source }) => {
       const [list] = parsed2(source);
-      return Box({ flexDirection: "column", children: list === undefined ? [] : itemsOf(source, list, 0) });
+      return Box({ flexDirection: "column", children: list === undefined ? [] : itemsOf(source, list, "", false) });
     }
   });
   mod.styles.add({
@@ -12632,13 +12840,21 @@ function blocks(mod) {
     render: (current, { id, source, summary, body, isOpen }) => {
       const key = `${id ?? ""}\x00${source}`;
       const isShown = current.state.session.openedDetails[key] ?? isOpen;
-      const toggle = Button({ plain: true, key: "details", label: `${isShown ? "▾" : "▸"} ${summary}`, onPress: () => void (current.state.session.openedDetails = { ...current.state.session.openedDetails, [key]: !isShown }) });
+      const [title] = parsed2(summary);
+      const arrow = isShown ? "▾" : "▸";
+      const toggle = Button({
+        plain: true,
+        key: "details",
+        label: `${arrow} ${plainOf(title ?? { type: "text", value: summary })}`,
+        children: runsOf2([{ text: `${arrow} `, look: {} }, ...segmentsOf(title?.children ?? [])]),
+        onPress: () => void (current.state.session.openedDetails = { ...current.state.session.openedDetails, [key]: !isShown })
+      });
       return isShown ? Box({ flexDirection: "column", children: [toggle, Box({ paddingLeft: 2, children: Markdown({ text: body }) })] }) : toggle;
     }
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -12708,18 +12924,21 @@ function treeOf(rows) {
     })
   });
 }
-function headerOf(title, language, root) {
-  if (title === undefined && language === undefined)
-    return [];
+function headerOf(title, language, root, copy) {
   const path = title === undefined ? undefined : pathOf(root, title);
   const named = Text({ bold: true, children: title ?? "" });
-  return [
-    Box({
-      backgroundColor: header2,
-      paddingX: 1,
-      children: [path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }), Box({ flexGrow: 1, minWidth: 1 }), Text({ color: "inactive", children: language ?? "" })]
-    })
-  ];
+  return Box({
+    backgroundColor: header2,
+    paddingX: 1,
+    columnGap: 1,
+    children: [
+      path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }),
+      Box({ flexGrow: 1, minWidth: 1 }),
+      Text({ color: "inactive", children: language ?? "" }),
+      ...path === undefined ? [] : [Button({ plain: true, key: "open", label: "Open", href: `file://${path}` })],
+      copy
+    ]
+  });
 }
 function linesOf(lines, language) {
   const column = noteColumnOf(lines.filter((line) => line.note !== undefined).map((line) => 3 + cellsOf(line.text)));
@@ -12742,19 +12961,25 @@ function code(mod) {
       const raw = value.split(`
 `);
       const lines = raw.map((line) => lineOf(line, isDiff));
+      const copy = Button({
+        plain: true,
+        key: "copy",
+        label: "Copy",
+        onPress: ({ surface }) => void engineOf(mod).claude.ui.copy(surface === "browser" || surface === "herdr" ? { text: value } : { text: value, surface }).catch((error) => mod.log(`cmod could not copy a code block: ${String(error)}`, { level: "warning" }))
+      });
       if (isDiff && raw.some((line) => treeGlyph.test(line)))
-        return treeOf(treeRows(lines, root));
+        return Box({ flexDirection: "column", children: [headerOf(undefined, undefined, root, copy), treeOf(treeRows(lines, root))] });
       const language = isDiff ? metaOf(meta, "lang") : lang;
       const title = metaOf(meta, "title");
       const pad = Box({ backgroundColor: body, children: Text({ children: " " }) });
       const isWhole = !isDiff && lines.every((line) => line.note === undefined);
       const content = isWhole ? [Box({ backgroundColor: body, paddingX: 1, children: language === undefined ? Text({ children: value }) : Code({ source: value, language }) })] : linesOf(lines, language);
-      return Box({ flexDirection: "column", children: [...headerOf(title, language, root), pad, ...content, pad] });
+      return Box({ flexDirection: "column", children: [headerOf(title, language, root, copy), pad, ...content, pad] });
     }
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -12831,7 +13056,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13021,7 +13246,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13039,15 +13264,15 @@ var tabText = ({ label, hotkey }) => hotkey === undefined ? label : `${hotkey}: 
 var closeGlyph = " × ";
 var tabColumns = (each) => [...tabText(each)].length + 2 + (each.onClose === undefined ? 0 : 1 + [...closeGlyph].length);
 var sidebarSession = { tabs: [], shown: dashboardTab };
-var keyOf = ({ mod, id }) => `${mod}/${id}`;
+var keyOf2 = ({ mod, id }) => `${mod}/${id}`;
 function sidebar(mod, settings, history, openInBrowser) {
   const { parts, widgets } = engineOf(mod);
   if (parts === undefined || widgets === undefined)
     throw new Error("cmod draws no Sidebar, because the cmod plugin started without its views, pages, and widgets.");
   const told = new Set;
   const historyTab = { mod: mod.name, id: "history", params: null };
-  const historyKey = keyOf(historyTab);
-  const isHistory = (open) => keyOf(open) === historyKey;
+  const historyKey = keyOf2(historyTab);
+  const isHistory = (open) => keyOf2(open) === historyKey;
   const historyView = history(() => mod.state.session.tabs.some(isHistory) && pane.isShown && mod.state.session.shown === historyKey || historyPart.isShown);
   const declaredOf = (name) => parts.declared().find((each) => each.mod === name);
   const isPage = ({ mod: name, id }) => declaredOf(name)?.pages.some((page) => page.id === id) === true;
@@ -13067,7 +13292,7 @@ function sidebar(mod, settings, history, openInBrowser) {
     const mods = new Set([...told, ...open.map((each) => each.mod), ...inSettings === undefined ? [] : [inSettings.mod]]);
     for (const name of mods) {
       const own = open.filter((each) => each.mod === name);
-      const inPane = inSettings?.mod === name ? inSettings.id : isShown ? own.find((each) => keyOf(each) === shown)?.id : undefined;
+      const inPane = inSettings?.mod === name ? inSettings.id : isShown ? own.find((each) => keyOf2(each) === shown)?.id : undefined;
       const shownId = inPane ?? null;
       parts.tell(name, { open: own.map(({ id, params }) => ({ id, params })), shown: shownId, isFocused: inPane !== undefined && pane.isFocused });
       if (own.length === 0 && shownId === null)
@@ -13082,10 +13307,10 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
   const closeTab = async (key) => {
     const { tabs: open, shown } = mod.state.session;
-    const index = open.findIndex((each) => keyOf(each) === key);
+    const index = open.findIndex((each) => keyOf2(each) === key);
     if (index === -1)
       return;
-    const left = open.filter((each) => keyOf(each) !== key);
+    const left = open.filter((each) => keyOf2(each) !== key);
     mod.state.session.tabs = left;
     if (shown !== key)
       return tell();
@@ -13095,7 +13320,7 @@ function sidebar(mod, settings, history, openInBrowser) {
       await pane.close();
       return tell();
     }
-    show(keyOf(next));
+    show(keyOf2(next));
   };
   const tab = ({ key, label, hotkey, isShown, onClose }) => {
     const closes = onClose === undefined ? [] : [Button({ plain: true, key: `close:${key}`, onPress: onClose, children: Text({ ...isShown ? { color: shownColor, backgroundColor: "inverseText" } : { color: barColor, backgroundColor: "inactive" }, children: closeGlyph }) })];
@@ -13131,7 +13356,7 @@ function sidebar(mod, settings, history, openInBrowser) {
       filledButton({ key: "arrange-widgets", variant: "primary", label: "Arrange widgets", onPress: () => void arrangeWidgets() })
     ]
   });
-  const openTabOf = (tab) => mod.state.session.tabs.find((each) => keyOf(each) === tab);
+  const openTabOf = (tab) => mod.state.session.tabs.find((each) => keyOf2(each) === tab);
   const drawDashboard = (columns, surface) => {
     const rows = widgets.rows(Dashboard, { columns: columns - panelColumns2, surface });
     return Panel({ title: "Widgets", children: rows.length === 0 ? emptyDashboard() : Box({ flexDirection: "column", children: rows }) });
@@ -13154,7 +13379,7 @@ function sidebar(mod, settings, history, openInBrowser) {
     left: [
       { key: dashboardTab, label: "Dashboard", hotkey: "0", isShown: shownTab === dashboardTab, onClose: undefined },
       ...mod.state.session.tabs.map((each, index) => {
-        const key = keyOf(each);
+        const key = keyOf2(each);
         return { key, label: titleOf(each), hotkey: index < tabHotkeys ? `${index + 1}` : undefined, isShown: key === shownTab, onClose: () => void closeTab(key) };
       })
     ],
@@ -13166,7 +13391,7 @@ function sidebar(mod, settings, history, openInBrowser) {
     closeOnEscape: true,
     render(current, { bodyColumns, isFocused, placement, scroll, surface }) {
       const { tabs: open, shown } = current.state.session;
-      const isTabShown = open.some((each) => keyOf(each) === shown);
+      const isTabShown = open.some((each) => keyOf2(each) === shown);
       const shownTab = shown === settingsTab || isTabShown ? shown : dashboardTab;
       const { left, right } = tabViews(shownTab);
       const shownOpen = openTabOf(shownTab);
@@ -13220,7 +13445,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   const placeOf = (name, id) => declaredOf(name)?.views.find((each) => each.id === id)?.place;
   const addTab = (opened) => {
     const open = mod.state.session.tabs;
-    mod.state.session.tabs = open.some((each) => keyOf(each) === keyOf(opened)) ? open.map((each) => keyOf(each) === keyOf(opened) ? opened : each) : [...open, opened];
+    mod.state.session.tabs = open.some((each) => keyOf2(each) === keyOf2(opened)) ? open.map((each) => keyOf2(each) === keyOf2(opened) ? opened : each) : [...open, opened];
   };
   const apply = async (name, requests) => {
     for (const request of requests) {
@@ -13232,12 +13457,12 @@ function sidebar(mod, settings, history, openInBrowser) {
       } else if ("open" in request) {
         const opened = { mod: name, id: request.open, params: request.params };
         addTab(opened);
-        show(keyOf(opened));
+        show(keyOf2(opened));
         if (!parts.isHosted())
           await pane.open(request.focus === true ? { focus: true } : {});
       } else if ("close" in request) {
         if (!view.closeView(name, request.close))
-          await closeTab(keyOf({ mod: name, id: request.close }));
+          await closeTab(keyOf2({ mod: name, id: request.close }));
       } else if ("scroll" in request) {
         const to = typeof request.to === "string" ? request.to : { key: `${name}/${request.scroll}:${request.to.key}` };
         await pane.scrollTo(to, request.block === undefined ? {} : { block: request.block });
@@ -13259,9 +13484,9 @@ function sidebar(mod, settings, history, openInBrowser) {
     if (isFixedTab(name, id))
       return;
     if (isOpen)
-      addTab({ mod: name, id, params: openTabOf(keyOf({ mod: name, id }))?.params ?? null });
+      addTab({ mod: name, id, params: openTabOf(keyOf2({ mod: name, id }))?.params ?? null });
     else
-      await closeTab(keyOf({ mod: name, id }));
+      await closeTab(keyOf2({ mod: name, id }));
     tell();
   });
   const reveal = async (id) => {
@@ -13307,7 +13532,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13337,7 +13562,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -13462,6 +13687,9 @@ var cmodPlugin = defineMod({
     emphasis(mod);
     blocks(mod);
     code(mod);
+    const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: "warning" }));
+    readCommands();
+    skills.onChange(readCommands);
     mod.use(slashCommand({
       name: "mods",
       description: "Open Settings, where you turn your mods off or remove them, and change their options, hotkeys, pages, and widgets",
@@ -13960,7 +14188,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-fNP66n/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

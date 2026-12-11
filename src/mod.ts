@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, Prompt, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod, device, fs, longestMs, messageOf, process, Prompt, SessionId, sessions, settings, skills, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -21,7 +21,7 @@ import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, sett
 import { routeAgents } from './agents.js'
 import { blocks, blocksSession, type BlocksState } from './blocks.js'
 import { code } from './code.js'
-import { emphasis } from './emphasis.js'
+import { emphasis, setCommands } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
@@ -190,6 +190,9 @@ export const cmodPlugin = defineMod({
     emphasis(mod)
     blocks(mod)
     code(mod)
+    const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error: unknown) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: 'warning' }))
+    readCommands()
+    skills.onChange(readCommands)
 
     mod.use(
       slashCommand({
