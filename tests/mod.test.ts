@@ -7,7 +7,6 @@ import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { didNotAnswer, stillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
-import { hookMs } from '../node_modules/@cmodjs/core/runtime/deadline.js'
 import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { memoryMail } from '../node_modules/@cmodjs/core/testing/fake-serve.js'
@@ -2500,7 +2499,7 @@ test('a message typed during a turn leaves a Reload pressed in that turn waiting
 
 const installedJson = (versions: Readonly<Record<string, string>>) => JSON.stringify({ version: 2, plugins: Object.fromEntries(Object.entries(versions).map(([id, version]) => [id, [{ scope: 'user', installPath: `/test/home/.claude/plugins/cache/${id}`, version }]])) })
 
-async function mailWhileModsStart(settle: (tested: ReturnType<typeof testMod>) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
+async function mailWhileModsStart(settle: (held: { readonly tested: ReturnType<typeof testMod>; readonly advance: (ms: number) => Promise<void> }) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
   const manifest = (dependencies: readonly object[]) => JSON.stringify({ name: 'mod', version: '1.0.0', dependencies })
   const { tested, tick, advance } = await startedWith(
     { 'totalrecall@market': '1.0.0', 'context7@market': '1.0.0' },
@@ -2512,38 +2511,41 @@ async function mailWhileModsStart(settle: (tested: ReturnType<typeof testMod>) =
   const accepted = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
   await tick()
   const whileStarting = submitted()
-  await settle(tested)
+  await settle({ tested, advance })
   await tick()
   return { accepted, whileStarting, after: submitted() }
 }
 
 test("the cmod plugin gives its session mail only once each mod the session loaded has started, so Claude never reads it before a mod's setup finished, and waits on no plugin that is not a mod", async () => {
-  expect(await mailWhileModsStart((tested) => startedMod(tested, 'totalrecall'))).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+  expect(await mailWhileModsStart(({ tested }) => startedMod(tested, 'totalrecall'))).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
 })
 
 test('the cmod plugin gives its session mail once a mod the session loaded failed to start, so a broken mod holds no mail', async () => {
-  const failed = (tested: ReturnType<typeof testMod>) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { mod: 'totalrecall', id: 'cmod:install', message: 'Could not start', details: '', at: '2026-12-11T10:00:00.000Z', root: '/test/home/.claude/plugins/cache/totalrecall@market', isCritical: true }, caller: 'totalrecall' } as never)
+  const failed = ({ tested }: { readonly tested: ReturnType<typeof testMod> }) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { mod: 'totalrecall', id: 'cmod:install', message: 'Could not start', details: '', at: '2026-12-11T10:00:00.000Z', root: '/test/home/.claude/plugins/cache/totalrecall@market', isCritical: true }, caller: 'totalrecall' } as never)
 
   expect(await mailWhileModsStart(failed)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
 })
 
-test("the cmod plugin gives its session mail at once when a mod's hooks module never loaded, because Claude Code answers each call to it with no hook of the mod's", async () => {
-  const neverLoaded = async () => Promise.reject(new Error(didNotAnswer('totalrecall')))
-
-  expect(await mailWhileModsStart(async () => undefined, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [{ text: 'Rerun the deploy' }], after: [{ text: 'Rerun the deploy' }] })
-})
-
-test("the cmod plugin holds its session mail when a starting mod's hook ran past Claude Code's 10 s budget, since only a hook that never loaded answers at once, and gives it once that mod started", async () => {
+test("the cmod plugin asks a mod whose hooks module has not loaded yet again every 2 seconds, as Claude Code answers for it at once, and gives the mail once the mod answers", async () => {
   let probes = 0
-  const overranOnce = async (advance: (ms: number) => Promise<void>) => {
+  const loadsOnThirdAsk = async (advance: (ms: number) => Promise<void>) => {
     probes += 1
-    if (probes > 1) throw new Error(stillInstalling('totalrecall'))
-    await advance(hookMs)
-    throw new Error(didNotAnswer('totalrecall'))
+    if (probes < 3) {
+      void advance(2000)
+      throw new Error(didNotAnswer('totalrecall'))
+    }
+    return { widgets: [], pages: [] }
   }
 
-  expect(await mailWhileModsStart((tested) => startedMod(tested, 'totalrecall'), overranOnce)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
-  expect(probes).toBe(2)
+  expect(await mailWhileModsStart(async () => undefined, loadsOnThirdAsk)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+  expect(probes).toBe(3)
+})
+
+test("the cmod plugin gives its session mail 90 seconds after it came when a loaded mod never answers, and says which mod held it", async () => {
+  const neverLoaded = async () => Promise.reject(new Error(didNotAnswer('totalrecall')))
+  const timedOut = async ({ advance }: { readonly advance: (ms: number) => Promise<void> }) => advance(90_000)
+
+  expect(await mailWhileModsStart(timedOut, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
 })
 
 async function startedWith(from: Readonly<Record<string, string>>, files: Readonly<Record<string, string>> = {}) {
