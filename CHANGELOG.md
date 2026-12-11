@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.8.2] - 2026-12-11
+
+### Fixed
+
+- A forked session's first mail waits for every mod of the session again. cmod serve delivers mail queued for a fork the moment the fork's cmod plugin connects, which came before the cmod plugin's setup set up its hold, so the mail went out at once and the fork answered it before its mods started. Mail that comes that early now waits for the cmod plugin's setup, then for every mod to start, as connections to a socket-activated service queue until it is ready.
+
 ## [20.8.1] - 2026-12-11
 
 ### Fixed
