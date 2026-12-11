@@ -1,16 +1,17 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { defineMod, device, fs, longestMs, messageOf, process, Prompt, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, hasLinkedMods, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
+import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { isStillInstalling, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
+import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
 import type { SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
-import { failedMethod } from '../node_modules/@cmodjs/core/runtime/toaster.js'
+import { failedMethod, type LoggedFailure } from '../node_modules/@cmodjs/core/runtime/toaster.js'
 import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
@@ -52,6 +53,10 @@ function versionsByName(versions: Versions): ReadonlyMap<string, string> {
 
 let loaded: Versions = {}
 
+let loadedMods: ReadonlySet<string> = new Set()
+
+const isMod = (dependencies: unknown) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === 'string' ? nameOf(dependency) : isObject(dependency) ? dependency['name'] : undefined) === cmodPluginName)
+
 const unloaded = new Set<string>()
 
 let toldParts: Pick<Parts, 'declared'> | undefined
@@ -84,6 +89,8 @@ const reloadToast = 'reload'
 const oldReloadKey = /^cmod:(hiding-reload|versions-before-reload):/
 
 const shownChanges = 3
+
+const modsStartMs = 90_000
 
 type SyncedRules = {
   readonly linked: readonly { readonly mod: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
@@ -134,7 +141,42 @@ export const cmodPlugin = defineMod({
     let finishRead = () => {}
     loading = new Promise<void>((resolve) => (finishRead = resolve))
     loaded = {}
+    loadedMods = new Set()
     unloaded.clear()
+    const settledMods = new Set<string>()
+    const settleWaiters = new Set<() => void>()
+    const unsettled = () => [...loadedMods].filter((name) => !settledMods.has(name))
+    const settled = (name: string) => {
+      settledMods.add(name)
+      for (const check of settleWaiters) check()
+    }
+    engineOf(mod).holdMailUntil(async () => {
+      await loading
+      for (const name of unsettled())
+        void claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
+          () => settled(name),
+          (error: unknown) => {
+            if (!isStillInstalling(name, error)) settled(name)
+          },
+        )
+      if (unsettled().length === 0) return
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          settleWaiters.delete(check)
+          timer.stop()
+          resolve()
+        }
+        const check = () => {
+          if (unsettled().length === 0) done()
+        }
+        const timer = mod.after(modsStartMs, () => {
+          claude.ui.warn('mail:mods', `cmod: gave its session mail ${modsStartMs / 1000} s after it came, though ${unsettled().join(', ')} had not started`)
+          done()
+        })
+        settleWaiters.add(check)
+        check()
+      })
+    })
 
     const server = mod.use(program({ command: ['cmod', 'serve'], isService: true, processType: 'Interactive' }))
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error: unknown) => report({ id: 'serve', message: 'cmod serve did not start, so this session reaches no other session', error })))
@@ -196,24 +238,28 @@ export const cmodPlugin = defineMod({
       for (const key of await claude.store.keys()) if (oldReloadKey.test(key)) await claude.store.delete(key)
     }
     void forgetOldReloadKeys().catch((error: unknown) => claude.ui.warn('reload:old-keys', `cmod: kept the reload keys of ended sessions: ${messageOf(error)}`))
-    const loadedVersions = async (): Promise<Versions> => {
-      if (pluginsFile === undefined) return {}
+    const loadedPlugins = async (): Promise<{ readonly versions: Versions; readonly mods: ReadonlySet<string> }> => {
+      if (pluginsFile === undefined) return { versions: {}, mods: new Set() }
       const installed = JSON.parse(await fs.read(pluginsFile).catch(ifMissing('{}'))) as { readonly plugins?: Readonly<Record<string, readonly InstalledCopy[]>> }
       const enabled = (await claude.settings.read())['enabledPlugins'] as Readonly<Record<string, unknown>> | undefined
       const root = await claude.session.root()
-      const versions = await Promise.all(
+      const plugins = await Promise.all(
         Object.entries(installed.plugins ?? {}).map(async ([id, copies]) => {
           const loaded = copies.find((copy) => copy.projectPath === root) ?? copies.find((copy) => copy.projectPath === undefined)
           if (enabled?.[id] !== true || loaded === undefined) return []
-          const manifest = JSON.parse(await fs.read(`${loaded.installPath}/.claude-plugin/plugin.json`).catch(ifMissing('{}'))) as { readonly version?: unknown }
-          return [[id, typeof manifest.version === 'string' ? manifest.version : loaded.version] as const]
+          const manifest = JSON.parse(await fs.read(`${loaded.installPath}/.claude-plugin/plugin.json`).catch(ifMissing('{}'))) as { readonly version?: unknown; readonly dependencies?: unknown }
+          return [{ id, version: typeof manifest.version === 'string' ? manifest.version : loaded.version, isMod: isMod(manifest.dependencies) }]
         }),
       )
-      return Object.fromEntries(versions.flat())
+      return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => (isMod ? [nameOf(id)] : []))) }
     }
+    const loadedVersions = async () => (await loadedPlugins()).versions
     const readLoaded = async () => {
       const previous = loaded
-      loaded = await loadedVersions()
+      const read = await loadedPlugins()
+      loaded = read.versions
+      loadedMods = read.mods
+      for (const check of settleWaiters) check()
       for (const id of Object.keys(previous)) if (!Object.hasOwn(loaded, id)) unloaded.add(nameOf(id))
       for (const id of Object.keys(loaded)) unloaded.delete(nameOf(id))
     }
@@ -299,6 +345,7 @@ export const cmodPlugin = defineMod({
       if (!isReloadDue) await offerReload(linked.map(([name]) => name))
     }
     parts?.onStart((name) => {
+      settled(name)
       void claude.clock
         .now()
         .then((at) => {
@@ -583,6 +630,7 @@ export const cmodPlugin = defineMod({
       mod.state.session.tip = await tipOf(mod)
     })
 
+    const logFailure = failureLog(mod)
     return {
       async forkParent() {
         const tip = await tipOf(mod)
@@ -594,7 +642,10 @@ export const cmodPlugin = defineMod({
         await runCmod(claude, ['settings', 'update', input.mod, input.source, JSON.stringify(input.values), '--project', input.project], await claude.session.id())
         return null
       },
-      [failedMethod]: failureLog(mod),
+      async [failedMethod](failure: LoggedFailure) {
+        if (failure.isCritical) settled(failure.mod)
+        return logFailure(failure)
+      },
       async [loadedMethod](input: { readonly name?: unknown }) {
         if (typeof input.name !== 'string') throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`)
         return isLoaded(input.name)

@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.2.0";
+var coreVersion = "20.3.0";
 var oldestCmodVersion = "20.2.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1712,1470 +1712,11 @@ function receivedMatcher(sent) {
   return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, receivedMatcher(value)]));
 }
 
-// node_modules/@cmodjs/core/vendor.js
-var Bt = Object.create;
-var { getPrototypeOf: jt, defineProperty: Ve, getOwnPropertyNames: Gt } = Object;
-var Ye = Object.prototype.hasOwnProperty;
-function Ut(e) {
-  return this[e];
-}
-var qt;
-var Ft;
-var Kt = (e, r, t) => {
-  var n = e != null && typeof e === "object";
-  if (n) {
-    var o = r ? qt ??= new WeakMap : Ft ??= new WeakMap, u = o.get(e);
-    if (u)
-      return u;
-  }
-  t = e != null ? Bt(jt(e)) : {};
-  let s = r || !e || !e.__esModule || !Ye.call(e, "default") ? Ve(t, "default", { value: e, enumerable: true }) : t;
-  if (e && typeof e === "object" || typeof e === "function") {
-    for (let i of Gt(e))
-      if (!Ye.call(s, i))
-        Ve(s, i, { get: Ut.bind(e, i), enumerable: true });
-  }
-  if (n)
-    o.set(e, s);
-  return s;
-};
-var me = (e, r) => () => (r || e((r = { exports: {} }).exports, r), r.exports);
-var Se = me(function(Qn, dt) {
-  var lt = { DOT_LITERAL: "\\.", PLUS_LITERAL: "\\+", QMARK_LITERAL: "\\?", SLASH_LITERAL: "\\/", ONE_CHAR: "(?=.)", QMARK: "[^/]", END_ANCHOR: "(?:\\/|$)", DOTS_SLASH: "\\.{1,2}(?:\\/|$)", NO_DOT: "(?!\\.)", NO_DOTS: "(?!(?:^|\\/)\\.{1,2}(?:\\/|$))", NO_DOT_SLASH: "(?!\\.{0,1}(?:\\/|$))", NO_DOTS_SLASH: "(?!\\.{1,2}(?:\\/|$))", QMARK_NO_DOT: "[^.\\/]", STAR: "[^/]*?", START_ANCHOR: "(?:^|\\/)", SEP: "/" }, wr = { ...lt, SLASH_LITERAL: "[\\\\/]", QMARK: "[^\\\\/]", STAR: "[^\\\\/]*?", DOTS_SLASH: "\\.{1,2}(?:[\\\\/]|$)", NO_DOT: "(?!\\.)", NO_DOTS: "(?!(?:^|[\\\\/])\\.{1,2}(?:[\\\\/]|$))", NO_DOT_SLASH: "(?!\\.{0,1}(?:[\\\\/]|$))", NO_DOTS_SLASH: "(?!\\.{1,2}(?:[\\\\/]|$))", QMARK_NO_DOT: "[^.\\\\/]", START_ANCHOR: "(?:^|[\\\\/])", END_ANCHOR: "(?:[\\\\/]|$)", SEP: "\\" }, Or = { __proto__: null, alnum: "a-zA-Z0-9", alpha: "a-zA-Z", ascii: "\\x00-\\x7F", blank: " \\t", cntrl: "\\x00-\\x1F\\x7F", digit: "0-9", graph: "\\x21-\\x7E", lower: "a-z", print: "\\x20-\\x7E ", punct: "\\-!\"#$%&'()\\*+,./:;<=>?@[\\]^_`{|}~", space: " \\t\\r\\n\\v\\f", upper: "A-Z", word: "A-Za-z0-9_", xdigit: "A-Fa-f0-9" };
-  dt.exports = { DEFAULT_MAX_EXTGLOB_RECURSION: 0, MAX_LENGTH: 65536, POSIX_REGEX_SOURCE: Or, REGEX_BACKSLASH: /\\(?![*+?^${}(|)[\]])/g, REGEX_NON_SPECIAL_CHARS: /^[^@![\].,$*+?^{}()|\\/]+/, REGEX_SPECIAL_CHARS: /[-*+?.^${}(|)[\]]/, REGEX_SPECIAL_CHARS_BACKREF: /(\\?)((\W)(\3*))/g, REGEX_SPECIAL_CHARS_GLOBAL: /([-*+?.^${}(|)[\]])/g, REGEX_REMOVE_BACKSLASH: /(?:\[.*?[^\\]\]|\\(?=.))/g, REPLACEMENTS: { __proto__: null, "***": "*", "**/**": "**", "**/**/**": "**" }, CHAR_0: 48, CHAR_9: 57, CHAR_UPPERCASE_A: 65, CHAR_LOWERCASE_A: 97, CHAR_UPPERCASE_Z: 90, CHAR_LOWERCASE_Z: 122, CHAR_LEFT_PARENTHESES: 40, CHAR_RIGHT_PARENTHESES: 41, CHAR_ASTERISK: 42, CHAR_AMPERSAND: 38, CHAR_AT: 64, CHAR_BACKWARD_SLASH: 92, CHAR_CARRIAGE_RETURN: 13, CHAR_CIRCUMFLEX_ACCENT: 94, CHAR_COLON: 58, CHAR_COMMA: 44, CHAR_DOT: 46, CHAR_DOUBLE_QUOTE: 34, CHAR_EQUAL: 61, CHAR_EXCLAMATION_MARK: 33, CHAR_FORM_FEED: 12, CHAR_FORWARD_SLASH: 47, CHAR_GRAVE_ACCENT: 96, CHAR_HASH: 35, CHAR_HYPHEN_MINUS: 45, CHAR_LEFT_ANGLE_BRACKET: 60, CHAR_LEFT_CURLY_BRACE: 123, CHAR_LEFT_SQUARE_BRACKET: 91, CHAR_LINE_FEED: 10, CHAR_NO_BREAK_SPACE: 160, CHAR_PERCENT: 37, CHAR_PLUS: 43, CHAR_QUESTION_MARK: 63, CHAR_RIGHT_ANGLE_BRACKET: 62, CHAR_RIGHT_CURLY_BRACE: 125, CHAR_RIGHT_SQUARE_BRACKET: 93, CHAR_SEMICOLON: 59, CHAR_SINGLE_QUOTE: 39, CHAR_SPACE: 32, CHAR_TAB: 9, CHAR_UNDERSCORE: 95, CHAR_VERTICAL_LINE: 124, CHAR_ZERO_WIDTH_NOBREAK_SPACE: 65279, extglobChars(e) {
-    return { "!": { type: "negate", open: "(?:(?!(?:", close: `))${e.STAR})` }, "?": { type: "qmark", open: "(?:", close: ")?" }, "+": { type: "plus", open: "(?:", close: ")+" }, "*": { type: "star", open: "(?:", close: ")*" }, "@": { type: "at", open: "(?:", close: ")" } };
-  }, globChars(e) {
-    return e === true ? wr : lt;
-  } };
-});
-var Te = me(function(kr) {
-  var { REGEX_BACKSLASH: vr, REGEX_REMOVE_BACKSLASH: Tr, REGEX_SPECIAL_CHARS: Ir, REGEX_SPECIAL_CHARS_GLOBAL: Cr } = Se();
-  kr.isObject = (e) => e !== null && typeof e === "object" && !Array.isArray(e);
-  kr.hasRegexChars = (e) => Ir.test(e);
-  kr.isRegexChar = (e) => e.length === 1 && kr.hasRegexChars(e);
-  kr.escapeRegex = (e) => e.replace(Cr, "\\$1");
-  kr.toPosixSlashes = (e) => e.replace(vr, "/");
-  kr.isWindows = () => {
-    if (typeof navigator < "u" && navigator.platform) {
-      let e = navigator.platform.toLowerCase();
-      return e === "win32" || e === "windows";
-    }
-    return false;
-  };
-  kr.removeBackslashes = (e) => e.replace(Tr, (r) => r === "\\" ? "" : r);
-  kr.escapeLast = (e, r, t) => {
-    let n = e.lastIndexOf(r, t);
-    if (n === -1)
-      return e;
-    if (e[n - 1] === "\\")
-      return kr.escapeLast(e, r, n - 1);
-    return `${e.slice(0, n)}\\${e.slice(n)}`;
-  };
-  kr.removePrefix = (e, r = {}) => {
-    let t = e;
-    if (t.startsWith("./"))
-      t = t.slice(2), r.prefix = "./";
-    return t;
-  };
-  kr.wrapOutput = (e, r = {}, t = {}) => {
-    let n = t.contains ? "" : "^", o = t.contains ? "" : "$", u = `${n}(?:${e})${o}`;
-    if (r.negated === true)
-      u = `(?:^(?!${u}).*$)`;
-    return u;
-  };
-  kr.basename = (e, { windows: r } = {}) => {
-    let t = e.split(r ? /[\\/]/ : "/"), n = t[t.length - 1];
-    if (n === "")
-      return t[t.length - 2];
-    return n;
-  };
-});
-var xt = me(function(Vn, _t) {
-  var Ce = Te(), { CHAR_ASTERISK: Be, CHAR_AT: Gr, CHAR_BACKWARD_SLASH: xe, CHAR_COMMA: Ur, CHAR_DOT: je, CHAR_EXCLAMATION_MARK: Ge, CHAR_FORWARD_SLASH: gt, CHAR_LEFT_CURLY_BRACE: Ue, CHAR_LEFT_PARENTHESES: Ie, CHAR_LEFT_SQUARE_BRACKET: qr, CHAR_PLUS: Fr, CHAR_QUESTION_MARK: ht, CHAR_RIGHT_CURLY_BRACE: Kr, CHAR_RIGHT_PARENTHESES: $t, CHAR_RIGHT_SQUARE_BRACKET: Wr } = Se(), mt = (e) => e === gt || e === xe, yt = (e) => {
-    if (e.isPrefix !== true)
-      e.depth = e.isGlobstar ? 1 / 0 : 1;
-  }, Xr = (e, r) => {
-    let t = r || {}, n = e.length - 1, o = t.parts === true || t.tokens === true || t.scanToEnd === true, u = [], s = [], i = [], h = e, N = -1, _ = 0, w = 0, M = false, K = false, g = false, k = false, ee = false, q = false, L = false, H = false, ne = false, X = false, T = 0, V, A, I = { value: "", depth: 0, isGlob: false }, a = () => N >= n, Q = () => h.charCodeAt(N + 1), C = () => (V = A, h.charCodeAt(++N));
-    while (N < n) {
-      A = C();
-      let P;
-      if (A === xe) {
-        if (L = I.backslashes = true, A = C(), A === Ue)
-          q = true;
-        continue;
-      }
-      if (q === true || A === Ue) {
-        T++;
-        while (a() !== true && (A = C())) {
-          if (A === xe) {
-            L = I.backslashes = true, C();
-            continue;
-          }
-          if (A === Ue) {
-            T++;
-            continue;
-          }
-          if (q !== true && A === je && (A = C()) === je) {
-            if (M = I.isBrace = true, g = I.isGlob = true, X = true, o === true)
-              continue;
-            break;
-          }
-          if (q !== true && A === Ur) {
-            if (M = I.isBrace = true, g = I.isGlob = true, X = true, o === true)
-              continue;
-            break;
-          }
-          if (A === Kr) {
-            if (T--, T === 0) {
-              q = false, M = I.isBrace = true, X = true;
-              break;
-            }
-          }
-        }
-        if (o === true)
-          continue;
-        break;
-      }
-      if (A === gt) {
-        if (u.push(N), s.push(I), I = { value: "", depth: 0, isGlob: false }, X === true)
-          continue;
-        if (V === je && N === _ + 1) {
-          _ += 2;
-          continue;
-        }
-        w = N + 1;
-        continue;
-      }
-      if (t.noext !== true) {
-        if ((A === Fr || A === Gr || A === Be || A === ht || A === Ge) === true && Q() === Ie) {
-          if (g = I.isGlob = true, k = I.isExtglob = true, X = true, A === Ge && N === _)
-            ne = true;
-          if (o === true) {
-            let te = 0;
-            while (a() !== true && (A = C())) {
-              if (A === xe) {
-                L = I.backslashes = true, C();
-                continue;
-              }
-              if (A === Ie) {
-                te++;
-                continue;
-              }
-              if (A === $t && --te === 0) {
-                X = true;
-                break;
-              }
-            }
-            continue;
-          }
-          break;
-        }
-      }
-      if (A === Be) {
-        if (V === Be)
-          ee = I.isGlobstar = true;
-        if (g = I.isGlob = true, X = true, o === true)
-          continue;
-        break;
-      }
-      if (A === ht) {
-        if (g = I.isGlob = true, X = true, o === true)
-          continue;
-        break;
-      }
-      if (A === qr) {
-        while (a() !== true && (P = C())) {
-          if (P === xe) {
-            L = I.backslashes = true, C();
-            continue;
-          }
-          if (P === Wr) {
-            K = I.isBracket = true, g = I.isGlob = true, X = true;
-            break;
-          }
-        }
-        if (o === true)
-          continue;
-        break;
-      }
-      if (t.nonegate !== true && A === Ge && N === _) {
-        H = I.negated = true, _++;
-        continue;
-      }
-      if (t.noparen !== true && A === Ie) {
-        if (g = I.isGlob = true, o === true) {
-          let J = 1;
-          while (a() !== true && (A = C())) {
-            if (A === xe) {
-              L = I.backslashes = true, C();
-              continue;
-            }
-            if (A === Ie) {
-              J++;
-              continue;
-            }
-            if (A === $t && --J === 0) {
-              X = true;
-              break;
-            }
-          }
-          continue;
-        }
-        break;
-      }
-      if (g === true) {
-        if (X = true, o === true)
-          continue;
-        break;
-      }
-    }
-    if (t.noext === true)
-      k = false, g = false;
-    let B = h, l = "", f = "";
-    if (_ > 0)
-      l = h.slice(0, _), h = h.slice(_), w -= _;
-    if (B && g === true && w > 0)
-      B = h.slice(0, w), f = h.slice(w);
-    else if (g === true)
-      B = "", f = h;
-    else
-      B = h;
-    if (B && B !== "" && B !== "/" && B !== h) {
-      if (mt(B.charCodeAt(B.length - 1)))
-        B = B.slice(0, -1);
-    }
-    if (t.unescape === true) {
-      if (f)
-        f = Ce.removeBackslashes(f);
-      if (B && L === true)
-        B = Ce.removeBackslashes(B);
-    }
-    let Y = { prefix: l, input: e, start: _, base: B, glob: f, isBrace: M, isBracket: K, isGlob: g, isExtglob: k, isGlobstar: ee, negated: H, negatedExtglob: ne };
-    if (t.tokens === true) {
-      if (Y.maxDepth = 0, !mt(A))
-        s.push(I);
-      Y.tokens = s;
-    }
-    if (t.parts === true || t.tokens === true) {
-      let P;
-      for (let W = 0;W < u.length; W++) {
-        let ue = P !== undefined ? P + 1 : _, $e = u[W], fe = e.slice(ue, $e);
-        if (t.tokens) {
-          if (W === 0 && _ !== 0)
-            s[W].isPrefix = true, s[W].value = l;
-          else
-            s[W].value = fe;
-          yt(s[W]), Y.maxDepth += s[W].depth;
-        }
-        if ($e >= _)
-          i.push(fe), P = $e;
-      }
-      let J = P !== undefined ? P + 1 : _, te = e.slice(J);
-      if (i.push(te), t.tokens && P && P + 1 < e.length)
-        s[s.length - 1].value = te, yt(s[s.length - 1]), Y.maxDepth += s[s.length - 1].depth;
-      Y.slashes = u, Y.parts = i;
-    }
-    return Y;
-  };
-  _t.exports = Xr;
-});
-var St = me(function(Yn, Et) {
-  var he = Se(), G = Te(), { MAX_LENGTH: ke, POSIX_REGEX_SOURCE: Qr, REGEX_NON_SPECIAL_CHARS: Zr, REGEX_SPECIAL_CHARS_BACKREF: Vr, REPLACEMENTS: At } = he, Yr = (e, r) => {
-    if (typeof r.expandRange === "function")
-      return r.expandRange(...e, r);
-    e.sort();
-    let t = `[${e.join("-")}]`;
-    try {
-      new RegExp(t);
-    } catch (n) {
-      return e.map((o) => G.escapeRegex(o)).join("..");
-    }
-    return t;
-  }, Ae = (e, r) => `Missing ${e}: "${r}" - use "\\\\${r}" to match literal characters`, Rt = (e) => {
-    let r = [], t = 0, n = 0, o = 0, u = "", s = false;
-    for (let i of e) {
-      if (s === true) {
-        u += i, s = false;
-        continue;
-      }
-      if (i === "\\") {
-        u += i, s = true;
-        continue;
-      }
-      if (i === '"') {
-        o = o === 1 ? 0 : 1, u += i;
-        continue;
-      }
-      if (o === 0) {
-        if (i === "[")
-          t++;
-        else if (i === "]" && t > 0)
-          t--;
-        else if (t === 0) {
-          if (i === "(")
-            n++;
-          else if (i === ")" && n > 0)
-            n--;
-          else if (i === "|" && n === 0) {
-            r.push(u), u = "";
-            continue;
-          }
-        }
-      }
-      u += i;
-    }
-    return r.push(u), r;
-  }, Jr = (e) => {
-    let r = false;
-    for (let t of e) {
-      if (r === true) {
-        r = false;
-        continue;
-      }
-      if (t === "\\") {
-        r = true;
-        continue;
-      }
-      if (/[?*+@!()[\]{}]/.test(t))
-        return false;
-    }
-    return true;
-  }, Fe = (e) => {
-    let r = e.trim(), t = true;
-    while (t === true)
-      if (t = false, /^@\([^\\()[\]{}|]+\)$/.test(r))
-        r = r.slice(2, -1), t = true;
-    if (!Jr(r))
-      return;
-    return r.replace(/\\(.)/g, "$1");
-  }, en = (e) => {
-    let r = e.map(Fe).filter(Boolean);
-    for (let t = 0;t < r.length; t++)
-      for (let n = t + 1;n < r.length; n++) {
-        let o = r[t], u = r[n], s = o[0];
-        if (!s || o !== s.repeat(o.length) || u !== s.repeat(u.length))
-          continue;
-        if (o === u || o.startsWith(u) || u.startsWith(o))
-          return true;
-      }
-    return false;
-  }, qe = (e, r = true) => {
-    if (e[0] !== "+" && e[0] !== "*" || e[1] !== "(")
-      return;
-    let t = 0, n = 0, o = 0, u = false;
-    for (let s = 1;s < e.length; s++) {
-      let i = e[s];
-      if (u === true) {
-        u = false;
-        continue;
-      }
-      if (i === "\\") {
-        u = true;
-        continue;
-      }
-      if (i === '"') {
-        o = o === 1 ? 0 : 1;
-        continue;
-      }
-      if (o === 1)
-        continue;
-      if (i === "[") {
-        t++;
-        continue;
-      }
-      if (i === "]" && t > 0) {
-        t--;
-        continue;
-      }
-      if (t > 0)
-        continue;
-      if (i === "(") {
-        n++;
-        continue;
-      }
-      if (i === ")") {
-        if (n--, n === 0) {
-          if (r === true && s !== e.length - 1)
-            return;
-          return { type: e[0], body: e.slice(2, s), end: s };
-        }
-      }
-    }
-  }, tn = (e) => `${e.length === 1 ? G.escapeRegex(e[0]) : `[${e.map((t) => G.escapeRegex(t)).join("")}]`}*`, rn = (e) => {
-    let r = 0, t = [];
-    while (r < e.length) {
-      let n = qe(e.slice(r), false);
-      if (!n || n.type !== "*")
-        return;
-      let o = Rt(n.body).map((s) => s.trim());
-      if (o.length !== 1)
-        return;
-      let u = Fe(o[0]);
-      if (!u || u.length !== 1)
-        return;
-      t.push(u), r += n.end + 1;
-    }
-    if (t.length < 1)
-      return;
-    return t;
-  }, nn = (e) => {
-    let r = 0, t = e.trim(), n = qe(t);
-    while (n)
-      r++, t = n.body.trim(), n = qe(t);
-    return r;
-  }, sn = (e, r) => {
-    if (r.maxExtglobRecursion === false)
-      return { risky: false };
-    let t = typeof r.maxExtglobRecursion === "number" ? r.maxExtglobRecursion : he.DEFAULT_MAX_EXTGLOB_RECURSION, n = Rt(e).map((i) => i.trim());
-    if (n.length > 1) {
-      if (n.some((i) => i === "") || n.some((i) => /^[*?]+$/.test(i)) || en(n))
-        return { risky: true };
-    }
-    let o = [], u = false, s = true;
-    for (let i of n) {
-      let h = rn(i);
-      if (h) {
-        u = true, o.push(...h);
-        continue;
-      }
-      let N = Fe(i);
-      if (N && N.length === 1) {
-        o.push(N);
-        continue;
-      }
-      if (s = false, nn(i) > t)
-        return { risky: true };
-    }
-    if (u)
-      return s ? { risky: true, safeOutput: tn([...new Set(o)]) } : { risky: true };
-    return { risky: false };
-  }, Ke = (e, r) => {
-    if (typeof e !== "string")
-      throw TypeError("Expected a string");
-    e = At[e] || e;
-    let t = { ...r }, n = typeof t.maxLength === "number" ? Math.min(ke, t.maxLength) : ke, o = e.length;
-    if (o > n)
-      throw SyntaxError(`Input length: ${o}, exceeds maximum allowed length: ${n}`);
-    let u = { type: "bos", value: "", output: t.prepend || "" }, s = [u], i = t.capture ? "" : "?:", h = he.globChars(t.windows), N = he.extglobChars(h), { DOT_LITERAL: _, PLUS_LITERAL: w, SLASH_LITERAL: M, ONE_CHAR: K, DOTS_SLASH: g, NO_DOT: k, NO_DOT_SLASH: ee, NO_DOTS_SLASH: q, QMARK: L, QMARK_NO_DOT: H, STAR: ne, START_ANCHOR: X } = h, T = (p) => `(${i}(?:(?!${X}${p.dot ? g : _}).)*?)`, V = t.dot ? "" : k, A = t.dot ? L : H, I = t.bash === true ? T(t) : ne;
-    if (t.capture)
-      I = `(${I})`;
-    if (typeof t.noext === "boolean")
-      t.noextglob = t.noext;
-    let a = { input: e, index: -1, start: 0, dot: t.dot === true, consumed: "", output: "", prefix: "", backtrack: false, negated: false, brackets: 0, braces: 0, parens: 0, quotes: 0, globstar: false, tokens: s };
-    e = G.removePrefix(e, a), o = e.length;
-    let Q = [], C = [], B = [], l = u, f, Y = () => a.index === o - 1, P = a.peek = (p = 1) => e[a.index + p], J = a.advance = () => e[++a.index] || "", te = () => e.slice(a.index + 1), W = (p = "", j = 0) => {
-      a.consumed += p, a.index += j;
-    }, ue = (p) => {
-      a.output += p.output != null ? p.output : p.value, W(p.value);
-    }, $e = () => {
-      let p = 1;
-      while (P() === "!" && (P(2) !== "(" || P(3) === "?"))
-        J(), a.start++, p++;
-      if (p % 2 === 0)
-        return false;
-      return a.negated = true, a.start++, true;
-    }, fe = (p) => {
-      a[p]++, B.push(p);
-    }, ae = (p) => {
-      a[p]--, B.pop();
-    }, R = (p) => {
-      if (l.type === "globstar") {
-        let j = a.braces > 0 && (p.type === "comma" || p.type === "brace"), d = p.extglob === true || Q.length && (p.type === "pipe" || p.type === "paren");
-        if (p.type !== "slash" && p.type !== "paren" && !j && !d)
-          a.output = a.output.slice(0, -l.output.length), l.type = "star", l.value = "*", l.output = I, a.output += l.output;
-      }
-      if (Q.length && p.type !== "paren")
-        Q[Q.length - 1].inner += p.value;
-      if (p.value || p.output)
-        ue(p);
-      if (l && l.type === "text" && p.type === "text") {
-        l.output = (l.output || l.value) + p.value, l.value += p.value;
-        return;
-      }
-      p.prev = l, s.push(p), l = p;
-    }, de = (p, j) => {
-      let d = { ...N[j], conditions: 1, inner: "" };
-      d.prev = l, d.parens = a.parens, d.output = a.output, d.startIndex = a.index, d.tokensIndex = s.length;
-      let O = (t.capture ? "(" : "") + d.open;
-      fe("parens"), R({ type: p, value: j, output: a.output ? "" : K }), R({ type: "paren", extglob: true, value: J(), output: O }), Q.push(d);
-    }, Re = (p) => {
-      let j = e.slice(p.startIndex, a.index + 1), d = e.slice(p.startIndex + 2, a.index), O = sn(d, t);
-      if ((p.type === "plus" || p.type === "star") && O.risky) {
-        let z = O.safeOutput ? (p.output ? "" : K) + (t.capture ? `(${O.safeOutput})` : O.safeOutput) : undefined, re = s[p.tokensIndex];
-        re.type = "text", re.value = j, re.output = z || G.escapeRegex(j);
-        for (let ie = p.tokensIndex + 1;ie < s.length; ie++)
-          s[ie].value = "", s[ie].output = "", delete s[ie].suffix;
-        a.output = p.output + re.output, a.backtrack = true, R({ type: "paren", extglob: true, value: f, output: "" }), ae("parens");
-        return;
-      }
-      let D = p.close + (t.capture ? ")" : ""), U;
-      if (p.type === "negate") {
-        let z = I;
-        if (p.inner && p.inner.length > 1 && p.inner.includes("/"))
-          z = T(t);
-        if (z !== I || Y() || /^\)+$/.test(te()))
-          D = p.close = `)$))${z}`;
-        if (p.inner.includes("*") && (U = te()) && /^\.[^\\/.]+$/.test(U)) {
-          let re = Ke(U, { ...r, fastpaths: false }).output;
-          D = p.close = `)${re})${z})`;
-        }
-        if (p.prev.type === "bos")
-          a.negatedExtglob = true;
-      }
-      R({ type: "paren", extglob: true, value: f, output: D }), ae("parens");
-    };
-    if (t.fastpaths !== false && !/(^[*!]|[/()[\]{}"])/.test(e)) {
-      let p = false, j = e.replace(Vr, (d, O, D, U, z, re) => {
-        if (U === "\\")
-          return p = true, d;
-        if (U === "?") {
-          if (O)
-            return O + U + (z ? L.repeat(z.length) : "");
-          if (re === 0)
-            return A + (z ? L.repeat(z.length) : "");
-          return L.repeat(D.length);
-        }
-        if (U === ".")
-          return _.repeat(D.length);
-        if (U === "*") {
-          if (O)
-            return O + U + (z ? I : "");
-          return I;
-        }
-        return O ? d : `\\${d}`;
-      });
-      if (p === true)
-        if (t.unescape === true)
-          j = j.replace(/\\/g, "");
-        else
-          j = j.replace(/\\+/g, (d) => d.length % 2 === 0 ? "\\\\" : d ? "\\" : "");
-      if (j === e && t.contains === true)
-        return a.output = e, a;
-      return a.output = G.wrapOutput(j, a, r), a;
-    }
-    while (!Y()) {
-      if (f = J(), f === "\x00")
-        continue;
-      if (f === "\\") {
-        let d = P();
-        if (d === "/" && t.bash !== true)
-          continue;
-        if (d === "." || d === ";")
-          continue;
-        if (!d) {
-          f += "\\", R({ type: "text", value: f });
-          continue;
-        }
-        let O = /^\\+/.exec(te()), D = 0;
-        if (O && O[0].length > 2) {
-          if (D = O[0].length, a.index += D, D % 2 !== 0)
-            f += "\\";
-        }
-        if (t.unescape === true)
-          f = J();
-        else
-          f += J();
-        if (a.brackets === 0) {
-          R({ type: "text", value: f });
-          continue;
-        }
-      }
-      if (a.brackets > 0 && (f !== "]" || l.value === "[" || l.value === "[^")) {
-        if (t.posix !== false && f === ":") {
-          let d = l.value.slice(1);
-          if (d.includes("[")) {
-            if (l.posix = true, d.includes(":")) {
-              let O = l.value.lastIndexOf("["), D = l.value.slice(0, O), U = l.value.slice(O + 2), z = Qr[U];
-              if (z) {
-                if (l.value = D + z, a.backtrack = true, J(), !u.output && s.indexOf(l) === 1)
-                  u.output = K;
-                continue;
-              }
-            }
-          }
-        }
-        if (f === "[" && P() !== ":" || f === "-" && P() === "]")
-          f = `\\${f}`;
-        if (f === "]" && (l.value === "[" || l.value === "[^"))
-          f = `\\${f}`;
-        if (t.posix === true && f === "!" && l.value === "[")
-          f = "^";
-        l.value += f, ue({ value: f });
-        continue;
-      }
-      if (a.quotes === 1 && f !== '"') {
-        f = G.escapeRegex(f), l.value += f, ue({ value: f });
-        continue;
-      }
-      if (f === '"') {
-        if (a.quotes = a.quotes === 1 ? 0 : 1, t.keepQuotes === true)
-          R({ type: "text", value: f });
-        continue;
-      }
-      if (f === "(") {
-        fe("parens"), R({ type: "paren", value: f });
-        continue;
-      }
-      if (f === ")") {
-        if (a.parens === 0 && t.strictBrackets === true)
-          throw SyntaxError(Ae("opening", "("));
-        let d = Q[Q.length - 1];
-        if (d && a.parens === d.parens + 1) {
-          Re(Q.pop());
-          continue;
-        }
-        R({ type: "paren", value: f, output: a.parens ? ")" : "\\)" }), ae("parens");
-        continue;
-      }
-      if (f === "[") {
-        if (t.nobracket === true || !te().includes("]")) {
-          if (t.nobracket !== true && t.strictBrackets === true)
-            throw SyntaxError(Ae("closing", "]"));
-          f = `\\${f}`;
-        } else
-          fe("brackets");
-        R({ type: "bracket", value: f });
-        continue;
-      }
-      if (f === "]") {
-        if (t.nobracket === true || l && l.type === "bracket" && l.value.length === 1) {
-          R({ type: "text", value: f, output: `\\${f}` });
-          continue;
-        }
-        if (a.brackets === 0) {
-          if (t.strictBrackets === true)
-            throw SyntaxError(Ae("opening", "["));
-          R({ type: "text", value: f, output: `\\${f}` });
-          continue;
-        }
-        ae("brackets");
-        let d = l.value.slice(1);
-        if (l.posix !== true && d[0] === "^" && !d.includes("/"))
-          f = `/${f}`;
-        if (l.value += f, ue({ value: f }), t.literalBrackets === false || G.hasRegexChars(d))
-          continue;
-        let O = G.escapeRegex(l.value);
-        if (a.output = a.output.slice(0, -l.value.length), t.literalBrackets === true) {
-          a.output += O, l.value = O;
-          continue;
-        }
-        l.value = `(${i}${O}|${l.value})`, a.output += l.value;
-        continue;
-      }
-      if (f === "{" && t.nobrace !== true) {
-        fe("braces");
-        let d = { type: "brace", value: f, output: "(", outputIndex: a.output.length, tokensIndex: a.tokens.length };
-        C.push(d), R(d);
-        continue;
-      }
-      if (f === "}") {
-        let d = C[C.length - 1];
-        if (t.nobrace === true || !d) {
-          R({ type: "text", value: f, output: f });
-          continue;
-        }
-        let O = ")";
-        if (d.dots === true) {
-          let D = s.slice(), U = [];
-          for (let z = D.length - 1;z >= 0; z--) {
-            if (s.pop(), D[z].type === "brace")
-              break;
-            if (D[z].type !== "dots")
-              U.unshift(D[z].value);
-          }
-          O = Yr(U, t), a.backtrack = true;
-        }
-        if (d.comma !== true && d.dots !== true) {
-          let D = a.output.slice(0, d.outputIndex), U = a.tokens.slice(d.tokensIndex);
-          d.value = d.output = "\\{", f = O = "\\}", a.output = D;
-          for (let z of U)
-            a.output += z.output || z.value;
-        }
-        R({ type: "brace", value: f, output: O }), ae("braces"), C.pop();
-        continue;
-      }
-      if (f === "|") {
-        if (Q.length > 0)
-          Q[Q.length - 1].conditions++;
-        R({ type: "text", value: f });
-        continue;
-      }
-      if (f === ",") {
-        let d = f, O = C[C.length - 1];
-        if (O && B[B.length - 1] === "braces")
-          O.comma = true, d = "|";
-        R({ type: "comma", value: f, output: d });
-        continue;
-      }
-      if (f === "/") {
-        if (l.type === "dot" && a.index === a.start + 1) {
-          a.start = a.index + 1, a.consumed = "", a.output = "", s.pop(), l = u;
-          continue;
-        }
-        R({ type: "slash", value: f, output: M });
-        continue;
-      }
-      if (f === ".") {
-        if (a.braces > 0 && l.type === "dot") {
-          if (l.value === ".")
-            l.output = _;
-          let d = C[C.length - 1];
-          l.type = "dots", l.output += f, l.value += f, d.dots = true;
-          continue;
-        }
-        if (a.braces + a.parens === 0 && l.type !== "bos" && l.type !== "slash") {
-          R({ type: "text", value: f, output: _ });
-          continue;
-        }
-        R({ type: "dot", value: f, output: _ });
-        continue;
-      }
-      if (f === "?") {
-        if (!(l && l.value === "(") && t.noextglob !== true && P() === "(" && P(2) !== "?") {
-          de("qmark", f);
-          continue;
-        }
-        if (l && l.type === "paren") {
-          let O = P(), D = f;
-          if (l.value === "(" && !/[!=<:]/.test(O) || O === "<" && !/<([!=]|\w+>)/.test(te()))
-            D = `\\${f}`;
-          R({ type: "text", value: f, output: D });
-          continue;
-        }
-        if (t.dot !== true && (l.type === "slash" || l.type === "bos")) {
-          R({ type: "qmark", value: f, output: H });
-          continue;
-        }
-        R({ type: "qmark", value: f, output: L });
-        continue;
-      }
-      if (f === "!") {
-        if (t.noextglob !== true && P() === "(") {
-          if (P(2) !== "?" || !/[!=<:]/.test(P(3))) {
-            de("negate", f);
-            continue;
-          }
-        }
-        if (t.nonegate !== true && a.index === 0) {
-          $e();
-          continue;
-        }
-      }
-      if (f === "+") {
-        if (t.noextglob !== true && P() === "(" && P(2) !== "?") {
-          de("plus", f);
-          continue;
-        }
-        if (l && l.value === "(" || t.regex === false) {
-          R({ type: "plus", value: f, output: w });
-          continue;
-        }
-        if (l && (l.type === "bracket" || l.type === "paren" || l.type === "brace") || a.parens > 0) {
-          R({ type: "plus", value: f });
-          continue;
-        }
-        R({ type: "plus", value: w });
-        continue;
-      }
-      if (f === "@") {
-        if (t.noextglob !== true && P() === "(" && P(2) !== "?") {
-          R({ type: "at", extglob: true, value: f, output: "" });
-          continue;
-        }
-        R({ type: "text", value: f });
-        continue;
-      }
-      if (f !== "*") {
-        if (f === "$" || f === "^")
-          f = `\\${f}`;
-        let d = Zr.exec(te());
-        if (d)
-          f += d[0], a.index += d[0].length;
-        R({ type: "text", value: f });
-        continue;
-      }
-      if (l && (l.type === "globstar" || l.star === true)) {
-        l.type = "star", l.star = true, l.value += f, l.output = I, a.backtrack = true, a.globstar = true, W(f);
-        continue;
-      }
-      let p = te();
-      if (t.noextglob !== true && /^\([^?]/.test(p)) {
-        de("star", f);
-        continue;
-      }
-      if (l.type === "star") {
-        if (t.noglobstar === true) {
-          W(f);
-          continue;
-        }
-        let d = l.prev, O = d.prev, D = d.type === "slash" || d.type === "bos", U = O && (O.type === "star" || O.type === "globstar");
-        if (t.bash === true && (!D || p[0] && p[0] !== "/")) {
-          R({ type: "star", value: f, output: "" });
-          continue;
-        }
-        let z = a.braces > 0 && (d.type === "comma" || d.type === "brace"), re = Q.length && (d.type === "pipe" || d.type === "paren");
-        if (!D && d.type !== "paren" && !z && !re) {
-          R({ type: "star", value: f, output: "" });
-          continue;
-        }
-        while (p.slice(0, 3) === "/**") {
-          let pe = e[a.index + 4];
-          if (pe && pe !== "/")
-            break;
-          p = p.slice(3), W("/**", 3);
-        }
-        let ie = Y() || a.parens > 0 && p === ")".repeat(a.parens) && !Q.some((pe) => pe.type === "negate");
-        if (d.type === "bos" && Y()) {
-          l.type = "globstar", l.value += f, l.output = T(t), a.output = l.output, a.globstar = true, W(f);
-          continue;
-        }
-        if (d.type === "slash" && d.prev.type !== "bos" && !U && ie) {
-          a.output = a.output.slice(0, -(d.output + l.output).length), d.output = `(?:${d.output}`, l.type = "globstar", l.output = T(t) + (t.strictSlashes ? ")" : "|$)"), l.value += f, a.globstar = true, a.output += d.output + l.output, W(f);
-          continue;
-        }
-        if (d.type === "slash" && d.prev.type !== "bos" && p[0] === "/") {
-          let pe = p[1] !== undefined ? "|$" : "";
-          a.output = a.output.slice(0, -(d.output + l.output).length), d.output = `(?:${d.output}`, l.type = "globstar", l.output = `${T(t)}${M}|${M}${pe})`, l.value += f, a.output += d.output + l.output, a.globstar = true, W(f + J()), R({ type: "slash", value: "/", output: "" });
-          continue;
-        }
-        if (d.type === "bos" && p[0] === "/") {
-          l.type = "globstar", l.value += f, l.output = `(?:^|${M}|${T(t)}${M})`, a.output = l.output, a.globstar = true, W(f + J()), R({ type: "slash", value: "/", output: "" });
-          continue;
-        }
-        a.output = a.output.slice(0, -l.output.length), l.type = "globstar", l.output = T(t), l.value += f, a.output += l.output, a.globstar = true, W(f);
-        continue;
-      }
-      let j = { type: "star", value: f, output: I };
-      if (t.bash === true) {
-        if (j.output = ".*?", l.type === "bos" || l.type === "slash")
-          j.output = V + j.output;
-        R(j);
-        continue;
-      }
-      if (l && (l.type === "bracket" || l.type === "paren") && t.regex === true) {
-        j.output = f, R(j);
-        continue;
-      }
-      if (a.index === a.start || l.type === "slash" || l.type === "dot") {
-        if (l.type === "dot")
-          a.output += ee, l.output += ee;
-        else if (t.dot === true)
-          a.output += q, l.output += q;
-        else
-          a.output += V, l.output += V;
-        if (P() !== "*")
-          a.output += K, l.output += K;
-      }
-      R(j);
-    }
-    while (a.brackets > 0) {
-      if (t.strictBrackets === true)
-        throw SyntaxError(Ae("closing", "]"));
-      a.output = G.escapeLast(a.output, "["), ae("brackets");
-    }
-    while (a.parens > 0) {
-      if (t.strictBrackets === true)
-        throw SyntaxError(Ae("closing", ")"));
-      a.output = G.escapeLast(a.output, "("), ae("parens");
-    }
-    while (a.braces > 0) {
-      if (t.strictBrackets === true)
-        throw SyntaxError(Ae("closing", "}"));
-      a.output = G.escapeLast(a.output, "{"), ae("braces");
-    }
-    if (t.strictSlashes !== true && (l.type === "star" || l.type === "bracket"))
-      R({ type: "maybe_slash", value: "", output: `${M}?` });
-    if (a.backtrack === true) {
-      a.output = "";
-      for (let p of a.tokens)
-        if (a.output += p.output != null ? p.output : p.value, p.suffix)
-          a.output += p.suffix;
-    }
-    return a;
-  };
-  Ke.fastpaths = (e, r) => {
-    let t = { ...r }, n = typeof t.maxLength === "number" ? Math.min(ke, t.maxLength) : ke, o = e.length;
-    if (o > n)
-      throw SyntaxError(`Input length: ${o}, exceeds maximum allowed length: ${n}`);
-    e = At[e] || e;
-    let { DOT_LITERAL: u, SLASH_LITERAL: s, ONE_CHAR: i, DOTS_SLASH: h, NO_DOT: N, NO_DOTS: _, NO_DOTS_SLASH: w, STAR: M, START_ANCHOR: K } = he.globChars(t.windows), g = t.dot ? _ : N, k = t.dot ? w : N, ee = t.capture ? "" : "?:", q = { negated: false, prefix: "" }, L = t.bash === true ? ".*?" : M;
-    if (t.capture)
-      L = `(${L})`;
-    let H = (V) => {
-      if (V.noglobstar === true)
-        return L;
-      return `(${ee}(?:(?!${K}${V.dot ? h : u}).)*?)`;
-    }, ne = (V) => {
-      switch (V) {
-        case "*":
-          return `${g}${i}${L}`;
-        case ".*":
-          return `${u}${i}${L}`;
-        case "*.*":
-          return `${g}${L}${u}${i}${L}`;
-        case "*/*":
-          return `${g}${L}${s}${i}${k}${L}`;
-        case "**":
-          return g + H(t);
-        case "**/*":
-          return `(?:${g}${H(t)}${s})?${k}${i}${L}`;
-        case "**/*.*":
-          return `(?:${g}${H(t)}${s})?${k}${L}${u}${i}${L}`;
-        case "**/.*":
-          return `(?:${g}${H(t)}${s})?${u}${i}${L}`;
-        default: {
-          let A = /^(.*?)\.(\w+)$/.exec(V);
-          if (!A)
-            return;
-          let I = ne(A[1]);
-          if (!I)
-            return;
-          return I + u + A[2];
-        }
-      }
-    }, X = G.removePrefix(e, q), T = ne(X);
-    if (T && t.strictSlashes !== true)
-      T += `${s}?`;
-    return T;
-  };
-  Et.exports = Ke;
-});
-var wt = me(function(Jn, bt) {
-  var on = xt(), He = St(), Ne = Te(), un = Se(), an = (e) => e && typeof e === "object" && !Array.isArray(e), Z = (e, r, t = false) => {
-    if (Array.isArray(e)) {
-      let _ = e.map((M) => Z(M, r, t));
-      return (M) => {
-        for (let K of _) {
-          let g = K(M);
-          if (g)
-            return g;
-        }
-        return false;
-      };
-    }
-    let n = an(e) && e.tokens && e.input;
-    if (e === "" || typeof e !== "string" && !n)
-      throw TypeError("Expected pattern to be a non-empty string");
-    let o = r || {}, u = o.windows, s = n ? Z.compileRe(e, r) : Z.makeRe(e, r, false, true), i = s.state;
-    delete s.state;
-    let h = () => false;
-    if (o.ignore) {
-      let _ = { ...r, ignore: null, onMatch: null, onResult: null };
-      h = Z(o.ignore, _, t);
-    }
-    let N = (_, w = false) => {
-      let { isMatch: M, match: K, output: g } = Z.test(_, s, r, { glob: e, posix: u }), k = { glob: e, state: i, regex: s, posix: u, input: _, output: g, match: K, isMatch: M };
-      if (typeof o.onResult === "function")
-        o.onResult(k);
-      if (M === false)
-        return k.isMatch = false, w ? k : false;
-      if (h(_)) {
-        if (typeof o.onIgnore === "function")
-          o.onIgnore(k);
-        return k.isMatch = false, w ? k : false;
-      }
-      if (typeof o.onMatch === "function")
-        o.onMatch(k);
-      return w ? k : true;
-    };
-    if (t)
-      N.state = i;
-    return N;
-  };
-  Z.test = (e, r, t, { glob: n, posix: o } = {}) => {
-    if (typeof e !== "string")
-      throw TypeError("Expected input to be a string");
-    if (e === "")
-      return { isMatch: false, output: "" };
-    let u = t || {}, s = u.format || (o ? Ne.toPosixSlashes : null), i = e === n, h = i && s ? s(e) : e;
-    if (i === false)
-      h = s ? s(e) : e, i = h === n;
-    if (i === false || u.capture === true)
-      if (u.matchBase === true || u.basename === true)
-        i = Z.matchBase(e, r, t, o);
-      else
-        i = r.exec(h);
-    return { isMatch: Boolean(i), match: i, output: h };
-  };
-  Z.matchBase = (e, r, t, n = t && t.windows) => (r instanceof RegExp ? r : Z.makeRe(r, t)).test(Ne.basename(e, { windows: n }));
-  Z.isMatch = (e, r, t) => Z(r, t)(e);
-  Z.parse = (e, r) => {
-    if (Array.isArray(e))
-      return e.map((t) => Z.parse(t, r));
-    return He(e, { ...r, fastpaths: false });
-  };
-  Z.scan = (e, r) => on(e, r);
-  Z.compileRe = (e, r, t = false, n = false) => {
-    if (t === true)
-      return e.output;
-    let o = r || {}, u = o.contains ? "" : "^", s = o.contains ? "" : "$", i = `${u}(?:${e.output})${s}`;
-    if (e && e.negated === true)
-      i = `^(?!${i}).*$`;
-    let h = Z.toRegex(i, r);
-    if (n === true)
-      h.state = e;
-    return h;
-  };
-  Z.makeRe = (e, r = {}, t = false, n = false) => {
-    if (!e || typeof e !== "string")
-      throw TypeError("Expected a non-empty string");
-    let o = { negated: false, fastpaths: true };
-    if (r.fastpaths !== false && (e[0] === "." || e[0] === "*"))
-      o.output = He.fastpaths(e, r);
-    if (!o.output)
-      o = He(e, r);
-    return Z.compileRe(o, r, t, n);
-  };
-  Z.toRegex = (e, r) => {
-    try {
-      let t = r || {};
-      return new RegExp(e, t.flags || (t.nocase ? "i" : ""));
-    } catch (t) {
-      if (r && r.debug === true)
-        throw t;
-      return /$^/;
-    }
-  };
-  Z.constants = un;
-  bt.exports = Z;
-});
-var vt = me(function(es, Ot) {
-  var fn = ["||", "&&", ";;&", ";;", ";&", "|&", "<(", ">(", "<<<", "<<-", "<<", ">>", ">&", ">|", "&>>", "&>", "<&", "<>", "&", ";", "(", ")", "|", "<", ">"], We = /[\n\r\u2028\u2029]/, ln = /[\s#!"$&'():;<=>@\\^`|~]/g;
-  Ot.exports = function(r) {
-    var t = false;
-    return r.map(function(n) {
-      if (t && typeof n === "string" && We.test(n))
-        throw TypeError("a token after a `comment` must not contain line terminators");
-      if (n === "")
-        return "''";
-      if (n && typeof n === "object") {
-        if ("op" in n && n.op === "glob") {
-          if (typeof n.pattern !== "string")
-            throw TypeError("glob token requires a string `pattern`");
-          if (We.test(n.pattern))
-            throw TypeError("glob `pattern` must not contain line terminators");
-          if (n.pattern === "")
-            return "''";
-          return n.pattern.replace(ln, "\\$&");
-        }
-        if ("op" in n && typeof n.op === "string") {
-          if (fn.indexOf(n.op) < 0)
-            throw TypeError("invalid `op` value: " + JSON.stringify(n.op));
-          return n.op.replace(/[\s\S]/g, "\\$&");
-        }
-        if ("comment" in n && typeof n.comment === "string") {
-          if (We.test(n.comment))
-            throw TypeError("`comment` must not contain line terminators");
-          return t = true, "#" + n.comment;
-        }
-        throw TypeError("unrecognized object token shape");
-      }
-      if (/'/.test(n) && /!/.test(n))
-        return "'" + n.replace(/'/g, `'"'"'`) + "'";
-      if (/["\s\\]/.test(n) && !/'/.test(n))
-        return "'" + n + "'";
-      if (/["'\s]/.test(n))
-        return '"' + n.replace(/(["\\$`])/g, "\\$1") + '"';
-      return String(n).replace(/([A-Za-z]:)?([#!"$&'()*,:;<=>?@[\\\]^`{|}~])/g, "$1\\$2");
-    }).join(" ");
-  };
-});
-var Pt = me(function(ts, Lt) {
-  var Ht = "(?:" + ["\\|\\|", "\\&(?:\\&|>>?)", ";;\\&?", "[;|]\\&", "\\<\\(", "\\<\\<\\<", "\\<\\<-", "\\<\\<(?!\\()", ">>", ">[&|(]", "<[&>]", "[&;()|<>]"].join("|") + ")", Tt = new RegExp("^" + Ht + "$"), It = "|&;()<> \\t", dn = "'([^']*?)'", Nt = "(?:\\\\[\\s\\S]|[^\\\\'])*?", Ct = "\\$'" + Nt + "'", Pe = new RegExp("\\$'" + Nt + "(?:(')|\\\\?$)", "g"), pn = "abeEfnrtv", cn = `\x07\b\x1B\x1B\f
-\r	\v`, hn = /^#$/, Xe = "'", kt = '"', be = "$", ge = "", $n = 4294967296;
-  for (Le = 0;Le < 4; Le++)
-    ge += ($n * Math.random()).toString(16);
-  var Le, mn = new RegExp("^" + ge);
-  function yn(e, r) {
-    var t = r.lastIndex, n = [], o;
-    while (o = r.exec(e))
-      if (n[n.length] = o, r.lastIndex === o.index)
-        r.lastIndex += 1;
-    return r.lastIndex = t, n;
-  }
-  function gn(e, r, t) {
-    var n = typeof e === "function" ? e(t) : e[t];
-    if (typeof n > "u" && t != "")
-      n = "";
-    else if (typeof n > "u")
-      n = "$";
-    if (typeof n === "object")
-      return r + ge + JSON.stringify(n) + ge;
-    return r + n;
-  }
-  var _n = /\\([0-7]{1,3}|x[\dA-Fa-f]{1,2}|u[\dA-Fa-f]{1,4}|U[\dA-Fa-f]{1,8}|c(?:\\\\|[\s\S])|[abeEfnrtv\\'"?])/g;
-  function xn(e, r) {
-    var t = r.charAt(0);
-    if (t === "c") {
-      var n = r.charAt(1);
-      return n === "?" ? "\u007f" : String.fromCharCode(n.charCodeAt(0) & 31);
-    }
-    if (t === "x" || t === "u" || t === "U") {
-      var o = parseInt(r.slice(1), 16);
-      if (o > 1114111)
-        return e;
-      return String.fromCharCode.apply(null, o > 65535 ? [55232 + (o >> 10), 56320 + (o & 1023)] : [o]);
-    }
-    if (t >= "0" && t <= "7")
-      return String.fromCharCode(parseInt(r, 8) & 255);
-    var u = pn.indexOf(r);
-    return u < 0 ? r : cn.charAt(u);
-  }
-  function An(e) {
-    return e.replace(_n, xn).split("\x00")[0];
-  }
-  function Rn(e, r) {
-    return Pe.lastIndex = r, !!Pe.exec(e)[1];
-  }
-  function En(e, r, t) {
-    if (!t)
-      t = {};
-    var n = t.escape || "\\", o = t.splitUnquoted === true ? ` 	
-` : typeof t.splitUnquoted === "string" ? t.splitUnquoted : "", u = "(\\" + n + `['"$\\` + n + It + "]|\\$\\$|\\$(?!" + Ct.slice(2) + `)|[^\\s'"$` + It + "])+", s = '"(?:\\' + n + '[\\s\\S]|[^"\\' + n + '])*"', i = new RegExp(["(" + Ht + ")", "(" + Ct + "|" + u + "|" + s + "|" + dn + ")+"].join("|"), "g"), h = yn(e, i);
-    if (h.length === 0)
-      return [];
-    if (!r)
-      r = {};
-    var N = false;
-    return h.map(function(_) {
-      var w = _[0];
-      if (!w || N)
-        return;
-      if (Tt.test(w))
-        return { op: w };
-      var M = false, K = false, g = "", k = [], ee = false, q = null, L = false, H;
-      function ne() {
-        H += 1;
-        var C, B, l = w.charAt(H);
-        if (l === "{") {
-          if (H += 1, w.charAt(H) === "}")
-            throw Error("Bad substitution: " + w.slice(H - 2, H + 1));
-          var f = 1;
-          C = H;
-          while (f > 0 && C < w.length) {
-            if (w.charAt(C) === "{" && w.charAt(C - 1) === "$")
-              f += 1;
-            else if (w.charAt(C) === "}")
-              f -= 1;
-            C += 1;
-          }
-          if (f !== 0)
-            throw Error("Bad substitution: " + w.slice(H));
-          C -= 1, B = w.slice(H, C), H = C;
-        } else if (/[*@#?$!-]/.test(l))
-          B = l;
-        else {
-          var Y = w.slice(H);
-          if (C = Y.match(/[^\w\d_]/), !C)
-            B = Y, H = w.length;
-          else
-            B = Y.slice(0, C.index), H += C.index - 1;
-        }
-        return gn(r, "", B);
-      }
-      function X() {
-        if (q === null)
-          return;
-        if (q === 0) {
-          if (g !== "")
-            k[k.length] = g, g = "";
-        } else {
-          k[k.length] = g, g = "";
-          for (var C = 1;C < q; C += 1)
-            k[k.length] = "";
-        }
-        q = null;
-      }
-      for (H = 0;H < w.length; H++) {
-        var T = w.charAt(H);
-        if (o && T !== be)
-          X();
-        if (L = L || !M && (T === "*" || T === "?"), K)
-          g += T, K = false;
-        else if (M)
-          if (T === M)
-            M = false;
-          else if (M == Xe)
-            g += T;
-          else if (T === n)
-            if (H += 1, T = w.charAt(H), T === kt || T === n || T === be)
-              g += T;
-            else
-              g += n + T;
-          else if (T === be)
-            g += ne();
-          else
-            g += T;
-        else if (T === kt || T === Xe)
-          M = T, ee = true;
-        else if (Tt.test(T))
-          return { op: w };
-        else if (hn.test(T)) {
-          N = true;
-          var V = { comment: e.slice(_.index + H + 1) };
-          if (g.length)
-            return [g, V];
-          return [V];
-        } else if (T === n)
-          K = true;
-        else if (T === be && w.charAt(H + 1) === Xe && Rn(w, H))
-          X(), ee = true, g += An(w.slice(H + 2, Pe.lastIndex - 1)), H = Pe.lastIndex - 1;
-        else if (T === be) {
-          var A = ne();
-          if (!o)
-            g += A;
-          else
-            for (var I = 0;I < A.length; I += 1) {
-              var a = A.charAt(I);
-              if (o.indexOf(a) < 0)
-                X(), g += a;
-              else if (q === null)
-                q = a === " " || a === "\t" || a === `
-` ? 0 : 1;
-              else if (a !== " " && a !== "\t" && a !== `
-`)
-                q += 1;
-            }
-        } else
-          g += T;
-      }
-      if (L)
-        return { op: "glob", pattern: g };
-      if (o) {
-        if (q !== null && q > 0) {
-          k[k.length] = g, g = "";
-          for (var Q = 1;Q < q; Q += 1)
-            k[k.length] = "";
-        }
-        if (g !== "" || ee && k.length === 0)
-          k[k.length] = g;
-        return k;
-      }
-      return g;
-    }).reduce(function(_, w) {
-      if (typeof w > "u")
-        return _;
-      return [].concat(w).forEach(function(M) {
-        _[_.length] = M;
-      }), _;
-    }, []);
-  }
-  Lt.exports = function(r, t, n) {
-    var o = En(r, t, n);
-    if (typeof t !== "function")
-      return o;
-    return o.reduce(function(u, s) {
-      if (typeof s === "object")
-        return u[u.length] = s, u;
-      var i = s.split(RegExp("(" + ge + ".*?" + ge + ")", "g"));
-      if (i.length === 1)
-        return u[u.length] = i[0], u;
-      return i.filter(Boolean).forEach(function(h) {
-        u[u.length] = mn.test(h) ? JSON.parse(h.split(ge)[1]) : h;
-      }), u;
-    }, []);
-  };
-});
-var Vt = typeof self < "u" && self.location && self.location.origin !== "null" ? new URL(self.location.origin + self.location.pathname + location.search) : new URL("https://github.com/cfworker");
-var Yt = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
-var Jt = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-var er = /^(\d\d):(\d\d):(\d\d)(\.\d+)?(z|[+-]\d\d(?::?\d\d)?)?$/i;
-var tr = /^(?=.{1,253}\.?$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[-0-9a-z]{0,61}[0-9a-z])?)*\.?$/i;
-var rr = /^(?:[a-z][a-z0-9+\-.]*:)?(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'"()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'"()*+,;=:@]|%[0-9a-f]{2})*)*)?(?:\?(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'"()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-var nr = /^(?:(?:[^\x00-\x20"'<>%\\^`{|}]|%[0-9a-f]{2})|\{[+#./;?&=,!@|]?(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?(?:,(?:[a-z0-9_]|%[0-9a-f]{2})+(?::[1-9][0-9]{0,3}|\*)?)*\})*$/i;
-var sr = /^(?:(?:https?|ftp):\/\/)(?:\S+(?::\S*)?@)?(?:(?!10(?:\.\d{1,3}){3})(?!127(?:\.\d{1,3}){3})(?!169\.254(?:\.\d{1,3}){2})(?!192\.168(?:\.\d{1,3}){2})(?!172\.(?:1[6-9]|2\d|3[0-1])(?:\.\d{1,3}){2})(?:[1-9]\d?|1\d\d|2[01]\d|22[0-3])(?:\.(?:1?\d{1,2}|2[0-4]\d|25[0-5])){2}(?:\.(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-4]))|(?:(?:[a-z\u{00a1}-\u{ffff}0-9]+-?)*[a-z\u{00a1}-\u{ffff}0-9]+)(?:\.(?:[a-z\u{00a1}-\u{ffff}0-9]+-?)*[a-z\u{00a1}-\u{ffff}0-9]+)*(?:\.(?:[a-z\u{00a1}-\u{ffff}]{2,})))(?::\d{2,5})?(?:\/[^\s]*)?$/iu;
-var or = /^(?:urn:uuid:)?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-var ur = /^(?:\/(?:[^~/]|~0|~1)*)*$/;
-var ir = /^#(?:\/(?:[a-z0-9_\-.!$&'()*+,;:=@]|%[0-9a-f]{2}|~0|~1)*)*$/i;
-var ar = /^(?:0|[1-9][0-9]*)(?:#|(?:\/(?:[^~/]|~0|~1)*)*)$/;
-var fr = (e) => {
-  if (e[0] === '"')
-    return false;
-  let [r, t, ...n] = e.split("@");
-  if (!r || !t || n.length !== 0 || r.length > 64 || t.length > 253)
-    return false;
-  if (r[0] === "." || r.endsWith(".") || r.includes(".."))
-    return false;
-  if (!/^[a-z0-9.-]+$/i.test(t) || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(r))
-    return false;
-  return t.split(".").every((o) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(o));
-};
-var lr = /^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/;
-var dr = /^((([0-9a-f]{1,4}:){7}([0-9a-f]{1,4}|:))|(([0-9a-f]{1,4}:){6}(:[0-9a-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9a-f]{1,4}:){5}(((:[0-9a-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9a-f]{1,4}:){4}(((:[0-9a-f]{1,4}){1,3})|((:[0-9a-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){3}(((:[0-9a-f]{1,4}){1,4})|((:[0-9a-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){2}(((:[0-9a-f]{1,4}){1,5})|((:[0-9a-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9a-f]{1,4}:){1}(((:[0-9a-f]{1,4}){1,6})|((:[0-9a-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9a-f]{1,4}){1,7})|((:[0-9a-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))$/i;
-var pr = (e) => e.length > 1 && e.length < 80 && (/^P\d+([.,]\d+)?W$/.test(e) || /^P[\dYMDTHS]*(\d[.,]\d+)?[YMDHS]$/.test(e) && /^P([.,\d]+Y)?([.,\d]+M)?([.,\d]+D)?(T([.,\d]+H)?([.,\d]+M)?([.,\d]+S)?)?$/.test(e));
-function le(e) {
-  return e.test.bind(e);
-}
-var Me = { date: Je, time: et.bind(undefined, false), "date-time": $r, duration: pr, uri: gr, "uri-reference": le(rr), "uri-template": le(nr), url: le(sr), email: fr, hostname: le(tr), ipv4: le(lr), ipv6: le(dr), regex: xr, uuid: le(or), "json-pointer": le(ur), "json-pointer-uri-fragment": le(ir), "relative-json-pointer": le(ar) };
-function cr(e) {
-  return e % 4 === 0 && (e % 100 !== 0 || e % 400 === 0);
-}
-function Je(e) {
-  let r = e.match(Yt);
-  if (!r)
-    return false;
-  let t = +r[1], n = +r[2], o = +r[3];
-  return n >= 1 && n <= 12 && o >= 1 && o <= (n == 2 && cr(t) ? 29 : Jt[n]);
-}
-function et(e, r) {
-  let t = r.match(er);
-  if (!t)
-    return false;
-  let n = +t[1], o = +t[2], u = +t[3], s = !!t[5];
-  return (n <= 23 && o <= 59 && u <= 59 || n == 23 && o == 59 && u == 60) && (!e || s);
-}
-var hr = /t|\s/i;
-function $r(e) {
-  let r = e.split(hr);
-  return r.length == 2 && Je(r[0]) && et(true, r[1]);
-}
-var mr = /\/|:/;
-var yr = /^(?:[a-z][a-z0-9+\-.]*:)(?:\/?\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?(?:\[(?:(?:(?:(?:[0-9a-f]{1,4}:){6}|::(?:[0-9a-f]{1,4}:){5}|(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){4}|(?:(?:[0-9a-f]{1,4}:){0,1}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){3}|(?:(?:[0-9a-f]{1,4}:){0,2}[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){2}|(?:(?:[0-9a-f]{1,4}:){0,3}[0-9a-f]{1,4})?::[0-9a-f]{1,4}:|(?:(?:[0-9a-f]{1,4}:){0,4}[0-9a-f]{1,4})?::)(?:[0-9a-f]{1,4}:[0-9a-f]{1,4}|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?))|(?:(?:[0-9a-f]{1,4}:){0,5}[0-9a-f]{1,4})?::[0-9a-f]{1,4}|(?:(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{1,4})?::)|[Vv][0-9a-f]+\.[a-z0-9\-._~!$&'()*+,;=:]+)\]|(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)|(?:[a-z0-9\-._~!$&'()*+,;=]|%[0-9a-f]{2})*)(?::\d*)?(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*|\/(?:(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)?|(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})+(?:\/(?:[a-z0-9\-._~!$&'()*+,;=:@]|%[0-9a-f]{2})*)*)(?:\?(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?(?:#(?:[a-z0-9\-._~!$&'()*+,;=:@/?]|%[0-9a-f]{2})*)?$/i;
-function gr(e) {
-  return mr.test(e) && yr.test(e);
-}
-var _r = /[^\\]\\Z/;
-function xr(e) {
-  if (_r.test(e))
-    return false;
-  try {
-    return new RegExp(e, "u"), true;
-  } catch (r) {
-    return false;
-  }
-}
-var Ar = /^[A-Za-z]:\//;
-function Ee(e = "") {
-  if (!e)
-    return e;
-  return e.replace(/\\/g, "/").replace(Ar, (r) => r.toUpperCase());
-}
-var Rr = /^[/\\]{2}/;
-var Er = /^[/\\](?![/\\])|^[/\\]{2}(?!\.)|^[A-Za-z]:[/\\]/;
-var st = /^[A-Za-z]:$/;
-var De = function(e) {
-  if (e.length === 0)
-    return ".";
-  e = Ee(e);
-  let r = e.match(Rr), t = ye(e), n = e[e.length - 1] === "/";
-  if (e = ze(e, !t), e.length === 0) {
-    if (t)
-      return "/";
-    return n ? "./" : ".";
-  }
-  if (n)
-    e += "/";
-  if (st.test(e))
-    e += "/";
-  if (r) {
-    if (!t)
-      return `//./${e}`;
-    return `//${e}`;
-  }
-  return t && !ye(e) ? `/${e}` : e;
-};
-var ot = function(...e) {
-  let r = "";
-  for (let t of e) {
-    if (!t)
-      continue;
-    if (r.length > 0) {
-      let n = r[r.length - 1] === "/", o = t[0] === "/";
-      if (n && o)
-        r += t.slice(1);
-      else
-        r += n || o ? t : `/${t}`;
-    } else
-      r += t;
-  }
-  return De(r);
-};
-function br() {
-  return "/";
-}
-var ve = function(...e) {
-  e = e.map((n) => Ee(n));
-  let r = "", t = false;
-  for (let n = e.length - 1;n >= -1 && !t; n--) {
-    let o = n >= 0 ? e[n] : br();
-    if (!o || o.length === 0)
-      continue;
-    r = `${o}/${r}`, t = ye(o);
-  }
-  if (r = ze(r, !t), t && !ye(r))
-    return `/${r}`;
-  return r.length > 0 ? r : ".";
-};
-function ze(e, r) {
-  let t = "", n = 0, o = -1, u = 0, s = null;
-  for (let i = 0;i <= e.length; ++i) {
-    if (i < e.length)
-      s = e[i];
-    else if (s === "/")
-      break;
-    else
-      s = "/";
-    if (s === "/") {
-      if (o === i - 1 || u === 1)
-        ;
-      else if (u === 2) {
-        if (t.length < 2 || n !== 2 || t[t.length - 1] !== "." || t[t.length - 2] !== ".") {
-          if (t.length > 2) {
-            let h = t.lastIndexOf("/");
-            if (h === -1)
-              t = "", n = 0;
-            else
-              t = t.slice(0, h), n = t.length - 1 - t.lastIndexOf("/");
-            o = i, u = 0;
-            continue;
-          } else if (t.length > 0) {
-            t = "", n = 0, o = i, u = 0;
-            continue;
-          }
-        }
-        if (r)
-          t += t.length > 0 ? "/.." : "..", n = 2;
-      } else {
-        if (t.length > 0)
-          t += `/${e.slice(o + 1, i)}`;
-        else
-          t = e.slice(o + 1, i);
-        n = i - o - 1;
-      }
-      o = i, u = 0;
-    } else if (s === "." && u !== -1)
-      ++u;
-    else
-      u = -1;
-  }
-  return t;
-}
-var ye = function(e) {
-  return Er.test(e);
-};
-var at = function(e) {
-  let r = Ee(e).replace(/\/$/, "").split("/").slice(0, -1);
-  if (r.length === 1 && st.test(r[0]))
-    r[0] += "/";
-  return r.join("/") || (ye(e) ? "/" : ".");
-};
-var ft = function(e, r) {
-  let t = Ee(e).split("/"), n = "";
-  for (let o = t.length - 1;o >= 0; o--) {
-    let u = t[o];
-    if (u) {
-      n = u;
-      break;
-    }
-  }
-  return r && n.endsWith(r) ? n.slice(0, -r.length) : n;
-};
-var Sn = Kt(wt(), 1);
-var Mt = vt();
-var Dt = Pt();
-var $s = Sn.default;
+// node_modules/@cmodjs/core/runtime/conversations.js
+import { resolve as resolve4 } from "./cmod-vendor.js";
 
 // node_modules/@cmodjs/core/utils/paths.js
+import { basename as basename2, dirname, resolve } from "./cmod-vendor.js";
 var missingPath = /(?:^|: )(?:ENOENT|ENOTDIR)\b/;
 function isMissing(error) {
   return missingPath.test(messageOf(error));
@@ -3241,6 +1782,7 @@ function toolCalls(claude, router) {
 }
 
 // node_modules/@cmodjs/core/runtime/before.js
+import { resolve as resolve2 } from "./cmod-vendor.js";
 var appended = [Note, Reply, Notice];
 var withNote = (below, note) => {
   const fields = below ?? {};
@@ -3471,7 +2013,7 @@ function installBefore({ claude, router, hooks }) {
           startedBy.set(started.agentId, e.tool_use_id);
         const folder = args.isTeammate === true ? undefined : args.cwd ?? (args.parentAgentId === undefined ? undefined : agentFolders.get(args.parentAgentId));
         if (started.agentId !== undefined && folder !== undefined)
-          agentFolders.set(started.agentId, ve(await claude.session.cwd(), folder));
+          agentFolders.set(started.agentId, resolve2(await claude.session.cwd(), folder));
         return started;
       };
       if (!await wants(SubagentStart))
@@ -3764,6 +2306,7 @@ function withRelease(global, override) {
 }
 
 // node_modules/@cmodjs/core/utils/parse-shell.js
+import { basename as basename3, parse } from "./cmod-vendor.js";
 var markerPattern = /\u0001(\d+)\u0001/g;
 var descriptorPattern = /[0-9]+(?=[<>])/y;
 var assignmentPattern = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/;
@@ -4105,7 +2648,7 @@ function parseLine(line, folder, result) {
   }
   try {
     const { text, markers } = scan(line, 0, false);
-    walk(Dt(text, (name) => name === "" ? undefined : `$${name}`), markers, folder, result);
+    walk(parse(text, (name) => name === "" ? undefined : `$${name}`), markers, folder, result);
   } catch (error) {
     if (!(error instanceof SyntaxError) && !(error instanceof Error && error.message.startsWith("Bad substitution: ")))
       throw error;
@@ -4462,7 +3005,7 @@ function wordOf(token, markers, folder, result) {
   return {
     text: raw.replace(markerPattern, (_, index) => markers[Number(index)].raw),
     isGlob: typeof token !== "string",
-    isDynamic: /[$\u0001]/.test(ft(raw))
+    isDynamic: /[$\u0001]/.test(basename3(raw))
   };
 }
 function finish(command, operator, folder, result) {
@@ -4507,7 +3050,7 @@ function addRedirect({ operator, target }, folder, result) {
 function addCommand(first, args, folder, stdin, result) {
   if (first.isDynamic || first.isGlob)
     result.isFullyParsed = false;
-  const program = ft(first.text);
+  const program = basename3(first.text);
   if (program === "git")
     addGit(first, args, folder, result);
   else if (program === "find")
@@ -4695,7 +3238,7 @@ function addCopy(program, args, folder, result) {
   const target = options.findLast((option) => program.targetOptions?.includes(option.name) === true)?.value;
   const only = operands[0];
   if (program.linksHere === true && target === undefined && operands.length === 1 && only !== undefined) {
-    addPath(result, "writes", { ...only, text: ft(only.text) }, folder);
+    addPath(result, "writes", { ...only, text: basename3(only.text) }, folder);
     return;
   }
   const destination = target ?? operands.at(-1);
@@ -4707,7 +3250,7 @@ function addCopy(program, args, folder, result) {
     if (program.sources !== undefined)
       addPath(result, program.sources, source, folder);
     if (isLocal(destination) && !source.isGlob && !destination.isGlob)
-      addPathText(result, "writes", `${destination.text.replace(/\/+$/, "")}/${ft(source.text)}`, folder);
+      addPathText(result, "writes", `${destination.text.replace(/\/+$/, "")}/${basename3(source.text)}`, folder);
   }
   if (isLocal(destination))
     addPath(result, "writes", destination, folder);
@@ -4824,9 +3367,10 @@ function literal(text) {
 }
 
 // node_modules/@cmodjs/core/utils/call-effects.js
+import { resolve as resolve3 } from "./cmod-vendor.js";
 function callEffects(use, workspace) {
   const { fs } = workspace;
-  const absolute = (path, folder = workspace.cwd) => ve(folder, expandHome(path, workspace.home, workspace.configRoot));
+  const absolute = (path, folder = workspace.cwd) => resolve3(folder, expandHome(path, workspace.home, workspace.configRoot));
   const access = (path) => ({ path: absolute(path), contents: undefined });
   const effects = { shell: undefined, reads: [], writes: [], urls: [], subagent: undefined };
   if (use.tool === "Bash") {
@@ -4992,6 +3536,7 @@ var conversationMethods = {
   changed: "cmod:changed",
   before: "cmod:before",
   reply: "cmod:reply",
+  cancel: "cmod:cancel",
   sessionColor: "cmod:sessionColor",
   sessionMetadata: "cmod:sessionMetadata",
   harnesses: "cmod:harnesses",
@@ -6576,16 +5121,22 @@ function createProviders({ name, call, changed, after, report }) {
       throw new Error(`${name} provides no ${named}.${method}.`);
     return await runs(...args) ?? null;
   };
-  const replying = async (replyTo, running) => {
-    const reply = await running.then((value) => ({ replyTo, value }), (error) => ({ replyTo, error: messageOf(error) }));
-    await call(cmodPluginName, conversationMethods.reply, reply).catch(report);
+  const replyingTo = new Map;
+  const replying = async (replyTo, run) => {
+    const cancel = new AbortController;
+    replyingTo.set(replyTo, cancel);
+    await new Promise((resolve) => after(0, resolve));
+    const reply = await run(cancel.signal).then((value) => ({ replyTo, value }), (error) => ({ replyTo, error: messageOf(error) }));
+    replyingTo.delete(replyTo);
+    if (!cancel.signal.aborted)
+      await call(cmodPluginName, conversationMethods.reply, reply).catch(report);
   };
   const answer = (method, asked, caller, signal) => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async () => await heard.get(asked.id)?.(asked.payload, signal) ?? null;
+      const run = async (within) => await heard.get(asked.id)?.(asked.payload, within) ?? null;
       if (asked.replyTo === undefined)
-        return run();
-      replying(asked.replyTo, new Promise((resolve) => after(0, resolve)).then(run));
+        return run(signal);
+      replying(asked.replyTo, run);
       return Promise.resolve({ isReplying: true });
     }
     return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined;
@@ -6612,6 +5163,7 @@ function createProviders({ name, call, changed, after, report }) {
   });
   return {
     provided: () => [...provided.keys()],
+    cancel: (replyTo) => replyingTo.get(replyTo)?.abort(new Error(`${name}: the cmod plugin cancelled this listener.`)),
     provide(named, methods) {
       checkInterfaceName(named);
       provided.set(named, methods);
@@ -6941,7 +5493,7 @@ var carryOn = "The conversation was compacted. Carry on with the work from befor
 var devCommands = { reloadPlugins: "reload-plugins", reloadSkills: "reload-skills", restart: "restart" };
 var carriedOn = (command) => `cmod ran /${command}. Carry on with the work from before it.`;
 var isReplying = (answer) => isObject(answer) && answer["isReplying"] === true;
-function createReplies(after) {
+function createReplies(after, cancelled) {
   const expected = new Map;
   const waited = (slot, mod, method, ms, cancel) => {
     let timer;
@@ -6970,7 +5522,10 @@ function createReplies(after) {
         const answered = await call(replyTo);
         if (!isReplying(answered))
           return answered;
-        const reply = slot.reply ?? await waited(slot, mod, method, ms, cancel);
+        const reply = slot.reply ?? await waited(slot, mod, method, ms, cancel).catch((error) => {
+          cancelled(mod, replyTo);
+          throw error;
+        });
         if (reply.error !== undefined)
           throw new Error(reply.error);
         return reply.value ?? null;
@@ -6995,11 +5550,14 @@ function createReplies(after) {
 var keptClosings = 200;
 var keptMessages = 200;
 var noneKept = { subscribed: {}, watched: {}, provided: [] };
-function serveConversations({ claude, router, store, project, report, clear, keepsConnecting = true, sessionCode = () => [], provider, tell: toldBy }) {
+function serveConversations({ claude, router, store, project, report, clear, keepsConnecting = true, sessionCode = () => [], provider, tell: toldBy, replies: given }) {
   const folder = dataFolder(store, cmodPluginName);
   const goals = `${folder}/goals`;
   const listeners = `${folder}/listeners`;
-  const replies = createReplies((ms, run) => claude.clock.after(ms, run));
+  const replies = given ?? createReplies((ms, run) => claude.clock.after(ms, run), (mod, replyTo) => void claude.cmod.call({ to: mod, method: conversationMethods.cancel, input: { replyTo } }).catch((error) => {
+    if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error))
+      report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error);
+  }));
   const tell = toldBy ?? ((caller, heard, signal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } }))))));
   const heard = new Map;
   const subscribed = new Map;
@@ -7021,6 +5579,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   let reloadPlugins = async () => {
     await claude.command.run({ command: devCommands.reloadPlugins });
   };
+  let modsStarted = () => Promise.resolve();
   let isWorking = false;
   let waitingFor;
   let waitingOn;
@@ -7592,7 +6151,7 @@ ${target}`;
   const waitsFor = (list, event) => Math.max(...list.filter((listened) => listened.event === event).map(({ timeoutMs = listenerMs }) => timeoutMs)) + callDeadline.ms;
   const askHere = async ({ mod, list }, event, change, cancel, process) => {
     const input = { session, event, change, isInProject: true, ...process === undefined ? {} : { process } };
-    const asked = event === Mail ? replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } })) : claude.cmod.call({ to: mod, method: conversationMethods.before, input });
+    const asked = replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } }));
     return asked.catch((error) => {
       if (!isNotInstalled(mod, error))
         throw error;
@@ -7722,15 +6281,16 @@ ${target}`;
       if ("deny" in appended && typeof appended.deny === "string")
         throw new Error(`Claude Code refused the session's metadata row: ${appended.deny}`);
       conversation.changeMetadata(metadata);
+      local.client.notify(sessionActs.changed, { session: id, part: "metadata" });
       return await tellMetadata(id) ?? { session: id, ...metadata };
     });
     describing = Promise.allSettled([written]);
     return written;
   };
   const describeStart = async (id, isNew) => {
-    if (isNew) {
-      const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()]);
-      const started = startedMetadata(env, !isInteractive);
+    const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()]);
+    const started = startedMetadata(env, !isInteractive);
+    if (isNew || started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom) {
       const parent = started.parent ?? await shellParent();
       if (session === id)
         await describe(() => ({ ...started, ...parent === undefined ? {} : { parent } }));
@@ -7958,7 +6518,7 @@ ${target}`;
       if (as !== Person && engineTurns.has(""))
         intoTurn.push({ text, enter: landed });
       else
-        landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : submitMail(text));
+        landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : modsStarted().then(() => submitMail(text)));
       return null;
     }
     if (action === "askMail") {
@@ -8028,7 +6588,7 @@ ${target}`;
     const folder = typeof settings["cwd"] === "string" ? settings["cwd"] : undefined;
     const here = await claude.session.cwd();
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...at === undefined ? {} : { at } };
-    const opened = await sessionsAsk(local.client)("start", [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : ve(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, ...fork === undefined ? {} : { fork } }]);
+    const opened = await sessionsAsk(local.client)("start", [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : resolve4(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, ...fork === undefined ? {} : { fork } }]);
     return startedSubagent(asked, opened);
   };
   const askedSubagent = (title, fresh, forkedFrom) => ({ id: unsavedTask, title, ...forkedFrom === undefined ? {} : { forkedFrom }, ...fresh.agentType === undefined ? {} : { agentType: fresh.agentType }, ...fresh.model === undefined ? {} : { model: fresh.model }, openedBy: "", openedAt: new Date().toISOString(), isBackground: true });
@@ -8261,6 +6821,9 @@ ${target}`;
     },
     onReloadPlugins(reload) {
       reloadPlugins = reload;
+    },
+    holdMailUntil(started) {
+      modsStarted = started;
     },
     tellStore(part) {
       local.client.request(methodName(storeInterface, "changed"), [part]).catch((error) => {
@@ -8681,18 +7244,19 @@ function createModBoard({ served, session }) {
 }
 
 // node_modules/@cmodjs/core/runtime/metadata.js
+import { resolve as resolve5 } from "./cmod-vendor.js";
 var updateTries = 5;
 function resolvedPath(path, places) {
   const configured = /^~\/\.claude(?=\/|$)/.exec(path);
   if (configured !== null && places.configRoot !== undefined)
-    return ve(`${places.configRoot}${path.slice(configured[0].length)}`);
+    return resolve5(`${places.configRoot}${path.slice(configured[0].length)}`);
   const prefix = homePrefix.exec(path)?.[0];
   if (prefix !== undefined) {
     if (places.home === undefined)
       throw new Error(`${path} starts with ${prefix}, and HOME is not set. Start Claude Code with HOME set.`);
-    return ve(expandHome(path, places.home, places.configRoot));
+    return resolve5(expandHome(path, places.home, places.configRoot));
   }
-  return path.startsWith("/") ? ve(path) : ve(places.projectRoot(), path);
+  return path.startsWith("/") ? resolve5(path) : resolve5(places.projectRoot(), path);
 }
 function createModFiles({ name, served, places, report }) {
   const logged = new Set;
@@ -11081,6 +9645,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
 }
 
 // node_modules/@cmodjs/core/runtime/watches.js
+import { picomatch } from "./cmod-vendor.js";
 var watchMs = 500;
 var missingEvery = 4;
 var watchedFiles = 2000;
@@ -11111,14 +9676,14 @@ function createWatches(claude, report) {
         await visit(`${path}/${entry.name}`, isMatch, depthLeft - 1);
     };
     for (const path of paths) {
-      const scanned = $s.scan(path);
+      const scanned = picomatch.scan(path);
       const base = scanned.isGlob ? scanned.base : path;
       if (skipped.has(base)) {
         missing.add(base);
         continue;
       }
       if (scanned.isGlob)
-        await visit(base, $s(path, { dot: true }), scanned.glob.includes("**") ? Number.POSITIVE_INFINITY : scanned.glob.split("/").length);
+        await visit(base, picomatch(path, { dot: true }), scanned.glob.includes("**") ? Number.POSITIVE_INFINITY : scanned.glob.split("/").length);
       else
         await visit(path, () => true, Number.POSITIVE_INFINITY);
       if (![...stamps.keys()].some((seen) => seen === base || seen.startsWith(`${base}/`)))
@@ -12457,13 +11022,18 @@ async function createMod(definition, runtime) {
     for (const { mod: to } of servedParts?.declared() ?? [])
       tellMetadata(to, told);
   });
+  const asking = new Map;
   const replyToAsk = async (ask, replyTo) => {
+    const cancel = new AbortController;
+    asking.set(replyTo, cancel);
     await new Promise((resolve) => claude.clock.after(0, resolve));
-    const reply = await client.answerBefore(ask.session, ask.event, ask.change, new AbortController().signal, ask.process).then((value) => ({ replyTo, value: value ?? null }), (error) => {
+    const reply = await client.answerBefore(ask.session, ask.event, ask.change, cancel.signal, ask.process).then((value) => ({ replyTo, value: value ?? null }), (error) => {
       const refusal = client.failedBefore(ask.session, ask.event, ask.change, error instanceof Error ? error : new Error(messageOf(error)));
       return refusal === undefined ? { replyTo, error: messageOf(error) } : { replyTo, value: refusal };
     });
-    await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.reply, input: reply }).catch((error) => report({ id: "cmod:reply", message: "Could not send the cmod plugin the answer of a listener", error }));
+    asking.delete(replyTo);
+    if (!cancel.signal.aborted)
+      await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.reply, input: reply }).catch((error) => report({ id: "cmod:reply", message: "Could not send the cmod plugin the answer of a listener", error }));
   };
   router.add("cmod.call", async (e, next) => {
     if (e.to !== definition.name)
@@ -12480,6 +11050,12 @@ async function createMod(definition, runtime) {
     }
     if (e.method === conversationMethods.sessionMetadata && call.caller === cmodPluginName) {
       client.redescribe(e.input);
+      return { value: null };
+    }
+    if (e.method === conversationMethods.cancel && call.caller === cmodPluginName) {
+      const { replyTo } = e.input;
+      asking.get(replyTo)?.abort(new Error(`${definition.name}: the cmod plugin cancelled this listener.`));
+      provided.cancel(replyTo);
       return { value: null };
     }
     const forProvider = call.caller === undefined ? undefined : provided.answer(e.method, e.input ?? {}, call.caller, next.signal);
@@ -12531,6 +11107,7 @@ async function createMod(definition, runtime) {
     onStoreChange: (listener) => conversations?.onStoreChange(listener),
     storeChanged: (part) => conversations?.tellStore(part),
     onReloadPlugins: (reload) => conversations?.onReloadPlugins(reload),
+    holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...servedParts === undefined ? {} : { parts: servedParts }
   });
   const names = new Set;
@@ -12712,8 +11289,8 @@ function routeCallToMod(_$, eventInput, passOn) {
 function routeCallFailure(_$, eventInput, passOn) {
   return lifecycle.caught("cmod.call", withCaller(eventInput, passOn), withoutCaller(passOn), passOn);
 }
-var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, tellStylers }) => {
-  const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name) });
+var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, tellStylers, replies }) => {
+  const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...replies === undefined ? {} : { replies } });
   const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part) });
   const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
   conversations.serveUi(served.ui);
@@ -12786,6 +11363,7 @@ function registerHooks(addHook, definition, options, serve) {
 }
 
 // node_modules/@cmodjs/core/jobs/program.js
+import { basename as basename4 } from "./cmod-vendor.js";
 var backoffSeconds = [1, 2, 4, 8, 16];
 var leaseCheckMs = 5000;
 var staleMs = 15000;
@@ -12800,9 +11378,9 @@ function program(options) {
       throw new Error(`${mod.name}: the program has no command. Name the program on PATH and its arguments, such as ['preview-server', '--port', '0'].`);
     if (isService)
       for (const type of ["program", "service"])
-        reserveName(type, ft(executable), `${mod.name}: the service ${executable} is already added. Give each isService program its own executable.`);
+        reserveName(type, basename4(executable), `${mod.name}: the service ${executable} is already added. Give each isService program its own executable.`);
     else if (singleInstance)
-      reserveName("program", ft(executable), `${mod.name}: the single instance of ${executable} is already added. Give each singleInstance program its own executable.`);
+      reserveName("program", basename4(executable), `${mod.name}: the single instance of ${executable} is already added. Give each singleInstance program its own executable.`);
     const isElected = singleInstance || isService;
     if (isWebApp && !isElected)
       throw new Error(`${mod.name}: the web app ${executable} runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.`);
@@ -12839,7 +11417,7 @@ function program(options) {
     const developmentBuild = async (session) => {
       if (session === undefined)
         return;
-      const build = developmentProgramPath(await cmodStore(claude), session, ft(executable));
+      const build = developmentProgramPath(await cmodStore(claude), session, basename4(executable));
       return (await claude.fs.stat(build).catch(ifMissing(undefined)))?.kind === "file" ? build : undefined;
     };
     const spawn = async (isOwnService, session) => {
@@ -12851,7 +11429,7 @@ function program(options) {
       const build = await developmentBuild(session);
       return claude.process.spawn(build === undefined ? request : { ...request, argv: [build, ...command.slice(1)] });
     };
-    const instanceFile = () => instance ??= Promise.all([cmodStore(claude), isElected ? developmentSession() : undefined]).then(([store, session]) => instancePath(store, mod.name, ft(executable), session));
+    const instanceFile = () => instance ??= Promise.all([cmodStore(claude), isElected ? developmentSession() : undefined]).then(([store, session]) => instancePath(store, mod.name, basename4(executable), session));
     const following = (run) => void run.catch((error) => report({ id: `program:${executable}:follow`, message: `Could not follow the ${executable} program`, error }));
     const stop = (reason) => {
       address = undefined;
@@ -12871,7 +11449,7 @@ function program(options) {
     };
     const ownProvider = async (name) => {
       const session = await developmentSession();
-      const found = await claude.cmod.call({ to: cmodPluginName, method: interfaceMethods.provider, input: { interface: name, mod: mod.name, program: ft(executable), ...session === undefined ? {} : { session } } });
+      const found = await claude.cmod.call({ to: cmodPluginName, method: interfaceMethods.provider, input: { interface: name, mod: mod.name, program: basename4(executable), ...session === undefined ? {} : { session } } });
       if (found === null)
         return;
       return (await interfaces.providers(name)).find((each) => each["mod"] === found.mod && each["program"] === found.program && each["session"] === found.session && each["device"]?.id === found.device?.id);
@@ -12879,6 +11457,7 @@ function program(options) {
     const providedHere = async (name) => {
       const deadline = await claude.clock.now() + provideWithinMs;
       while (state !== "fatal") {
+        const asked = await claude.clock.now();
         const own = await ownProvider(name).catch((error) => {
           if (isUnanswered(error))
             return;
@@ -12886,6 +11465,9 @@ function program(options) {
         });
         if (own !== undefined)
           return own;
+        const waited = await claude.clock.now() - asked;
+        if (waited < providerHoldMs)
+          await new Promise((resolve) => claude.clock.after(providerHoldMs - waited, resolve));
         if (await claude.clock.now() >= deadline)
           throw new Error(`${mod.name}: the ${executable} program did not provide ${name} within ${provideWithinMs / 1000} s, and it is ${state}.`);
       }
@@ -12942,7 +11524,7 @@ function program(options) {
       if (!isWatching) {
         isWatching = true;
         const programs = interfaces.serveProvider(programsInterface);
-        programs.onChange({ mod: mod.name, program: ft(executable) }, () => following(track(file)));
+        programs.onChange({ mod: mod.name, program: basename4(executable) }, () => following(track(file)));
         claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? track(file) : undefined)));
       }
       await track(file);
@@ -13046,6 +11628,18 @@ function addressOf(line) {
   return;
 }
 
+// node_modules/@cmodjs/core/jobs/slash-command.js
+import { parse as parse2 } from "./cmod-vendor.js";
+
+// node_modules/@cmodjs/core/jobs/permissions/find-project-scope.js
+import { basename as basename5, dirname as dirname2, resolve as resolve6 } from "./cmod-vendor.js";
+
+// node_modules/@cmodjs/core/utils/matches-glob.js
+import { picomatch as picomatch2 } from "./cmod-vendor.js";
+
+// node_modules/@cmodjs/core/jobs/permissions/match-target.js
+import { basename as basename6 } from "./cmod-vendor.js";
+
 // node_modules/@cmodjs/core/jobs/context.js
 function withinDeadline(mod, deadline, subject, run) {
   return beforeDeadline(engineOf(mod).claude.clock, deadline, subject, () => Promise.resolve().then(run));
@@ -13095,7 +11689,7 @@ function answerOf(name, reply) {
   return { ...reply.text === undefined ? {} : { text: reply.text }, ...reply.note === undefined ? {} : { context: [modNote(name, reply.note)] } };
 }
 function splitWords(args) {
-  return Dt(args, (key) => `$${key}`).flatMap((entry) => {
+  return parse2(args, (key) => `$${key}`).flatMap((entry) => {
     if (typeof entry === "string")
       return [entry];
     if ("comment" in entry)
@@ -13130,7 +11724,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13563,7 +12157,11 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/agents.ts
+
+// node_modules/@cmodjs/core/path.js
+import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
+
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13583,7 +12181,7 @@ function routeAgents(mod) {
     const started = await sessions.start(type === forkType ? { title, prompt, parent, fork: { source: parent } } : { title, prompt, parent, ...type === undefined || type === builtInType ? {} : { agentType: type }, ...model });
     const short = started.id.slice(0, 8);
     return {
-      result: { status: "async_launched", agentId: started.id, description: title, prompt, outputFile: ot(at(transcriptPath), `${started.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
+      result: { status: "async_launched", agentId: started.id, description: title, prompt, outputFile: join(dirname3(transcriptPath), `${started.id}.jsonl`), canReadOutputFile: false, canContinueAgent: false },
       note: [
         `"${title}" runs as the background Claude Code session ${started.id}, which keeps running after this session ends. Its answer arrives as a message from that session, so go on with other work until it does.`,
         `Message it with \`cmod sessions send ${short} <text>\`, read it with \`cmod sessions read messages ${short}\`, and stop it with \`cmod sessions end ${short}\`.`
@@ -13594,3810 +12192,8 @@ function routeAgents(mod) {
   });
 }
 
-// node_modules/@cmodjs/core/vendor-markdown.js
-var tr2 = Object.defineProperty;
-var er2 = (t) => t;
-function nr2(t, n) {
-  this[t] = er2.bind(null, n);
-}
-var rr2 = (t, n) => {
-  for (var e in n)
-    tr2(t, e, { get: n[e], enumerable: true, configurable: true, set: nr2.bind(n, e) });
-};
-var Se2 = {};
-rr2(Se2, { attentionMarkers: () => Si, contentInitial: () => di, disable: () => Ei, document: () => gi, flow: () => xi, flowInitial: () => ki, insideSpan: () => yi, string: () => bi, text: () => wi });
-var ir2 = {};
-function Wt(t, n) {
-  let e = n || ir2, r = typeof e.includeImageAlt === "boolean" ? e.includeImageAlt : true, o = typeof e.includeHtml === "boolean" ? e.includeHtml : true;
-  return tn(t, r, o);
-}
-function tn(t, n, e) {
-  if (or2(t)) {
-    if ("value" in t)
-      return t.type === "html" && !e ? "" : t.value;
-    if (n && "alt" in t && t.alt)
-      return t.alt;
-    if ("children" in t)
-      return $e(t.children, n, e);
-  }
-  if (Array.isArray(t))
-    return $e(t, n, e);
-  return "";
-}
-function $e(t, n, e) {
-  let r = [], o = -1;
-  while (++o < t.length)
-    r[o] = tn(t[o], n, e);
-  return r.join("");
-}
-function or2(t) {
-  return Boolean(t && typeof t === "object");
-}
-var ue = { AElig: "Æ", AMP: "&", Aacute: "Á", Abreve: "Ă", Acirc: "Â", Acy: "А", Afr: "\uD835\uDD04", Agrave: "À", Alpha: "Α", Amacr: "Ā", And: "⩓", Aogon: "Ą", Aopf: "\uD835\uDD38", ApplyFunction: "⁡", Aring: "Å", Ascr: "\uD835\uDC9C", Assign: "≔", Atilde: "Ã", Auml: "Ä", Backslash: "∖", Barv: "⫧", Barwed: "⌆", Bcy: "Б", Because: "∵", Bernoullis: "ℬ", Beta: "Β", Bfr: "\uD835\uDD05", Bopf: "\uD835\uDD39", Breve: "˘", Bscr: "ℬ", Bumpeq: "≎", CHcy: "Ч", COPY: "©", Cacute: "Ć", Cap: "⋒", CapitalDifferentialD: "ⅅ", Cayleys: "ℭ", Ccaron: "Č", Ccedil: "Ç", Ccirc: "Ĉ", Cconint: "∰", Cdot: "Ċ", Cedilla: "¸", CenterDot: "·", Cfr: "ℭ", Chi: "Χ", CircleDot: "⊙", CircleMinus: "⊖", CirclePlus: "⊕", CircleTimes: "⊗", ClockwiseContourIntegral: "∲", CloseCurlyDoubleQuote: "”", CloseCurlyQuote: "’", Colon: "∷", Colone: "⩴", Congruent: "≡", Conint: "∯", ContourIntegral: "∮", Copf: "ℂ", Coproduct: "∐", CounterClockwiseContourIntegral: "∳", Cross: "⨯", Cscr: "\uD835\uDC9E", Cup: "⋓", CupCap: "≍", DD: "ⅅ", DDotrahd: "⤑", DJcy: "Ђ", DScy: "Ѕ", DZcy: "Џ", Dagger: "‡", Darr: "↡", Dashv: "⫤", Dcaron: "Ď", Dcy: "Д", Del: "∇", Delta: "Δ", Dfr: "\uD835\uDD07", DiacriticalAcute: "´", DiacriticalDot: "˙", DiacriticalDoubleAcute: "˝", DiacriticalGrave: "`", DiacriticalTilde: "˜", Diamond: "⋄", DifferentialD: "ⅆ", Dopf: "\uD835\uDD3B", Dot: "¨", DotDot: "⃜", DotEqual: "≐", DoubleContourIntegral: "∯", DoubleDot: "¨", DoubleDownArrow: "⇓", DoubleLeftArrow: "⇐", DoubleLeftRightArrow: "⇔", DoubleLeftTee: "⫤", DoubleLongLeftArrow: "⟸", DoubleLongLeftRightArrow: "⟺", DoubleLongRightArrow: "⟹", DoubleRightArrow: "⇒", DoubleRightTee: "⊨", DoubleUpArrow: "⇑", DoubleUpDownArrow: "⇕", DoubleVerticalBar: "∥", DownArrow: "↓", DownArrowBar: "⤓", DownArrowUpArrow: "⇵", DownBreve: "̑", DownLeftRightVector: "⥐", DownLeftTeeVector: "⥞", DownLeftVector: "↽", DownLeftVectorBar: "⥖", DownRightTeeVector: "⥟", DownRightVector: "⇁", DownRightVectorBar: "⥗", DownTee: "⊤", DownTeeArrow: "↧", Downarrow: "⇓", Dscr: "\uD835\uDC9F", Dstrok: "Đ", ENG: "Ŋ", ETH: "Ð", Eacute: "É", Ecaron: "Ě", Ecirc: "Ê", Ecy: "Э", Edot: "Ė", Efr: "\uD835\uDD08", Egrave: "È", Element: "∈", Emacr: "Ē", EmptySmallSquare: "◻", EmptyVerySmallSquare: "▫", Eogon: "Ę", Eopf: "\uD835\uDD3C", Epsilon: "Ε", Equal: "⩵", EqualTilde: "≂", Equilibrium: "⇌", Escr: "ℰ", Esim: "⩳", Eta: "Η", Euml: "Ë", Exists: "∃", ExponentialE: "ⅇ", Fcy: "Ф", Ffr: "\uD835\uDD09", FilledSmallSquare: "◼", FilledVerySmallSquare: "▪", Fopf: "\uD835\uDD3D", ForAll: "∀", Fouriertrf: "ℱ", Fscr: "ℱ", GJcy: "Ѓ", GT: ">", Gamma: "Γ", Gammad: "Ϝ", Gbreve: "Ğ", Gcedil: "Ģ", Gcirc: "Ĝ", Gcy: "Г", Gdot: "Ġ", Gfr: "\uD835\uDD0A", Gg: "⋙", Gopf: "\uD835\uDD3E", GreaterEqual: "≥", GreaterEqualLess: "⋛", GreaterFullEqual: "≧", GreaterGreater: "⪢", GreaterLess: "≷", GreaterSlantEqual: "⩾", GreaterTilde: "≳", Gscr: "\uD835\uDCA2", Gt: "≫", HARDcy: "Ъ", Hacek: "ˇ", Hat: "^", Hcirc: "Ĥ", Hfr: "ℌ", HilbertSpace: "ℋ", Hopf: "ℍ", HorizontalLine: "─", Hscr: "ℋ", Hstrok: "Ħ", HumpDownHump: "≎", HumpEqual: "≏", IEcy: "Е", IJlig: "Ĳ", IOcy: "Ё", Iacute: "Í", Icirc: "Î", Icy: "И", Idot: "İ", Ifr: "ℑ", Igrave: "Ì", Im: "ℑ", Imacr: "Ī", ImaginaryI: "ⅈ", Implies: "⇒", Int: "∬", Integral: "∫", Intersection: "⋂", InvisibleComma: "⁣", InvisibleTimes: "⁢", Iogon: "Į", Iopf: "\uD835\uDD40", Iota: "Ι", Iscr: "ℐ", Itilde: "Ĩ", Iukcy: "І", Iuml: "Ï", Jcirc: "Ĵ", Jcy: "Й", Jfr: "\uD835\uDD0D", Jopf: "\uD835\uDD41", Jscr: "\uD835\uDCA5", Jsercy: "Ј", Jukcy: "Є", KHcy: "Х", KJcy: "Ќ", Kappa: "Κ", Kcedil: "Ķ", Kcy: "К", Kfr: "\uD835\uDD0E", Kopf: "\uD835\uDD42", Kscr: "\uD835\uDCA6", LJcy: "Љ", LT: "<", Lacute: "Ĺ", Lambda: "Λ", Lang: "⟪", Laplacetrf: "ℒ", Larr: "↞", Lcaron: "Ľ", Lcedil: "Ļ", Lcy: "Л", LeftAngleBracket: "⟨", LeftArrow: "←", LeftArrowBar: "⇤", LeftArrowRightArrow: "⇆", LeftCeiling: "⌈", LeftDoubleBracket: "⟦", LeftDownTeeVector: "⥡", LeftDownVector: "⇃", LeftDownVectorBar: "⥙", LeftFloor: "⌊", LeftRightArrow: "↔", LeftRightVector: "⥎", LeftTee: "⊣", LeftTeeArrow: "↤", LeftTeeVector: "⥚", LeftTriangle: "⊲", LeftTriangleBar: "⧏", LeftTriangleEqual: "⊴", LeftUpDownVector: "⥑", LeftUpTeeVector: "⥠", LeftUpVector: "↿", LeftUpVectorBar: "⥘", LeftVector: "↼", LeftVectorBar: "⥒", Leftarrow: "⇐", Leftrightarrow: "⇔", LessEqualGreater: "⋚", LessFullEqual: "≦", LessGreater: "≶", LessLess: "⪡", LessSlantEqual: "⩽", LessTilde: "≲", Lfr: "\uD835\uDD0F", Ll: "⋘", Lleftarrow: "⇚", Lmidot: "Ŀ", LongLeftArrow: "⟵", LongLeftRightArrow: "⟷", LongRightArrow: "⟶", Longleftarrow: "⟸", Longleftrightarrow: "⟺", Longrightarrow: "⟹", Lopf: "\uD835\uDD43", LowerLeftArrow: "↙", LowerRightArrow: "↘", Lscr: "ℒ", Lsh: "↰", Lstrok: "Ł", Lt: "≪", Map: "⤅", Mcy: "М", MediumSpace: " ", Mellintrf: "ℳ", Mfr: "\uD835\uDD10", MinusPlus: "∓", Mopf: "\uD835\uDD44", Mscr: "ℳ", Mu: "Μ", NJcy: "Њ", Nacute: "Ń", Ncaron: "Ň", Ncedil: "Ņ", Ncy: "Н", NegativeMediumSpace: "​", NegativeThickSpace: "​", NegativeThinSpace: "​", NegativeVeryThinSpace: "​", NestedGreaterGreater: "≫", NestedLessLess: "≪", NewLine: `
-`, Nfr: "\uD835\uDD11", NoBreak: "⁠", NonBreakingSpace: " ", Nopf: "ℕ", Not: "⫬", NotCongruent: "≢", NotCupCap: "≭", NotDoubleVerticalBar: "∦", NotElement: "∉", NotEqual: "≠", NotEqualTilde: "≂̸", NotExists: "∄", NotGreater: "≯", NotGreaterEqual: "≱", NotGreaterFullEqual: "≧̸", NotGreaterGreater: "≫̸", NotGreaterLess: "≹", NotGreaterSlantEqual: "⩾̸", NotGreaterTilde: "≵", NotHumpDownHump: "≎̸", NotHumpEqual: "≏̸", NotLeftTriangle: "⋪", NotLeftTriangleBar: "⧏̸", NotLeftTriangleEqual: "⋬", NotLess: "≮", NotLessEqual: "≰", NotLessGreater: "≸", NotLessLess: "≪̸", NotLessSlantEqual: "⩽̸", NotLessTilde: "≴", NotNestedGreaterGreater: "⪢̸", NotNestedLessLess: "⪡̸", NotPrecedes: "⊀", NotPrecedesEqual: "⪯̸", NotPrecedesSlantEqual: "⋠", NotReverseElement: "∌", NotRightTriangle: "⋫", NotRightTriangleBar: "⧐̸", NotRightTriangleEqual: "⋭", NotSquareSubset: "⊏̸", NotSquareSubsetEqual: "⋢", NotSquareSuperset: "⊐̸", NotSquareSupersetEqual: "⋣", NotSubset: "⊂⃒", NotSubsetEqual: "⊈", NotSucceeds: "⊁", NotSucceedsEqual: "⪰̸", NotSucceedsSlantEqual: "⋡", NotSucceedsTilde: "≿̸", NotSuperset: "⊃⃒", NotSupersetEqual: "⊉", NotTilde: "≁", NotTildeEqual: "≄", NotTildeFullEqual: "≇", NotTildeTilde: "≉", NotVerticalBar: "∤", Nscr: "\uD835\uDCA9", Ntilde: "Ñ", Nu: "Ν", OElig: "Œ", Oacute: "Ó", Ocirc: "Ô", Ocy: "О", Odblac: "Ő", Ofr: "\uD835\uDD12", Ograve: "Ò", Omacr: "Ō", Omega: "Ω", Omicron: "Ο", Oopf: "\uD835\uDD46", OpenCurlyDoubleQuote: "“", OpenCurlyQuote: "‘", Or: "⩔", Oscr: "\uD835\uDCAA", Oslash: "Ø", Otilde: "Õ", Otimes: "⨷", Ouml: "Ö", OverBar: "‾", OverBrace: "⏞", OverBracket: "⎴", OverParenthesis: "⏜", PartialD: "∂", Pcy: "П", Pfr: "\uD835\uDD13", Phi: "Φ", Pi: "Π", PlusMinus: "±", Poincareplane: "ℌ", Popf: "ℙ", Pr: "⪻", Precedes: "≺", PrecedesEqual: "⪯", PrecedesSlantEqual: "≼", PrecedesTilde: "≾", Prime: "″", Product: "∏", Proportion: "∷", Proportional: "∝", Pscr: "\uD835\uDCAB", Psi: "Ψ", QUOT: '"', Qfr: "\uD835\uDD14", Qopf: "ℚ", Qscr: "\uD835\uDCAC", RBarr: "⤐", REG: "®", Racute: "Ŕ", Rang: "⟫", Rarr: "↠", Rarrtl: "⤖", Rcaron: "Ř", Rcedil: "Ŗ", Rcy: "Р", Re: "ℜ", ReverseElement: "∋", ReverseEquilibrium: "⇋", ReverseUpEquilibrium: "⥯", Rfr: "ℜ", Rho: "Ρ", RightAngleBracket: "⟩", RightArrow: "→", RightArrowBar: "⇥", RightArrowLeftArrow: "⇄", RightCeiling: "⌉", RightDoubleBracket: "⟧", RightDownTeeVector: "⥝", RightDownVector: "⇂", RightDownVectorBar: "⥕", RightFloor: "⌋", RightTee: "⊢", RightTeeArrow: "↦", RightTeeVector: "⥛", RightTriangle: "⊳", RightTriangleBar: "⧐", RightTriangleEqual: "⊵", RightUpDownVector: "⥏", RightUpTeeVector: "⥜", RightUpVector: "↾", RightUpVectorBar: "⥔", RightVector: "⇀", RightVectorBar: "⥓", Rightarrow: "⇒", Ropf: "ℝ", RoundImplies: "⥰", Rrightarrow: "⇛", Rscr: "ℛ", Rsh: "↱", RuleDelayed: "⧴", SHCHcy: "Щ", SHcy: "Ш", SOFTcy: "Ь", Sacute: "Ś", Sc: "⪼", Scaron: "Š", Scedil: "Ş", Scirc: "Ŝ", Scy: "С", Sfr: "\uD835\uDD16", ShortDownArrow: "↓", ShortLeftArrow: "←", ShortRightArrow: "→", ShortUpArrow: "↑", Sigma: "Σ", SmallCircle: "∘", Sopf: "\uD835\uDD4A", Sqrt: "√", Square: "□", SquareIntersection: "⊓", SquareSubset: "⊏", SquareSubsetEqual: "⊑", SquareSuperset: "⊐", SquareSupersetEqual: "⊒", SquareUnion: "⊔", Sscr: "\uD835\uDCAE", Star: "⋆", Sub: "⋐", Subset: "⋐", SubsetEqual: "⊆", Succeeds: "≻", SucceedsEqual: "⪰", SucceedsSlantEqual: "≽", SucceedsTilde: "≿", SuchThat: "∋", Sum: "∑", Sup: "⋑", Superset: "⊃", SupersetEqual: "⊇", Supset: "⋑", THORN: "Þ", TRADE: "™", TSHcy: "Ћ", TScy: "Ц", Tab: "\t", Tau: "Τ", Tcaron: "Ť", Tcedil: "Ţ", Tcy: "Т", Tfr: "\uD835\uDD17", Therefore: "∴", Theta: "Θ", ThickSpace: "  ", ThinSpace: " ", Tilde: "∼", TildeEqual: "≃", TildeFullEqual: "≅", TildeTilde: "≈", Topf: "\uD835\uDD4B", TripleDot: "⃛", Tscr: "\uD835\uDCAF", Tstrok: "Ŧ", Uacute: "Ú", Uarr: "↟", Uarrocir: "⥉", Ubrcy: "Ў", Ubreve: "Ŭ", Ucirc: "Û", Ucy: "У", Udblac: "Ű", Ufr: "\uD835\uDD18", Ugrave: "Ù", Umacr: "Ū", UnderBar: "_", UnderBrace: "⏟", UnderBracket: "⎵", UnderParenthesis: "⏝", Union: "⋃", UnionPlus: "⊎", Uogon: "Ų", Uopf: "\uD835\uDD4C", UpArrow: "↑", UpArrowBar: "⤒", UpArrowDownArrow: "⇅", UpDownArrow: "↕", UpEquilibrium: "⥮", UpTee: "⊥", UpTeeArrow: "↥", Uparrow: "⇑", Updownarrow: "⇕", UpperLeftArrow: "↖", UpperRightArrow: "↗", Upsi: "ϒ", Upsilon: "Υ", Uring: "Ů", Uscr: "\uD835\uDCB0", Utilde: "Ũ", Uuml: "Ü", VDash: "⊫", Vbar: "⫫", Vcy: "В", Vdash: "⊩", Vdashl: "⫦", Vee: "⋁", Verbar: "‖", Vert: "‖", VerticalBar: "∣", VerticalLine: "|", VerticalSeparator: "❘", VerticalTilde: "≀", VeryThinSpace: " ", Vfr: "\uD835\uDD19", Vopf: "\uD835\uDD4D", Vscr: "\uD835\uDCB1", Vvdash: "⊪", Wcirc: "Ŵ", Wedge: "⋀", Wfr: "\uD835\uDD1A", Wopf: "\uD835\uDD4E", Wscr: "\uD835\uDCB2", Xfr: "\uD835\uDD1B", Xi: "Ξ", Xopf: "\uD835\uDD4F", Xscr: "\uD835\uDCB3", YAcy: "Я", YIcy: "Ї", YUcy: "Ю", Yacute: "Ý", Ycirc: "Ŷ", Ycy: "Ы", Yfr: "\uD835\uDD1C", Yopf: "\uD835\uDD50", Yscr: "\uD835\uDCB4", Yuml: "Ÿ", ZHcy: "Ж", Zacute: "Ź", Zcaron: "Ž", Zcy: "З", Zdot: "Ż", ZeroWidthSpace: "​", Zeta: "Ζ", Zfr: "ℨ", Zopf: "ℤ", Zscr: "\uD835\uDCB5", aacute: "á", abreve: "ă", ac: "∾", acE: "∾̳", acd: "∿", acirc: "â", acute: "´", acy: "а", aelig: "æ", af: "⁡", afr: "\uD835\uDD1E", agrave: "à", alefsym: "ℵ", aleph: "ℵ", alpha: "α", amacr: "ā", amalg: "⨿", amp: "&", and: "∧", andand: "⩕", andd: "⩜", andslope: "⩘", andv: "⩚", ang: "∠", ange: "⦤", angle: "∠", angmsd: "∡", angmsdaa: "⦨", angmsdab: "⦩", angmsdac: "⦪", angmsdad: "⦫", angmsdae: "⦬", angmsdaf: "⦭", angmsdag: "⦮", angmsdah: "⦯", angrt: "∟", angrtvb: "⊾", angrtvbd: "⦝", angsph: "∢", angst: "Å", angzarr: "⍼", aogon: "ą", aopf: "\uD835\uDD52", ap: "≈", apE: "⩰", apacir: "⩯", ape: "≊", apid: "≋", apos: "'", approx: "≈", approxeq: "≊", aring: "å", ascr: "\uD835\uDCB6", ast: "*", asymp: "≈", asympeq: "≍", atilde: "ã", auml: "ä", awconint: "∳", awint: "⨑", bNot: "⫭", backcong: "≌", backepsilon: "϶", backprime: "‵", backsim: "∽", backsimeq: "⋍", barvee: "⊽", barwed: "⌅", barwedge: "⌅", bbrk: "⎵", bbrktbrk: "⎶", bcong: "≌", bcy: "б", bdquo: "„", becaus: "∵", because: "∵", bemptyv: "⦰", bepsi: "϶", bernou: "ℬ", beta: "β", beth: "ℶ", between: "≬", bfr: "\uD835\uDD1F", bigcap: "⋂", bigcirc: "◯", bigcup: "⋃", bigodot: "⨀", bigoplus: "⨁", bigotimes: "⨂", bigsqcup: "⨆", bigstar: "★", bigtriangledown: "▽", bigtriangleup: "△", biguplus: "⨄", bigvee: "⋁", bigwedge: "⋀", bkarow: "⤍", blacklozenge: "⧫", blacksquare: "▪", blacktriangle: "▴", blacktriangledown: "▾", blacktriangleleft: "◂", blacktriangleright: "▸", blank: "␣", blk12: "▒", blk14: "░", blk34: "▓", block: "█", bne: "=⃥", bnequiv: "≡⃥", bnot: "⌐", bopf: "\uD835\uDD53", bot: "⊥", bottom: "⊥", bowtie: "⋈", boxDL: "╗", boxDR: "╔", boxDl: "╖", boxDr: "╓", boxH: "═", boxHD: "╦", boxHU: "╩", boxHd: "╤", boxHu: "╧", boxUL: "╝", boxUR: "╚", boxUl: "╜", boxUr: "╙", boxV: "║", boxVH: "╬", boxVL: "╣", boxVR: "╠", boxVh: "╫", boxVl: "╢", boxVr: "╟", boxbox: "⧉", boxdL: "╕", boxdR: "╒", boxdl: "┐", boxdr: "┌", boxh: "─", boxhD: "╥", boxhU: "╨", boxhd: "┬", boxhu: "┴", boxminus: "⊟", boxplus: "⊞", boxtimes: "⊠", boxuL: "╛", boxuR: "╘", boxul: "┘", boxur: "└", boxv: "│", boxvH: "╪", boxvL: "╡", boxvR: "╞", boxvh: "┼", boxvl: "┤", boxvr: "├", bprime: "‵", breve: "˘", brvbar: "¦", bscr: "\uD835\uDCB7", bsemi: "⁏", bsim: "∽", bsime: "⋍", bsol: "\\", bsolb: "⧅", bsolhsub: "⟈", bull: "•", bullet: "•", bump: "≎", bumpE: "⪮", bumpe: "≏", bumpeq: "≏", cacute: "ć", cap: "∩", capand: "⩄", capbrcup: "⩉", capcap: "⩋", capcup: "⩇", capdot: "⩀", caps: "∩︀", caret: "⁁", caron: "ˇ", ccaps: "⩍", ccaron: "č", ccedil: "ç", ccirc: "ĉ", ccups: "⩌", ccupssm: "⩐", cdot: "ċ", cedil: "¸", cemptyv: "⦲", cent: "¢", centerdot: "·", cfr: "\uD835\uDD20", chcy: "ч", check: "✓", checkmark: "✓", chi: "χ", cir: "○", cirE: "⧃", circ: "ˆ", circeq: "≗", circlearrowleft: "↺", circlearrowright: "↻", circledR: "®", circledS: "Ⓢ", circledast: "⊛", circledcirc: "⊚", circleddash: "⊝", cire: "≗", cirfnint: "⨐", cirmid: "⫯", cirscir: "⧂", clubs: "♣", clubsuit: "♣", colon: ":", colone: "≔", coloneq: "≔", comma: ",", commat: "@", comp: "∁", compfn: "∘", complement: "∁", complexes: "ℂ", cong: "≅", congdot: "⩭", conint: "∮", copf: "\uD835\uDD54", coprod: "∐", copy: "©", copysr: "℗", crarr: "↵", cross: "✗", cscr: "\uD835\uDCB8", csub: "⫏", csube: "⫑", csup: "⫐", csupe: "⫒", ctdot: "⋯", cudarrl: "⤸", cudarrr: "⤵", cuepr: "⋞", cuesc: "⋟", cularr: "↶", cularrp: "⤽", cup: "∪", cupbrcap: "⩈", cupcap: "⩆", cupcup: "⩊", cupdot: "⊍", cupor: "⩅", cups: "∪︀", curarr: "↷", curarrm: "⤼", curlyeqprec: "⋞", curlyeqsucc: "⋟", curlyvee: "⋎", curlywedge: "⋏", curren: "¤", curvearrowleft: "↶", curvearrowright: "↷", cuvee: "⋎", cuwed: "⋏", cwconint: "∲", cwint: "∱", cylcty: "⌭", dArr: "⇓", dHar: "⥥", dagger: "†", daleth: "ℸ", darr: "↓", dash: "‐", dashv: "⊣", dbkarow: "⤏", dblac: "˝", dcaron: "ď", dcy: "д", dd: "ⅆ", ddagger: "‡", ddarr: "⇊", ddotseq: "⩷", deg: "°", delta: "δ", demptyv: "⦱", dfisht: "⥿", dfr: "\uD835\uDD21", dharl: "⇃", dharr: "⇂", diam: "⋄", diamond: "⋄", diamondsuit: "♦", diams: "♦", die: "¨", digamma: "ϝ", disin: "⋲", div: "÷", divide: "÷", divideontimes: "⋇", divonx: "⋇", djcy: "ђ", dlcorn: "⌞", dlcrop: "⌍", dollar: "$", dopf: "\uD835\uDD55", dot: "˙", doteq: "≐", doteqdot: "≑", dotminus: "∸", dotplus: "∔", dotsquare: "⊡", doublebarwedge: "⌆", downarrow: "↓", downdownarrows: "⇊", downharpoonleft: "⇃", downharpoonright: "⇂", drbkarow: "⤐", drcorn: "⌟", drcrop: "⌌", dscr: "\uD835\uDCB9", dscy: "ѕ", dsol: "⧶", dstrok: "đ", dtdot: "⋱", dtri: "▿", dtrif: "▾", duarr: "⇵", duhar: "⥯", dwangle: "⦦", dzcy: "џ", dzigrarr: "⟿", eDDot: "⩷", eDot: "≑", eacute: "é", easter: "⩮", ecaron: "ě", ecir: "≖", ecirc: "ê", ecolon: "≕", ecy: "э", edot: "ė", ee: "ⅇ", efDot: "≒", efr: "\uD835\uDD22", eg: "⪚", egrave: "è", egs: "⪖", egsdot: "⪘", el: "⪙", elinters: "⏧", ell: "ℓ", els: "⪕", elsdot: "⪗", emacr: "ē", empty: "∅", emptyset: "∅", emptyv: "∅", emsp13: " ", emsp14: " ", emsp: " ", eng: "ŋ", ensp: " ", eogon: "ę", eopf: "\uD835\uDD56", epar: "⋕", eparsl: "⧣", eplus: "⩱", epsi: "ε", epsilon: "ε", epsiv: "ϵ", eqcirc: "≖", eqcolon: "≕", eqsim: "≂", eqslantgtr: "⪖", eqslantless: "⪕", equals: "=", equest: "≟", equiv: "≡", equivDD: "⩸", eqvparsl: "⧥", erDot: "≓", erarr: "⥱", escr: "ℯ", esdot: "≐", esim: "≂", eta: "η", eth: "ð", euml: "ë", euro: "€", excl: "!", exist: "∃", expectation: "ℰ", exponentiale: "ⅇ", fallingdotseq: "≒", fcy: "ф", female: "♀", ffilig: "ﬃ", fflig: "ﬀ", ffllig: "ﬄ", ffr: "\uD835\uDD23", filig: "ﬁ", fjlig: "fj", flat: "♭", fllig: "ﬂ", fltns: "▱", fnof: "ƒ", fopf: "\uD835\uDD57", forall: "∀", fork: "⋔", forkv: "⫙", fpartint: "⨍", frac12: "½", frac13: "⅓", frac14: "¼", frac15: "⅕", frac16: "⅙", frac18: "⅛", frac23: "⅔", frac25: "⅖", frac34: "¾", frac35: "⅗", frac38: "⅜", frac45: "⅘", frac56: "⅚", frac58: "⅝", frac78: "⅞", frasl: "⁄", frown: "⌢", fscr: "\uD835\uDCBB", gE: "≧", gEl: "⪌", gacute: "ǵ", gamma: "γ", gammad: "ϝ", gap: "⪆", gbreve: "ğ", gcirc: "ĝ", gcy: "г", gdot: "ġ", ge: "≥", gel: "⋛", geq: "≥", geqq: "≧", geqslant: "⩾", ges: "⩾", gescc: "⪩", gesdot: "⪀", gesdoto: "⪂", gesdotol: "⪄", gesl: "⋛︀", gesles: "⪔", gfr: "\uD835\uDD24", gg: "≫", ggg: "⋙", gimel: "ℷ", gjcy: "ѓ", gl: "≷", glE: "⪒", gla: "⪥", glj: "⪤", gnE: "≩", gnap: "⪊", gnapprox: "⪊", gne: "⪈", gneq: "⪈", gneqq: "≩", gnsim: "⋧", gopf: "\uD835\uDD58", grave: "`", gscr: "ℊ", gsim: "≳", gsime: "⪎", gsiml: "⪐", gt: ">", gtcc: "⪧", gtcir: "⩺", gtdot: "⋗", gtlPar: "⦕", gtquest: "⩼", gtrapprox: "⪆", gtrarr: "⥸", gtrdot: "⋗", gtreqless: "⋛", gtreqqless: "⪌", gtrless: "≷", gtrsim: "≳", gvertneqq: "≩︀", gvnE: "≩︀", hArr: "⇔", hairsp: " ", half: "½", hamilt: "ℋ", hardcy: "ъ", harr: "↔", harrcir: "⥈", harrw: "↭", hbar: "ℏ", hcirc: "ĥ", hearts: "♥", heartsuit: "♥", hellip: "…", hercon: "⊹", hfr: "\uD835\uDD25", hksearow: "⤥", hkswarow: "⤦", hoarr: "⇿", homtht: "∻", hookleftarrow: "↩", hookrightarrow: "↪", hopf: "\uD835\uDD59", horbar: "―", hscr: "\uD835\uDCBD", hslash: "ℏ", hstrok: "ħ", hybull: "⁃", hyphen: "‐", iacute: "í", ic: "⁣", icirc: "î", icy: "и", iecy: "е", iexcl: "¡", iff: "⇔", ifr: "\uD835\uDD26", igrave: "ì", ii: "ⅈ", iiiint: "⨌", iiint: "∭", iinfin: "⧜", iiota: "℩", ijlig: "ĳ", imacr: "ī", image: "ℑ", imagline: "ℐ", imagpart: "ℑ", imath: "ı", imof: "⊷", imped: "Ƶ", in: "∈", incare: "℅", infin: "∞", infintie: "⧝", inodot: "ı", int: "∫", intcal: "⊺", integers: "ℤ", intercal: "⊺", intlarhk: "⨗", intprod: "⨼", iocy: "ё", iogon: "į", iopf: "\uD835\uDD5A", iota: "ι", iprod: "⨼", iquest: "¿", iscr: "\uD835\uDCBE", isin: "∈", isinE: "⋹", isindot: "⋵", isins: "⋴", isinsv: "⋳", isinv: "∈", it: "⁢", itilde: "ĩ", iukcy: "і", iuml: "ï", jcirc: "ĵ", jcy: "й", jfr: "\uD835\uDD27", jmath: "ȷ", jopf: "\uD835\uDD5B", jscr: "\uD835\uDCBF", jsercy: "ј", jukcy: "є", kappa: "κ", kappav: "ϰ", kcedil: "ķ", kcy: "к", kfr: "\uD835\uDD28", kgreen: "ĸ", khcy: "х", kjcy: "ќ", kopf: "\uD835\uDD5C", kscr: "\uD835\uDCC0", lAarr: "⇚", lArr: "⇐", lAtail: "⤛", lBarr: "⤎", lE: "≦", lEg: "⪋", lHar: "⥢", lacute: "ĺ", laemptyv: "⦴", lagran: "ℒ", lambda: "λ", lang: "⟨", langd: "⦑", langle: "⟨", lap: "⪅", laquo: "«", larr: "←", larrb: "⇤", larrbfs: "⤟", larrfs: "⤝", larrhk: "↩", larrlp: "↫", larrpl: "⤹", larrsim: "⥳", larrtl: "↢", lat: "⪫", latail: "⤙", late: "⪭", lates: "⪭︀", lbarr: "⤌", lbbrk: "❲", lbrace: "{", lbrack: "[", lbrke: "⦋", lbrksld: "⦏", lbrkslu: "⦍", lcaron: "ľ", lcedil: "ļ", lceil: "⌈", lcub: "{", lcy: "л", ldca: "⤶", ldquo: "“", ldquor: "„", ldrdhar: "⥧", ldrushar: "⥋", ldsh: "↲", le: "≤", leftarrow: "←", leftarrowtail: "↢", leftharpoondown: "↽", leftharpoonup: "↼", leftleftarrows: "⇇", leftrightarrow: "↔", leftrightarrows: "⇆", leftrightharpoons: "⇋", leftrightsquigarrow: "↭", leftthreetimes: "⋋", leg: "⋚", leq: "≤", leqq: "≦", leqslant: "⩽", les: "⩽", lescc: "⪨", lesdot: "⩿", lesdoto: "⪁", lesdotor: "⪃", lesg: "⋚︀", lesges: "⪓", lessapprox: "⪅", lessdot: "⋖", lesseqgtr: "⋚", lesseqqgtr: "⪋", lessgtr: "≶", lesssim: "≲", lfisht: "⥼", lfloor: "⌊", lfr: "\uD835\uDD29", lg: "≶", lgE: "⪑", lhard: "↽", lharu: "↼", lharul: "⥪", lhblk: "▄", ljcy: "љ", ll: "≪", llarr: "⇇", llcorner: "⌞", llhard: "⥫", lltri: "◺", lmidot: "ŀ", lmoust: "⎰", lmoustache: "⎰", lnE: "≨", lnap: "⪉", lnapprox: "⪉", lne: "⪇", lneq: "⪇", lneqq: "≨", lnsim: "⋦", loang: "⟬", loarr: "⇽", lobrk: "⟦", longleftarrow: "⟵", longleftrightarrow: "⟷", longmapsto: "⟼", longrightarrow: "⟶", looparrowleft: "↫", looparrowright: "↬", lopar: "⦅", lopf: "\uD835\uDD5D", loplus: "⨭", lotimes: "⨴", lowast: "∗", lowbar: "_", loz: "◊", lozenge: "◊", lozf: "⧫", lpar: "(", lparlt: "⦓", lrarr: "⇆", lrcorner: "⌟", lrhar: "⇋", lrhard: "⥭", lrm: "‎", lrtri: "⊿", lsaquo: "‹", lscr: "\uD835\uDCC1", lsh: "↰", lsim: "≲", lsime: "⪍", lsimg: "⪏", lsqb: "[", lsquo: "‘", lsquor: "‚", lstrok: "ł", lt: "<", ltcc: "⪦", ltcir: "⩹", ltdot: "⋖", lthree: "⋋", ltimes: "⋉", ltlarr: "⥶", ltquest: "⩻", ltrPar: "⦖", ltri: "◃", ltrie: "⊴", ltrif: "◂", lurdshar: "⥊", luruhar: "⥦", lvertneqq: "≨︀", lvnE: "≨︀", mDDot: "∺", macr: "¯", male: "♂", malt: "✠", maltese: "✠", map: "↦", mapsto: "↦", mapstodown: "↧", mapstoleft: "↤", mapstoup: "↥", marker: "▮", mcomma: "⨩", mcy: "м", mdash: "—", measuredangle: "∡", mfr: "\uD835\uDD2A", mho: "℧", micro: "µ", mid: "∣", midast: "*", midcir: "⫰", middot: "·", minus: "−", minusb: "⊟", minusd: "∸", minusdu: "⨪", mlcp: "⫛", mldr: "…", mnplus: "∓", models: "⊧", mopf: "\uD835\uDD5E", mp: "∓", mscr: "\uD835\uDCC2", mstpos: "∾", mu: "μ", multimap: "⊸", mumap: "⊸", nGg: "⋙̸", nGt: "≫⃒", nGtv: "≫̸", nLeftarrow: "⇍", nLeftrightarrow: "⇎", nLl: "⋘̸", nLt: "≪⃒", nLtv: "≪̸", nRightarrow: "⇏", nVDash: "⊯", nVdash: "⊮", nabla: "∇", nacute: "ń", nang: "∠⃒", nap: "≉", napE: "⩰̸", napid: "≋̸", napos: "ŉ", napprox: "≉", natur: "♮", natural: "♮", naturals: "ℕ", nbsp: " ", nbump: "≎̸", nbumpe: "≏̸", ncap: "⩃", ncaron: "ň", ncedil: "ņ", ncong: "≇", ncongdot: "⩭̸", ncup: "⩂", ncy: "н", ndash: "–", ne: "≠", neArr: "⇗", nearhk: "⤤", nearr: "↗", nearrow: "↗", nedot: "≐̸", nequiv: "≢", nesear: "⤨", nesim: "≂̸", nexist: "∄", nexists: "∄", nfr: "\uD835\uDD2B", ngE: "≧̸", nge: "≱", ngeq: "≱", ngeqq: "≧̸", ngeqslant: "⩾̸", nges: "⩾̸", ngsim: "≵", ngt: "≯", ngtr: "≯", nhArr: "⇎", nharr: "↮", nhpar: "⫲", ni: "∋", nis: "⋼", nisd: "⋺", niv: "∋", njcy: "њ", nlArr: "⇍", nlE: "≦̸", nlarr: "↚", nldr: "‥", nle: "≰", nleftarrow: "↚", nleftrightarrow: "↮", nleq: "≰", nleqq: "≦̸", nleqslant: "⩽̸", nles: "⩽̸", nless: "≮", nlsim: "≴", nlt: "≮", nltri: "⋪", nltrie: "⋬", nmid: "∤", nopf: "\uD835\uDD5F", not: "¬", notin: "∉", notinE: "⋹̸", notindot: "⋵̸", notinva: "∉", notinvb: "⋷", notinvc: "⋶", notni: "∌", notniva: "∌", notnivb: "⋾", notnivc: "⋽", npar: "∦", nparallel: "∦", nparsl: "⫽⃥", npart: "∂̸", npolint: "⨔", npr: "⊀", nprcue: "⋠", npre: "⪯̸", nprec: "⊀", npreceq: "⪯̸", nrArr: "⇏", nrarr: "↛", nrarrc: "⤳̸", nrarrw: "↝̸", nrightarrow: "↛", nrtri: "⋫", nrtrie: "⋭", nsc: "⊁", nsccue: "⋡", nsce: "⪰̸", nscr: "\uD835\uDCC3", nshortmid: "∤", nshortparallel: "∦", nsim: "≁", nsime: "≄", nsimeq: "≄", nsmid: "∤", nspar: "∦", nsqsube: "⋢", nsqsupe: "⋣", nsub: "⊄", nsubE: "⫅̸", nsube: "⊈", nsubset: "⊂⃒", nsubseteq: "⊈", nsubseteqq: "⫅̸", nsucc: "⊁", nsucceq: "⪰̸", nsup: "⊅", nsupE: "⫆̸", nsupe: "⊉", nsupset: "⊃⃒", nsupseteq: "⊉", nsupseteqq: "⫆̸", ntgl: "≹", ntilde: "ñ", ntlg: "≸", ntriangleleft: "⋪", ntrianglelefteq: "⋬", ntriangleright: "⋫", ntrianglerighteq: "⋭", nu: "ν", num: "#", numero: "№", numsp: " ", nvDash: "⊭", nvHarr: "⤄", nvap: "≍⃒", nvdash: "⊬", nvge: "≥⃒", nvgt: ">⃒", nvinfin: "⧞", nvlArr: "⤂", nvle: "≤⃒", nvlt: "<⃒", nvltrie: "⊴⃒", nvrArr: "⤃", nvrtrie: "⊵⃒", nvsim: "∼⃒", nwArr: "⇖", nwarhk: "⤣", nwarr: "↖", nwarrow: "↖", nwnear: "⤧", oS: "Ⓢ", oacute: "ó", oast: "⊛", ocir: "⊚", ocirc: "ô", ocy: "о", odash: "⊝", odblac: "ő", odiv: "⨸", odot: "⊙", odsold: "⦼", oelig: "œ", ofcir: "⦿", ofr: "\uD835\uDD2C", ogon: "˛", ograve: "ò", ogt: "⧁", ohbar: "⦵", ohm: "Ω", oint: "∮", olarr: "↺", olcir: "⦾", olcross: "⦻", oline: "‾", olt: "⧀", omacr: "ō", omega: "ω", omicron: "ο", omid: "⦶", ominus: "⊖", oopf: "\uD835\uDD60", opar: "⦷", operp: "⦹", oplus: "⊕", or: "∨", orarr: "↻", ord: "⩝", order: "ℴ", orderof: "ℴ", ordf: "ª", ordm: "º", origof: "⊶", oror: "⩖", orslope: "⩗", orv: "⩛", oscr: "ℴ", oslash: "ø", osol: "⊘", otilde: "õ", otimes: "⊗", otimesas: "⨶", ouml: "ö", ovbar: "⌽", par: "∥", para: "¶", parallel: "∥", parsim: "⫳", parsl: "⫽", part: "∂", pcy: "п", percnt: "%", period: ".", permil: "‰", perp: "⊥", pertenk: "‱", pfr: "\uD835\uDD2D", phi: "φ", phiv: "ϕ", phmmat: "ℳ", phone: "☎", pi: "π", pitchfork: "⋔", piv: "ϖ", planck: "ℏ", planckh: "ℎ", plankv: "ℏ", plus: "+", plusacir: "⨣", plusb: "⊞", pluscir: "⨢", plusdo: "∔", plusdu: "⨥", pluse: "⩲", plusmn: "±", plussim: "⨦", plustwo: "⨧", pm: "±", pointint: "⨕", popf: "\uD835\uDD61", pound: "£", pr: "≺", prE: "⪳", prap: "⪷", prcue: "≼", pre: "⪯", prec: "≺", precapprox: "⪷", preccurlyeq: "≼", preceq: "⪯", precnapprox: "⪹", precneqq: "⪵", precnsim: "⋨", precsim: "≾", prime: "′", primes: "ℙ", prnE: "⪵", prnap: "⪹", prnsim: "⋨", prod: "∏", profalar: "⌮", profline: "⌒", profsurf: "⌓", prop: "∝", propto: "∝", prsim: "≾", prurel: "⊰", pscr: "\uD835\uDCC5", psi: "ψ", puncsp: " ", qfr: "\uD835\uDD2E", qint: "⨌", qopf: "\uD835\uDD62", qprime: "⁗", qscr: "\uD835\uDCC6", quaternions: "ℍ", quatint: "⨖", quest: "?", questeq: "≟", quot: '"', rAarr: "⇛", rArr: "⇒", rAtail: "⤜", rBarr: "⤏", rHar: "⥤", race: "∽̱", racute: "ŕ", radic: "√", raemptyv: "⦳", rang: "⟩", rangd: "⦒", range: "⦥", rangle: "⟩", raquo: "»", rarr: "→", rarrap: "⥵", rarrb: "⇥", rarrbfs: "⤠", rarrc: "⤳", rarrfs: "⤞", rarrhk: "↪", rarrlp: "↬", rarrpl: "⥅", rarrsim: "⥴", rarrtl: "↣", rarrw: "↝", ratail: "⤚", ratio: "∶", rationals: "ℚ", rbarr: "⤍", rbbrk: "❳", rbrace: "}", rbrack: "]", rbrke: "⦌", rbrksld: "⦎", rbrkslu: "⦐", rcaron: "ř", rcedil: "ŗ", rceil: "⌉", rcub: "}", rcy: "р", rdca: "⤷", rdldhar: "⥩", rdquo: "”", rdquor: "”", rdsh: "↳", real: "ℜ", realine: "ℛ", realpart: "ℜ", reals: "ℝ", rect: "▭", reg: "®", rfisht: "⥽", rfloor: "⌋", rfr: "\uD835\uDD2F", rhard: "⇁", rharu: "⇀", rharul: "⥬", rho: "ρ", rhov: "ϱ", rightarrow: "→", rightarrowtail: "↣", rightharpoondown: "⇁", rightharpoonup: "⇀", rightleftarrows: "⇄", rightleftharpoons: "⇌", rightrightarrows: "⇉", rightsquigarrow: "↝", rightthreetimes: "⋌", ring: "˚", risingdotseq: "≓", rlarr: "⇄", rlhar: "⇌", rlm: "‏", rmoust: "⎱", rmoustache: "⎱", rnmid: "⫮", roang: "⟭", roarr: "⇾", robrk: "⟧", ropar: "⦆", ropf: "\uD835\uDD63", roplus: "⨮", rotimes: "⨵", rpar: ")", rpargt: "⦔", rppolint: "⨒", rrarr: "⇉", rsaquo: "›", rscr: "\uD835\uDCC7", rsh: "↱", rsqb: "]", rsquo: "’", rsquor: "’", rthree: "⋌", rtimes: "⋊", rtri: "▹", rtrie: "⊵", rtrif: "▸", rtriltri: "⧎", ruluhar: "⥨", rx: "℞", sacute: "ś", sbquo: "‚", sc: "≻", scE: "⪴", scap: "⪸", scaron: "š", sccue: "≽", sce: "⪰", scedil: "ş", scirc: "ŝ", scnE: "⪶", scnap: "⪺", scnsim: "⋩", scpolint: "⨓", scsim: "≿", scy: "с", sdot: "⋅", sdotb: "⊡", sdote: "⩦", seArr: "⇘", searhk: "⤥", searr: "↘", searrow: "↘", sect: "§", semi: ";", seswar: "⤩", setminus: "∖", setmn: "∖", sext: "✶", sfr: "\uD835\uDD30", sfrown: "⌢", sharp: "♯", shchcy: "щ", shcy: "ш", shortmid: "∣", shortparallel: "∥", shy: "­", sigma: "σ", sigmaf: "ς", sigmav: "ς", sim: "∼", simdot: "⩪", sime: "≃", simeq: "≃", simg: "⪞", simgE: "⪠", siml: "⪝", simlE: "⪟", simne: "≆", simplus: "⨤", simrarr: "⥲", slarr: "←", smallsetminus: "∖", smashp: "⨳", smeparsl: "⧤", smid: "∣", smile: "⌣", smt: "⪪", smte: "⪬", smtes: "⪬︀", softcy: "ь", sol: "/", solb: "⧄", solbar: "⌿", sopf: "\uD835\uDD64", spades: "♠", spadesuit: "♠", spar: "∥", sqcap: "⊓", sqcaps: "⊓︀", sqcup: "⊔", sqcups: "⊔︀", sqsub: "⊏", sqsube: "⊑", sqsubset: "⊏", sqsubseteq: "⊑", sqsup: "⊐", sqsupe: "⊒", sqsupset: "⊐", sqsupseteq: "⊒", squ: "□", square: "□", squarf: "▪", squf: "▪", srarr: "→", sscr: "\uD835\uDCC8", ssetmn: "∖", ssmile: "⌣", sstarf: "⋆", star: "☆", starf: "★", straightepsilon: "ϵ", straightphi: "ϕ", strns: "¯", sub: "⊂", subE: "⫅", subdot: "⪽", sube: "⊆", subedot: "⫃", submult: "⫁", subnE: "⫋", subne: "⊊", subplus: "⪿", subrarr: "⥹", subset: "⊂", subseteq: "⊆", subseteqq: "⫅", subsetneq: "⊊", subsetneqq: "⫋", subsim: "⫇", subsub: "⫕", subsup: "⫓", succ: "≻", succapprox: "⪸", succcurlyeq: "≽", succeq: "⪰", succnapprox: "⪺", succneqq: "⪶", succnsim: "⋩", succsim: "≿", sum: "∑", sung: "♪", sup1: "¹", sup2: "²", sup3: "³", sup: "⊃", supE: "⫆", supdot: "⪾", supdsub: "⫘", supe: "⊇", supedot: "⫄", suphsol: "⟉", suphsub: "⫗", suplarr: "⥻", supmult: "⫂", supnE: "⫌", supne: "⊋", supplus: "⫀", supset: "⊃", supseteq: "⊇", supseteqq: "⫆", supsetneq: "⊋", supsetneqq: "⫌", supsim: "⫈", supsub: "⫔", supsup: "⫖", swArr: "⇙", swarhk: "⤦", swarr: "↙", swarrow: "↙", swnwar: "⤪", szlig: "ß", target: "⌖", tau: "τ", tbrk: "⎴", tcaron: "ť", tcedil: "ţ", tcy: "т", tdot: "⃛", telrec: "⌕", tfr: "\uD835\uDD31", there4: "∴", therefore: "∴", theta: "θ", thetasym: "ϑ", thetav: "ϑ", thickapprox: "≈", thicksim: "∼", thinsp: " ", thkap: "≈", thksim: "∼", thorn: "þ", tilde: "˜", times: "×", timesb: "⊠", timesbar: "⨱", timesd: "⨰", tint: "∭", toea: "⤨", top: "⊤", topbot: "⌶", topcir: "⫱", topf: "\uD835\uDD65", topfork: "⫚", tosa: "⤩", tprime: "‴", trade: "™", triangle: "▵", triangledown: "▿", triangleleft: "◃", trianglelefteq: "⊴", triangleq: "≜", triangleright: "▹", trianglerighteq: "⊵", tridot: "◬", trie: "≜", triminus: "⨺", triplus: "⨹", trisb: "⧍", tritime: "⨻", trpezium: "⏢", tscr: "\uD835\uDCC9", tscy: "ц", tshcy: "ћ", tstrok: "ŧ", twixt: "≬", twoheadleftarrow: "↞", twoheadrightarrow: "↠", uArr: "⇑", uHar: "⥣", uacute: "ú", uarr: "↑", ubrcy: "ў", ubreve: "ŭ", ucirc: "û", ucy: "у", udarr: "⇅", udblac: "ű", udhar: "⥮", ufisht: "⥾", ufr: "\uD835\uDD32", ugrave: "ù", uharl: "↿", uharr: "↾", uhblk: "▀", ulcorn: "⌜", ulcorner: "⌜", ulcrop: "⌏", ultri: "◸", umacr: "ū", uml: "¨", uogon: "ų", uopf: "\uD835\uDD66", uparrow: "↑", updownarrow: "↕", upharpoonleft: "↿", upharpoonright: "↾", uplus: "⊎", upsi: "υ", upsih: "ϒ", upsilon: "υ", upuparrows: "⇈", urcorn: "⌝", urcorner: "⌝", urcrop: "⌎", uring: "ů", urtri: "◹", uscr: "\uD835\uDCCA", utdot: "⋰", utilde: "ũ", utri: "▵", utrif: "▴", uuarr: "⇈", uuml: "ü", uwangle: "⦧", vArr: "⇕", vBar: "⫨", vBarv: "⫩", vDash: "⊨", vangrt: "⦜", varepsilon: "ϵ", varkappa: "ϰ", varnothing: "∅", varphi: "ϕ", varpi: "ϖ", varpropto: "∝", varr: "↕", varrho: "ϱ", varsigma: "ς", varsubsetneq: "⊊︀", varsubsetneqq: "⫋︀", varsupsetneq: "⊋︀", varsupsetneqq: "⫌︀", vartheta: "ϑ", vartriangleleft: "⊲", vartriangleright: "⊳", vcy: "в", vdash: "⊢", vee: "∨", veebar: "⊻", veeeq: "≚", vellip: "⋮", verbar: "|", vert: "|", vfr: "\uD835\uDD33", vltri: "⊲", vnsub: "⊂⃒", vnsup: "⊃⃒", vopf: "\uD835\uDD67", vprop: "∝", vrtri: "⊳", vscr: "\uD835\uDCCB", vsubnE: "⫋︀", vsubne: "⊊︀", vsupnE: "⫌︀", vsupne: "⊋︀", vzigzag: "⦚", wcirc: "ŵ", wedbar: "⩟", wedge: "∧", wedgeq: "≙", weierp: "℘", wfr: "\uD835\uDD34", wopf: "\uD835\uDD68", wp: "℘", wr: "≀", wreath: "≀", wscr: "\uD835\uDCCC", xcap: "⋂", xcirc: "◯", xcup: "⋃", xdtri: "▽", xfr: "\uD835\uDD35", xhArr: "⟺", xharr: "⟷", xi: "ξ", xlArr: "⟸", xlarr: "⟵", xmap: "⟼", xnis: "⋻", xodot: "⨀", xopf: "\uD835\uDD69", xoplus: "⨁", xotime: "⨂", xrArr: "⟹", xrarr: "⟶", xscr: "\uD835\uDCCD", xsqcup: "⨆", xuplus: "⨄", xutri: "△", xvee: "⋁", xwedge: "⋀", yacute: "ý", yacy: "я", ycirc: "ŷ", ycy: "ы", yen: "¥", yfr: "\uD835\uDD36", yicy: "ї", yopf: "\uD835\uDD6A", yscr: "\uD835\uDCCE", yucy: "ю", yuml: "ÿ", zacute: "ź", zcaron: "ž", zcy: "з", zdot: "ż", zeetrf: "ℨ", zeta: "ζ", zfr: "\uD835\uDD37", zhcy: "ж", zigrarr: "⇝", zopf: "\uD835\uDD6B", zscr: "\uD835\uDCCF", zwj: "‍", zwnj: "‌" };
-var ar2 = {}.hasOwnProperty;
-function qt2(t) {
-  return ar2.call(ue, t) ? ue[t] : false;
-}
-function Q(t, n, e, r) {
-  let o = t.length, a = 0, i;
-  if (n < 0)
-    n = -n > o ? 0 : o + n;
-  else
-    n = n > o ? o : n;
-  if (e = e > 0 ? e : 0, r.length < 1e4)
-    i = Array.from(r), i.unshift(n, e), t.splice(...i);
-  else {
-    if (e)
-      t.splice(n, e);
-    while (a < r.length)
-      i = r.slice(a, a + 1e4), i.unshift(n, 0), t.splice(...i), a += 1e4, n += 1e4;
-  }
-}
-function K(t, n) {
-  if (t.length > 0)
-    return Q(t, t.length, 0, n), t;
-  return n;
-}
-var en = {}.hasOwnProperty;
-function Qt(t) {
-  let n = {}, e = -1;
-  while (++e < t.length)
-    lr2(n, t[e]);
-  return n;
-}
-function lr2(t, n) {
-  let e;
-  for (e in n) {
-    let o = (en.call(t, e) ? t[e] : undefined) || (t[e] = {}), a = n[e], i;
-    if (a)
-      for (i in a) {
-        if (!en.call(o, i))
-          o[i] = [];
-        let l = a[i];
-        ur2(o[i], Array.isArray(l) ? l : l ? [l] : []);
-      }
-  }
-}
-function ur2(t, n) {
-  let e = -1, r = [];
-  while (++e < n.length)
-    (n[e].add === "after" ? t : r).push(n[e]);
-  Q(t, 0, 0, r);
-}
-function Yt2(t, n) {
-  let e = Number.parseInt(t, n);
-  if (e < 9 || e === 11 || e > 13 && e < 32 || e > 126 && e < 160 || e > 55295 && e < 57344 || e > 64975 && e < 65008 || (e & 65535) === 65535 || (e & 65535) === 65534 || e > 1114111)
-    return "�";
-  return String.fromCodePoint(e);
-}
-function Z(t) {
-  return t.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "").toLowerCase().toUpperCase();
-}
-var G = gt(/[A-Za-z]/);
-var W = gt(/[\dA-Za-z]/);
-var nn = gt(/[#-'*+\--9=?A-Z^-~]/);
-function wt2(t) {
-  return t !== null && (t < 32 || t === 127);
-}
-var Ot = gt(/\d/);
-var rn = gt(/[\dA-Fa-f]/);
-var on = gt(/[!-/:-@[-`{-~]/);
-function S(t) {
-  return t !== null && t < -2;
-}
-function B(t) {
-  return t !== null && (t < 0 || t === 32);
-}
-function T(t) {
-  return t === -2 || t === -1 || t === 32;
-}
-var yt = gt(/\p{P}|\p{S}/u);
-var ut2 = gt(/\s/);
-function gt(t) {
-  return n;
-  function n(e) {
-    return e !== null && e > -1 && t.test(String.fromCharCode(e));
-  }
-}
-function C(t, n, e, r) {
-  let o = r ? r - 1 : 1 / 0, a = 0;
-  return i;
-  function i(s) {
-    if (T(s))
-      return t.enter(e), l(s);
-    return n(s);
-  }
-  function l(s) {
-    if (T(s) && a++ < o)
-      return t.consume(s), l;
-    return t.exit(e), n(s);
-  }
-}
-function se(t, n, e, r, o, a) {
-  let i = 0;
-  return l;
-  function l(u) {
-    if (a > 0 && T(u))
-      return t.enter(r), s(u);
-    return f(u);
-  }
-  function s(u) {
-    if (T(u) && i < a)
-      return t.consume(u), i++, s;
-    return t.exit(r), f(u);
-  }
-  function f(u) {
-    return i >= o ? n(u) : e(u);
-  }
-}
-var an = { tokenize: sr2 };
-function sr2(t) {
-  let n = t.attempt(this.parser.constructs.contentInitial, r, o), e;
-  return n;
-  function r(l) {
-    if (l === null) {
-      t.consume(l);
-      return;
-    }
-    return t.enter("lineEnding"), t.consume(l), t.exit("lineEnding"), C(t, n, "linePrefix");
-  }
-  function o(l) {
-    return t.enter("paragraph"), a(l);
-  }
-  function a(l) {
-    let s = t.enter("chunkText", { contentType: "text", previous: e });
-    if (e)
-      e.next = s;
-    return e = s, i(l);
-  }
-  function i(l) {
-    if (l === null) {
-      t.exit("chunkText"), t.exit("paragraph"), t.consume(l);
-      return;
-    }
-    if (S(l))
-      return t.consume(l), t.exit("chunkText"), a;
-    return t.consume(l), i;
-  }
-}
-
-class dt {
-  constructor() {
-    this.index = new Map, this.map = [];
-  }
-  add(t, n, e) {
-    ln(this, t, n, e, false);
-  }
-  addBefore(t, n, e) {
-    ln(this, t, n, e, true);
-  }
-  consume(t) {
-    if (this.map.sort(function(o, a) {
-      return o[0] - a[0];
-    }), this.map.length === 0)
-      return;
-    let n = this.map.length, e = [];
-    while (n > 0)
-      n -= 1, e.push(t.slice(this.map[n][0] + this.map[n][1]), this.map[n][2]), t.length = this.map[n][0];
-    e.push(t.slice()), t.length = 0;
-    let r = e.pop();
-    while (r) {
-      for (let o of r)
-        t.push(o);
-      r = e.pop();
-    }
-    this.map.length = 0, this.index.clear();
-  }
-}
-function ln(t, n, e, r, o) {
-  if (e === 0 && r.length === 0)
-    return;
-  let a = t.index.get(n);
-  if (a) {
-    if (a[1] += e, o)
-      r.push(...a[2]), a[2] = r;
-    else
-      a[2].push(...r);
-    return;
-  }
-  let i = [n, e, r];
-  t.map.push(i), t.index.set(n, i);
-}
-var sn = { tokenize: cr2 };
-var un = { tokenize: pr2 };
-function cr2(t) {
-  let n = this, e = [], r = 0, o, a, i;
-  return l;
-  function l(E) {
-    if (r < e.length) {
-      let M = e[r];
-      return n.containerState = M[1], t.attempt(M[0].continuation, s, f)(E);
-    }
-    return f(E);
-  }
-  function s(E) {
-    if (r++, n.containerState._closeFlow) {
-      if (n.containerState._closeFlow = undefined, o)
-        N();
-      let M = n.events.length, R = M, b;
-      while (R--)
-        if (n.events[R][0] === "exit" && n.events[R][1].type === "chunkFlow") {
-          b = n.events[R][1].end;
-          break;
-        }
-      w(r);
-      let q = M;
-      while (q < n.events.length)
-        n.events[q][1].end = { ...b }, q++;
-      let O = new dt;
-      return O.add(R + 1, 0, n.events.slice(M)), O.add(M, q - M, []), O.consume(n.events), f(E);
-    }
-    return l(E);
-  }
-  function f(E) {
-    if (r === e.length) {
-      if (!o)
-        return g(E);
-      if (o.currentConstruct && o.currentConstruct.concrete)
-        return x(E);
-      n.interrupt = Boolean(o.currentConstruct && !o._gfmTableDynamicInterruptHack);
-    }
-    return n.containerState = {}, t.check(un, u, c)(E);
-  }
-  function u(E) {
-    if (o)
-      N();
-    return w(r), g(E);
-  }
-  function c(E) {
-    return n.parser.lazy[n.now().line] = r !== e.length, i = n.now().offset, x(E);
-  }
-  function g(E) {
-    return n.containerState = {}, t.attempt(un, p, x)(E);
-  }
-  function p(E) {
-    return r++, e.push([n.currentConstruct, n.containerState]), g(E);
-  }
-  function x(E) {
-    if (E === null) {
-      if (o)
-        N();
-      w(0), t.consume(E);
-      return;
-    }
-    return o = o || n.parser.flow(n.now()), t.enter("chunkFlow", { _tokenizer: o, contentType: "flow", previous: a }), A(E);
-  }
-  function A(E) {
-    if (E === null) {
-      z(t.exit("chunkFlow"), true), w(0), t.consume(E);
-      return;
-    }
-    if (S(E))
-      return t.consume(E), z(t.exit("chunkFlow")), r = 0, n.interrupt = undefined, l;
-    return t.consume(E), A;
-  }
-  function z(E, M) {
-    let R = n.sliceStream(E);
-    if (M)
-      R.push(null);
-    if (E.previous = a, a)
-      a.next = E;
-    if (a = E, o.defineSkip(E.start), o.write(R), n.parser.lazy[E.start.line]) {
-      let b = o.events.length;
-      while (b--)
-        if (o.events[b][1].start.offset < i && (!o.events[b][1].end || o.events[b][1].end.offset > i))
-          return;
-      let q = n.events.length, O = q, V, d;
-      while (O--)
-        if (n.events[O][0] === "exit" && n.events[O][1].type === "chunkFlow") {
-          if (V) {
-            d = n.events[O][1].end;
-            break;
-          }
-          V = true;
-        }
-      w(r), b = q;
-      while (b < n.events.length)
-        n.events[b][1].end = { ...d }, b++;
-      let v = new dt;
-      v.add(O + 1, 0, n.events.slice(q)), v.add(q, b - q, []), v.consume(n.events);
-    }
-  }
-  function w(E) {
-    let M = e.length;
-    while (M-- > E) {
-      let R = e[M];
-      n.containerState = R[1], R[0].exit.call(n, t);
-    }
-    e.length = E;
-  }
-  function N() {
-    o.write([null]), a = undefined, o = undefined, n.containerState._closeFlow = undefined;
-  }
-}
-function pr2(t, n, e) {
-  return C(t, t.attempt(this.parser.constructs.document, n, e), "linePrefix", this.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4);
-}
-function Dt2(t) {
-  if (t === null || B(t) || ut2(t))
-    return 1;
-  if (yt(t))
-    return 2;
-}
-function kt(t, n, e) {
-  let r = [], o = -1;
-  while (++o < t.length) {
-    let a = t[o].resolveAll;
-    if (a && !r.includes(a))
-      n = a(n, e), r.push(a);
-  }
-  return n;
-}
-var vt2 = { name: "attention", resolveAll: fr2, tokenize: mr2 };
-function fr2(t, n) {
-  let e = -1, r;
-  while (++e < t.length)
-    if (t[e][0] === "enter" && t[e][1].type === "attentionSequence" && t[e][1]._close) {
-      let o = e;
-      while (o--)
-        if (t[o][0] === "exit" && t[o][1].type === "attentionSequence" && t[o][1]._open && n.sliceSerialize(t[o][1]).charCodeAt(0) === n.sliceSerialize(t[e][1]).charCodeAt(0)) {
-          if ((t[o][1]._close || t[e][1]._open) && (t[e][1].end.offset - t[e][1].start.offset) % 3 && !((t[o][1].end.offset - t[o][1].start.offset + t[e][1].end.offset - t[e][1].start.offset) % 3))
-            continue;
-          let a = t[o][1].end.offset - t[o][1].start.offset > 1 && t[e][1].end.offset - t[e][1].start.offset > 1 ? 2 : 1, i = { ...t[o][1].end }, l = { ...t[e][1].start };
-          cn(i, -a), cn(l, a);
-          let s = { type: a > 1 ? "strongSequence" : "emphasisSequence", start: i, end: { ...t[o][1].end } }, f = { type: a > 1 ? "strongSequence" : "emphasisSequence", start: { ...t[e][1].start }, end: l }, u = { type: a > 1 ? "strongText" : "emphasisText", start: { ...t[o][1].end }, end: { ...t[e][1].start } }, c = { type: a > 1 ? "strong" : "emphasis", start: { ...s.start }, end: { ...f.end } };
-          if (t[o][1].end = { ...s.start }, t[e][1].start = { ...f.end }, r = [], t[o][1].end.offset - t[o][1].start.offset)
-            r = K(r, [["enter", t[o][1], n], ["exit", t[o][1], n]]);
-          r = K(r, [["enter", c, n], ["enter", s, n], ["exit", s, n], ["enter", u, n]]), r = K(r, kt(n.parser.constructs.insideSpan.null, t.slice(o + 1, e), n)), r = K(r, [["exit", u, n], ["enter", f, n], ["exit", f, n], ["exit", c, n]]);
-          let g = 0;
-          if (t[e][1].end.offset - t[e][1].start.offset)
-            g = 2, r = K(r, [["enter", t[e][1], n], ["exit", t[e][1], n]]);
-          Q(t, o - 1, e - o + 3, r), e = o + r.length - g - 2;
-          break;
-        }
-    }
-  e = -1;
-  while (++e < t.length)
-    if (t[e][1].type === "attentionSequence")
-      t[e][1].type = "data";
-  return t;
-}
-function mr2(t, n) {
-  let e = this.parser.constructs.attentionMarkers.null, r = this.previous, o = Dt2(r), a;
-  return i;
-  function i(s) {
-    return a = s, t.enter("attentionSequence"), l(s);
-  }
-  function l(s) {
-    if (s === a)
-      return t.consume(s), l;
-    let f = t.exit("attentionSequence"), u = Dt2(s), c = !u || u === 2 && o || e.includes(s) && s !== 42 && s !== 95, g = !o || o === 2 && u || e.includes(r) && r !== 42 && r !== 95;
-    return f._open = Boolean(a === 42 ? c : c && (o || !g)), f._close = Boolean(a === 42 ? g : g && (u || !c)), n(s);
-  }
-}
-function cn(t, n) {
-  t.column += n, t.offset += n, t._bufferIndex += n;
-}
-var ce = { name: "autolink", tokenize: hr2 };
-function hr2(t, n, e) {
-  let r = 0;
-  return o;
-  function o(p) {
-    return t.enter("autolink"), t.enter("autolinkMarker"), t.consume(p), t.exit("autolinkMarker"), t.enter("autolinkProtocol"), a;
-  }
-  function a(p) {
-    if (G(p))
-      return t.consume(p), i;
-    if (p === 64)
-      return e(p);
-    return f(p);
-  }
-  function i(p) {
-    if (p === 43 || p === 45 || p === 46 || W(p))
-      return r = 1, l(p);
-    return f(p);
-  }
-  function l(p) {
-    if (p === 58)
-      return t.consume(p), r = 0, s;
-    if ((p === 43 || p === 45 || p === 46 || W(p)) && r++ < 32)
-      return t.consume(p), l;
-    return r = 0, f(p);
-  }
-  function s(p) {
-    if (p === 62)
-      return t.exit("autolinkProtocol"), t.enter("autolinkMarker"), t.consume(p), t.exit("autolinkMarker"), t.exit("autolink"), n;
-    if (p === null || p === 32 || p === 60 || wt2(p))
-      return e(p);
-    return t.consume(p), s;
-  }
-  function f(p) {
-    if (p === 64)
-      return t.consume(p), u;
-    if (nn(p))
-      return t.consume(p), f;
-    return e(p);
-  }
-  function u(p) {
-    return W(p) ? c(p) : e(p);
-  }
-  function c(p) {
-    if (p === 46)
-      return t.consume(p), r = 0, u;
-    if (p === 62)
-      return t.exit("autolinkProtocol").type = "autolinkEmail", t.enter("autolinkMarker"), t.consume(p), t.exit("autolinkMarker"), t.exit("autolink"), n;
-    return g(p);
-  }
-  function g(p) {
-    if ((p === 45 || W(p)) && r++ < 63) {
-      let x = p === 45 ? g : c;
-      return t.consume(p), x;
-    }
-    return e(p);
-  }
-}
-var st2 = { partial: true, tokenize: gr2 };
-function gr2(t, n, e) {
-  return r;
-  function r(a) {
-    return T(a) ? C(t, o, "linePrefix")(a) : o(a);
-  }
-  function o(a) {
-    return a === null || S(a) ? n(a) : e(a);
-  }
-}
-var Zt = { continuation: { tokenize: kr }, exit: xr2, name: "blockQuote", tokenize: dr2 };
-function dr2(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    if (i === 62) {
-      let l = r.containerState;
-      if (!l.open)
-        t.enter("blockQuote", { _container: true }), l.open = true;
-      return t.enter("blockQuotePrefix"), t.enter("blockQuoteMarker"), t.consume(i), t.exit("blockQuoteMarker"), a;
-    }
-    return e(i);
-  }
-  function a(i) {
-    if (T(i))
-      return t.enter("blockQuotePrefixWhitespace"), t.consume(i), t.exit("blockQuotePrefixWhitespace"), t.exit("blockQuotePrefix"), n;
-    return t.exit("blockQuotePrefix"), n(i);
-  }
-}
-function kr(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    if (T(i))
-      return C(t, a, "linePrefix", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4)(i);
-    return a(i);
-  }
-  function a(i) {
-    return t.attempt(Zt, n, e)(i);
-  }
-}
-function xr2(t) {
-  t.exit("blockQuote");
-}
-var Jt2 = { name: "characterEscape", tokenize: br2 };
-function br2(t, n, e) {
-  return r;
-  function r(a) {
-    return t.enter("characterEscape"), t.enter("escapeMarker"), t.consume(a), t.exit("escapeMarker"), o;
-  }
-  function o(a) {
-    if (on(a))
-      return t.enter("characterEscapeValue"), t.consume(a), t.exit("characterEscapeValue"), t.exit("characterEscape"), n;
-    return e(a);
-  }
-}
-var Kt2 = { name: "characterReference", tokenize: wr };
-function wr(t, n, e) {
-  let r = this, o = 0, a, i;
-  return l;
-  function l(c) {
-    return t.enter("characterReference"), t.enter("characterReferenceMarker"), t.consume(c), t.exit("characterReferenceMarker"), s;
-  }
-  function s(c) {
-    if (c === 35)
-      return t.enter("characterReferenceMarkerNumeric"), t.consume(c), t.exit("characterReferenceMarkerNumeric"), f;
-    return t.enter("characterReferenceValue"), a = 31, i = W, u(c);
-  }
-  function f(c) {
-    if (c === 88 || c === 120)
-      return t.enter("characterReferenceMarkerHexadecimal"), t.consume(c), t.exit("characterReferenceMarkerHexadecimal"), t.enter("characterReferenceValue"), a = 6, i = rn, u;
-    return t.enter("characterReferenceValue"), a = 7, i = Ot, u(c);
-  }
-  function u(c) {
-    if (c === 59 && o) {
-      let g = t.exit("characterReferenceValue");
-      if (i === W && !qt2(r.sliceSerialize(g)))
-        return e(c);
-      return t.enter("characterReferenceMarker"), t.consume(c), t.exit("characterReferenceMarker"), t.exit("characterReference"), n;
-    }
-    if (i(c) && o++ < a)
-      return t.consume(c), u;
-    return e(c);
-  }
-}
-var _t = { partial: true, tokenize: yr2 };
-function yr2(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    if (i === null)
-      return e(i);
-    return t.enter("lineEnding"), t.consume(i), t.exit("lineEnding"), a;
-  }
-  function a(i) {
-    return r.parser.lazy[r.now().line] ? e(i) : n(i);
-  }
-}
-var Xt = { concrete: true, name: "codeFenced", tokenize: Sr };
-function Sr(t, n, e) {
-  let r = this, o = { partial: true, tokenize: R }, a = 0, i = 0, l;
-  return s;
-  function s(b) {
-    return f(b);
-  }
-  function f(b) {
-    let q = r.events[r.events.length - 1];
-    return a = q && q[1].type === "linePrefix" ? q[2].sliceSerialize(q[1], true).length : 0, l = b, t.enter("codeFenced"), t.enter("codeFencedFence"), t.enter("codeFencedFenceSequence"), u(b);
-  }
-  function u(b) {
-    if (b === l)
-      return i++, t.consume(b), u;
-    if (i < 3)
-      return e(b);
-    return t.exit("codeFencedFenceSequence"), T(b) ? C(t, c, "whitespace")(b) : c(b);
-  }
-  function c(b) {
-    if (b === null || S(b))
-      return t.exit("codeFencedFence"), r.interrupt ? n(b) : t.check(_t, A, M)(b);
-    return t.enter("codeFencedFenceInfo"), t.enter("chunkString", { contentType: "string" }), g(b);
-  }
-  function g(b) {
-    if (b === null || S(b))
-      return t.exit("chunkString"), t.exit("codeFencedFenceInfo"), c(b);
-    if (T(b))
-      return t.exit("chunkString"), t.exit("codeFencedFenceInfo"), C(t, p, "whitespace")(b);
-    if (b === 96 && b === l)
-      return e(b);
-    return t.consume(b), g;
-  }
-  function p(b) {
-    if (b === null || S(b))
-      return c(b);
-    return t.enter("codeFencedFenceMeta"), t.enter("chunkString", { contentType: "string" }), x(b);
-  }
-  function x(b) {
-    if (b === null || S(b))
-      return t.exit("chunkString"), t.exit("codeFencedFenceMeta"), c(b);
-    if (b === 96 && b === l)
-      return e(b);
-    return t.consume(b), x;
-  }
-  function A(b) {
-    return t.attempt(o, M, z)(b);
-  }
-  function z(b) {
-    return t.enter("lineEnding"), t.consume(b), t.exit("lineEnding"), w;
-  }
-  function w(b) {
-    return a > 0 && T(b) ? C(t, N, "linePrefix", a + 1)(b) : N(b);
-  }
-  function N(b) {
-    if (b === null || S(b))
-      return t.check(_t, A, M)(b);
-    return t.enter("codeFlowValue"), E(b);
-  }
-  function E(b) {
-    if (b === null || S(b))
-      return t.exit("codeFlowValue"), N(b);
-    return t.consume(b), E;
-  }
-  function M(b) {
-    return t.exit("codeFenced"), n(b);
-  }
-  function R(b, q, O) {
-    let V = 0;
-    return d;
-    function d(F) {
-      return b.enter("lineEnding"), b.consume(F), b.exit("lineEnding"), v;
-    }
-    function v(F) {
-      return b.enter("codeFencedFence"), T(F) ? C(b, _, "linePrefix", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4)(F) : _(F);
-    }
-    function _(F) {
-      if (F === l)
-        return b.enter("codeFencedFenceSequence"), L(F);
-      return O(F);
-    }
-    function L(F) {
-      if (F === l)
-        return V++, b.consume(F), L;
-      if (V >= i)
-        return b.exit("codeFencedFenceSequence"), T(F) ? C(b, P, "whitespace")(F) : P(F);
-      return O(F);
-    }
-    function P(F) {
-      if (F === null || S(F))
-        return b.exit("codeFencedFence"), q(F);
-      return O(F);
-    }
-  }
-}
-var Ht = { name: "codeIndented", tokenize: Lr };
-var Er2 = { partial: true, tokenize: Tr };
-function Lr(t, n, e) {
-  return r;
-  function r(l) {
-    return t.enter("codeIndented"), se(t, o, e, "linePrefix", 4, 4)(l);
-  }
-  function o(l) {
-    if (l === null)
-      return i(l);
-    if (S(l))
-      return t.attempt(Er2, o, i)(l);
-    return t.enter("codeFlowValue"), a(l);
-  }
-  function a(l) {
-    if (l === null || S(l))
-      return t.exit("codeFlowValue"), o(l);
-    return t.consume(l), a;
-  }
-  function i(l) {
-    return t.exit("codeIndented"), n(l);
-  }
-}
-function Tr(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    if (r.parser.lazy[r.now().line])
-      return e(i);
-    if (S(i))
-      return t.enter("lineEnding"), t.consume(i), t.exit("lineEnding"), o;
-    return se(t, n, a, "linePrefix", 4, 4)(i);
-  }
-  function a(i) {
-    return S(i) ? o(i) : e(i);
-  }
-}
-var pe = { name: "codeText", previous: Ar2, resolve: Cr, tokenize: Ir };
-function Cr(t) {
-  let n = t.length - 4, e = 3, r, o;
-  if ((t[e][1].type === "lineEnding" || t[e][1].type === "space") && (t[n][1].type === "lineEnding" || t[n][1].type === "space")) {
-    r = e;
-    while (++r < n)
-      if (t[r][1].type === "codeTextData") {
-        t[e][1].type = "codeTextPadding", t[n][1].type = "codeTextPadding", e += 2, n -= 2;
-        break;
-      }
-  }
-  r = e - 1, n++;
-  while (++r <= n)
-    if (o === undefined) {
-      if (r !== n && t[r][1].type !== "lineEnding")
-        o = r;
-    } else if (r === n || t[r][1].type === "lineEnding") {
-      if (t[o][1].type = "codeTextData", r !== o + 2)
-        t[o][1].end = t[r - 1][1].end, t.splice(o + 2, r - o - 2), n -= r - o - 2, r = o + 2;
-      o = undefined;
-    }
-  return t;
-}
-function Ar2(t) {
-  return t !== 96 || this.events[this.events.length - 1][1].type === "characterEscape";
-}
-function Ir(t, n, e) {
-  let r = this, o = 0, a, i;
-  return l;
-  function l(g) {
-    return t.enter("codeText"), t.enter("codeTextSequence"), s(g);
-  }
-  function s(g) {
-    if (g === 96)
-      return t.consume(g), o++, s;
-    return t.exit("codeTextSequence"), f(g);
-  }
-  function f(g) {
-    if (g === null)
-      return e(g);
-    if (g === 32)
-      return t.enter("space"), t.consume(g), t.exit("space"), f;
-    if (g === 96)
-      return i = t.enter("codeTextSequence"), a = 0, c(g);
-    if (S(g))
-      return t.enter("lineEnding"), t.consume(g), t.exit("lineEnding"), f;
-    return t.enter("codeTextData"), u(g);
-  }
-  function u(g) {
-    if (g === null || g === 32 || g === 96 || S(g))
-      return t.exit("codeTextData"), f(g);
-    return t.consume(g), u;
-  }
-  function c(g) {
-    if (g === 96)
-      return t.consume(g), a++, c;
-    if (a === o)
-      return t.exit("codeTextSequence"), t.exit("codeText"), n(g);
-    return i.type = "codeTextData", u(g);
-  }
-}
-
-class fe {
-  constructor(t) {
-    this.left = t ? [...t] : [], this.right = [];
-  }
-  get(t) {
-    if (t < 0 || t >= this.left.length + this.right.length)
-      throw RangeError("Cannot access index `" + t + "` in a splice buffer of size `" + (this.left.length + this.right.length) + "`");
-    if (t < this.left.length)
-      return this.left[t];
-    return this.right[this.right.length - t + this.left.length - 1];
-  }
-  get length() {
-    return this.left.length + this.right.length;
-  }
-  shift() {
-    return this.setCursor(0), this.right.pop();
-  }
-  slice(t, n) {
-    let e = n === null || n === undefined ? Number.POSITIVE_INFINITY : n;
-    if (e < this.left.length)
-      return this.left.slice(t, e);
-    if (t > this.left.length)
-      return this.right.slice(this.right.length - e + this.left.length, this.right.length - t + this.left.length).reverse();
-    return this.left.slice(t).concat(this.right.slice(this.right.length - e + this.left.length).reverse());
-  }
-  splice(t, n, e) {
-    let r = n || 0;
-    this.setCursor(Math.trunc(t));
-    let o = this.right.splice(this.right.length - r, Number.POSITIVE_INFINITY);
-    if (e)
-      Vt2(this.left, e);
-    return o.reverse();
-  }
-  pop() {
-    return this.setCursor(Number.POSITIVE_INFINITY), this.left.pop();
-  }
-  push(t) {
-    this.setCursor(Number.POSITIVE_INFINITY), this.left.push(t);
-  }
-  pushMany(t) {
-    this.setCursor(Number.POSITIVE_INFINITY), Vt2(this.left, t);
-  }
-  unshift(t) {
-    this.setCursor(0), this.right.push(t);
-  }
-  unshiftMany(t) {
-    this.setCursor(0), Vt2(this.right, t.reverse());
-  }
-  setCursor(t) {
-    if (t === this.left.length || t > this.left.length && this.right.length === 0 || t < 0 && this.left.length === 0)
-      return;
-    if (t < this.left.length) {
-      let n = this.left.splice(t, Number.POSITIVE_INFINITY);
-      Vt2(this.right, n.reverse());
-    } else {
-      let n = this.right.splice(this.left.length + this.right.length - t, Number.POSITIVE_INFINITY);
-      Vt2(this.left, n.reverse());
-    }
-  }
-}
-function Vt2(t, n) {
-  let e = 0;
-  if (n.length < 1e4)
-    t.push(...n);
-  else
-    while (e < n.length)
-      t.push(...n.slice(e, e + 1e4)), e += 1e4;
-}
-function $t(t) {
-  let n = {}, e = -1, r, o, a, i, l, s, f, u = new fe(t);
-  while (++e < u.length) {
-    while (e in n)
-      e = n[e];
-    if (r = u.get(e), e && r[1].type === "chunkFlow" && u.get(e - 1)[1].type === "listItemPrefix") {
-      if (s = r[1]._tokenizer.events, a = 0, a < s.length && s[a][1].type === "lineEndingBlank")
-        a += 2;
-      if (a < s.length && s[a][1].type === "content")
-        while (++a < s.length) {
-          if (s[a][1].type === "content")
-            break;
-          if (s[a][1].type === "chunkText")
-            s[a][1]._isInFirstContentOfListItem = true, a++;
-        }
-    }
-    if (r[0] === "enter") {
-      if (r[1].contentType)
-        Object.assign(n, qr(u, e)), e = n[e], f = true;
-    } else if (r[1]._container) {
-      a = e, o = undefined;
-      while (a--)
-        if (i = u.get(a), i[1].type === "lineEnding" || i[1].type === "lineEndingBlank") {
-          if (i[0] === "enter") {
-            if (o)
-              u.get(o)[1].type = "lineEndingBlank";
-            i[1].type = "lineEnding", o = a;
-          }
-        } else if (i[1].type === "linePrefix" || i[1].type === "listItemIndent")
-          ;
-        else
-          break;
-      if (o)
-        r[1].end = { ...u.get(o)[1].start }, l = u.slice(o, e), l.unshift(r), u.splice(o, e - o + 1, l);
-    }
-  }
-  return Q(t, 0, Number.POSITIVE_INFINITY, u.slice(0)), !f;
-}
-function qr(t, n) {
-  let e = t.get(n)[1], r = t.get(n)[2], o = n - 1, a = [], i = e._tokenizer;
-  if (!i) {
-    if (i = r.parser[e.contentType](e.start), e._contentTypeTextTrailing)
-      i._contentTypeTextTrailing = true;
-  }
-  let l = i.events, s = [], f = {}, u, c, g = -1, p = e, x = 0, A = 0, z = [A];
-  while (p) {
-    while (t.get(++o)[1] !== p)
-      ;
-    if (a.push(o), !p._tokenizer) {
-      if (u = r.sliceStream(p), !p.next)
-        u.push(null);
-      if (c)
-        i.defineSkip(p.start);
-      if (p._isInFirstContentOfListItem)
-        i._gfmTasklistFirstContentOfListItem = true;
-      if (i.write(u), p._isInFirstContentOfListItem)
-        i._gfmTasklistFirstContentOfListItem = undefined;
-    }
-    c = p, p = p.next;
-  }
-  p = e;
-  while (++g < l.length)
-    if (l[g][0] === "exit" && l[g - 1][0] === "enter" && l[g][1].type === l[g - 1][1].type && l[g][1].start.line !== l[g][1].end.line)
-      A = g + 1, z.push(A), p._tokenizer = undefined, p.previous = undefined, p = p.next;
-  if (i.events = [], p)
-    p._tokenizer = undefined, p.previous = undefined;
-  else
-    z.pop();
-  g = z.length;
-  while (g--) {
-    let w = l.slice(z[g], z[g + 1]), N = a.pop();
-    s.push([N, N + w.length - 1]), t.splice(N, 2, w);
-  }
-  s.reverse(), g = -1;
-  while (++g < s.length)
-    f[x + s[g][0]] = x + s[g][1], x += s[g][1] - s[g][0] - 1;
-  return f;
-}
-var me2 = { resolve: Fr, tokenize: zr };
-var Dr = { partial: true, tokenize: Rr2 };
-function Fr(t) {
-  return $t(t), t;
-}
-function zr(t, n) {
-  let e;
-  return r;
-  function r(l) {
-    return t.enter("content"), e = t.enter("chunkContent", { contentType: "content" }), o(l);
-  }
-  function o(l) {
-    if (l === null)
-      return a(l);
-    if (S(l))
-      return t.check(Dr, i, a)(l);
-    return t.consume(l), o;
-  }
-  function a(l) {
-    return t.exit("chunkContent"), t.exit("content"), n(l);
-  }
-  function i(l) {
-    return t.consume(l), t.exit("chunkContent"), e.next = t.enter("chunkContent", { contentType: "content", previous: e }), e = e.next, o;
-  }
-}
-function Rr2(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    return t.exit("chunkContent"), t.enter("lineEnding"), t.consume(i), t.exit("lineEnding"), C(t, a, "linePrefix");
-  }
-  function a(i) {
-    if (i === null || S(i))
-      return e(i);
-    let l = r.events[r.events.length - 1];
-    if (!r.parser.constructs.disable.null.includes("codeIndented") && l && l[1].type === "linePrefix" && l[2].sliceSerialize(l[1], true).length >= 4)
-      return n(i);
-    return t.interrupt(r.parser.constructs.flow, e, n)(i);
-  }
-}
-function te(t, n, e, r, o, a, i, l, s) {
-  let f = s || Number.POSITIVE_INFINITY, u = 0;
-  return c;
-  function c(w) {
-    if (w === 60)
-      return t.enter(r), t.enter(o), t.enter(a), t.consume(w), t.exit(a), g;
-    if (w === null || w === 32 || w === 41 || wt2(w))
-      return e(w);
-    return t.enter(r), t.enter(i), t.enter(l), t.enter("chunkString", { contentType: "string" }), A(w);
-  }
-  function g(w) {
-    if (w === 62)
-      return t.enter(a), t.consume(w), t.exit(a), t.exit(o), t.exit(r), n;
-    return t.enter(l), t.enter("chunkString", { contentType: "string" }), p(w);
-  }
-  function p(w) {
-    if (w === 62)
-      return t.exit("chunkString"), t.exit(l), g(w);
-    if (w === null || w === 60 || S(w))
-      return e(w);
-    return t.consume(w), w === 92 ? x : p;
-  }
-  function x(w) {
-    if (w === 60 || w === 62 || w === 92)
-      return t.consume(w), p;
-    return p(w);
-  }
-  function A(w) {
-    if (!u && (w === null || w === 41 || B(w)))
-      return t.exit("chunkString"), t.exit(l), t.exit(i), t.exit(r), n(w);
-    if (u < f && w === 40)
-      return t.consume(w), u++, A;
-    if (w === 41)
-      return t.consume(w), u--, A;
-    if (w === null || w === 32 || w === 40 || wt2(w))
-      return e(w);
-    return t.consume(w), w === 92 ? z : A;
-  }
-  function z(w) {
-    if (w === 40 || w === 41 || w === 92)
-      return t.consume(w), A;
-    return A(w);
-  }
-}
-function ee(t, n, e, r, o, a) {
-  let i = this, l = 0, s;
-  return f;
-  function f(p) {
-    return t.enter(r), t.enter(o), t.consume(p), t.exit(o), t.enter(a), u;
-  }
-  function u(p) {
-    if (l > 999 || p === null || p === 91 || p === 93 && !s || p === 94 && !l && "_hiddenFootnoteSupport" in i.parser.constructs)
-      return e(p);
-    if (p === 93)
-      return t.exit(a), t.enter(o), t.consume(p), t.exit(o), t.exit(r), n;
-    if (S(p))
-      return t.enter("lineEnding"), t.consume(p), t.exit("lineEnding"), u;
-    return t.enter("chunkString", { contentType: "string" }), c(p);
-  }
-  function c(p) {
-    if (p === null || p === 91 || p === 93 || S(p) || l++ > 999)
-      return t.exit("chunkString"), u(p);
-    if (t.consume(p), !s)
-      s = !T(p);
-    return p === 92 ? g : c;
-  }
-  function g(p) {
-    if (p === 91 || p === 92 || p === 93)
-      return t.consume(p), l++, c;
-    return c(p);
-  }
-}
-function ne(t, n, e, r, o, a) {
-  let i;
-  return l;
-  function l(g) {
-    if (g === 34 || g === 39 || g === 40)
-      return t.enter(r), t.enter(o), t.consume(g), t.exit(o), i = g === 40 ? 41 : g, s;
-    return e(g);
-  }
-  function s(g) {
-    if (g === i)
-      return t.enter(o), t.consume(g), t.exit(o), t.exit(r), n;
-    return t.enter(a), f(g);
-  }
-  function f(g) {
-    if (g === i)
-      return t.exit(a), s(i);
-    if (g === null)
-      return e(g);
-    if (S(g))
-      return t.enter("lineEnding"), t.consume(g), t.exit("lineEnding"), C(t, f, "linePrefix");
-    return t.enter("chunkString", { contentType: "string" }), u(g);
-  }
-  function u(g) {
-    if (g === i || g === null || S(g))
-      return t.exit("chunkString"), f(g);
-    return t.consume(g), g === 92 ? c : u;
-  }
-  function c(g) {
-    if (g === i || g === 92)
-      return t.consume(g), u;
-    return u(g);
-  }
-}
-function St2(t, n) {
-  let e;
-  return r;
-  function r(o) {
-    if (S(o))
-      return t.enter("lineEnding"), t.consume(o), t.exit("lineEnding"), e = true, r;
-    if (T(o))
-      return C(t, r, e ? "linePrefix" : "lineSuffix")(o);
-    return n(o);
-  }
-}
-var he = { name: "definition", tokenize: Pr };
-var Br = { partial: true, tokenize: Mr };
-function Pr(t, n, e) {
-  let r = this, o;
-  return a;
-  function a(p) {
-    return t.enter("definition"), i(p);
-  }
-  function i(p) {
-    return ee.call(r, t, l, e, "definitionLabel", "definitionLabelMarker", "definitionLabelString")(p);
-  }
-  function l(p) {
-    if (o = Z(r.sliceSerialize(r.events[r.events.length - 1][1]).slice(1, -1)), p === 58)
-      return t.enter("definitionMarker"), t.consume(p), t.exit("definitionMarker"), s;
-    return e(p);
-  }
-  function s(p) {
-    return B(p) ? St2(t, f)(p) : f(p);
-  }
-  function f(p) {
-    return te(t, u, e, "definitionDestination", "definitionDestinationLiteral", "definitionDestinationLiteralMarker", "definitionDestinationRaw", "definitionDestinationString")(p);
-  }
-  function u(p) {
-    return t.attempt(Br, c, c)(p);
-  }
-  function c(p) {
-    return T(p) ? C(t, g, "whitespace")(p) : g(p);
-  }
-  function g(p) {
-    if (p === null || S(p))
-      return t.exit("definition"), r.parser.defined.push(o), n(p);
-    return e(p);
-  }
-}
-function Mr(t, n, e) {
-  return r;
-  function r(l) {
-    return B(l) ? St2(t, o)(l) : e(l);
-  }
-  function o(l) {
-    return ne(t, a, e, "definitionTitle", "definitionTitleMarker", "definitionTitleString")(l);
-  }
-  function a(l) {
-    return T(l) ? C(t, i, "whitespace")(l) : i(l);
-  }
-  function i(l) {
-    return l === null || S(l) ? n(l) : e(l);
-  }
-}
-var ge = { name: "hardBreakEscape", tokenize: Nr };
-function Nr(t, n, e) {
-  return r;
-  function r(a) {
-    return t.enter("hardBreakEscape"), t.consume(a), o;
-  }
-  function o(a) {
-    if (S(a))
-      return t.exit("hardBreakEscape"), n(a);
-    return e(a);
-  }
-}
-var de = { name: "headingAtx", resolve: Or, tokenize: vr };
-function Or(t, n) {
-  let e = t.length - 2, r = 3;
-  if (t[r][1].type === "whitespace")
-    r += 2;
-  if (e - 2 > r && t[e][1].type === "whitespace")
-    e -= 2;
-  if (t[e][1].type === "atxHeadingSequence" && (r === e - 1 || e - 4 > r && t[e - 2][1].type === "whitespace"))
-    e -= r + 1 === e ? 2 : 4;
-  if (e > r) {
-    let o = { type: "atxHeadingText", start: t[r][1].start, end: t[e][1].end }, a = { type: "chunkText", start: t[r][1].start, end: t[e][1].end, contentType: "text" };
-    Q(t, r, e - r + 1, [["enter", o, n], ["enter", a, n], ["exit", a, n], ["exit", o, n]]);
-  }
-  return t;
-}
-function vr(t, n, e) {
-  let r = 0;
-  return o;
-  function o(u) {
-    return t.enter("atxHeading"), a(u);
-  }
-  function a(u) {
-    return t.enter("atxHeadingSequence"), i(u);
-  }
-  function i(u) {
-    if (u === 35 && r++ < 6)
-      return t.consume(u), i;
-    if (u === null || B(u))
-      return t.exit("atxHeadingSequence"), l(u);
-    return e(u);
-  }
-  function l(u) {
-    if (u === 35)
-      return t.enter("atxHeadingSequence"), s(u);
-    if (u === null || S(u))
-      return t.exit("atxHeading"), n(u);
-    if (T(u))
-      return C(t, l, "whitespace")(u);
-    return t.enter("atxHeadingText"), f(u);
-  }
-  function s(u) {
-    if (u === 35)
-      return t.consume(u), s;
-    return t.exit("atxHeadingSequence"), l(u);
-  }
-  function f(u) {
-    if (u === null || u === 35 || B(u))
-      return t.exit("atxHeadingText"), l(u);
-    return t.consume(u), f;
-  }
-}
-var pn = ["address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option", "p", "param", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul"];
-var ke = ["pre", "script", "style", "textarea"];
-var xe = { concrete: true, name: "htmlFlow", resolveTo: Hr, tokenize: Vr };
-var _r2 = { partial: true, tokenize: Ur };
-function Hr(t) {
-  let n = t.length;
-  while (n--)
-    if (t[n][0] === "enter" && t[n][1].type === "htmlFlow")
-      break;
-  if (n > 1 && t[n - 2][1].type === "linePrefix")
-    t[n][1].start = t[n - 2][1].start, t[n + 1][1].start = t[n - 2][1].start, t.splice(n - 2, 2);
-  return t;
-}
-function Vr(t, n, e) {
-  let r = this, o, a, i, l, s;
-  return f;
-  function f(h) {
-    return u(h);
-  }
-  function u(h) {
-    return t.enter("htmlFlow"), t.enter("htmlFlowData"), t.consume(h), c;
-  }
-  function c(h) {
-    if (h === 33)
-      return t.consume(h), g;
-    if (h === 47)
-      return t.consume(h), a = true, A;
-    if (h === 63)
-      return t.consume(h), o = 3, r.interrupt ? n : m;
-    if (G(h))
-      return t.consume(h), i = String.fromCharCode(h), z;
-    return e(h);
-  }
-  function g(h) {
-    if (h === 45)
-      return t.consume(h), o = 2, p;
-    if (h === 91)
-      return t.consume(h), o = 5, l = 0, x;
-    if (G(h))
-      return t.consume(h), o = 4, r.interrupt ? n : m;
-    return e(h);
-  }
-  function p(h) {
-    if (h === 45)
-      return t.consume(h), r.interrupt ? n : m;
-    return e(h);
-  }
-  function x(h) {
-    if (h === "CDATA[".charCodeAt(l++)) {
-      if (t.consume(h), l === 6)
-        return r.interrupt ? n : _;
-      return x;
-    }
-    return e(h);
-  }
-  function A(h) {
-    if (G(h))
-      return t.consume(h), i = String.fromCharCode(h), z;
-    return e(h);
-  }
-  function z(h) {
-    if (h === null || h === 47 || h === 62 || B(h)) {
-      let rt = h === 47, Ct = i.toLowerCase();
-      if (!rt && !a && ke.includes(Ct))
-        return o = 1, r.interrupt ? n(h) : _(h);
-      if (pn.includes(i.toLowerCase())) {
-        if (o = 6, rt)
-          return t.consume(h), w;
-        return r.interrupt ? n(h) : _(h);
-      }
-      return o = 7, r.interrupt && !r.parser.lazy[r.now().line] ? e(h) : a ? N(h) : E(h);
-    }
-    if (h === 45 || W(h))
-      return t.consume(h), i += String.fromCharCode(h), z;
-    return e(h);
-  }
-  function w(h) {
-    if (h === 62)
-      return t.consume(h), r.interrupt ? n : _;
-    return e(h);
-  }
-  function N(h) {
-    if (T(h))
-      return t.consume(h), N;
-    return d(h);
-  }
-  function E(h) {
-    if (h === 47)
-      return t.consume(h), d;
-    if (h === 58 || h === 95 || G(h))
-      return t.consume(h), M;
-    if (T(h))
-      return t.consume(h), E;
-    return d(h);
-  }
-  function M(h) {
-    if (h === 45 || h === 46 || h === 58 || h === 95 || W(h))
-      return t.consume(h), M;
-    return R(h);
-  }
-  function R(h) {
-    if (h === 61)
-      return t.consume(h), b;
-    if (T(h))
-      return t.consume(h), R;
-    return E(h);
-  }
-  function b(h) {
-    if (h === null || h === 60 || h === 61 || h === 62 || h === 96)
-      return e(h);
-    if (h === 34 || h === 39)
-      return t.consume(h), s = h, q;
-    if (T(h))
-      return t.consume(h), b;
-    return O(h);
-  }
-  function q(h) {
-    if (h === s)
-      return t.consume(h), s = null, V;
-    if (h === null || S(h))
-      return e(h);
-    return t.consume(h), q;
-  }
-  function O(h) {
-    if (h === null || h === 34 || h === 39 || h === 47 || h === 60 || h === 61 || h === 62 || h === 96 || B(h))
-      return R(h);
-    return t.consume(h), O;
-  }
-  function V(h) {
-    if (h === 47 || h === 62 || T(h))
-      return E(h);
-    return e(h);
-  }
-  function d(h) {
-    if (h === 62)
-      return t.consume(h), v;
-    return e(h);
-  }
-  function v(h) {
-    if (h === null || S(h))
-      return _(h);
-    if (T(h))
-      return t.consume(h), v;
-    return e(h);
-  }
-  function _(h) {
-    if (h === 45 && o === 2)
-      return t.consume(h), U;
-    if (h === 60 && o === 1)
-      return t.consume(h), j;
-    if (h === 62 && o === 4)
-      return t.consume(h), at;
-    if (h === 63 && o === 3)
-      return t.consume(h), m;
-    if (h === 93 && o === 5)
-      return t.consume(h), ot;
-    if (S(h) && (o === 6 || o === 7))
-      return t.exit("htmlFlowData"), t.check(_r2, pt, L)(h);
-    if (h === null || S(h))
-      return t.exit("htmlFlowData"), L(h);
-    return t.consume(h), _;
-  }
-  function L(h) {
-    return t.check(_t, P, pt)(h);
-  }
-  function P(h) {
-    return t.enter("lineEnding"), t.consume(h), t.exit("lineEnding"), F;
-  }
-  function F(h) {
-    if (h === null || S(h))
-      return L(h);
-    return t.enter("htmlFlowData"), _(h);
-  }
-  function U(h) {
-    if (h === 45)
-      return t.consume(h), m;
-    return _(h);
-  }
-  function j(h) {
-    if (h === 47)
-      return t.consume(h), i = "", nt;
-    return _(h);
-  }
-  function nt(h) {
-    if (h === 62) {
-      let rt = i.toLowerCase();
-      if (ke.includes(rt))
-        return t.consume(h), at;
-      return _(h);
-    }
-    if (G(h) && i.length < 8)
-      return t.consume(h), i += String.fromCharCode(h), nt;
-    return _(h);
-  }
-  function ot(h) {
-    if (h === 93)
-      return t.consume(h), m;
-    return _(h);
-  }
-  function m(h) {
-    if (h === 62)
-      return t.consume(h), at;
-    if (h === 45 && o === 2)
-      return t.consume(h), m;
-    return _(h);
-  }
-  function at(h) {
-    if (h === null || S(h))
-      return t.exit("htmlFlowData"), pt(h);
-    return t.consume(h), at;
-  }
-  function pt(h) {
-    return t.exit("htmlFlow"), n(h);
-  }
-}
-function Ur(t, n, e) {
-  return r;
-  function r(o) {
-    return t.enter("lineEnding"), t.consume(o), t.exit("lineEnding"), t.attempt(st2, n, e);
-  }
-}
-var be = { name: "htmlText", tokenize: jr };
-function jr(t, n, e) {
-  let r = this, o, a, i;
-  return l;
-  function l(m) {
-    return t.enter("htmlText"), t.enter("htmlTextData"), t.consume(m), s;
-  }
-  function s(m) {
-    if (m === 33)
-      return t.consume(m), f;
-    if (m === 47)
-      return t.consume(m), R;
-    if (m === 63)
-      return t.consume(m), E;
-    if (G(m))
-      return t.consume(m), O;
-    return e(m);
-  }
-  function f(m) {
-    if (m === 45)
-      return t.consume(m), u;
-    if (m === 91)
-      return t.consume(m), a = 0, x;
-    if (G(m))
-      return t.consume(m), N;
-    return e(m);
-  }
-  function u(m) {
-    if (m === 45)
-      return t.consume(m), p;
-    return e(m);
-  }
-  function c(m) {
-    if (m === null)
-      return e(m);
-    if (m === 45)
-      return t.consume(m), g;
-    if (S(m))
-      return i = c, j(m);
-    return t.consume(m), c;
-  }
-  function g(m) {
-    if (m === 45)
-      return t.consume(m), p;
-    return c(m);
-  }
-  function p(m) {
-    return m === 62 ? U(m) : m === 45 ? g(m) : c(m);
-  }
-  function x(m) {
-    if (m === "CDATA[".charCodeAt(a++))
-      return t.consume(m), a === 6 ? A : x;
-    return e(m);
-  }
-  function A(m) {
-    if (m === null)
-      return e(m);
-    if (m === 93)
-      return t.consume(m), z;
-    if (S(m))
-      return i = A, j(m);
-    return t.consume(m), A;
-  }
-  function z(m) {
-    if (m === 93)
-      return t.consume(m), w;
-    return A(m);
-  }
-  function w(m) {
-    if (m === 62)
-      return U(m);
-    if (m === 93)
-      return t.consume(m), w;
-    return A(m);
-  }
-  function N(m) {
-    if (m === null || m === 62)
-      return U(m);
-    if (S(m))
-      return i = N, j(m);
-    return t.consume(m), N;
-  }
-  function E(m) {
-    if (m === null)
-      return e(m);
-    if (m === 63)
-      return t.consume(m), M;
-    if (S(m))
-      return i = E, j(m);
-    return t.consume(m), E;
-  }
-  function M(m) {
-    return m === 62 ? U(m) : E(m);
-  }
-  function R(m) {
-    if (G(m))
-      return t.consume(m), b;
-    return e(m);
-  }
-  function b(m) {
-    if (m === 45 || W(m))
-      return t.consume(m), b;
-    return q(m);
-  }
-  function q(m) {
-    if (S(m))
-      return i = q, j(m);
-    if (T(m))
-      return t.consume(m), q;
-    return U(m);
-  }
-  function O(m) {
-    if (m === 45 || W(m))
-      return t.consume(m), O;
-    if (m === 47 || m === 62 || B(m))
-      return V(m);
-    return e(m);
-  }
-  function V(m) {
-    if (m === 47)
-      return t.consume(m), U;
-    if (m === 58 || m === 95 || G(m))
-      return t.consume(m), d;
-    if (S(m))
-      return i = V, j(m);
-    if (T(m))
-      return t.consume(m), V;
-    return U(m);
-  }
-  function d(m) {
-    if (m === 45 || m === 46 || m === 58 || m === 95 || W(m))
-      return t.consume(m), d;
-    return v(m);
-  }
-  function v(m) {
-    if (m === 61)
-      return t.consume(m), _;
-    if (S(m))
-      return i = v, j(m);
-    if (T(m))
-      return t.consume(m), v;
-    return V(m);
-  }
-  function _(m) {
-    if (m === null || m === 60 || m === 61 || m === 62 || m === 96)
-      return e(m);
-    if (m === 34 || m === 39)
-      return t.consume(m), o = m, L;
-    if (S(m))
-      return i = _, j(m);
-    if (T(m))
-      return t.consume(m), _;
-    return t.consume(m), P;
-  }
-  function L(m) {
-    if (m === o)
-      return t.consume(m), o = undefined, F;
-    if (m === null)
-      return e(m);
-    if (S(m))
-      return i = L, j(m);
-    return t.consume(m), L;
-  }
-  function P(m) {
-    if (m === null || m === 34 || m === 39 || m === 60 || m === 61 || m === 96)
-      return e(m);
-    if (m === 47 || m === 62 || B(m))
-      return V(m);
-    return t.consume(m), P;
-  }
-  function F(m) {
-    if (m === 47 || m === 62 || B(m))
-      return V(m);
-    return e(m);
-  }
-  function U(m) {
-    if (m === 62)
-      return t.consume(m), t.exit("htmlTextData"), t.exit("htmlText"), n;
-    return e(m);
-  }
-  function j(m) {
-    return t.exit("htmlTextData"), t.enter("lineEnding"), t.consume(m), t.exit("lineEnding"), nt;
-  }
-  function nt(m) {
-    return T(m) ? C(t, ot, "linePrefix", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4)(m) : ot(m);
-  }
-  function ot(m) {
-    return t.enter("htmlTextData"), i(m);
-  }
-}
-var Et = { name: "labelEnd", resolveAll: Yr, resolveTo: Zr, tokenize: Jr };
-var Gr = { tokenize: Kr };
-var Wr = { tokenize: Xr };
-var Qr = { tokenize: $r2 };
-function Yr(t) {
-  let n = -1, e = [];
-  while (++n < t.length) {
-    let r = t[n][1];
-    if (e.push(t[n]), r.type === "labelImage" || r.type === "labelLink" || r.type === "labelEnd") {
-      let o = r.type === "labelImage" ? 4 : 2;
-      r.type = "data", n += o;
-    }
-  }
-  if (t.length !== e.length)
-    Q(t, 0, t.length, e);
-  return t;
-}
-function Zr(t, n) {
-  let e = t.length, r = 0, o, a, i;
-  while (e--) {
-    let u = t[e][1];
-    if (o) {
-      if (u.type === "link" || u.type === "labelLink" && u._inactive)
-        break;
-      if (t[e][0] === "enter" && u.type === "labelLink")
-        u._inactive = true;
-    } else if (a) {
-      if (t[e][0] === "enter" && (u.type === "labelImage" || u.type === "labelLink") && !u._balanced) {
-        if (o = e, u.type !== "labelLink") {
-          r = 2;
-          break;
-        }
-      }
-    } else if (u.type === "labelEnd")
-      a = e;
-  }
-  let l = { type: t[o][1].type === "labelLink" ? "link" : "image", start: { ...t[o][1].start }, end: { ...t[t.length - 1][1].end } }, s = { type: "label", start: { ...t[o][1].start }, end: { ...t[a][1].end } }, f = { type: "labelText", start: { ...t[o + r + 2][1].end }, end: { ...t[a - 2][1].start } };
-  return i = [["enter", l, n], ["enter", s, n]], i = K(i, t.slice(o + 1, o + r + 3)), i = K(i, [["enter", f, n]]), i = K(i, kt(n.parser.constructs.insideSpan.null, t.slice(o + r + 4, a - 3), n)), i = K(i, [["exit", f, n], t[a - 2], t[a - 1], ["exit", s, n]]), i = K(i, t.slice(a + 1)), i = K(i, [["exit", l, n]]), Q(t, o, t.length, i), t;
-}
-function Jr(t, n, e) {
-  let r = this, o = r._labelStarts, a, i;
-  if (o) {
-    while (o.length > 0 && o[o.length - 1]._balanced)
-      o.pop();
-    a = o[o.length - 1];
-  }
-  return l;
-  function l(g) {
-    if (!a)
-      return e(g);
-    if (a._inactive)
-      return c(g);
-    return i = r.parser.defined.includes(Z(r.sliceSerialize({ start: a.end, end: r.now() }))), t.enter("labelEnd"), t.enter("labelMarker"), t.consume(g), t.exit("labelMarker"), t.exit("labelEnd"), s;
-  }
-  function s(g) {
-    if (g === 40)
-      return t.attempt(Gr, u, i ? u : c)(g);
-    if (g === 91)
-      return t.attempt(Wr, u, i ? f : c)(g);
-    return i ? u(g) : c(g);
-  }
-  function f(g) {
-    return t.attempt(Qr, u, c)(g);
-  }
-  function u(g) {
-    return o.pop(), n(g);
-  }
-  function c(g) {
-    return a._balanced = true, e(g);
-  }
-}
-function Kr(t, n, e) {
-  return r;
-  function r(c) {
-    return t.enter("resource"), t.enter("resourceMarker"), t.consume(c), t.exit("resourceMarker"), o;
-  }
-  function o(c) {
-    return B(c) ? St2(t, a)(c) : a(c);
-  }
-  function a(c) {
-    if (c === 41)
-      return u(c);
-    return te(t, i, l, "resourceDestination", "resourceDestinationLiteral", "resourceDestinationLiteralMarker", "resourceDestinationRaw", "resourceDestinationString", 32)(c);
-  }
-  function i(c) {
-    return B(c) ? St2(t, s)(c) : u(c);
-  }
-  function l(c) {
-    return e(c);
-  }
-  function s(c) {
-    if (c === 34 || c === 39 || c === 40)
-      return ne(t, f, e, "resourceTitle", "resourceTitleMarker", "resourceTitleString")(c);
-    return u(c);
-  }
-  function f(c) {
-    return B(c) ? St2(t, u)(c) : u(c);
-  }
-  function u(c) {
-    if (c === 41)
-      return t.enter("resourceMarker"), t.consume(c), t.exit("resourceMarker"), t.exit("resource"), n;
-    return e(c);
-  }
-}
-function Xr(t, n, e) {
-  let r = this;
-  return o;
-  function o(l) {
-    return ee.call(r, t, a, i, "reference", "referenceMarker", "referenceString")(l);
-  }
-  function a(l) {
-    return r.parser.defined.includes(Z(r.sliceSerialize(r.events[r.events.length - 1][1]).slice(1, -1))) ? n(l) : e(l);
-  }
-  function i(l) {
-    return e(l);
-  }
-}
-function $r2(t, n, e) {
-  return r;
-  function r(a) {
-    return t.enter("reference"), t.enter("referenceMarker"), t.consume(a), t.exit("referenceMarker"), o;
-  }
-  function o(a) {
-    if (a === 93)
-      return t.enter("referenceMarker"), t.consume(a), t.exit("referenceMarker"), t.exit("reference"), n;
-    return e(a);
-  }
-}
-var we = { name: "labelStartImage", resolveAll: Et.resolveAll, tokenize: ti };
-function ti(t, n, e) {
-  let r = this, o;
-  return a;
-  function a(s) {
-    return t.enter("labelImage"), t.enter("labelImageMarker"), t.consume(s), t.exit("labelImageMarker"), i;
-  }
-  function i(s) {
-    if (s === 91)
-      return t.enter("labelMarker"), t.consume(s), t.exit("labelMarker"), o = t.exit("labelImage"), l;
-    return e(s);
-  }
-  function l(s) {
-    if (s === 94 && "_hiddenFootnoteSupport" in r.parser.constructs)
-      return e(s);
-    return r._labelStarts = r._labelStarts || [], r._labelStarts.push(o), n(s);
-  }
-}
-var ye2 = { name: "labelStartLink", resolveAll: Et.resolveAll, tokenize: ei };
-function ei(t, n, e) {
-  let r = this, o;
-  return a;
-  function a(l) {
-    return t.enter("labelLink"), t.enter("labelMarker"), t.consume(l), t.exit("labelMarker"), o = t.exit("labelLink"), i;
-  }
-  function i(l) {
-    if (l === 94 && "_hiddenFootnoteSupport" in r.parser.constructs)
-      return e(l);
-    return r._labelStarts = r._labelStarts || [], r._labelStarts.push(o), n(l);
-  }
-}
-var Ut2 = { name: "lineEnding", tokenize: ni };
-function ni(t, n) {
-  return e;
-  function e(r) {
-    return t.enter("lineEnding"), t.consume(r), t.exit("lineEnding"), C(t, n, "linePrefix");
-  }
-}
-var Lt = { name: "thematicBreak", tokenize: ri };
-function ri(t, n, e) {
-  let r = 0, o;
-  return a;
-  function a(f) {
-    return t.enter("thematicBreak"), i(f);
-  }
-  function i(f) {
-    return o = f, l(f);
-  }
-  function l(f) {
-    if (f === o)
-      return t.enter("thematicBreakSequence"), s(f);
-    if (r >= 3 && (f === null || S(f)))
-      return t.exit("thematicBreak"), n(f);
-    return e(f);
-  }
-  function s(f) {
-    if (f === o)
-      return t.consume(f), r++, s;
-    return t.exit("thematicBreakSequence"), T(f) ? C(t, l, "whitespace")(f) : l(f);
-  }
-}
-var J = { continuation: { tokenize: li }, exit: si, name: "list", tokenize: ai };
-var ii = { partial: true, tokenize: ci };
-var oi = { partial: true, tokenize: ui };
-function ai(t, n, e) {
-  let r = this, o = r.events[r.events.length - 1], a = o && o[1].type === "linePrefix" ? o[2].sliceSerialize(o[1], true).length : 0, i = 0;
-  return l;
-  function l(p) {
-    let x = r.containerState.type || (p === 42 || p === 43 || p === 45 ? "listUnordered" : "listOrdered");
-    if (x === "listUnordered" ? !r.containerState.marker || p === r.containerState.marker : Ot(p)) {
-      if (!r.containerState.type)
-        r.containerState.type = x, t.enter(x, { _container: true });
-      if (x === "listUnordered")
-        return t.enter("listItemPrefix"), p === 42 || p === 45 ? t.check(Lt, e, f)(p) : f(p);
-      if (!r.interrupt || p === 49)
-        return t.enter("listItemPrefix"), t.enter("listItemValue"), s(p);
-    }
-    return e(p);
-  }
-  function s(p) {
-    if (Ot(p) && ++i < 10)
-      return t.consume(p), s;
-    if ((!r.interrupt || i < 2) && (r.containerState.marker ? p === r.containerState.marker : p === 41 || p === 46))
-      return t.exit("listItemValue"), f(p);
-    return e(p);
-  }
-  function f(p) {
-    return t.enter("listItemMarker"), t.consume(p), t.exit("listItemMarker"), r.containerState.marker = r.containerState.marker || p, t.check(st2, r.interrupt ? e : u, t.attempt(ii, g, c));
-  }
-  function u(p) {
-    return r.containerState.initialBlankLine = true, a++, g(p);
-  }
-  function c(p) {
-    if (T(p))
-      return t.enter("listItemPrefixWhitespace"), t.consume(p), t.exit("listItemPrefixWhitespace"), g;
-    return e(p);
-  }
-  function g(p) {
-    return r.containerState.size = a + r.sliceSerialize(t.exit("listItemPrefix"), true).length, n(p);
-  }
-}
-function li(t, n, e) {
-  let r = this;
-  return r.containerState._closeFlow = undefined, t.check(st2, o, a);
-  function o(l) {
-    return r.containerState.furtherBlankLines = r.containerState.furtherBlankLines || r.containerState.initialBlankLine, C(t, n, "listItemIndent", r.containerState.size + 1)(l);
-  }
-  function a(l) {
-    if (r.containerState.furtherBlankLines || !T(l))
-      return r.containerState.furtherBlankLines = undefined, r.containerState.initialBlankLine = undefined, i(l);
-    return r.containerState.furtherBlankLines = undefined, r.containerState.initialBlankLine = undefined, t.attempt(oi, n, i)(l);
-  }
-  function i(l) {
-    return r.containerState._closeFlow = true, r.interrupt = undefined, C(t, t.attempt(J, n, e), "linePrefix", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4)(l);
-  }
-}
-function ui(t, n, e) {
-  let r = this;
-  return C(t, o, "listItemIndent", r.containerState.size + 1);
-  function o(a) {
-    let i = r.events[r.events.length - 1];
-    return i && i[1].type === "listItemIndent" && i[2].sliceSerialize(i[1], true).length === r.containerState.size ? n(a) : e(a);
-  }
-}
-function si(t) {
-  t.exit(this.containerState.type);
-}
-function ci(t, n, e) {
-  let r = this;
-  return C(t, o, "listItemPrefixWhitespace", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 5);
-  function o(a) {
-    let i = r.events[r.events.length - 1];
-    return !T(a) && i && i[1].type === "listItemPrefixWhitespace" ? n(a) : e(a);
-  }
-}
-var re = { name: "setextUnderline", resolveTo: pi, tokenize: fi };
-function pi(t, n) {
-  let e = new dt, r = t.length, o, a, i;
-  while (r--)
-    if (t[r][0] === "enter") {
-      if (t[r][1].type === "content") {
-        o = r;
-        break;
-      }
-      if (t[r][1].type === "paragraph")
-        a = r;
-    } else {
-      if (t[r][1].type === "content")
-        e.add(r, 1, []);
-      if (!i && t[r][1].type === "definition")
-        i = r;
-    }
-  let l = { type: "setextHeading", start: { ...t[o][1].start }, end: { ...t[t.length - 1][1].end } };
-  if (t[a][1].type = "setextHeadingText", i)
-    e.add(a, 0, [["enter", l, n]]), e.add(i + 1, 0, [["exit", t[o][1], n]]), t[o][1].end = { ...t[i][1].end };
-  else
-    t[o][1] = l;
-  return e.add(t.length, 0, [["exit", l, n]]), e.consume(t), t;
-}
-function fi(t, n, e) {
-  let r = this, o;
-  return a;
-  function a(f) {
-    let u = r.events.length, c;
-    while (u--)
-      if (r.events[u][1].type !== "lineEnding" && r.events[u][1].type !== "linePrefix" && r.events[u][1].type !== "content") {
-        c = r.events[u][1].type === "paragraph";
-        break;
-      }
-    if (!r.parser.lazy[r.now().line] && (r.interrupt || c))
-      return t.enter("setextHeadingLine"), o = f, i(f);
-    return e(f);
-  }
-  function i(f) {
-    return t.enter("setextHeadingLineSequence"), l(f);
-  }
-  function l(f) {
-    if (f === o)
-      return t.consume(f), l;
-    return t.exit("setextHeadingLineSequence"), T(f) ? C(t, s, "lineSuffix")(f) : s(f);
-  }
-  function s(f) {
-    if (f === null || S(f))
-      return t.exit("setextHeadingLine"), n(f);
-    return e(f);
-  }
-}
-var fn = { tokenize: mi };
-function mi(t) {
-  let n = this, e = t.attempt(st2, r, t.attempt(this.parser.constructs.flowInitial, o, C(t, t.attempt(this.parser.constructs.flow, o, t.attempt(me2, o)), "linePrefix")));
-  return e;
-  function r(a) {
-    if (a === null) {
-      t.consume(a);
-      return;
-    }
-    return t.enter("lineEndingBlank"), t.consume(a), t.exit("lineEndingBlank"), n.currentConstruct = undefined, e;
-  }
-  function o(a) {
-    if (a === null) {
-      t.consume(a);
-      return;
-    }
-    return t.enter("lineEnding"), t.consume(a), t.exit("lineEnding"), n.currentConstruct = undefined, e;
-  }
-}
-var mn = { resolveAll: kn() };
-var hn = dn("string");
-var gn = dn("text");
-function dn(t) {
-  return { resolveAll: kn(t === "text" ? hi : undefined), tokenize: n };
-  function n(e) {
-    let r = this, o = this.parser.constructs[t], a = e.attempt(o, i, l);
-    return i;
-    function i(u) {
-      return f(u) ? a(u) : l(u);
-    }
-    function l(u) {
-      if (u === null) {
-        e.consume(u);
-        return;
-      }
-      return e.enter("data"), e.consume(u), s;
-    }
-    function s(u) {
-      if (f(u))
-        return e.exit("data"), a(u);
-      return e.consume(u), s;
-    }
-    function f(u) {
-      if (u === null)
-        return true;
-      let c = o[u], g = -1;
-      if (c)
-        while (++g < c.length) {
-          let p = c[g];
-          if (!p.previous || p.previous.call(r, r.previous))
-            return true;
-        }
-      return false;
-    }
-  }
-}
-function kn(t) {
-  return n;
-  function n(e, r) {
-    let o = -1, a;
-    while (++o <= e.length)
-      if (a === undefined) {
-        if (e[o] && e[o][1].type === "data")
-          a = o, o++;
-      } else if (!e[o] || e[o][1].type !== "data") {
-        if (o !== a + 2)
-          e[a][1].end = e[o - 1][1].end, e.splice(a + 2, o - a - 2), o = a + 2;
-        a = undefined;
-      }
-    return t ? t(e, r) : e;
-  }
-}
-function hi(t, n) {
-  let e = new dt, r = 0;
-  while (++r <= t.length)
-    if ((r === t.length || t[r][1].type === "lineEnding") && t[r - 1][1].type === "data") {
-      let o = t[r - 1][1], a = n.sliceStream(o), i = a.length, l = -1, s = 0, f;
-      while (i--) {
-        let u = a[i];
-        if (typeof u === "string") {
-          l = u.length;
-          while (u.charCodeAt(l - 1) === 32)
-            s++, l--;
-          if (l)
-            break;
-          l = -1;
-        } else if (u === -2)
-          f = true, s++;
-        else if (u === -1)
-          ;
-        else {
-          i++;
-          break;
-        }
-      }
-      if (n._contentTypeTextTrailing && r === t.length)
-        s = 0;
-      if (s) {
-        let u = { type: r === t.length || f || s < 2 ? "lineSuffix" : "hardBreakTrailing", start: { _bufferIndex: i ? l : o.start._bufferIndex + l, _index: o.start._index + i, line: o.end.line, column: o.end.column - s, offset: o.end.offset - s }, end: { ...o.end } };
-        if (o.end = { ...u.start }, o.start.offset === o.end.offset)
-          Object.assign(o, u);
-        else
-          e.add(r, 0, [["enter", u, n], ["exit", u, n]]);
-      }
-      r++;
-    }
-  return e.consume(t), t;
-}
-var gi = { [42]: J, [43]: J, [45]: J, [48]: J, [49]: J, [50]: J, [51]: J, [52]: J, [53]: J, [54]: J, [55]: J, [56]: J, [57]: J, [62]: Zt };
-var di = { [91]: he };
-var ki = { [-2]: Ht, [-1]: Ht, [32]: Ht };
-var xi = { [35]: de, [42]: Lt, [45]: [re, Lt], [60]: xe, [61]: re, [95]: Lt, [96]: Xt, [126]: Xt };
-var bi = { [38]: Kt2, [92]: Jt2 };
-var wi = { [-5]: Ut2, [-4]: Ut2, [-3]: Ut2, [33]: we, [38]: Kt2, [42]: vt2, [60]: [ce, be], [91]: ye2, [92]: [ge, Jt2], [93]: Et, [95]: vt2, [96]: pe };
-var yi = { null: [vt2, mn] };
-var Si = { null: [42, 95] };
-var Ei = { null: [] };
-function xn(t, n, e) {
-  let r = { _bufferIndex: -1, _index: 0, line: e && e.line || 1, column: e && e.column || 1, offset: e && e.offset || 0 }, o = {}, a = [], i = [], l = [], s = true, f = { attempt: V(q), check: V(O), consume: M, enter: R, exit: b, interrupt: V(O, { interrupt: true }) }, u = { code: null, containerState: {}, defineSkip: w, events: [], now: z, parser: t, previous: null, sliceSerialize: x, sliceStream: A, write: p }, c = n.tokenize.call(u, f), g;
-  if (n.resolveAll)
-    a.push(n);
-  return u;
-  function p(L) {
-    if (i = K(i, L), N(), i[i.length - 1] !== null)
-      return [];
-    return d(n, 0), u.events = kt(a, u.events, u), u.events;
-  }
-  function x(L, P) {
-    return Ti(A(L), P);
-  }
-  function A(L) {
-    return Li(i, L);
-  }
-  function z() {
-    let { _bufferIndex: L, _index: P, line: F, column: U, offset: j } = r;
-    return { _bufferIndex: L, _index: P, line: F, column: U, offset: j };
-  }
-  function w(L) {
-    o[L.line] = L.column, _();
-  }
-  function N() {
-    while (r._index < i.length) {
-      let L = i[r._index];
-      if (typeof L === "string") {
-        let P = r._index;
-        if (r._bufferIndex < 0)
-          r._bufferIndex = 0;
-        while (r._index === P && r._bufferIndex < L.length)
-          E(L.charCodeAt(r._bufferIndex));
-      } else
-        E(L);
-    }
-  }
-  function E(L) {
-    s = undefined, g = L, c = c(L);
-  }
-  function M(L) {
-    if (S(L))
-      r.line++, r.column = 1, r.offset += L === -3 ? 2 : 1, _();
-    else if (L !== -1)
-      r.column++, r.offset++;
-    if (r._bufferIndex < 0)
-      r._index++;
-    else if (r._bufferIndex++, r._bufferIndex === i[r._index].length)
-      r._bufferIndex = -1, r._index++;
-    u.previous = L, s = true;
-  }
-  function R(L, P) {
-    let F = P || {};
-    return F.type = L, F.start = z(), u.events.push(["enter", F, u]), l.push(F), F;
-  }
-  function b(L) {
-    let P = l.pop();
-    return P.end = z(), u.events.push(["exit", P, u]), P;
-  }
-  function q(L, P) {
-    d(L, P.from);
-  }
-  function O(L, P) {
-    P.restore();
-  }
-  function V(L, P) {
-    return F;
-    function F(U, j, nt) {
-      let ot, m, at, pt;
-      return Array.isArray(U) ? rt(U) : ("tokenize" in U) ? rt([U]) : h(U);
-      function h(Y) {
-        return Bt;
-        function Bt(ft) {
-          let At = ft !== null && Y[ft], bt = ft !== null && Y.null, ae = [...Array.isArray(At) ? At : At ? [At] : [], ...Array.isArray(bt) ? bt : bt ? [bt] : []];
-          return rt(ae)(ft);
-        }
-      }
-      function rt(Y) {
-        if (ot = Y, m = 0, Y.length === 0)
-          return nt;
-        return Ct(Y[m]);
-      }
-      function Ct(Y) {
-        return Bt;
-        function Bt(ft) {
-          if (pt = v(), at = Y, !Y.partial)
-            u.currentConstruct = Y;
-          if (Y.name && u.parser.constructs.disable.null.includes(Y.name))
-            return Gt(ft);
-          return Y.tokenize.call(P ? Object.assign(Object.create(u), P) : u, f, jt, Gt)(ft);
-        }
-      }
-      function jt(Y) {
-        return s = true, L(at, pt), j;
-      }
-      function Gt(Y) {
-        if (s = true, pt.restore(), ++m < ot.length)
-          return Ct(ot[m]);
-        return nt;
-      }
-    }
-  }
-  function d(L, P) {
-    if (L.resolveAll && !a.includes(L))
-      a.push(L);
-    if (L.resolve)
-      Q(u.events, P, u.events.length - P, L.resolve(u.events.slice(P), u));
-    if (L.resolveTo)
-      u.events = L.resolveTo(u.events, u);
-  }
-  function v() {
-    let L = z(), { previous: P, currentConstruct: F } = u, U = u.events.length, j = Array.from(l);
-    return { from: U, restore: nt };
-    function nt() {
-      r = L, u.previous = P, u.currentConstruct = F, u.events.length = U, l = j, _();
-    }
-  }
-  function _() {
-    if (r.line in o && r.column < 2)
-      r.column = o[r.line], r.offset += o[r.line] - 1;
-  }
-}
-function Li(t, n) {
-  let e = n.start._index, r = n.start._bufferIndex, o = n.end._index, a = n.end._bufferIndex, i;
-  if (e === o)
-    i = [t[e].slice(r, a)];
-  else {
-    if (i = t.slice(e, o), r > -1) {
-      let l = i[0];
-      if (typeof l === "string")
-        i[0] = l.slice(r);
-      else
-        i.shift();
-    }
-    if (a > 0)
-      i.push(t[o].slice(0, a));
-  }
-  return i;
-}
-function Ti(t, n) {
-  let e = -1, r = [], o;
-  while (++e < t.length) {
-    let a = t[e], i;
-    if (typeof a === "string")
-      i = a;
-    else
-      switch (a) {
-        case -5: {
-          i = "\r";
-          break;
-        }
-        case -4: {
-          i = `
-`;
-          break;
-        }
-        case -3: {
-          i = `\r
-`;
-          break;
-        }
-        case -2: {
-          i = n ? " " : "\t";
-          break;
-        }
-        case -1: {
-          if (!n && o)
-            continue;
-          i = " ";
-          break;
-        }
-        default:
-          i = String.fromCharCode(a);
-      }
-    o = a === -2, r.push(i);
-  }
-  return r.join("");
-}
-function Ee2(t) {
-  let r = { constructs: Qt([Se2, ...(t || {}).extensions || []]), content: o(an), defined: [], document: o(sn), flow: o(fn), lazy: {}, string: o(hn), text: o(gn) };
-  return r;
-  function o(a) {
-    return i;
-    function i(l) {
-      return xn(r, a, l);
-    }
-  }
-}
-function Le(t) {
-  while (!$t(t))
-    ;
-  return t;
-}
-var bn = /[\0\t\n\r]/g;
-function Te2() {
-  let t = 1, n = "", e = true, r;
-  return o;
-  function o(a, i, l) {
-    a = n + (typeof a === "string" ? a.toString() : new TextDecoder(i || undefined).decode(a));
-    let s = [], f = 0;
-    if (n = "", e) {
-      if (a.charCodeAt(0) === 65279)
-        f++;
-      e = undefined;
-    }
-    while (f < a.length) {
-      bn.lastIndex = f;
-      let u = bn.exec(a), c = u && u.index !== undefined ? u.index : a.length, g = a.charCodeAt(c);
-      if (!u) {
-        n = a.slice(f);
-        break;
-      }
-      if (g === 10 && f === c && r)
-        s.push(-3), r = undefined;
-      else {
-        if (r)
-          s.push(-5), r = undefined;
-        if (f < c)
-          s.push(a.slice(f, c)), t += c - f;
-        switch (g) {
-          case 0: {
-            s.push(65533), t++;
-            break;
-          }
-          case 9: {
-            let p = Math.ceil(t / 4) * 4;
-            s.push(-2);
-            while (t++ < p)
-              s.push(-1);
-            break;
-          }
-          case 10: {
-            s.push(-4), t = 1;
-            break;
-          }
-          default:
-            r = true, t = 1;
-        }
-      }
-      f = c + 1;
-    }
-    if (l) {
-      if (r)
-        s.push(-5);
-      if (n)
-        s.push(n);
-      s.push(null);
-    }
-    return s;
-  }
-}
-var Ci = /\\([!-/:-@[-`{-~])|&(#(?:\d{1,7}|x[\da-f]{1,6})|[\da-z]{1,31});/gi;
-function wn(t) {
-  return t.replace(Ci, Ai);
-}
-function Ai(t, n, e) {
-  if (n)
-    return n;
-  if (e.charCodeAt(0) === 35) {
-    let o = e.charCodeAt(1), a = o === 120 || o === 88;
-    return Yt2(e.slice(a ? 2 : 1), a ? 16 : 10);
-  }
-  return qt2(e) || t;
-}
-function Ft2(t) {
-  if (!t || typeof t !== "object")
-    return "";
-  if ("position" in t || "type" in t)
-    return yn(t.position);
-  if ("start" in t || "end" in t)
-    return yn(t);
-  if ("line" in t || "column" in t)
-    return Ce(t);
-  return "";
-}
-function Ce(t) {
-  return Sn2(t && t.line) + ":" + Sn2(t && t.column);
-}
-function yn(t) {
-  return Ce(t && t.start) + "-" + Ce(t && t.end);
-}
-function Sn2(t) {
-  return t && typeof t === "number" ? t : 1;
-}
-var Ln = {}.hasOwnProperty;
-function Tn(t, n, e) {
-  if (n && typeof n === "object")
-    e = n, n = undefined;
-  return Ii(e)(Le(Ee2(e).document().write(Te2()(t, n, true))));
-}
-function Ii(t) {
-  let n = { afterExit: [], beforeEnter: [], transforms: [], canContainEols: ["emphasis", "fragment", "heading", "paragraph", "strong"], enter: { autolink: i(Je), autolinkProtocol: d, autolinkEmail: d, atxHeading: i(Qe), blockQuote: i(At), characterEscape: d, characterReference: d, codeFenced: i(bt), codeFencedFenceInfo: l, codeFencedFenceMeta: l, codeIndented: i(bt, l), codeText: i(ae, l), codeTextData: d, data: d, codeFlowValue: d, definition: i(Wn), definitionDestinationString: l, definitionLabelString: l, definitionTitleString: l, emphasis: i(Qn), hardBreakEscape: i(Ye), hardBreakTrailing: i(Ye), htmlFlow: i(Ze, l), htmlFlowData: d, htmlText: i(Ze, l), htmlTextData: d, image: i(Yn), label: l, link: i(Je), listItem: i(Zn), listItemValue: p, listOrdered: i(Ke, g), listUnordered: i(Ke), paragraph: i(Jn), reference: rt, referenceString: l, resourceDestinationString: l, resourceTitleString: l, setextHeading: i(Qe), strong: i(Kn), thematicBreak: i($n) }, exit: { atxHeading: f(), atxHeadingSequence: b, autolink: f(), autolinkEmail: ft, autolinkProtocol: Bt, blockQuote: f(), characterEscapeValue: v, characterReferenceMarkerHexadecimal: jt, characterReferenceMarkerNumeric: jt, characterReferenceValue: Gt, characterReference: Y, codeFenced: f(w), codeFencedFence: z, codeFencedFenceInfo: x, codeFencedFenceMeta: A, codeFlowValue: v, codeIndented: f(N), codeText: f(U), codeTextData: v, data: v, definition: f(), definitionDestinationString: R, definitionLabelString: E, definitionTitleString: M, emphasis: f(), hardBreakEscape: f(L), hardBreakTrailing: f(L), htmlFlow: f(P), htmlFlowData: v, htmlText: f(F), htmlTextData: v, image: f(nt), label: m, labelText: ot, lineEnding: _, link: f(j), listItem: f(), listOrdered: f(), listUnordered: f(), paragraph: f(), referenceString: Ct, resourceDestinationString: at, resourceTitleString: pt, resource: h, setextHeading: f(V), setextHeadingLineSequence: O, setextHeadingText: q, strong: f(), thematicBreak: f() } };
-  Cn(n, (t || {}).mdastExtensions || []);
-  let e = {};
-  return r;
-  function r(k) {
-    let y = { type: "root", children: [], position: undefined }, I = { stack: [y], tokenStack: [], config: n, enter: s, exit: u, buffer: l, resume: c, data: e }, D = [], X = [], H = -1;
-    while (++H < k.length)
-      if (X.push(k[H]), k[H][1].type === "listOrdered" || k[H][1].type === "listUnordered")
-        if (k[H][0] === "enter")
-          D.push(X.length - 1);
-        else {
-          let tt = D.pop();
-          a(X, tt);
-        }
-    k = X, H = -1;
-    while (++H < k.length) {
-      let tt = n[k[H][0]];
-      if (k[H][0] === "enter" && n.beforeEnter.length > 0)
-        o(n.beforeEnter, { ...I, sliceSerialize: k[H][2].sliceSerialize }, k[H][1]);
-      if (Ln.call(tt, k[H][1].type))
-        tt[k[H][1].type].call({ ...I, sliceSerialize: k[H][2].sliceSerialize }, k[H][1]);
-      if (k[H][0] === "exit" && n.afterExit.length > 0)
-        o(n.afterExit, { ...I, sliceSerialize: k[H][2].sliceSerialize }, k[H][1]);
-    }
-    if (I.tokenStack.length > 0) {
-      let tt = I.tokenStack[I.tokenStack.length - 1];
-      (tt[1] || En).call(I, undefined, tt[0]);
-    }
-    y.position = { start: xt2(k.length > 0 ? k[0][1].start : { line: 1, column: 1, offset: 0 }), end: xt2(k.length > 0 ? k[k.length - 2][1].end : { line: 1, column: 1, offset: 0 }) }, H = -1;
-    while (++H < n.transforms.length)
-      y = n.transforms[H](y) || y;
-    return y;
-  }
-  function o(k, y, I) {
-    let D = -1;
-    while (++D < k.length)
-      k[D].call(y, I);
-  }
-  function a(k, y) {
-    let I = k.length - 1, D = y - 1, X = -1, H = false, tt, lt, Pt, Mt, Nt = [];
-    while (++D <= I) {
-      let et = k[D];
-      switch (et[1].type) {
-        case "listUnordered":
-        case "listOrdered":
-        case "blockQuote": {
-          if (et[0] === "enter")
-            X++;
-          else
-            X--;
-          Mt = undefined;
-          break;
-        }
-        case "lineEndingBlank": {
-          if (et[0] === "enter") {
-            if (tt && !Mt && !X && !Pt)
-              Pt = D;
-            Mt = undefined;
-          }
-          break;
-        }
-        case "linePrefix":
-        case "listItemValue":
-        case "listItemMarker":
-        case "listItemPrefix":
-        case "listItemPrefixWhitespace":
-          break;
-        default:
-          Mt = undefined;
-      }
-      if (!X && et[0] === "enter" && et[1].type === "listItemPrefix" || X === -1 && et[0] === "exit" && (et[1].type === "listUnordered" || et[1].type === "listOrdered")) {
-        if (tt) {
-          let It = D;
-          lt = undefined;
-          while (It--) {
-            let mt = k[It];
-            if (mt[1].type === "lineEnding" || mt[1].type === "lineEndingBlank") {
-              if (mt[0] === "exit")
-                continue;
-              if (lt)
-                k[lt][1].type = "lineEndingBlank", H = true;
-              mt[1].type = "lineEnding", lt = It;
-            } else if (mt[1].type === "linePrefix" || mt[1].type === "blockQuotePrefix" || mt[1].type === "blockQuotePrefixWhitespace" || mt[1].type === "blockQuoteMarker" || mt[1].type === "listItemIndent")
-              ;
-            else
-              break;
-          }
-          if (Pt && (!lt || Pt < lt))
-            tt._spread = true;
-          tt.end = Object.assign({}, lt ? k[lt][1].start : et[1].end), Nt.push({ at: lt || D, event: ["exit", tt, et[2]] });
-        }
-        if (et[1].type === "listItemPrefix") {
-          let It = { type: "listItem", _spread: false, start: Object.assign({}, et[1].start), end: undefined };
-          tt = It, Nt.push({ at: D, event: ["enter", It, et[2]] }), Pt = undefined, Mt = true;
-        }
-      }
-    }
-    let Xe = k.splice(y), le = 0;
-    D = -1;
-    while (++D < Xe.length) {
-      while (le < Nt.length && Nt[le].at === y + D)
-        k.push(Nt[le++].event);
-      k.push(Xe[D]);
-    }
-    k[y][1]._spread = H;
-  }
-  function i(k, y) {
-    return I;
-    function I(D) {
-      if (s.call(this, k(D), D), y)
-        y.call(this, D);
-    }
-  }
-  function l() {
-    this.stack.push({ type: "fragment", children: [] });
-  }
-  function s(k, y, I) {
-    this.stack[this.stack.length - 1].children.push(k), this.stack.push(k), this.tokenStack.push([y, I || undefined]), k.position = { start: xt2(y.start), end: undefined };
-  }
-  function f(k) {
-    return y;
-    function y(I) {
-      if (k)
-        k.call(this, I);
-      u.call(this, I);
-    }
-  }
-  function u(k, y) {
-    let I = this.stack.pop(), D = this.tokenStack.pop();
-    if (!D)
-      throw Error("Cannot close `" + k.type + "` (" + Ft2({ start: k.start, end: k.end }) + "): it’s not open");
-    if (D[0].type !== k.type)
-      if (y)
-        y.call(this, k, D[0]);
-      else
-        (D[1] || En).call(this, k, D[0]);
-    I.position.end = xt2(k.end);
-  }
-  function c() {
-    return Wt(this.stack.pop());
-  }
-  function g() {
-    this.data.expectingFirstListItemValue = true;
-  }
-  function p(k) {
-    if (this.data.expectingFirstListItemValue) {
-      let y = this.stack[this.stack.length - 2];
-      y.start = Number.parseInt(this.sliceSerialize(k), 10), this.data.expectingFirstListItemValue = undefined;
-    }
-  }
-  function x() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.lang = k;
-  }
-  function A() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.meta = k;
-  }
-  function z() {
-    if (this.data.flowCodeInside)
-      return;
-    this.buffer(), this.data.flowCodeInside = true;
-  }
-  function w() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.value = k.replace(/^(\r?\n|\r)|(\r?\n|\r)$/g, ""), this.data.flowCodeInside = undefined;
-  }
-  function N() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.value = k.replace(/(\r?\n|\r)$/g, "");
-  }
-  function E(k) {
-    let y = this.resume(), I = this.stack[this.stack.length - 1];
-    I.label = y, I.identifier = Z(this.sliceSerialize(k)).toLowerCase();
-  }
-  function M() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.title = k;
-  }
-  function R() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.url = k;
-  }
-  function b(k) {
-    let y = this.stack[this.stack.length - 1];
-    if (!y.depth) {
-      let I = this.sliceSerialize(k).length;
-      y.depth = I;
-    }
-  }
-  function q() {
-    this.data.setextHeadingSlurpLineEnding = true;
-  }
-  function O(k) {
-    let y = this.stack[this.stack.length - 1];
-    y.depth = this.sliceSerialize(k).codePointAt(0) === 61 ? 1 : 2;
-  }
-  function V() {
-    this.data.setextHeadingSlurpLineEnding = undefined;
-  }
-  function d(k) {
-    let I = this.stack[this.stack.length - 1].children, D = I[I.length - 1];
-    if (!D || D.type !== "text")
-      D = Xn(), D.position = { start: xt2(k.start), end: undefined }, I.push(D);
-    this.stack.push(D);
-  }
-  function v(k) {
-    let y = this.stack.pop();
-    y.value += this.sliceSerialize(k), y.position.end = xt2(k.end);
-  }
-  function _(k) {
-    let y = this.stack[this.stack.length - 1];
-    if (this.data.atHardBreak) {
-      let I = y.children[y.children.length - 1];
-      I.position.end = xt2(k.end), this.data.atHardBreak = undefined;
-      return;
-    }
-    if (!this.data.setextHeadingSlurpLineEnding && n.canContainEols.includes(y.type))
-      d.call(this, k), v.call(this, k);
-  }
-  function L() {
-    this.data.atHardBreak = true;
-  }
-  function P() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.value = k;
-  }
-  function F() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.value = k;
-  }
-  function U() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.value = k;
-  }
-  function j() {
-    let k = this.stack[this.stack.length - 1];
-    if (this.data.inReference) {
-      let y = this.data.referenceType || "shortcut";
-      k.type += "Reference", k.referenceType = y, delete k.url, delete k.title;
-    } else
-      delete k.identifier, delete k.label;
-    this.data.referenceType = undefined;
-  }
-  function nt() {
-    let k = this.stack[this.stack.length - 1];
-    if (this.data.inReference) {
-      let y = this.data.referenceType || "shortcut";
-      k.type += "Reference", k.referenceType = y, delete k.url, delete k.title;
-    } else
-      delete k.identifier, delete k.label;
-    this.data.referenceType = undefined;
-  }
-  function ot(k) {
-    let y = this.sliceSerialize(k), I = this.stack[this.stack.length - 2];
-    I.label = wn(y), I.identifier = Z(y).toLowerCase();
-  }
-  function m() {
-    let k = this.stack[this.stack.length - 1], y = this.resume(), I = this.stack[this.stack.length - 1];
-    if (this.data.inReference = true, I.type === "link") {
-      let D = k.children;
-      I.children = D;
-    } else
-      I.alt = y;
-  }
-  function at() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.url = k;
-  }
-  function pt() {
-    let k = this.resume(), y = this.stack[this.stack.length - 1];
-    y.title = k;
-  }
-  function h() {
-    this.data.inReference = undefined;
-  }
-  function rt() {
-    this.data.referenceType = "collapsed";
-  }
-  function Ct(k) {
-    let y = this.resume(), I = this.stack[this.stack.length - 1];
-    I.label = y, I.identifier = Z(this.sliceSerialize(k)).toLowerCase(), this.data.referenceType = "full";
-  }
-  function jt(k) {
-    this.data.characterReferenceType = k.type;
-  }
-  function Gt(k) {
-    let y = this.sliceSerialize(k), I = this.data.characterReferenceType, D;
-    if (I)
-      D = Yt2(y, I === "characterReferenceMarkerNumeric" ? 10 : 16), this.data.characterReferenceType = undefined;
-    else
-      D = qt2(y);
-    let X = this.stack[this.stack.length - 1];
-    X.value += D;
-  }
-  function Y(k) {
-    let y = this.stack.pop();
-    y.position.end = xt2(k.end);
-  }
-  function Bt(k) {
-    v.call(this, k);
-    let y = this.stack[this.stack.length - 1];
-    y.url = this.sliceSerialize(k);
-  }
-  function ft(k) {
-    v.call(this, k);
-    let y = this.stack[this.stack.length - 1];
-    y.url = "mailto:" + this.sliceSerialize(k);
-  }
-  function At() {
-    return { type: "blockquote", children: [], position: undefined };
-  }
-  function bt() {
-    return { type: "code", lang: null, meta: null, value: "", position: undefined };
-  }
-  function ae() {
-    return { type: "inlineCode", value: "", position: undefined };
-  }
-  function Wn() {
-    return { type: "definition", identifier: "", label: null, title: null, url: "", position: undefined };
-  }
-  function Qn() {
-    return { type: "emphasis", children: [], position: undefined };
-  }
-  function Qe() {
-    return { type: "heading", depth: 0, children: [], position: undefined };
-  }
-  function Ye() {
-    return { type: "break", position: undefined };
-  }
-  function Ze() {
-    return { type: "html", value: "", position: undefined };
-  }
-  function Yn() {
-    return { type: "image", title: null, url: "", alt: null, position: undefined };
-  }
-  function Je() {
-    return { type: "link", title: null, url: "", children: [], position: undefined };
-  }
-  function Ke(k) {
-    return { type: "list", ordered: k.type === "listOrdered", start: null, spread: k._spread, children: [], position: undefined };
-  }
-  function Zn(k) {
-    return { type: "listItem", spread: k._spread, checked: null, children: [], position: undefined };
-  }
-  function Jn() {
-    return { type: "paragraph", children: [], position: undefined };
-  }
-  function Kn() {
-    return { type: "strong", children: [], position: undefined };
-  }
-  function Xn() {
-    return { type: "text", value: "", position: undefined };
-  }
-  function $n() {
-    return { type: "thematicBreak", position: undefined };
-  }
-}
-function xt2(t) {
-  return { line: t.line, column: t.column, offset: t.offset };
-}
-function Cn(t, n) {
-  let e = -1;
-  while (++e < n.length) {
-    let r = n[e];
-    if (Array.isArray(r))
-      Cn(t, r);
-    else
-      qi(t, r);
-  }
-}
-function qi(t, n) {
-  let e;
-  for (e in n)
-    if (Ln.call(n, e))
-      switch (e) {
-        case "canContainEols": {
-          let r = n[e];
-          if (r)
-            t[e].push(...r);
-          break;
-        }
-        case "transforms": {
-          let r = n[e];
-          if (r)
-            t[e].push(...r);
-          break;
-        }
-        case "afterExit":
-        case "beforeEnter": {
-          let r = n[e];
-          if (r)
-            t[e].push(r);
-          break;
-        }
-        case "enter":
-        case "exit": {
-          let r = n[e];
-          if (r)
-            Object.assign(t[e], r);
-          break;
-        }
-      }
-}
-function En(t, n) {
-  if (t)
-    throw Error("Cannot close `" + t.type + "` (" + Ft2({ start: t.start, end: t.end }) + "): a different token (`" + n.type + "`, " + Ft2({ start: n.start, end: n.end }) + ") is open");
-  throw Error("Cannot close document, a token (`" + n.type + "`, " + Ft2({ start: n.start, end: n.end }) + ") is still open");
-}
-function Ae(t, n) {
-  let e = String(t);
-  if (typeof n !== "string")
-    throw TypeError("Expected character");
-  let r = 0, o = e.indexOf(n);
-  while (o !== -1)
-    r++, o = e.indexOf(n, o + n.length);
-  return r;
-}
-function it2() {}
-function Ie(t) {
-  if (typeof t !== "string")
-    throw TypeError("Expected a string");
-  return t.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&").replace(/-/g, "\\x2d");
-}
-var zt = function(t) {
-  if (t === null || t === undefined)
-    return Ri;
-  if (typeof t === "function")
-    return ie(t);
-  if (typeof t === "object")
-    return Array.isArray(t) ? Di(t) : Fi(t);
-  if (typeof t === "string")
-    return zi(t);
-  throw Error("Expected function, string, or object as test");
-};
-function Di(t) {
-  let n = [], e = -1;
-  while (++e < t.length)
-    n[e] = zt(t[e]);
-  return ie(r);
-  function r(...o) {
-    let a = -1;
-    while (++a < n.length)
-      if (n[a].apply(this, o))
-        return true;
-    return false;
-  }
-}
-function Fi(t) {
-  let n = t;
-  return ie(e);
-  function e(r) {
-    let o = r, a;
-    for (a in t)
-      if (o[a] !== n[a])
-        return false;
-    return true;
-  }
-}
-function zi(t) {
-  return ie(n);
-  function n(e) {
-    return e && e.type === t;
-  }
-}
-function ie(t) {
-  return n;
-  function n(e, r, o) {
-    return Boolean(Bi(e) && t.call(this, e, typeof r === "number" ? r : undefined, o || undefined));
-  }
-}
-function Ri() {
-  return true;
-}
-function Bi(t) {
-  return t !== null && typeof t === "object" && "type" in t;
-}
-function An(t) {
-  return t;
-}
-var In = [];
-var qn = true;
-var qe = false;
-var Dn = "skip";
-function De2(t, n, e, r) {
-  let o;
-  if (typeof n === "function" && typeof e !== "function")
-    r = e, e = n;
-  else
-    o = n;
-  let a = zt(o), i = r ? -1 : 1;
-  l(t, undefined, [])();
-  function l(s, f, u) {
-    let c = s && typeof s === "object" ? s : {};
-    if (typeof c.type === "string") {
-      let p = typeof c.tagName === "string" ? c.tagName : typeof c.name === "string" ? c.name : undefined;
-      Object.defineProperty(g, "name", { value: "node (" + An(s.type + (p ? "<" + p + ">" : "")) + ")" });
-    }
-    return g;
-    function g() {
-      let p = In, x, A, z;
-      if (!n || a(s, f, u[u.length - 1] || undefined)) {
-        if (p = Pi(e(s, u)), p[0] === qe)
-          return p;
-      }
-      if ("children" in s && s.children) {
-        let w = s;
-        if (w.children && p[0] !== Dn) {
-          A = (r ? w.children.length : -1) + i, z = u.concat(w);
-          while (A > -1 && A < w.children.length) {
-            let N = w.children[A];
-            if (x = l(N, A, z)(), x[0] === qe)
-              return x;
-            A = typeof x[1] === "number" ? x[1] : A + i;
-          }
-        }
-      }
-      return p;
-    }
-  }
-}
-function Pi(t) {
-  if (Array.isArray(t))
-    return t;
-  if (typeof t === "number")
-    return [qn, t];
-  return t === null || t === undefined ? In : [t];
-}
-function Fe(t, n, e) {
-  let o = zt((e || {}).ignore || []), a = Mi(n), i = -1;
-  while (++i < a.length)
-    De2(t, "text", l);
-  function l(f, u) {
-    let c = -1, g;
-    while (++c < u.length) {
-      let p = u[c], x = g ? g.children : undefined;
-      if (o(p, x ? x.indexOf(p) : undefined, g))
-        return;
-      g = p;
-    }
-    if (g)
-      return s(f, u);
-  }
-  function s(f, u) {
-    let c = u[u.length - 1], g = a[i][0], p = a[i][1], x = 0, z = c.children.indexOf(f), w = false, N = [];
-    g.lastIndex = 0;
-    let E = g.exec(f.value);
-    while (E) {
-      let R = E.index, b = { index: E.index, input: E.input, stack: [...u, f] }, q = p(...E, b);
-      if (typeof q === "string")
-        q = q.length > 0 ? { type: "text", value: q } : undefined;
-      if (q === false)
-        g.lastIndex = R + 1;
-      else {
-        if (x !== R)
-          M({ type: "text", value: f.value.slice(x, R) });
-        if (Array.isArray(q))
-          for (let O of q)
-            M(O);
-        else if (q)
-          M(q);
-        x = R + E[0].length, w = true;
-      }
-      if (!g.global)
-        break;
-      E = g.exec(f.value);
-    }
-    if (w) {
-      if (x < f.value.length)
-        M({ type: "text", value: f.value.slice(x) });
-      c.children.splice(z, 1, ...N);
-    } else
-      N = [f];
-    return z + N.length;
-    function M(R) {
-      let b = N[N.length - 1];
-      if (b && b.type === "text" && R.type === "text")
-        b.value += R.value;
-      else
-        N.push(R);
-    }
-  }
-}
-function Mi(t) {
-  if (!Array.isArray(t))
-    throw TypeError("Expected find and replace tuple or list of tuples");
-  let n = [], e = !t[0] || Array.isArray(t[0]) ? t : [t], r = -1;
-  while (++r < e.length) {
-    let o = e[r];
-    n.push([Ni(o[0]), Oi(o[1])]);
-  }
-  return n;
-}
-function Ni(t) {
-  return typeof t === "string" ? new RegExp(Ie(t), "g") : t;
-}
-function Oi(t) {
-  return typeof t === "function" ? t : function() {
-    return t;
-  };
-}
-function Re() {
-  return { transforms: [ji], enter: { literalAutolink: vi, literalAutolinkEmail: ze2, literalAutolinkHttp: ze2, literalAutolinkWww: ze2 }, exit: { literalAutolink: Ui, literalAutolinkEmail: Vi, literalAutolinkHttp: _i, literalAutolinkWww: Hi } };
-}
-function vi(t) {
-  this.enter({ type: "link", title: null, url: "", children: [] }, t);
-}
-function ze2(t) {
-  this.config.enter.autolinkProtocol.call(this, t);
-}
-function _i(t) {
-  this.config.exit.autolinkProtocol.call(this, t);
-}
-function Hi(t) {
-  this.config.exit.data.call(this, t);
-  let n = this.stack[this.stack.length - 1];
-  it2(n.type === "link"), n.url = "http://" + this.sliceSerialize(t);
-}
-function Vi(t) {
-  this.config.exit.autolinkEmail.call(this, t);
-}
-function Ui(t) {
-  this.exit(t);
-}
-function ji(t) {
-  Fe(t, [[/(https?:\/\/|www(?=\.))([-.\w]+)([^ \t\r\n]*)/gi, Gi], [/(?<=^|\s|\p{P}|\p{S})([-.\w+]+)@([-\w]+(?:\.[-\w]+)+)/gu, Wi]], { ignore: ["link", "linkReference"] });
-}
-function Gi(t, n, e, r, o) {
-  let a = "";
-  if (!Fn(o))
-    return false;
-  if (/^w/i.test(n))
-    e = n + e, n = "", a = "http://";
-  if (!Qi(e))
-    return false;
-  let i = Yi(e + r);
-  if (!i[0])
-    return false;
-  let l = { type: "link", title: null, url: a + n + i[0], children: [{ type: "text", value: n + i[0] }] };
-  if (i[1])
-    return [l, { type: "text", value: i[1] }];
-  return l;
-}
-function Wi(t, n, e, r) {
-  if (!Fn(r, true) || /[-\d_]$/.test(e))
-    return false;
-  return { type: "link", title: null, url: "mailto:" + n + "@" + e, children: [{ type: "text", value: n + "@" + e }] };
-}
-function Qi(t) {
-  let n = t.split(".");
-  if (n.length < 2 || n[n.length - 1] && (/_/.test(n[n.length - 1]) || !/[a-zA-Z\d]/.test(n[n.length - 1])) || n[n.length - 2] && (/_/.test(n[n.length - 2]) || !/[a-zA-Z\d]/.test(n[n.length - 2])))
-    return false;
-  return true;
-}
-function Yi(t) {
-  let n = /[!"&'),.:;<>?\]}]+$/.exec(t);
-  if (!n)
-    return [t, undefined];
-  t = t.slice(0, n.index);
-  let e = n[0], r = e.indexOf(")"), o = Ae(t, "("), a = Ae(t, ")");
-  while (r !== -1 && o > a)
-    t += e.slice(0, r + 1), e = e.slice(r + 1), r = e.indexOf(")"), a++;
-  return [t, e];
-}
-function Fn(t, n) {
-  let e = t.input.charCodeAt(t.index - 1);
-  return (t.index === 0 || ut2(e) || yt(e)) && (!n || e !== 47);
-}
-oo.peek = io;
-function Ji() {
-  this.buffer();
-}
-function Ki(t) {
-  this.enter({ type: "footnoteReference", identifier: "", label: "" }, t);
-}
-function Xi() {
-  this.buffer();
-}
-function $i(t) {
-  this.enter({ type: "footnoteDefinition", identifier: "", label: "", children: [] }, t);
-}
-function to(t) {
-  let n = this.resume(), e = this.stack[this.stack.length - 1];
-  it2(e.type === "footnoteReference"), e.identifier = Z(this.sliceSerialize(t)).toLowerCase(), e.label = n;
-}
-function eo(t) {
-  this.exit(t);
-}
-function no(t) {
-  let n = this.resume(), e = this.stack[this.stack.length - 1];
-  it2(e.type === "footnoteDefinition"), e.identifier = Z(this.sliceSerialize(t)).toLowerCase(), e.label = n;
-}
-function ro(t) {
-  this.exit(t);
-}
-function io() {
-  return "[";
-}
-function oo(t, n, e, r) {
-  let o = e.createTracker(r), a = o.move("[^"), i = e.enter("footnoteReference"), l = e.enter("reference");
-  return a += o.move(e.safe(e.associationId(t), { after: "]", before: a })), l(), i(), a += o.move("]"), a;
-}
-function Be() {
-  return { enter: { gfmFootnoteCallString: Ji, gfmFootnoteCall: Ki, gfmFootnoteDefinitionLabelString: Xi, gfmFootnoteDefinition: $i }, exit: { gfmFootnoteCallString: to, gfmFootnoteCall: eo, gfmFootnoteDefinitionLabelString: no, gfmFootnoteDefinition: ro } };
-}
-zn.attention = so;
-zn.peek = co;
-function Pe() {
-  return { canContainEols: ["delete"], enter: { strikethrough: lo }, exit: { strikethrough: uo } };
-}
-function lo(t) {
-  this.enter({ type: "delete", children: [], position: undefined }, t);
-}
-function uo(t) {
-  this.exit(t);
-}
-function zn(t, n, e, r) {
-  let o = e.createTracker(r), a = e.stack.includes("strikethrough") ? "~" : "~~", i = e.enter("strikethrough"), l = o.move(a);
-  return l += e.containerPhrasing(t, { ...o.current(), before: l, after: "~" }), l += o.move(a), i(), l;
-}
-function so() {
-  return { construct: "strikethrough", markers: ["~"], sizes: [2, 1] };
-}
-function co() {
-  return "~";
-}
-function Ne() {
-  return { enter: { table: fo, tableData: Rn, tableHeader: Rn, tableRow: ho }, exit: { codeText: go, table: mo, tableData: Me2, tableHeader: Me2, tableRow: Me2 } };
-}
-function fo(t) {
-  let n = t._align;
-  it2(n, "expected `_align` on table"), this.enter({ type: "table", align: n.map(function(e) {
-    return e === "none" ? null : e;
-  }), children: [] }, t), this.data.inTable = true;
-}
-function mo(t) {
-  this.exit(t), this.data.inTable = undefined;
-}
-function ho(t) {
-  this.enter({ type: "tableRow", children: [] }, t);
-}
-function Me2(t) {
-  this.exit(t);
-}
-function Rn(t) {
-  this.enter({ type: "tableCell", children: [] }, t);
-}
-function go(t) {
-  let n = this.resume();
-  if (this.data.inTable)
-    n = n.replace(/\\([\\|])/g, ko);
-  let e = this.stack[this.stack.length - 1];
-  it2(e.type === "inlineCode"), e.value = n, this.exit(t);
-}
-function ko(t, n) {
-  return n === "|" ? n : t;
-}
-function Oe() {
-  return { exit: { taskListCheckValueChecked: Bn, taskListCheckValueUnchecked: Bn, paragraph: bo } };
-}
-function Bn(t) {
-  let n = this.stack[this.stack.length - 2];
-  it2(n.type === "listItem"), n.checked = t.type === "taskListCheckValueChecked";
-}
-function bo(t) {
-  let n = this.stack[this.stack.length - 2];
-  if (n && n.type === "listItem" && typeof n.checked === "boolean") {
-    let e = this.stack[this.stack.length - 1];
-    it2(e.type === "paragraph");
-    let r = e.children[0];
-    if (r && r.type === "text") {
-      let o = n.children, a = -1, i;
-      while (++a < o.length) {
-        let l = o[a];
-        if (l.type === "paragraph") {
-          i = l;
-          break;
-        }
-      }
-      if (i === e) {
-        if (r.value = r.value.slice(1), r.value.length === 0)
-          e.children.shift();
-        else if (e.position && r.position && typeof r.position.start.offset === "number")
-          r.position.start.column++, r.position.start.offset++, e.position.start = Object.assign({}, r.position.start);
-      }
-    }
-  }
-  this.exit(t);
-}
-function Pn() {
-  return [Re(), Be(), Pe(), Ne(), Oe()];
-}
-var yo = { tokenize: Co, partial: true };
-var Mn = { tokenize: Ao, partial: true };
-var Nn = { tokenize: Io, partial: true };
-var On = { tokenize: qo, partial: true };
-var So = { tokenize: Do, partial: true };
-var vn = { name: "wwwAutolink", tokenize: Lo, previous: Hn };
-var _n = { name: "protocolAutolink", tokenize: To, previous: Vn };
-var ht = { name: "emailAutolink", tokenize: Eo, previous: Un };
-var ct = {};
-function _e() {
-  return { text: ct };
-}
-var Tt = 48;
-while (Tt < 123)
-  if (ct[Tt] = ht, Tt++, Tt === 58)
-    Tt = 65;
-  else if (Tt === 91)
-    Tt = 97;
-ct[43] = ht;
-ct[45] = ht;
-ct[46] = ht;
-ct[95] = ht;
-ct[72] = [ht, _n];
-ct[104] = [ht, _n];
-ct[87] = [ht, vn];
-ct[119] = [ht, vn];
-function Eo(t, n, e) {
-  let r = this, o, a;
-  return i;
-  function i(c) {
-    if (!ve2(c) || !Un.call(r, r.previous) || He(r.events))
-      return e(c);
-    return t.enter("literalAutolink"), t.enter("literalAutolinkEmail"), l(c);
-  }
-  function l(c) {
-    if (ve2(c))
-      return t.consume(c), l;
-    if (c === 64)
-      return t.consume(c), s;
-    return e(c);
-  }
-  function s(c) {
-    if (c === 46)
-      return t.check(So, u, f)(c);
-    if (c === 45 || c === 95 || W(c))
-      return a = true, t.consume(c), s;
-    return u(c);
-  }
-  function f(c) {
-    return t.consume(c), o = true, s;
-  }
-  function u(c) {
-    if (a && o && G(r.previous))
-      return t.exit("literalAutolinkEmail"), t.exit("literalAutolink"), n(c);
-    return e(c);
-  }
-}
-function Lo(t, n, e) {
-  let r = this;
-  return o;
-  function o(i) {
-    if (i !== 87 && i !== 119 || !Hn.call(r, r.previous) || He(r.events))
-      return e(i);
-    return t.enter("literalAutolink"), t.enter("literalAutolinkWww"), t.check(yo, t.attempt(Mn, t.attempt(Nn, a), e), e)(i);
-  }
-  function a(i) {
-    return t.exit("literalAutolinkWww"), t.exit("literalAutolink"), n(i);
-  }
-}
-function To(t, n, e) {
-  let r = this, o = "", a = false;
-  return i;
-  function i(c) {
-    if ((c === 72 || c === 104) && Vn.call(r, r.previous) && !He(r.events))
-      return t.enter("literalAutolink"), t.enter("literalAutolinkHttp"), o += String.fromCodePoint(c), t.consume(c), l;
-    return e(c);
-  }
-  function l(c) {
-    if (G(c) && o.length < 5)
-      return o += String.fromCodePoint(c), t.consume(c), l;
-    if (c === 58) {
-      let g = o.toLowerCase();
-      if (g === "http" || g === "https")
-        return t.consume(c), s;
-    }
-    return e(c);
-  }
-  function s(c) {
-    if (c === 47) {
-      if (t.consume(c), a)
-        return f;
-      return a = true, s;
-    }
-    return e(c);
-  }
-  function f(c) {
-    return c === null || wt2(c) || B(c) || ut2(c) || yt(c) ? e(c) : t.attempt(Mn, t.attempt(Nn, u), e)(c);
-  }
-  function u(c) {
-    return t.exit("literalAutolinkHttp"), t.exit("literalAutolink"), n(c);
-  }
-}
-function Co(t, n, e) {
-  let r = 0;
-  return o;
-  function o(i) {
-    if ((i === 87 || i === 119) && r < 3)
-      return r++, t.consume(i), o;
-    if (i === 46 && r === 3)
-      return t.consume(i), a;
-    return e(i);
-  }
-  function a(i) {
-    return i === null ? e(i) : n(i);
-  }
-}
-function Ao(t, n, e) {
-  let r, o, a;
-  return i;
-  function i(f) {
-    if (f === 46 || f === 95)
-      return t.check(On, s, l)(f);
-    if (f === null || B(f) || ut2(f) || f !== 45 && yt(f))
-      return s(f);
-    return a = true, t.consume(f), i;
-  }
-  function l(f) {
-    if (f === 95)
-      r = true;
-    else
-      o = r, r = undefined;
-    return t.consume(f), i;
-  }
-  function s(f) {
-    if (o || r || !a)
-      return e(f);
-    return n(f);
-  }
-}
-function Io(t, n) {
-  let e = 0, r = 0;
-  return o;
-  function o(i) {
-    if (i === 40)
-      return e++, t.consume(i), o;
-    if (i === 41 && r < e)
-      return a(i);
-    if (i === 33 || i === 34 || i === 38 || i === 39 || i === 41 || i === 42 || i === 44 || i === 46 || i === 58 || i === 59 || i === 60 || i === 63 || i === 93 || i === 95 || i === 126)
-      return t.check(On, n, a)(i);
-    if (i === null || B(i) || ut2(i))
-      return n(i);
-    return t.consume(i), o;
-  }
-  function a(i) {
-    if (i === 41)
-      r++;
-    return t.consume(i), o;
-  }
-}
-function qo(t, n, e) {
-  return r;
-  function r(l) {
-    if (l === 33 || l === 34 || l === 39 || l === 41 || l === 42 || l === 44 || l === 46 || l === 58 || l === 59 || l === 63 || l === 95 || l === 126)
-      return t.consume(l), r;
-    if (l === 38)
-      return t.consume(l), a;
-    if (l === 93)
-      return t.consume(l), o;
-    if (l === 60 || l === null || B(l) || ut2(l))
-      return n(l);
-    return e(l);
-  }
-  function o(l) {
-    if (l === null || l === 40 || l === 91 || B(l) || ut2(l))
-      return n(l);
-    return r(l);
-  }
-  function a(l) {
-    return G(l) ? i(l) : e(l);
-  }
-  function i(l) {
-    if (l === 59)
-      return t.consume(l), r;
-    if (G(l))
-      return t.consume(l), i;
-    return e(l);
-  }
-}
-function Do(t, n, e) {
-  return r;
-  function r(a) {
-    return t.consume(a), o;
-  }
-  function o(a) {
-    return W(a) ? e(a) : n(a);
-  }
-}
-function Hn(t) {
-  return t === null || t === 40 || t === 42 || t === 95 || t === 91 || t === 93 || t === 126 || B(t);
-}
-function Vn(t) {
-  return !G(t);
-}
-function Un(t) {
-  return !(t === 47 || ve2(t));
-}
-function ve2(t) {
-  return t === 43 || t === 45 || t === 46 || t === 95 || W(t);
-}
-function He(t) {
-  let n = t.length, e = false;
-  while (n--) {
-    let r = t[n][1];
-    if ((r.type === "labelLink" || r.type === "labelImage") && !r._balanced) {
-      e = true;
-      break;
-    }
-    if (r._gfmAutolinkLiteralWalkedInto) {
-      e = false;
-      break;
-    }
-  }
-  if (t.length > 0 && !e)
-    t[t.length - 1][1]._gfmAutolinkLiteralWalkedInto = true;
-  return e;
-}
-var Fo = { tokenize: Oo, partial: true };
-function Ve2() {
-  return { document: { [91]: { name: "gfmFootnoteDefinition", tokenize: Po, continuation: { tokenize: Mo }, exit: No } }, text: { [91]: { name: "gfmFootnoteCall", tokenize: Bo }, [93]: { name: "gfmPotentialFootnoteCall", add: "after", tokenize: zo, resolveTo: Ro } } };
-}
-function zo(t, n, e) {
-  let r = this, o = r.events.length, a = r.parser.gfmFootnotes || (r.parser.gfmFootnotes = []), i;
-  while (o--) {
-    let s = r.events[o][1];
-    if (s.type === "labelImage") {
-      i = s;
-      break;
-    }
-    if (s.type === "gfmFootnoteCall" || s.type === "labelLink" || s.type === "label" || s.type === "image" || s.type === "link")
-      break;
-  }
-  return l;
-  function l(s) {
-    if (!i || !i._balanced)
-      return e(s);
-    let f = Z(r.sliceSerialize({ start: i.end, end: r.now() }));
-    if (f.codePointAt(0) !== 94 || !a.includes(f.slice(1)))
-      return e(s);
-    return t.enter("gfmFootnoteCallLabelMarker"), t.consume(s), t.exit("gfmFootnoteCallLabelMarker"), n(s);
-  }
-}
-function Ro(t, n) {
-  let e = t.length, r;
-  while (e--)
-    if (t[e][1].type === "labelImage" && t[e][0] === "enter") {
-      r = t[e][1];
-      break;
-    }
-  t[e + 1][1].type = "data", t[e + 3][1].type = "gfmFootnoteCallLabelMarker";
-  let o = { type: "gfmFootnoteCall", start: Object.assign({}, t[e + 3][1].start), end: Object.assign({}, t[t.length - 1][1].end) }, a = { type: "gfmFootnoteCallMarker", start: Object.assign({}, t[e + 3][1].end), end: Object.assign({}, t[e + 3][1].end) };
-  a.end.column++, a.end.offset++, a.end._bufferIndex++;
-  let i = { type: "gfmFootnoteCallString", start: Object.assign({}, a.end), end: Object.assign({}, t[t.length - 1][1].start) }, l = { type: "chunkString", contentType: "string", start: Object.assign({}, i.start), end: Object.assign({}, i.end) }, s = [t[e + 1], t[e + 2], ["enter", o, n], t[e + 3], t[e + 4], ["enter", a, n], ["exit", a, n], ["enter", i, n], ["enter", l, n], ["exit", l, n], ["exit", i, n], t[t.length - 2], t[t.length - 1], ["exit", o, n]];
-  return t.splice(e, t.length - e + 1, ...s), t;
-}
-function Bo(t, n, e) {
-  let r = this, o = r.parser.gfmFootnotes || (r.parser.gfmFootnotes = []), a = 0, i;
-  return l;
-  function l(c) {
-    return t.enter("gfmFootnoteCall"), t.enter("gfmFootnoteCallLabelMarker"), t.consume(c), t.exit("gfmFootnoteCallLabelMarker"), s;
-  }
-  function s(c) {
-    if (c !== 94)
-      return e(c);
-    return t.enter("gfmFootnoteCallMarker"), t.consume(c), t.exit("gfmFootnoteCallMarker"), t.enter("gfmFootnoteCallString"), t.enter("chunkString").contentType = "string", f;
-  }
-  function f(c) {
-    if (a > 999 || c === 93 && !i || c === null || c === 91 || B(c))
-      return e(c);
-    if (c === 93) {
-      t.exit("chunkString");
-      let g = t.exit("gfmFootnoteCallString");
-      if (!o.includes(Z(r.sliceSerialize(g))))
-        return e(c);
-      return t.enter("gfmFootnoteCallLabelMarker"), t.consume(c), t.exit("gfmFootnoteCallLabelMarker"), t.exit("gfmFootnoteCall"), n;
-    }
-    if (!B(c))
-      i = true;
-    return a++, t.consume(c), c === 92 ? u : f;
-  }
-  function u(c) {
-    if (c === 91 || c === 92 || c === 93)
-      return t.consume(c), a++, f;
-    return f(c);
-  }
-}
-function Po(t, n, e) {
-  let r = this, o = r.parser.gfmFootnotes || (r.parser.gfmFootnotes = []), a, i = 0, l;
-  return s;
-  function s(x) {
-    return t.enter("gfmFootnoteDefinition")._container = true, t.enter("gfmFootnoteDefinitionLabel"), t.enter("gfmFootnoteDefinitionLabelMarker"), t.consume(x), t.exit("gfmFootnoteDefinitionLabelMarker"), f;
-  }
-  function f(x) {
-    if (x === 94)
-      return t.enter("gfmFootnoteDefinitionMarker"), t.consume(x), t.exit("gfmFootnoteDefinitionMarker"), t.enter("gfmFootnoteDefinitionLabelString"), t.enter("chunkString").contentType = "string", u;
-    return e(x);
-  }
-  function u(x) {
-    if (i > 999 || x === 93 && !l || x === null || x === 91 || B(x))
-      return e(x);
-    if (x === 93) {
-      t.exit("chunkString");
-      let A = t.exit("gfmFootnoteDefinitionLabelString");
-      return a = Z(r.sliceSerialize(A)), t.enter("gfmFootnoteDefinitionLabelMarker"), t.consume(x), t.exit("gfmFootnoteDefinitionLabelMarker"), t.exit("gfmFootnoteDefinitionLabel"), g;
-    }
-    if (!B(x))
-      l = true;
-    return i++, t.consume(x), x === 92 ? c : u;
-  }
-  function c(x) {
-    if (x === 91 || x === 92 || x === 93)
-      return t.consume(x), i++, u;
-    return u(x);
-  }
-  function g(x) {
-    if (x === 58) {
-      if (t.enter("definitionMarker"), t.consume(x), t.exit("definitionMarker"), !o.includes(a))
-        o.push(a);
-      return C(t, p, "gfmFootnoteDefinitionWhitespace");
-    }
-    return e(x);
-  }
-  function p(x) {
-    return n(x);
-  }
-}
-function Mo(t, n, e) {
-  return t.check(st2, n, t.attempt(Fo, n, e));
-}
-function No(t) {
-  t.exit("gfmFootnoteDefinition");
-}
-function Oo(t, n, e) {
-  let r = this;
-  return C(t, o, "gfmFootnoteDefinitionIndent", 5);
-  function o(a) {
-    let i = r.events[r.events.length - 1];
-    return i && i[1].type === "gfmFootnoteDefinitionIndent" && i[2].sliceSerialize(i[1], true).length === 4 ? n(a) : e(a);
-  }
-}
-function Ue(t) {
-  let e = (t || {}).singleTilde, r = { name: "strikethrough", tokenize: a, resolveAll: o };
-  if (e === null || e === undefined)
-    e = true;
-  return { text: { [126]: r }, insideSpan: { null: [r] }, attentionMarkers: { null: [126] } };
-  function o(i, l) {
-    let s = -1;
-    while (++s < i.length)
-      if (i[s][0] === "enter" && i[s][1].type === "strikethroughSequenceTemporary" && i[s][1]._close) {
-        let f = s;
-        while (f--)
-          if (i[f][0] === "exit" && i[f][1].type === "strikethroughSequenceTemporary" && i[f][1]._open && i[s][1].end.offset - i[s][1].start.offset === i[f][1].end.offset - i[f][1].start.offset) {
-            i[s][1].type = "strikethroughSequence", i[f][1].type = "strikethroughSequence";
-            let u = { type: "strikethrough", start: Object.assign({}, i[f][1].start), end: Object.assign({}, i[s][1].end) }, c = { type: "strikethroughText", start: Object.assign({}, i[f][1].end), end: Object.assign({}, i[s][1].start) }, g = [["enter", u, l], ["enter", i[f][1], l], ["exit", i[f][1], l], ["enter", c, l]], p = l.parser.constructs.insideSpan.null;
-            if (p)
-              Q(g, g.length, 0, kt(p, i.slice(f + 1, s), l));
-            Q(g, g.length, 0, [["exit", c, l], ["enter", i[s][1], l], ["exit", i[s][1], l], ["exit", u, l]]), Q(i, f - 1, s - f + 3, g), s = f + g.length - 2;
-            break;
-          }
-      }
-    s = -1;
-    while (++s < i.length)
-      if (i[s][1].type === "strikethroughSequenceTemporary")
-        i[s][1].type = "data";
-    return i;
-  }
-  function a(i, l, s) {
-    let f = this.previous, u = this.events, c = 0;
-    return g;
-    function g(x) {
-      if (f === 126 && u[u.length - 1][1].type !== "characterEscape")
-        return s(x);
-      return i.enter("strikethroughSequenceTemporary"), p(x);
-    }
-    function p(x) {
-      let A = Dt2(f);
-      if (x === 126) {
-        if (c > 1)
-          return s(x);
-        return i.consume(x), c++, p;
-      }
-      if (c < 2 && !e)
-        return s(x);
-      let z = i.exit("strikethroughSequenceTemporary"), w = Dt2(x);
-      return z._open = !w || w === 2 && Boolean(A), z._close = !A || A === 2 && Boolean(w), l(x);
-    }
-  }
-}
-
-class je {
-  constructor() {
-    this.map = [], this.index = new Map;
-  }
-  add(t, n, e) {
-    vo(this, t, n, e);
-  }
-  consume(t) {
-    if (this.map.sort(function(o, a) {
-      return o[0] - a[0];
-    }), this.map.length === 0)
-      return;
-    let n = this.map.length, e = [];
-    while (n > 0)
-      n -= 1, e.push(t.slice(this.map[n][0] + this.map[n][1]), this.map[n][2]), t.length = this.map[n][0];
-    e.push(t.slice()), t.length = 0;
-    let r = e.pop();
-    while (r) {
-      for (let o of r)
-        t.push(o);
-      r = e.pop();
-    }
-    this.map.length = 0, this.index.clear();
-  }
-}
-function vo(t, n, e, r) {
-  if (e === 0 && r.length === 0)
-    return;
-  let o = t.index.get(n);
-  if (o) {
-    o[1] += e, o[2].push(...r);
-    return;
-  }
-  let a = [n, e, r];
-  t.map.push(a), t.index.set(n, a);
-}
-function jn(t, n) {
-  let e = false, r = [];
-  while (n < t.length) {
-    let o = t[n];
-    if (e) {
-      if (o[0] === "enter") {
-        if (o[1].type === "tableContent")
-          r.push(t[n + 1][1].type === "tableDelimiterMarker" ? "left" : "none");
-      } else if (o[1].type === "tableContent") {
-        if (t[n - 1][1].type === "tableDelimiterMarker") {
-          let a = r.length - 1;
-          r[a] = r[a] === "left" ? "center" : "right";
-        }
-      } else if (o[1].type === "tableDelimiterRow")
-        break;
-    } else if (o[0] === "enter" && o[1].type === "tableDelimiterRow")
-      e = true;
-    n += 1;
-  }
-  return r;
-}
-function Ge() {
-  return { flow: { null: { name: "table", tokenize: _o, resolveAll: Ho } } };
-}
-function _o(t, n, e) {
-  let r = this, o = 0, a = 0, i;
-  return l;
-  function l(d) {
-    let v = r.events.length - 1;
-    while (v > -1) {
-      let { type: P } = r.events[v][1];
-      if (P === "lineEnding" || P === "linePrefix")
-        v--;
-      else
-        break;
-    }
-    let _ = v > -1 ? r.events[v][1].type : null, L = _ === "tableHead" || _ === "tableRow" ? b : s;
-    if (L === b && r.parser.lazy[r.now().line])
-      return e(d);
-    return L(d);
-  }
-  function s(d) {
-    return t.enter("tableHead"), t.enter("tableRow"), f(d);
-  }
-  function f(d) {
-    if (d === 124)
-      return u(d);
-    return i = true, a += 1, u(d);
-  }
-  function u(d) {
-    if (d === null)
-      return e(d);
-    if (S(d)) {
-      if (a > 1)
-        return a = 0, r.interrupt = true, t.exit("tableRow"), t.enter("lineEnding"), t.consume(d), t.exit("lineEnding"), p;
-      return e(d);
-    }
-    if (T(d))
-      return C(t, u, "whitespace")(d);
-    if (a += 1, i)
-      i = false, o += 1;
-    if (d === 124)
-      return t.enter("tableCellDivider"), t.consume(d), t.exit("tableCellDivider"), i = true, u;
-    return t.enter("data"), c(d);
-  }
-  function c(d) {
-    if (d === null || d === 124 || B(d))
-      return t.exit("data"), u(d);
-    return t.consume(d), d === 92 ? g : c;
-  }
-  function g(d) {
-    if (d === 92 || d === 124)
-      return t.consume(d), c;
-    return c(d);
-  }
-  function p(d) {
-    if (r.interrupt = false, r.parser.lazy[r.now().line])
-      return e(d);
-    if (t.enter("tableDelimiterRow"), i = false, T(d))
-      return C(t, x, "linePrefix", r.parser.constructs.disable.null.includes("codeIndented") ? undefined : 4)(d);
-    return x(d);
-  }
-  function x(d) {
-    if (d === 45 || d === 58)
-      return z(d);
-    if (d === 124)
-      return i = true, t.enter("tableCellDivider"), t.consume(d), t.exit("tableCellDivider"), A;
-    return R(d);
-  }
-  function A(d) {
-    if (T(d))
-      return C(t, z, "whitespace")(d);
-    return z(d);
-  }
-  function z(d) {
-    if (d === 58)
-      return a += 1, i = true, t.enter("tableDelimiterMarker"), t.consume(d), t.exit("tableDelimiterMarker"), w;
-    if (d === 45)
-      return a += 1, w(d);
-    if (d === null || S(d))
-      return M(d);
-    return R(d);
-  }
-  function w(d) {
-    if (d === 45)
-      return t.enter("tableDelimiterFiller"), N(d);
-    return R(d);
-  }
-  function N(d) {
-    if (d === 45)
-      return t.consume(d), N;
-    if (d === 58)
-      return i = true, t.exit("tableDelimiterFiller"), t.enter("tableDelimiterMarker"), t.consume(d), t.exit("tableDelimiterMarker"), E;
-    return t.exit("tableDelimiterFiller"), E(d);
-  }
-  function E(d) {
-    if (T(d))
-      return C(t, M, "whitespace")(d);
-    return M(d);
-  }
-  function M(d) {
-    if (d === 124)
-      return x(d);
-    if (d === null || S(d)) {
-      if (!i || o !== a)
-        return R(d);
-      return t.exit("tableDelimiterRow"), t.exit("tableHead"), n(d);
-    }
-    return R(d);
-  }
-  function R(d) {
-    return e(d);
-  }
-  function b(d) {
-    return t.enter("tableRow"), q(d);
-  }
-  function q(d) {
-    if (d === 124)
-      return t.enter("tableCellDivider"), t.consume(d), t.exit("tableCellDivider"), q;
-    if (d === null || S(d))
-      return t.exit("tableRow"), n(d);
-    if (T(d))
-      return C(t, q, "whitespace")(d);
-    return t.enter("data"), O(d);
-  }
-  function O(d) {
-    if (d === null || d === 124 || B(d))
-      return t.exit("data"), q(d);
-    return t.consume(d), d === 92 ? V : O;
-  }
-  function V(d) {
-    if (d === 92 || d === 124)
-      return t.consume(d), O;
-    return O(d);
-  }
-}
-function Ho(t, n) {
-  let e = -1, r = true, o = 0, a = [0, 0, 0, 0], i = [0, 0, 0, 0], l = false, s = 0, f, u, c, g = new je;
-  while (++e < t.length) {
-    let p = t[e], x = p[1];
-    if (p[0] === "enter") {
-      if (x.type === "tableHead") {
-        if (l = false, s !== 0)
-          Gn(g, n, s, f, u), u = undefined, s = 0;
-        f = { type: "table", start: Object.assign({}, x.start), end: Object.assign({}, x.end) }, g.add(e, 0, [["enter", f, n]]);
-      } else if (x.type === "tableRow" || x.type === "tableDelimiterRow") {
-        if (r = true, c = undefined, a = [0, 0, 0, 0], i = [0, e + 1, 0, 0], l)
-          l = false, u = { type: "tableBody", start: Object.assign({}, x.start), end: Object.assign({}, x.end) }, g.add(e, 0, [["enter", u, n]]);
-        o = x.type === "tableDelimiterRow" ? 2 : u ? 3 : 1;
-      } else if (o && (x.type === "data" || x.type === "tableDelimiterMarker" || x.type === "tableDelimiterFiller")) {
-        if (r = false, i[2] === 0) {
-          if (a[1] !== 0)
-            i[0] = i[1], c = oe(g, n, a, o, undefined, c), a = [0, 0, 0, 0];
-          i[2] = e;
-        }
-      } else if (x.type === "tableCellDivider")
-        if (r)
-          r = false;
-        else {
-          if (a[1] !== 0)
-            i[0] = i[1], c = oe(g, n, a, o, undefined, c);
-          a = i, i = [a[1], e, 0, 0];
-        }
-    } else if (x.type === "tableHead")
-      l = true, s = e;
-    else if (x.type === "tableRow" || x.type === "tableDelimiterRow") {
-      if (s = e, a[1] !== 0)
-        i[0] = i[1], c = oe(g, n, a, o, e, c);
-      else if (i[1] !== 0)
-        c = oe(g, n, i, o, e, c);
-      o = 0;
-    } else if (o && (x.type === "data" || x.type === "tableDelimiterMarker" || x.type === "tableDelimiterFiller"))
-      i[3] = e;
-  }
-  if (s !== 0)
-    Gn(g, n, s, f, u);
-  g.consume(n.events), e = -1;
-  while (++e < n.events.length) {
-    let p = n.events[e];
-    if (p[0] === "enter" && p[1].type === "table")
-      p[1]._align = jn(n.events, e);
-  }
-  return t;
-}
-function oe(t, n, e, r, o, a) {
-  let i = r === 1 ? "tableHeader" : r === 2 ? "tableDelimiter" : "tableData", l = "tableContent";
-  if (e[0] !== 0)
-    a.end = Object.assign({}, Rt(n.events, e[0])), t.add(e[0], 0, [["exit", a, n]]);
-  let s = Rt(n.events, e[1]);
-  if (a = { type: i, start: Object.assign({}, s), end: Object.assign({}, s) }, t.add(e[1], 0, [["enter", a, n]]), e[2] !== 0) {
-    let f = Rt(n.events, e[2]), u = Rt(n.events, e[3]), c = { type: "tableContent", start: Object.assign({}, f), end: Object.assign({}, u) };
-    if (t.add(e[2], 0, [["enter", c, n]]), r !== 2) {
-      let g = n.events[e[2]], p = n.events[e[3]];
-      if (g[1].end = Object.assign({}, p[1].end), g[1].type = "chunkText", g[1].contentType = "text", e[3] > e[2] + 1) {
-        let x = e[2] + 1, A = e[3] - e[2] - 1;
-        t.add(x, A, []);
-      }
-    }
-    t.add(e[3] + 1, 0, [["exit", c, n]]);
-  }
-  if (o !== undefined)
-    a.end = Object.assign({}, Rt(n.events, o)), t.add(o, 0, [["exit", a, n]]), a = undefined;
-  return a;
-}
-function Gn(t, n, e, r, o) {
-  let a = [], i = Rt(n.events, e);
-  if (o)
-    o.end = Object.assign({}, i), a.push(["exit", o, n]);
-  r.end = Object.assign({}, i), a.push(["exit", r, n]), t.add(e + 1, 0, a);
-}
-function Rt(t, n) {
-  let e = t[n], r = e[0] === "enter" ? "start" : "end";
-  return e[1][r];
-}
-var Vo = { name: "tasklistCheck", tokenize: Uo };
-function We() {
-  return { text: { [91]: Vo } };
-}
-function Uo(t, n, e) {
-  let r = this;
-  return o;
-  function o(s) {
-    if (r.previous !== null || !r._gfmTasklistFirstContentOfListItem)
-      return e(s);
-    return t.enter("taskListCheck"), t.enter("taskListCheckMarker"), t.consume(s), t.exit("taskListCheckMarker"), a;
-  }
-  function a(s) {
-    if (B(s))
-      return t.enter("taskListCheckValueUnchecked"), t.consume(s), t.exit("taskListCheckValueUnchecked"), i;
-    if (s === 88 || s === 120)
-      return t.enter("taskListCheckValueChecked"), t.consume(s), t.exit("taskListCheckValueChecked"), i;
-    return e(s);
-  }
-  function i(s) {
-    if (s === 93)
-      return t.enter("taskListCheckMarker"), t.consume(s), t.exit("taskListCheckMarker"), t.exit("taskListCheck"), l;
-    return e(s);
-  }
-  function l(s) {
-    if (S(s))
-      return n(s);
-    if (T(s))
-      return t.check({ tokenize: jo }, n, e)(s);
-    return e(s);
-  }
-}
-function jo(t, n, e) {
-  return C(t, r, "whitespace");
-  function r(o) {
-    return o === null ? e(o) : n(o);
-  }
-}
-function Go(t) {
-  return Qt([_e(), Ve2(), Ue(t), Ge(), We()]);
-}
-
 // node_modules/@cmodjs/core/ui/markdown.js
+import { fromMarkdown, gfm, gfmFromMarkdown, toString } from "./cmod-vendor-markdown.js";
 function blockKind(name, markdown) {
   return { name, markdown, createReader };
 }
@@ -17411,8 +12207,8 @@ var ThematicBreak = blockKind("ThematicBreak", "thematicBreak");
 var HtmlBlock = blockKind("HtmlBlock", "html");
 var Details = blockKind("Details", "details");
 var keptReplies = 64;
-var extensions = [Go()];
-var mdastExtensions = [Pn()];
+var extensions = [gfm()];
+var mdastExtensions = [gfmFromMarkdown()];
 var lineByLine = new Set(["list", "listItem", "blockquote", "table", "tableRow"]);
 var definitions = new Set(["definition", "footnoteDefinition"]);
 var blankLine = /\n[^\S\n]*\n/;
@@ -17488,7 +12284,7 @@ function isFinished(block, below, text) {
 `, below.start);
 }
 function parsed(text, offset) {
-  const nodes = Tn(text, { extensions, mdastExtensions }).children;
+  const nodes = fromMarkdown(text, { extensions, mdastExtensions }).children;
   const blocks = [];
   for (let index = 0;index < nodes.length; index++) {
     const node = nodes[index];
@@ -17560,12 +12356,13 @@ function propsOf(node, source) {
 }
 function plainText(node) {
   if (!("children" in node) || !lineByLine.has(node.type))
-    return Wt(node);
+    return toString(node);
   return node.children.map(plainText).join(node.type === "tableRow" ? "\t" : `
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/emphasis.ts
+import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17673,7 +12470,7 @@ function runsOf2(segments) {
   return segments.map(({ text, look, element }) => element ?? Text({ ...look, children: text }));
 }
 function parsed2(source) {
-  return Tn(source, { extensions: [Go()], mdastExtensions: [Pn()] }).children ?? [];
+  return fromMarkdown2(source, { extensions: [gfm2()], mdastExtensions: [gfmFromMarkdown2()] }).children ?? [];
 }
 function hasTag(source) {
   return source.split(/(`+[^`]*?`+)/).some((part, index) => index % 2 === 0 && tagged.test(part));
@@ -17699,7 +12496,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -17841,7 +12638,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17957,7 +12754,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -18034,7 +12831,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -18224,7 +13021,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18510,7 +13307,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18540,7 +13337,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -18552,6 +13349,8 @@ function versionsByName(versions) {
   return named;
 }
 var loaded = {};
+var loadedMods = new Set;
+var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === "string" ? nameOf3(dependency) : isObject(dependency) ? dependency["name"] : undefined) === cmodPluginName);
 var unloaded = new Set;
 var toldParts;
 var loading = Promise.resolve();
@@ -18570,6 +13369,7 @@ var reloadNote = "<local-command-caveat>cmod reloaded the plugins.</local-comman
 var reloadToast = "reload";
 var oldReloadKey = /^cmod:(hiding-reload|versions-before-reload):/;
 var shownChanges = 3;
+var modsStartMs = 90000;
 async function tipOf(mod) {
   const messages = await engineOf(mod).claude.session.messages({ last: newestMessages });
   if (!Array.isArray(messages))
@@ -18613,7 +13413,43 @@ var cmodPlugin = defineMod({
     let finishRead = () => {};
     loading = new Promise((resolve) => finishRead = resolve);
     loaded = {};
+    loadedMods = new Set;
     unloaded.clear();
+    const settledMods = new Set;
+    const settleWaiters = new Set;
+    const unsettled = () => [...loadedMods].filter((name) => !settledMods.has(name));
+    const settled = (name) => {
+      settledMods.add(name);
+      for (const check of settleWaiters)
+        check();
+    };
+    engineOf(mod).holdMailUntil(async () => {
+      await loading;
+      for (const name of unsettled())
+        claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(() => settled(name), (error) => {
+          if (!isStillInstalling(name, error))
+            settled(name);
+        });
+      if (unsettled().length === 0)
+        return;
+      await new Promise((resolve) => {
+        const done = () => {
+          settleWaiters.delete(check);
+          timer.stop();
+          resolve();
+        };
+        const check = () => {
+          if (unsettled().length === 0)
+            done();
+        };
+        const timer = mod.after(modsStartMs, () => {
+          claude.ui.warn("mail:mods", `cmod: gave its session mail ${modsStartMs / 1000} s after it came, though ${unsettled().join(", ")} had not started`);
+          done();
+        });
+        settleWaiters.add(check);
+        check();
+      });
+    });
     const server = mod.use(program({ command: ["cmod", "serve"], isService: true, processType: "Interactive" }));
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error) => report({ id: "serve", message: "cmod serve did not start, so this session reaches no other session", error })));
     const web = webUi(mod, server);
@@ -18670,24 +13506,29 @@ var cmodPlugin = defineMod({
           await claude.store.delete(key);
     };
     forgetOldReloadKeys().catch((error) => claude.ui.warn("reload:old-keys", `cmod: kept the reload keys of ended sessions: ${messageOf(error)}`));
-    const loadedVersions = async () => {
+    const loadedPlugins = async () => {
       if (pluginsFile === undefined)
-        return {};
+        return { versions: {}, mods: new Set };
       const installed = JSON.parse(await fs.read(pluginsFile).catch(ifMissing("{}")));
       const enabled = (await claude.settings.read())["enabledPlugins"];
       const root = await claude.session.root();
-      const versions = await Promise.all(Object.entries(installed.plugins ?? {}).map(async ([id, copies]) => {
+      const plugins = await Promise.all(Object.entries(installed.plugins ?? {}).map(async ([id, copies]) => {
         const loaded = copies.find((copy) => copy.projectPath === root) ?? copies.find((copy) => copy.projectPath === undefined);
         if (enabled?.[id] !== true || loaded === undefined)
           return [];
         const manifest = JSON.parse(await fs.read(`${loaded.installPath}/.claude-plugin/plugin.json`).catch(ifMissing("{}")));
-        return [[id, typeof manifest.version === "string" ? manifest.version : loaded.version]];
+        return [{ id, version: typeof manifest.version === "string" ? manifest.version : loaded.version, isMod: isMod(manifest.dependencies) }];
       }));
-      return Object.fromEntries(versions.flat());
+      return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => isMod ? [nameOf3(id)] : [])) };
     };
+    const loadedVersions = async () => (await loadedPlugins()).versions;
     const readLoaded = async () => {
       const previous = loaded;
-      loaded = await loadedVersions();
+      const read = await loadedPlugins();
+      loaded = read.versions;
+      loadedMods = read.mods;
+      for (const check of settleWaiters)
+        check();
       for (const id of Object.keys(previous))
         if (!Object.hasOwn(loaded, id))
           unloaded.add(nameOf3(id));
@@ -18781,6 +13622,7 @@ var cmodPlugin = defineMod({
         await offerReload(linked.map(([name]) => name));
     };
     parts?.onStart((name) => {
+      settled(name);
       claude.clock.now().then((at) => {
         startedAt.set(name, at);
         return checkChanges();
@@ -19091,6 +13933,7 @@ var cmodPlugin = defineMod({
     sessions.current.onTurnEnd(async () => {
       mod.state.session.tip = await tipOf(mod);
     });
+    const logFailure = failureLog(mod);
     return {
       async forkParent() {
         const tip = await tipOf(mod);
@@ -19103,7 +13946,11 @@ var cmodPlugin = defineMod({
         await runCmod(claude, ["settings", "update", input.mod, input.source, JSON.stringify(input.values), "--project", input.project], await claude.session.id());
         return null;
       },
-      [failedMethod]: failureLog(mod),
+      async[failedMethod](failure) {
+        if (failure.isCritical)
+          settled(failure.mod);
+        return logFailure(failure);
+      },
       async[loadedMethod](input) {
         if (typeof input.name !== "string")
           throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`);
@@ -19113,7 +13960,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-acS3zr/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-0kIKEo/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
