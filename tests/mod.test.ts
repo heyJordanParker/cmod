@@ -383,6 +383,28 @@ test("Settings opens a mod as one page: its version and description, its actions
   expect(page).toContain('Show the runs')
 })
 
+test("Settings reads no mod's folders while it is hidden, however often mods tell their parts, and reads them again when the person opens it", async () => {
+  const { tested, declare, shown } = testSettings()
+  await tested.start()
+  await tested.settle()
+  const listed: string[] = []
+  const { list } = tested.fakes.fs
+  if (list === undefined) throw new Error('the test kit has no fs.list')
+  tested.fakes.fs.list = async (path) => (listed.push(String(path)), list(path))
+
+  for (const title of ['Runs', 'Builds', 'Logs']) await declare([{ id: title.toLowerCase(), title, place: 'settings' }])
+  await tested.settle()
+  const whileHidden = listed.filter((path) => path === `${store}/services/demo`).length
+  await tested.type('/mods demo')
+  await tested.settle()
+  await shown()
+  await tested.settle()
+
+  expect(whileHidden).toBe(0)
+  expect(listed.filter((path) => path === `${store}/services/demo`).length).toBeGreaterThan(0)
+  expect(await shown()).toContain('Logs')
+})
+
 test('Settings draws no permission row for a mod that declares permissions', async () => {
   const { tested, shown } = testSettings()
   await tested.type('/mods demo')
