@@ -15,7 +15,7 @@ import { failedMethod, type LoggedFailure } from '../node_modules/@cmodjs/core/r
 import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
-import { sessionKeyOf, sessionsWith } from '../node_modules/@cmodjs/core/runtime/state.js'
+import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { routeAgents } from './agents.js'
@@ -99,6 +99,10 @@ type SyncedRules = {
   readonly placed: readonly string[]
   readonly removed: readonly string[]
   readonly watched: readonly string[]
+}
+
+function tipKeyOf(name: string, tip: string, session: string): string {
+  return sessionKeyOf(name, `tips.${tip}`, session)
 }
 
 async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
@@ -645,7 +649,13 @@ export const cmodPlugin = defineMod({
     sessions.current.beforePrompt(rulesNote, { timeoutMs: 60_000 })
 
     sessions.current.onTurnEnd(async () => {
-      mod.state.session.tip = await tipOf(mod)
+      const previous = mod.state.session.tip
+      const tip = await tipOf(mod)
+      if (tip === previous) return
+      mod.state.session.tip = tip
+      const current = await claude.session.id()
+      if (previous !== null) await claude.store.delete(tipKeyOf(mod.name, previous, current))
+      if (tip !== null) await claude.store.set(tipKeyOf(mod.name, tip, current), true)
     })
 
     const logFailure = failureLog(mod)
@@ -654,7 +664,8 @@ export const cmodPlugin = defineMod({
         const tip = await tipOf(mod)
         if (tip === null) return null
         const current = await claude.session.id()
-        return (await sessionsWith(claude, mod.name, 'tip', tip)).find((session) => session !== current) ?? null
+        const owners = tipKeyOf(mod.name, tip, '')
+        return (await claude.store.keys()).flatMap((key) => (key.startsWith(owners) ? [key.slice(owners.length)] : [])).find((session) => session !== current) ?? null
       },
       async updateSettings(input: { readonly mod: string; readonly source: string; readonly project: string; readonly values: Readonly<Record<string, unknown>> }) {
         await runCmod(claude, ['settings', 'update', input.mod, input.source, JSON.stringify(input.values), '--project', input.project], await claude.session.id())

@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.8.2";
+var coreVersion = "20.8.3";
 var oldestCmodVersion = "20.6.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1477,6 +1477,9 @@ function isSilent(row) {
 }
 function isRunOf(typedRow, row) {
   return row.type === "system" && row.name === "local_command" && tagOf(textOf(row.content), "command-name") === tagOf(textOf(typedRow.content), "command-name");
+}
+function historyOf({ turn, ...copied }) {
+  return { ...copied, taskTurns: {} };
 }
 function createConversation(start) {
   let { agentType, context, contextOpenedAt, turn, goal, device, metadata, isHeadless } = start;
@@ -5342,15 +5345,6 @@ var listeners = new WeakMap;
 function sessionKeyOf(name, key, session) {
   return `${name}.${key}.sessions.${session}`;
 }
-async function sessionsWith(claude, name, key, value) {
-  const prefix = sessionKeyOf(name, key, "");
-  const found = [];
-  for (const stored of (await claude.store.keys()).filter((each) => each.startsWith(prefix))) {
-    if (await claude.store.get(stored) === value)
-      found.push(stored.slice(prefix.length));
-  }
-  return found;
-}
 function createState({ name, initial, session, root, claude, report, changed: redraw, forkParent }) {
   const changed = () => {
     redraw();
@@ -6253,9 +6247,12 @@ ${target}`;
     const enteredAt = new Date().toISOString();
     if (!isNew)
       readColor(id);
-    starting = isNew ? Promise.resolve(dispatch(conversation.startContext(new Date().toISOString()))) : read(id, "state").then((state) => {
-      if (session === id && state !== null)
-        conversation = createConversation({ ...emptyConversation(id), ...state, ...runsAs });
+    starting = isNew ? Promise.resolve(dispatch(conversation.startContext(new Date().toISOString()))) : Promise.all([read(id, "state"), claude.settings.read()]).then(([state, { env }]) => {
+      if (session !== id || state === null)
+        return;
+      const { forkedFrom } = startedMetadata(env, false);
+      const isFork = source === "fork" || forkedFrom !== undefined && state.metadata?.forkedFrom !== forkedFrom;
+      conversation = createConversation({ ...emptyConversation(id), ...isFork ? historyOf(state) : state, ...runsAs });
     }, (error) => report("state", `Starts session ${id} without its earlier turns`, error));
     const restored = restoreListeners().catch((error) => report("listeners", "Could not read back the mods' listeners of this session", error));
     starting = Promise.all([starting, restored]).then(() => {
@@ -11760,7 +11757,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12197,7 +12194,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12397,10 +12394,10 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12453,7 +12450,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12733,7 +12730,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -12886,7 +12883,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13011,7 +13008,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13088,7 +13085,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13278,7 +13275,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13564,7 +13561,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13594,7 +13591,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -13628,6 +13625,9 @@ var oldReloadKey = /^cmod:(hiding-reload|versions-before-reload):/;
 var shownChanges = 3;
 var modsStartMs = 90000;
 var modProbeMs = 2000;
+function tipKeyOf(name, tip, session) {
+  return sessionKeyOf(name, `tips.${tip}`, session);
+}
 async function tipOf(mod) {
   const messages = await engineOf(mod).claude.session.messages({ last: newestMessages });
   if (!Array.isArray(messages))
@@ -14206,7 +14206,16 @@ var cmodPlugin = defineMod({
     sessions.current.beforeSessionStart(rulesNote);
     sessions.current.beforePrompt(rulesNote, { timeoutMs: 60000 });
     sessions.current.onTurnEnd(async () => {
-      mod.state.session.tip = await tipOf(mod);
+      const previous = mod.state.session.tip;
+      const tip = await tipOf(mod);
+      if (tip === previous)
+        return;
+      mod.state.session.tip = tip;
+      const current = await claude.session.id();
+      if (previous !== null)
+        await claude.store.delete(tipKeyOf(mod.name, previous, current));
+      if (tip !== null)
+        await claude.store.set(tipKeyOf(mod.name, tip, current), true);
     });
     const logFailure = failureLog(mod);
     return {
@@ -14215,7 +14224,8 @@ var cmodPlugin = defineMod({
         if (tip === null)
           return null;
         const current = await claude.session.id();
-        return (await sessionsWith(claude, mod.name, "tip", tip)).find((session) => session !== current) ?? null;
+        const owners = tipKeyOf(mod.name, tip, "");
+        return (await claude.store.keys()).flatMap((key) => key.startsWith(owners) ? [key.slice(owners.length)] : []).find((session) => session !== current) ?? null;
       },
       async updateSettings(input) {
         await runCmod(claude, ["settings", "update", input.mod, input.source, JSON.stringify(input.values), "--project", input.project], await claude.session.id());
@@ -14235,7 +14245,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-o8Axpv/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-OQqjfb/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
