@@ -3416,22 +3416,49 @@ test('a code block draws Open and Copy, Open only when its title names a file, a
   expect(await tested.lines(Reply, { text: '```ts title="/work/app/src/a.ts"\nconst a = 1\n```' } as never)).toEqual(['', ` /work/app/src/a.ts${' '.repeat(48)}ts Open Copy`, '', ' const a = 1', ''])
 })
 
-test('a SendMessage tool call to another session, by its socket or its name, becomes cmod mail and starts no Claude Code delivery', async () => {
+test("a SendMessage tool call to another session, by its socket or its name, becomes cmod mail from the calling session, answers in SendMessage's own object shape, and starts no Claude Code delivery", async () => {
   const recipient = { id: SessionId.parse('recipient'), title: 'Orchestrator', project: '/work', cwd: '/work', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
   const tested = testMod(cmodPlugin, { files: { '/test/home/.claude/sessions/4242.json': JSON.stringify({ pid: 4242, sessionId: 'recipient' }) } })
-  Object.assign(tested.fakes.serve, memoryMail(), { session: (id: string) => (id === 'recipient' ? recipient : undefined), sessions: () => [recipient] })
+  const caller = { ...recipient, id: SessionId.parse('test-session'), title: 'Planner' }
+  Object.assign(tested.fakes.serve, memoryMail(), { session: (id: string) => [recipient, caller].find((each) => each.id === id), sessions: () => [recipient, caller] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
 
   const bySocket = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_1', to: 'uds:/tmp/cc-socks/4242.sock', message: 'Rerun the deploy' } as never)
   const byName = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_2', to: 'Orchestrator', message: 'And the tests.' } as never)
   const teammate = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_3', to: 'researcher', message: 'Hi' } as never, { result: 'Claude Code delivered it.' } as never)
 
-  expect((await tested.fakes.serve.mail?.(SessionId.parse('recipient'), {}))?.map((mail) => [mail.type, mail.text])).toEqual([
-    ['prompt', 'Rerun the deploy'],
-    ['prompt', 'And the tests.'],
+  expect((await tested.fakes.serve.mail?.(SessionId.parse('recipient'), {}))?.map((mail) => [mail.type, mail.text, mail.from])).toEqual([
+    ['prompt', 'Rerun the deploy', 'test-session'],
+    ['prompt', 'And the tests.', 'test-session'],
   ])
-  expect(bySocket).toMatchObject({ result: expect.stringContaining('to session recipient through cmod') })
-  expect(byName).toMatchObject({ result: expect.stringContaining('to session recipient through cmod') })
+  expect([bySocket, byName]).toEqual([
+    { result: { success: true, message: 'Sent mail 1 to session recipient through cmod.', msg_id: '1' } },
+    { result: { success: true, message: 'Sent mail 2 to session recipient through cmod.', msg_id: '2' } },
+  ])
   expect(teammate).toEqual({ result: 'Claude Code delivered it.' })
   expect(tested.calls.filter((call) => call.call === 'session.send')).toEqual([])
+})
+
+test("a SendMessage to a name with Claude Code's [ref] reaches the one session of that name as cmod mail, and one to a name two sessions hold, or sent while cmod cannot list sessions, goes to Claude Code", async () => {
+  const session = (id: string, title: string) => ({ id: SessionId.parse(id), title, project: '/work', cwd: '/work', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
+  const running = [session('test-session', 'Planner'), session('recipient', 'Orchestrator'), session('copy-1', 'copium'), session('copy-2', 'copium')]
+  const tested = testMod(cmodPlugin)
+  let isListing = true
+  Object.assign(tested.fakes.serve, memoryMail(), {
+    session: (id: string) => running.find((each) => each.id === id),
+    sessions: () => {
+      if (!isListing) throw new Error('cmod serve is restarting')
+      return running
+    },
+  })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  let calls = 0
+  const sent = (to: string) => claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: `toolu_${(calls += 1)}`, to, message: 'Rerun the deploy' } as never, { result: 'Claude Code delivered it.' } as never)
+
+  const withRef = await sent('Orchestrator [3f2a1b]')
+  const shared = await sent('copium [0f3147]')
+  isListing = false
+  const unlisted = await sent('Orchestrator')
+
+  expect([withRef, shared, unlisted]).toEqual([{ result: { success: true, message: 'Sent mail 1 to session recipient through cmod.', msg_id: '1' } }, { result: 'Claude Code delivered it.' }, { result: 'Claude Code delivered it.' }])
 })

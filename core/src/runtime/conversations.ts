@@ -5,7 +5,7 @@ import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/contex
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
-import { Mail, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
+import { Mail, Send, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart } from '../session/subagent.js'
@@ -1101,6 +1101,7 @@ export function serveConversations({
       const { mail, process } = input as { readonly mail: Mail; readonly process?: SessionData['process'] }
       return askMail(mail, process)
     }
+    if (action === 'askSend') return askSend((input as { readonly mail: Mail }).mail)
     if (action === 'tellMail') {
       dispatch([{ type: Mail, mail: (input as { readonly mail: Mail }).mail }])
       return null
@@ -1168,7 +1169,12 @@ export function serveConversations({
 
   const askMail = async (mail: Mail, process: SessionData['process']) => {
     const answer = (await wants(Mail)) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined
-    return answer === undefined ? null : { ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.session === undefined ? {} : { session: answer.session }), ...(answer.refuse === undefined ? {} : { refuse: answer.refuse }) }
+    return answer === undefined ? null : picked(answer, ['text', 'type', 'session', 'refuse'])
+  }
+
+  const askSend = async (mail: Mail) => {
+    const answer = (await wants(Send)) ? await decide()(Send, { type: Send, mail }) : undefined
+    return answer === undefined ? null : picked(answer, ['text', 'type', 'from', 'refuse'])
   }
 
   const startedSubagent = (asked: TaskData, opened: SessionData): TaskData => {
@@ -1320,7 +1326,7 @@ export function serveConversations({
       return read(id, 'goal', task === undefined ? {} : { task })
     },
     async [conversationMethods.mail](request) {
-      return read(String(request['session']), 'mail', fields(request, ['last']))
+      return read(String(request['session']), 'mail', fields(request, ['last', 'id']))
     },
     async [conversationMethods.updateGoal](request) {
       const id = String(request['session'])
@@ -1433,6 +1439,10 @@ export function serveConversations({
       }
     },
   }
+}
+
+function picked(answer: Readonly<Record<string, unknown>>, keys: readonly string[]): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(keys.filter((key) => answer[key] !== undefined).map((key) => [key, answer[key]]))
 }
 
 function taskStartArgsOf(sent: unknown): TaskStartArgs {

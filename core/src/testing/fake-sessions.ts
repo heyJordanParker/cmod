@@ -1,4 +1,4 @@
-import { MessageId, noSession, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
+import { MailId, MessageId, noSession, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -8,7 +8,7 @@ import { Notice } from '../session/context/turn/message/notice.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
-import { Session, type ReleasePolicy, type SessionProcess } from '../session/session.js'
+import { Session, type Mail, type ReleasePolicy, type SessionProcess } from '../session/session.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Skill } from '../session/context/turn/message/skill.js'
 import { ToolCall } from '../session/context/turn/message/tool-call.js'
@@ -76,6 +76,7 @@ export type FakeSessions = {
 
 export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
   const kept = new Map<string, Kept>()
+  const mailed: Mail[] = []
   const ended: FakeSessions['ended'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const watches = new Map<string, Map<string, readonly string[]>>()
@@ -301,7 +302,10 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       if (action === 'send') {
         const from = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
         sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(from === undefined ? {} : { from }) })
-        return task === undefined ? { id: sent.length, state: 'queued' } : null
+        if (task !== undefined) return null
+        const id = MailId.parse(mailed.length + 1)
+        mailed.push({ id, session: session.data.id, to: session.data.id, ...(from === undefined ? {} : { from }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] })
+        return { id, state: 'queued' }
       }
       const text = (key: string) => (typeof input[key] === 'string' ? input[key] : undefined)
       const title = text('title') ?? ''
@@ -319,6 +323,11 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       }
       if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ tool: String(input['name']), input: input['input'] as Record<string, unknown> }))
       return { id: '', type: ToolResult, at: now(), session: session.data.id, context: session.conversation.state.context, callId: '', name: '', input: {}, cwd: project(), files: noFiles, output: '', images: [], loadedTools: [], isError: false }
+    },
+    [conversationMethods.mail](request) {
+      const session = String(request['session'])
+      const read = mailed.filter((mail) => (mail.session === session || mail.from === session) && (request['id'] === undefined || mail.id === request['id']))
+      return typeof request['last'] === 'number' ? read.slice(-request['last']) : read
     },
     [conversationMethods.subscribe](request, caller) {
       const list = Array.isArray(request['subscriptions']) ? (request['subscriptions'] as readonly Listened[]) : []

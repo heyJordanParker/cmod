@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -2537,4 +2537,34 @@ test('setting mod.state.global to the value another session already stored write
   await fake.settle()
 
   expect([fake.store.get('demo.checkedAt'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.checkedAt')).length]).toEqual([[1, 2], 0])
+})
+
+test("a mod's beforeSend sees the mail its session sends and answers the from it goes out with, and its matcher keeps other recipients' mail as written", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeSend({ session: SessionId.parse('worker') }, () => ({ from: SessionId.parse('orchestrator') }))
+      },
+    }),
+  )
+  await tested.start()
+
+  expect([await tested.raise.beforeSend({ session: SessionId.parse('worker'), text: 'The deploy is green.' }), await tested.raise.beforeSend({ session: SessionId.parse('planner') })]).toEqual([{ from: SessionId.parse('orchestrator') }, undefined])
+})
+
+test('Session.mail reads the mail a session received, and one mail by its id', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: SessionId.parse('worker'), title: 'Worker', isRunning: true }] })
+  await tested.start()
+  const worker = await sessions.get(SessionId.parse('worker'))
+  await worker.send({ type: Prompt, text: 'Deploy it.' })
+  await worker.send({ type: Prompt, text: 'Then tell me.' })
+
+  expect([(await worker.mail()).map((mail) => [mail.to, mail.text]), (await worker.mail({ id: MailId.parse(2) })).map((mail) => mail.text)]).toEqual([
+    [
+      ['worker', 'Deploy it.'],
+      ['worker', 'Then tell me.'],
+    ],
+    ['Then tell me.'],
+  ])
 })

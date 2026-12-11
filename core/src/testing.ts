@@ -20,7 +20,7 @@ import type {
   UiSelectArgument,
 } from 'claude-code'
 import type { CommandReply } from './jobs/slash-command.js'
-import { DeviceId, unsavedTask, type SubagentId } from './ids.js'
+import { DeviceId, SessionId, unsavedMail, unsavedTask, type SubagentId } from './ids.js'
 import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from './mod.js'
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, readSteps, type Steps } from './records.js'
@@ -45,7 +45,7 @@ import { Prompt } from './session/context/turn/message/prompt.js'
 import { Mod, Person } from './session/context/turn/message/sender.js'
 import type { SessionChange } from './session/conversation.js'
 import { TurnEnd, type Turn } from './session/context/turn/turn.js'
-import { beforeEvents, Mail, processEvents, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
+import { beforeEvents, Mail, processEvents, Send, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
 import { ContextEnd } from './session/context/context.js'
 import { SubagentStart } from './session/subagent.js'
 import { calledAnswer, fakeAgent, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
@@ -117,7 +117,7 @@ export type TestOptions<State extends object, Declared extends Options = Options
 
 type Placed<Payload> = Omit<Payload, keyof Placement> & Partial<Placement>
 
-type MessageBefore = Exclude<BeforeName, 'SubagentStart' | 'TurnEnd' | 'ContextEnd' | 'Mail'>
+type MessageBefore = Exclude<BeforeName, 'SubagentStart' | 'TurnEnd' | 'ContextEnd' | 'Mail' | 'Send'>
 
 type DraftOf<Name extends MessageBefore> = Omit<Extract<MessageDraft, { readonly type: (typeof sessionEvents)[Name] }>, 'type'>
 
@@ -130,6 +130,7 @@ export type Raise = {
   beforeTurnEnd(ending?: Pick<Turn, 'answer' | 'failure'>): Promise<AnswerOf<'TurnEnd'> | undefined>
   beforeContextEnd(options?: { readonly task?: SubagentId }): Promise<AnswerOf<'ContextEnd'> | undefined>
   beforeMail(mail?: Partial<Mail>): Promise<AnswerOf<'Mail'> | undefined>
+  beforeSend(mail?: Partial<Mail>): Promise<AnswerOf<'Send'> | undefined>
 } & {
   readonly [Name in ProcessName as `on${Name}`]: (payload: Placed<ProcessPayload[Name]>) => Promise<void>
 } & {
@@ -827,7 +828,7 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const raise = Object.fromEntries([
     ...beforeEvents
-      .filter((named) => named !== 'SubagentStart' && named !== 'TurnEnd' && named !== 'ContextEnd' && named !== 'Mail')
+      .filter((named) => named !== 'SubagentStart' && named !== 'TurnEnd' && named !== 'ContextEnd' && named !== 'Mail' && named !== 'Send')
       .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: SubagentId }) => {
         await start()
         const isResult = named === 'ToolResult'
@@ -840,7 +841,12 @@ export function testMod<State extends object, Declared extends Options = Options
     }],
     ['beforeMail', async (mail: Partial<Mail> = {}) => {
       await start()
-      return asked(Mail, { type: Mail, mail: { id: 1, session: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as unknown as Mail })
+      return asked(Mail, { type: Mail, mail: { id: 1, session: sessionId, to: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as unknown as Mail })
+    }],
+    ['beforeSend', async (mail: Partial<Mail> = {}) => {
+      await start()
+      const recipient = mail.session ?? SessionId.parse('recipient')
+      return asked(Send, { type: Send, mail: { id: unsavedMail, session: recipient, to: recipient, from: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as Mail })
     }],
     ['beforeTurnEnd', async (ending: Pick<Turn, 'answer' | 'failure'> = {}) => {
       await start()

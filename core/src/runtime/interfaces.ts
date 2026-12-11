@@ -1,5 +1,5 @@
 import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
-import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId } from '../ids.js'
+import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -456,13 +456,13 @@ export type SessionComputer = {
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
-  queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
-  amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string }): Promise<void>
+  queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
+  amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
-  mail(session: SessionId, options: { readonly last?: number }): Promise<readonly Mail[]>
+  mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
   startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
@@ -938,10 +938,10 @@ export function routeSessions({
   }
 
   const heardMail = (mail: Mail, also: readonly SessionId[] = []) => {
-    for (const session of new Set([mail.session, ...(mail.from === undefined ? [] : [mail.from]), ...also])) {
+    for (const session of new Set([mail.session, ...(mail.from === undefined ? [] : [mail.from]), ...(mail.sender === undefined ? [] : [mail.sender]), ...also])) {
       const registration = registrationOf(session)
       if (registration?.asksMail !== true) continue
-      void accepted(registration, sessionActs.act, { action: 'tellMail', input: { mail } }).catch((error: unknown) => {
+      void accepted(registration, sessionActs.act, { action: 'tellMail', input: { mail: mailSeenBy(mail, session) } }).catch((error: unknown) => {
         if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
       })
     }
@@ -953,10 +953,11 @@ export function routeSessions({
     waking.delete(mail.session)
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
-    if (mail.from === undefined) return
-    await computer.queue({ session: mail.from, type: Note, text: `Mail ${mail.id} to session ${mail.session} bounced: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
-    changed({ session: mail.from, part: 'mail' })
-    void deliver(mail.from).catch(report)
+    const returnPath = mail.sender ?? mail.from
+    if (returnPath === undefined) return
+    await computer.queue({ session: returnPath, type: Note, text: `Mail ${mail.id} to session ${mail.to} bounced: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
+    changed({ session: returnPath, part: 'mail' })
+    void deliver(returnPath).catch(report)
   }
 
   const providersHere = async (): Promise<ProviderIdentity[]> => {
@@ -1300,7 +1301,7 @@ export function routeSessions({
     try {
       const here = await computer.session(registration.session, registeredSession, toldAt())
       const process = here === undefined ? undefined : (await viewOf(here)).process
-      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail, ...(process === undefined ? {} : { process }) } })
+      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }) } })
       if (isObject(given)) answer = given
     } catch (error) {
       if (error instanceof Undelivered) {
@@ -1315,8 +1316,9 @@ export function routeSessions({
       return undefined
     }
     const text = typeof answer['text'] === 'string' ? answer['text'] : undefined
-    const reworded = text === undefined ? mail : { ...mail, text }
-    if (text !== undefined) await computer.amend(mail.id, { text })
+    const type = answer['type'] === Prompt || answer['type'] === Note ? answer['type'] : undefined
+    const reworded: Mail = { ...mail, ...(text === undefined ? {} : { text }), ...(type === undefined ? {} : { type }) }
+    if (text !== undefined || type !== undefined) await computer.amend(mail.id, { ...(text === undefined ? {} : { text }), ...(type === undefined ? {} : { type }) })
     const target = answer['session']
     if (!SessionId.is(target)) return reworded
     if ([...mail.via, mail.session].includes(target)) {
@@ -1398,8 +1400,40 @@ export function routeSessions({
   }
   after(0, sweepQueued)
 
+  const asksSend = (written: SentMail) => (written.from === undefined ? undefined : registrationOf(written.from))?.asksMail === true
+
+  const sendersAnswer = async (session: SessionId, written: SentMail, context: SessionContext): Promise<SentMail> => {
+    const registration = written.from === undefined ? undefined : registrationOf(written.from)
+    if (registration === undefined) return written
+    const draft: Mail = { id: unsavedMail, session, to: session, ...written, via: [], sentAt: new Date(now()).toISOString() }
+    const given = await accepted(registration, sessionActs.act, { action: 'askSend', input: { mail: draft } }).catch((error: unknown) => {
+      if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
+      return null
+    })
+    const answer: Readonly<Record<string, unknown>> = isObject(given) ? given : {}
+    if (typeof answer['refuse'] === 'string') {
+      const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
+      const id = await computer.queue({ session, ...written, ...caller, sentAt: draft.sentAt })
+      await computer.failed(id, answer['refuse'])
+      heardMail({ ...draft, ...caller, id, failure: answer['refuse'] })
+      changed({ session: registration.session, part: 'mail' })
+      throw new Error(`a beforeSend listener of session ${registration.session} refused the mail: ${answer['refuse']}`)
+    }
+    const from = SessionId.is(answer['from']) && answer['from'] !== written.from ? answer['from'] : undefined
+    const { fromTitle: writtenTitle, ...rest } = written
+    const fromTitle = from === undefined ? writtenTitle : (await computer.session(from, registeredSession, toldAt()))?.title
+    return {
+      ...rest,
+      ...(typeof answer['text'] === 'string' ? { text: answer['text'] } : {}),
+      ...(answer['type'] === Prompt || answer['type'] === Note ? { type: answer['type'] } : {}),
+      ...(from === undefined ? {} : { from, sender: registration.session }),
+      ...(fromTitle === undefined ? {} : { fromTitle }),
+    }
+  }
+
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
-    const sent = sentMail(input)
+    const written = sentMail(input)
+    const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt())
     if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -1408,7 +1442,7 @@ export function routeSessions({
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
-    heardMail({ ...stored, id, via: [] })
+    heardMail({ ...stored, to: session, id, via: [] })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
     return { id, state: 'queued', isConnected, isHeld: isConnected }
@@ -1441,7 +1475,7 @@ export function routeSessions({
   }
 
   const readMail = async (session: SessionId, options: Readonly<Record<string, unknown>>) => {
-    const kept = await computer.mail(session, typeof options['last'] === 'number' ? { last: options['last'] } : {})
+    const kept = (await computer.mail(session, { ...(typeof options['last'] === 'number' ? { last: options['last'] } : {}), ...(MailId.is(options['id']) ? { id: options['id'] } : {}) })).map((mail) => mailSeenBy(mail, session))
     if (kept.length > 0 || registrationOf(session) !== undefined || (await computer.session(session, registeredSession, toldAt())) !== undefined) return kept
     throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
   }
@@ -1737,7 +1771,13 @@ export function routeSessions({
   }
 }
 
-function sentMail(input: unknown): Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'replyTo' | 'asUser'> {
+type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'sender' | 'replyTo' | 'asUser'>
+
+export function mailSeenBy(mail: Mail, session: SessionId): Mail {
+  return mail.sender === undefined || session === mail.sender || session === mail.from ? mail : (Object.fromEntries(Object.entries(mail).filter(([key]) => key !== 'sender')) as Mail)
+}
+
+function sentMail(input: unknown): SentMail {
   const { type, text, from, replyTo, as } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
   if (type !== Prompt && type !== Note) throw new RpcError(rpcCodes.invalidParams, `send takes a type, ${Prompt} or ${Note}.`)
   if (typeof text !== 'string' || text.trim() === '') throw new RpcError(rpcCodes.invalidParams, 'send needs text.')

@@ -2096,6 +2096,32 @@ test('the cmod plugin takes what a mod listens to while it installs, and serves 
   expect(JSON.parse(await disk.read('/home/.local/share/cmod/data/cmod/listeners/test-session.json'))).toEqual({ subscribed: { demo: { 'test-session': listens } }, watched: { demo: { 'test-session': watches } }, provided: [] })
 })
 
+test("the cmod plugin takes a mod's provider listeners at once while its own setup still runs, drops one the mod removed meanwhile, and serves the rest once it is active", async () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const disk = fakeFiles({})
+  Object.assign(fake.fakes.fs, disk)
+  let finishSetup: () => void = () => undefined
+  const lifecycle = createLifecycle(defineMod({ name: 'cmod', setup: () => new Promise<void>((resolve) => (finishSetup = resolve)) }), undefined, {}, true, serveCmodPlugin)
+  const listen = (id: string) => ({ id, interface: 'cmod/Board', kind: 'before', event: 'Post', mod: 'cmod', program: 'cmod' })
+  const answers: unknown[] = []
+  const refused = { deny: 'cmod has no method.' }
+  const ask = (method: string, input: object) => void fire(lifecycle, 'cmod.call', { to: 'cmod', method, input, caller: 'rulebook' }, refused).then((answer) => void answers.push(answer))
+
+  void lifecycle.start(fake.claude, given({ ...pending, name: 'cmod', isInstalled: true }))
+  await fake.settle()
+  void fire(lifecycle, 'classic.SessionStart', sessionStart('startup'), {})
+  ask('cmod:listenProvided', listen('cmod/Board#1'))
+  ask('cmod:listenProvided', listen('cmod/Board#2'))
+  ask('cmod:unlistenProvided', { id: 'cmod/Board#1' })
+  await fake.settle()
+  const phase = lifecycle.phase
+  finishSetup()
+  await fake.settle()
+
+  expect([phase, answers]).toEqual(['starting', [{ value: null }, { value: null }, { value: null }]])
+  expect(JSON.parse(await disk.read('/home/.local/share/cmod/data/cmod/listeners/test-session.json')).provided).toEqual([{ caller: 'rulebook', listen: listen('cmod/Board#2') }])
+})
+
 test('the cmod plugin answers what a mod listens to at once while its own setup still runs, so the caller spends none of its 10 s hook budget waiting', async () => {
   const fake = fakeClaude({ name: 'cmod', root })
   const disk = fakeFiles({})

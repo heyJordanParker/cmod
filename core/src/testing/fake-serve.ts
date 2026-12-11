@@ -70,7 +70,7 @@ export function memoryMail(): Mailbox {
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   const tasks = new Map<SessionId, KeptTask>()
-  const queue = (mail: Omit<Mail, 'id' | 'via'>) => MailId.parse(kept.push({ ...mail, via: [], id: MailId.parse(kept.length + 1) }))
+  const queue = (mail: Omit<Mail, 'id' | 'to' | 'via'>) => MailId.parse(kept.push({ ...mail, to: mail.session, via: [], id: MailId.parse(kept.length + 1) }))
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
   const rendered = (wake: MailId) => {
     const texts = carried(wake).flatMap((task) => (task.wakeText === undefined ? [] : [task.wakeText]))
@@ -174,8 +174,8 @@ export function memoryMail(): Mailbox {
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
     failed: async (id, failure) => change(id, { failure }),
-    mail: async (session, { last }) => {
-      const rows = kept.filter((mail) => mail.session === session || mail.from === session)
+    mail: async (session, { last, id }) => {
+      const rows = kept.filter((mail) => (mail.session === session || mail.to === session || mail.from === session || mail.sender === session) && (id === undefined || mail.id === id))
       return last === undefined ? rows : rows.slice(-last)
     },
   }

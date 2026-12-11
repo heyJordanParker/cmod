@@ -28,11 +28,13 @@ export const UsageChange = 'usageChange'
 
 export const Mail = 'mail'
 
+export const Send = 'send'
+
 export const Offer = 'offer'
 
 export type Offer = { readonly session: SessionId; readonly task?: SubagentId; readonly agentType?: string; readonly kind: 'tool' | 'skill' | 'agentType'; readonly name: string }
 
-export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof SubagentStart | typeof SubagentEnd | typeof UsageChange | typeof Mail | typeof Offer
+export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof SubagentStart | typeof SubagentEnd | typeof UsageChange | typeof Mail | typeof Send | typeof Offer
 
 export type SessionPayload = {
   readonly message: Message
@@ -53,6 +55,7 @@ export type SessionPayload = {
   readonly taskEnd: Subagent
   readonly usageChange: Usage
   readonly mail: Mail
+  readonly send: Mail
   readonly offer: Offer
 }
 
@@ -71,7 +74,8 @@ export type BeforeAnswer = {
   readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
   readonly turnEnd: { readonly note: string } | Refusal
   readonly contextEnd: { readonly summary: string } | Refusal
-  readonly mail: { readonly text?: string; readonly session?: SessionId } | Refusal
+  readonly mail: { readonly text?: string; readonly type?: typeof Prompt | typeof Note; readonly session?: SessionId } | Refusal
+  readonly send: { readonly text?: string; readonly type?: typeof Prompt | typeof Note; readonly from?: SessionId } | Refusal
   readonly offer: Refusal
 }
 
@@ -109,10 +113,11 @@ export const sessionEvents = {
   SubagentEnd: 'taskEnd',
   UsageChange: 'usageChange',
   Mail: 'mail',
+  Send: 'send',
   Offer: 'offer',
 } as const satisfies Readonly<Record<string, RecordEvent>>
 
-export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'SubagentStart', 'TurnEnd', 'ContextEnd', 'Mail', 'Offer'] as const satisfies readonly (keyof typeof sessionEvents)[]
+export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'SubagentStart', 'TurnEnd', 'ContextEnd', 'Mail', 'Send', 'Offer'] as const satisfies readonly (keyof typeof sessionEvents)[]
 
 export type EventName = keyof typeof sessionEvents
 
@@ -140,7 +145,7 @@ export type BeforeMethod<Payload, Answer> = {
   (matcher: Matcher<Payload>, listener: Listener<Payload, Answer>, options?: AnswerOptions): Subscription
 }
 
-export type OnMethods = { readonly [Name in Exclude<EventName, 'Offer'> as `on${Name}`]: OnMethod<PayloadOf<Name>> }
+export type OnMethods = { readonly [Name in Exclude<EventName, 'Offer' | 'Send'> as `on${Name}`]: OnMethod<PayloadOf<Name>> }
 
 export type BeforeMethods = { readonly [Name in BeforeName as `before${Name}`]: BeforeMethod<PayloadOf<Name>, AnswerOf<Name>> }
 
@@ -158,7 +163,9 @@ export type SessionSend = {
 export type Mail = {
   readonly id: MailId
   readonly session: SessionId
+  readonly to: SessionId
   readonly from?: SessionId
+  readonly sender?: SessionId
   readonly fromTitle?: string
   readonly caller?: string
   readonly type: typeof Prompt | typeof Note
@@ -314,6 +321,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   turns(options?: { readonly last?: number }): Promise<Turn[]>
   messages(options?: { readonly after?: string; readonly last?: number }): Promise<Message[]>
   send(message: SessionSend): Promise<SendReceipt>
+  mail(options?: { readonly id?: MailId; readonly last?: number }): Promise<Mail[]>
   subagents(): Promise<Subagent[]>
   subagent(id: string): Promise<Subagent | undefined>
   update(changes: SessionUpdate): Promise<void>

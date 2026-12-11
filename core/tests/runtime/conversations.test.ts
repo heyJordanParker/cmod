@@ -2759,6 +2759,24 @@ test("the cmod plugin answers the askMail act with what a mod's beforeMail answe
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: arrivedMail } } }])
 })
 
+test("the cmod plugin answers the askSend act with what a mod's beforeSend answers, and with nothing when no mod listens", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const asked: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    asked.push(input)
+    return { from: 'orchestrator', type: 'note' }
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const sending = { ...arrivedMail, id: 0, session: 'worker', to: 'worker', from: 'test-session' }
+  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askSend', input: { mail: sending } }, caller: 'cmod' } as never)
+
+  expect(await ask()).toEqual({ value: null })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'send' }] }, caller: 'demo' } as never)
+
+  expect(await ask()).toEqual({ value: { from: 'orchestrator', type: 'note' } })
+  expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'send', change: { type: 'send', mail: sending } } }])
+})
+
 async function askingMailOf(listened: { readonly timeoutMs?: number }, answer: (call: { readonly input: unknown }, reply: (input: object) => Promise<unknown>) => unknown) {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const timers: { readonly ms: number; readonly fire: () => void }[] = []

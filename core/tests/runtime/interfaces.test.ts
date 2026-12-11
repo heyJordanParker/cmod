@@ -2014,6 +2014,92 @@ test("a mail to a session whose cmod plugin asks beforeMail goes where the answe
   serve.close()
 })
 
+test("a beforeSend answer of the sending session's mods sets the mail's from and text before cmod stores it, the recipient sees only that from, and the sending side keeps the session that wrote it as sender", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const child = heldBy(fetch, planner.session, (_input, action) => (action === 'askSend' ? { from: 'orchestrator', text: 'The deploy is green.' } : null))
+  const worker = heldBy(fetch, 'worker')
+  await child.holdAsking()
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+  const mailOf = (session: string) => app.request<readonly Record<string, unknown>[]>('cmod/Sessions.read', [session, 'mail'])
+
+  await send('worker', { type: 'prompt', text: 'Deploy done?', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(askedOf(worker)).toEqual([expect.not.objectContaining({ sender: expect.anything() })])
+  expect(askedOf(worker)).toMatchObject([{ session: 'worker', to: 'worker', from: 'orchestrator', text: 'The deploy is green.' }])
+  expect(actedOf(worker)[1]).toEqual(['send', { type: 'prompt', text: '<cmod-message from="orchestrator" reply="cmod sessions send orchestr --reply-to 1">\nThe deploy is green.\n</cmod-message>' }])
+  expect((await mailOf('worker')).map((mail) => [mail['from'], mail['sender']])).toEqual([['orchestrator', undefined]])
+  expect((await mailOf('orchestrator')).map((mail) => [mail['from'], mail['sender']])).toEqual([['orchestrator', planner.session]])
+  expect((await mailOf(planner.session)).map((mail) => [mail['to'], mail['sender']])).toEqual([['worker', planner.session]])
+  expect(reported).toEqual([])
+  await app.close()
+  await child.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a beforeSend refusal fails the send with its reason, delivers nothing, and keeps the mail with its failure in the sender\'s mail', async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const child = heldBy(fetch, planner.session, (_input, action) => (action === 'askSend' ? { refuse: 'Ask the orchestrator first.' } : null))
+  const worker = heldBy(fetch, 'worker')
+  await child.holdAsking()
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await expect(send('worker', { type: 'prompt', text: 'Deploy now.', from: planner })).rejects.toThrow(`a beforeSend listener of session ${planner.session} refused the mail: Ask the orchestrator first.`)
+
+  expect(actedOf(worker)).toEqual([])
+  expect(await app.request('cmod/Sessions.read', [planner.session, 'mail'])).toMatchObject([{ to: 'worker', text: 'Deploy now.', failure: 'Ask the orchestrator first.' }])
+  await app.close()
+  await child.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a bounce of a mail whose beforeSend set another from goes to the session that sent it, and Session.mail reads the mail by id', async () => {
+  const watched = watchedMail()
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const child = heldBy(fetch, planner.session, (_input, action) => (action === 'askSend' ? { from: 'orchestrator' } : null))
+  const orchestrator = heldBy(fetch, 'orchestrator')
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askMail' ? { refuse: 'Busy.' } : null))
+  await child.holdAsking()
+  await orchestrator.holdAsking()
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Deploy done?', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(child).filter(([action]) => action === 'send')).toEqual([['send', { type: 'note', text: 'Mail 1 to session worker bounced: Busy.' }]])
+  expect(actedOf(orchestrator)).toEqual([])
+  expect(await app.request('cmod/Sessions.read', ['orchestrator', 'mail', { id: 1 }])).toMatchObject([{ id: 1, sender: planner.session, failure: 'Busy.' }])
+  await app.close()
+  await child.plugin.close()
+  await orchestrator.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a beforeMail answer of type note delivers a prompt as a note, which starts no turn', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const orchestrator = heldBy(fetch, 'orchestrator', (_input, action) => (action === 'askMail' ? { type: 'note' } : null))
+  await orchestrator.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('orchestrator', { type: 'prompt', text: 'Task done.', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(orchestrator)[1]).toEqual(['send', { type: 'note', text: fromPlanner(1, 'Task done.') }])
+  expect(await computer.mail(SessionId.parse('orchestrator'), {})).toMatchObject([{ id: 1, type: 'note' }])
+  await app.close()
+  await orchestrator.plugin.close()
+  serve.close()
+})
+
 test("a beforeMail answer's text replaces the mail's text for its delivery and its stored row", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
@@ -2046,7 +2132,7 @@ test('a redirect that would enter a session already in the mail\'s via bounces t
   await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await sender.actedTimes(1)
 
-  expect(sender.acted).toEqual([['send', { type: 'note', text: 'Mail 1 to session fork bounced: mail 1 looped' }]])
+  expect(sender.acted).toEqual([['send', { type: 'note', text: 'Mail 1 to session orchestrator bounced: mail 1 looped' }]])
   expect(await computer.mail(SessionId.parse('fork'), {})).toMatchObject([{ id: 1, failure: 'mail 1 looped', via: ['orchestrator'] }])
   expect(actedOf(fork).map(([action]) => action)).toEqual(['askMail'])
   expect(reported).toEqual(['Error: Mail 1 to session fork failed: mail 1 looped'])

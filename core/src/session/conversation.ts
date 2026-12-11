@@ -9,7 +9,7 @@ import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { Subagent, SubagentEnd, SubagentStart, type SubagentStatus } from './subagent.js'
 import type { BoardThread } from '../mod.js'
 import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
-import type { Mail, Offer, ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
+import type { Mail, Offer, ReleasePolicy, Send, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type SubagentId } from '../ids.js'
 
 export type SessionData = {
@@ -79,7 +79,7 @@ export type SessionChange =
   | { readonly type: typeof SubagentStart | typeof SubagentEnd; readonly task: RunningTask }
   | { readonly type: typeof GoalChange; readonly goal: GoalData }
   | { readonly type: typeof UsageChange; readonly usage: Usage }
-  | { readonly type: typeof Mail; readonly mail: Mail }
+  | { readonly type: typeof Mail | typeof Send; readonly mail: Mail }
   | { readonly type: typeof Offer; readonly offer: Offer }
 
 export type ConversationState = {

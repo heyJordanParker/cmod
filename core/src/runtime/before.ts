@@ -16,7 +16,7 @@ import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { TurnEnd } from '../session/context/turn/turn.js'
 import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, type RunningTask, type SessionChange, type TurnData } from '../session/conversation.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
-import { Mail, Offer, sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
+import { Mail, Offer, Send, sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
@@ -41,6 +41,8 @@ export type Answers = {
   readonly isAsync: boolean
   readonly summary: string
   readonly session: SessionId
+  readonly type: typeof Prompt | typeof Note
+  readonly from: SessionId
 }
 
 export type BeforeHooks = {
@@ -355,7 +357,7 @@ export function withAnswer(change: SessionChange, answer: Partial<Answers>): Ses
   if (change.type === Message && answer.output !== undefined && change.message.type === ToolResult) return { ...change, message: { ...change.message, output: answer.output } }
   if (change.type === Message && answer.text !== undefined) return { ...change, message: { ...change.message, text: answer.text } as Message }
   if (change.type === Message && answer.input !== undefined && change.message.type === ToolCall) return { ...change, message: { ...change.message, input: answer.input } }
-  if (change.type === Mail) return answer.text === undefined ? change : { ...change, mail: { ...change.mail, text: answer.text } }
+  if (change.type === Mail || change.type === Send) return { ...change, mail: { ...change.mail, ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.type === undefined ? {} : { type: answer.type }), ...(answer.from === undefined ? {} : { from: answer.from }) } }
   if (change.type === SubagentStart) {
     const { agentType, model } = answer.owner ?? {}
     return { ...change, task: { ...change.task, ...(answer.title === undefined ? {} : { title: answer.title }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }) } }
@@ -378,7 +380,8 @@ export const beforeAnswerKeys: Readonly<Record<BeforeEvent, readonly (keyof Answ
   taskStart: ['prompt', 'title', 'owner', 'isAsync', 'refuse'],
   turnEnd: ['refuse', 'note'],
   contextEnd: ['refuse', 'summary'],
-  mail: ['text', 'session', 'refuse'],
+  mail: ['text', 'type', 'session', 'refuse'],
+  send: ['text', 'type', 'from', 'refuse'],
   offer: ['refuse'],
 }
 

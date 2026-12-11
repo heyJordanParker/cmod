@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, Prompt, SessionId, sessions, settings, skills, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, skills, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -106,6 +106,8 @@ async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(messages)))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
+
+type SendMessageResult = { readonly success: boolean; readonly message: string; readonly msg_id?: string }
 
 export const cmodPlugin = defineMod({
   name: 'cmod',
@@ -427,18 +429,20 @@ export const cmodPlugin = defineMod({
         const record = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).then((text) => JSON.parse(text) as { readonly sessionId?: unknown }, ifMissing(undefined))
         return typeof record?.sessionId === 'string' && record.sessionId !== own ? SessionId.parse(record.sessionId) : undefined
       }
-      const found = (await sessions.list({ everyProject: true, running: true })).find((each) => each.title === to && each.id !== own)
-      return found?.id
+      const name = to.replace(/ \[[^\]]*\]$/, '')
+      const named = (await sessions.list({ everyProject: true, running: true })).filter((each) => each.title === name && each.id !== own)
+      return named.length === 1 ? named[0]?.id : undefined
     }
     router.add('tool.call', async (e, next) => {
       if (e.tool !== 'SendMessage') return next(e)
       const { to, message, notify_when_idle: notifies } = e as unknown as { readonly to?: unknown; readonly message?: unknown; readonly notify_when_idle?: unknown }
-      const target = await sessionAddressed(to)
+      const target = await sessionAddressed(to).catch((error: unknown) => claude.ui.warn('send-message', `cmod: SendMessage to ${String(to)} went to Claude Code, because cmod could not list the sessions: ${messageOf(error)}`))
       if (target === undefined) return next(e)
       if (notifies === true) await runCmod(claude, ['sessions', 'wait', target, '--condition', 'ready,ended', '--notify'], await claude.session.id())
-      if (typeof message !== 'string' || message.trim() === '') return { result: notifies === true ? `Session ${target} will mail this session once it is ready or ends.` : 'SendMessage needs a message.' }
-      const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message })
-      return { result: `Sent mail ${receipt.id ?? ''} to session ${target} through cmod. ${notifies === true ? 'It will mail this session once it is ready or ends.' : ''}`.trim() }
+      const notice = notifies === true ? ` Session ${target} will mail this session once it is ready or ends.` : ''
+      if (typeof message !== 'string' || message.trim() === '') return { result: (notifies === true ? { success: true, message: notice.trim() } : { success: false, message: 'SendMessage needs a message.' }) satisfies SendMessageResult }
+      const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message, as: Session })
+      return { result: { success: true, message: `Sent mail ${receipt.id ?? ''} to session ${target} through cmod.${notice}`, ...(receipt.id === undefined ? {} : { msg_id: String(receipt.id) }) } satisfies SendMessageResult }
     })
 
     const isCmod = (id: string) => nameOf(id) === mod.name

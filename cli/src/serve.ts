@@ -883,7 +883,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
 
@@ -975,6 +975,9 @@ pragma user_version = 11;`
 const mailBoardIds = `update sessions set boardTask = null, claim = null where boardTask not glob '*[^0-9]*';
 pragma user_version = 12;`
 
+const mailSenders = `alter table queue add column sender text;
+pragma user_version = 13;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1043,12 +1046,13 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 9) db.transaction(() => db.exec(mailQueue))()
   if (version() === 10) db.transaction(() => db.exec(mailVia))()
   if (version() === 11) db.transaction(() => db.exec(mailBoardIds))()
+  if (version() === 12) db.transaction(() => db.exec(mailSenders))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
-  const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure' | 'via'>) =>
+  const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
       db
-        .query('insert into queue (session, "from", fromTitle, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
+        .query('insert into queue (session, "from", fromTitle, sender, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
     )
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
   const render = (mail: MailId) => {
@@ -1071,26 +1075,31 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     const row = db.query<{ release: string }, [string]>('select release from releases where session = ?').get(session)
     return row === null ? undefined : (JSON.parse(row.release) as Partial<ReleasePolicy>)
   }
-  const mailOf = (row: MailRow): Mail => ({
-    id: MailId.parse(row.id),
-    session: SessionId.parse(row.session),
-    ...(row.from === null ? {} : { from: SessionId.parse(row.from) }),
-    ...(row.fromTitle === null ? {} : { fromTitle: row.fromTitle }),
-    ...(row.caller === null ? {} : { caller: row.caller }),
-    type: row.type,
-    text: row.text,
-    ...(row.replyTo === null ? {} : { replyTo: MailId.parse(row.replyTo) }),
-    asUser: row.asUser === 1,
-    sentAt: row.sentAt,
-    ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
-    ...(row.failure === null ? {} : { failure: row.failure }),
-    ...(row.task === null ? {} : { task: SessionId.parse(row.task) }),
-    via: row.via === null ? [] : (JSON.parse(row.via) as string[]).map((each) => SessionId.parse(each)),
-  })
+  const mailOf = (row: MailRow): Mail => {
+    const via = row.via === null ? [] : (JSON.parse(row.via) as string[]).map((each) => SessionId.parse(each))
+    return {
+      id: MailId.parse(row.id),
+      session: SessionId.parse(row.session),
+      to: via[0] ?? SessionId.parse(row.session),
+      ...(row.from === null ? {} : { from: SessionId.parse(row.from) }),
+      ...(row.fromTitle === null ? {} : { fromTitle: row.fromTitle }),
+      ...(row.sender === null ? {} : { sender: SessionId.parse(row.sender) }),
+      ...(row.caller === null ? {} : { caller: row.caller }),
+      type: row.type,
+      text: row.text,
+      ...(row.replyTo === null ? {} : { replyTo: MailId.parse(row.replyTo) }),
+      asUser: row.asUser === 1,
+      sentAt: row.sentAt,
+      ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
+      ...(row.failure === null ? {} : { failure: row.failure }),
+      ...(row.task === null ? {} : { task: SessionId.parse(row.task) }),
+      via,
+    }
+  }
   return {
     computer: {
       queue: async (sent) => queue(sent),
-      amend: async (id, { session, via, text }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, id),
+      amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
       keepTask: async (task) =>
         void db
           .query(
@@ -1181,7 +1190,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       delivered: async (id, at) => void db.query('update queue set deliveredAt = ? where id = ?').run(at, id),
       failed: async (id, failure) => void db.query('update queue set failure = ? where id = ?').run(failure, id),
-      mail: async (session, { last }) => db.query<MailRow, [string, string, number]>('select * from (select * from queue where session = ? or "from" = ? order by id desc limit ?) order by id').all(session, session, last ?? -1).map(mailOf),
+      mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number, string]>('select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, ?4) = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id').all(session, id ?? null, last ?? -1, '$[0]').map(mailOf),
     },
     releaseOf,
     chosenReleases: () => db.query<{ session: string }, []>('select session from releases').all().map((row) => SessionId.parse(row.session)),

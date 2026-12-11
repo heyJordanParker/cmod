@@ -103,6 +103,8 @@ export const unsavedMessage = '' as MessageId
 
 export const unsavedTask = '' as AgentId
 
+export const unsavedMail = 0 as MailId
+
 export function agentOf(value: string | undefined): AgentId | undefined {
   return value === undefined ? undefined : AgentId.parse(value)
 }

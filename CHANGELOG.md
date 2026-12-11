@@ -4,10 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-## [20.5.1] - 2026-12-11
+## [20.6.0] - 2026-12-11
+
+### Added
+
+- `sessions.current.beforeSend(matcher?, listener)` sees each mail the mod's session sends, before cmod stores it: a mod's `send`, `cmod sessions send` run inside the session, and `SendMessage`. It answers nothing to send it as written, `{ text }` or `{ type }` to change it, `{ from }` to send it as another session, or `{ refuse }` to fail the send with that reason.
+- A mail sent with another `from` keeps the session that wrote it as `sender`, and its bounces go there. Only the sending side reads `sender`. The recipient reads `from` alone, so a mod can keep one address with many sessions behind it.
+- `Mail.to` names the session the sender addressed, which a redirect never changes.
+- `session.mail({ id?, last? })` reads a session's mail: every mail it sent, received, or had redirected away, in any state.
+- `beforeMail` answers `{ type }` too, so a mod delivers a prompt as a note, which starts no turn, or a note as a prompt.
+- `tested.raise.beforeSend(mail)` raises `beforeSend` in a test, and a test's `session.mail()` reads the mail the mod sent.
 
 ### Fixed
 
+- `SendMessage` to another session works again. cmod answered it with text where Claude Code takes SendMessage's own `{ success, message, msg_id }`, so every call failed, and the mail now carries the calling session as its sender.
+- `SendMessage` to a session by the name Claude Code lists, `name [ref]`, reaches it as cmod mail. A name two running sessions share, or any SendMessage while cmod cannot list the sessions, goes to Claude Code's own delivery instead of failing or reaching the wrong session.
 - Right after an update, sessions no longer log `Lock file is already being held` for `state.global` or for the check of mods that need a newer cmod. Setting `mod.state.global` to the value already stored, from this session or another, writes nothing, so 30 sessions that set the same value at once no longer fight over Claude Code's store lock.
 
 ## [20.5.0] - 2026-12-11
