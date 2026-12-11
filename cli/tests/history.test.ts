@@ -1037,6 +1037,35 @@ test('a read of a session the index does not hold yet waits for its whole first 
   }
 })
 
+test('a read of a session whose first index stopped after its first batch waits for the whole session, however short the wait the index allows', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const path = join(home, `${projectFolder(project)}/s1.jsonl`)
+  const store = join(home, '.local/share')
+  const long = 'x'.repeat(2_000_000)
+  const rows = Array.from({ length: 10 }, (_, index) => ({ type: 'user', uuid: `u${index}`, timestamp: index < 5 ? at(index) : at(index, 20), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Step ${index} ${long}` } }))
+  const laterWeek = `.local/share/cmod/history/local/${weekOf(at(5, 20))}.sqlite`
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows) })
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = store
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const history = openHistory()
+  await writeFiles(home, { [`${laterWeek}/blocked`]: '' })
+  expect(() => readSession(history, [{ path, folder: dirname(path), session: s1, task: undefined }])).toThrow()
+  history.close()
+  await rm(join(home, laterWeek), { recursive: true })
+  const index = openIndex({ waitMs: 0 })
+  try {
+    expect(ids(await index.readMessages({ session: s1, project }))).toEqual(rows.map((row) => row.uuid))
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test("sessions read state reads the lines the index has not yet saved while another cmod holds the index's write lock", async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

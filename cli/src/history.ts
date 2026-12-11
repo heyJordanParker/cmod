@@ -391,7 +391,7 @@ export function indexPaths(history: History, paths: readonly string[]): SessionI
 }
 
 export function isIndexed(history: History, session: SessionId): boolean {
-  return history.catalog.query<{ id: string }, [string]>('select id from sessions where id = ?').get(session) !== null
+  return history.catalog.query<{ id: string }, [string, number]>('select id from sessions where id = ? and indexed_by >= ? and is_rebuilding = 0').get(session, parseVersion) !== null
 }
 
 export function refreshSession(history: History, session: SessionId, project: string): boolean {
@@ -459,7 +459,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
     if (rewritten.some((transcript) => transcript.task === undefined)) forgetSession(history, main.session, writes)
     else for (const transcript of rewritten) forgetTask(history, main.session, transcript.task ?? '', writes)
     for (const transcript of rewritten.some((each) => each.task === undefined) ? transcripts : rewritten) offsets.delete(transcript.path)
-    catalog.query('insert into sessions (id, folder, indexed_by) values (?, ?, ?) on conflict (id) do nothing').run(main.session, main.folder, parseVersion)
+    catalog.query('insert into sessions (id, folder, indexed_by, is_rebuilding) values (?, ?, ?, 1) on conflict (id) do nothing').run(main.session, main.folder, parseVersion)
     catalog.query('insert into folders (path) values (?) on conflict (path) do nothing').run(main.folder)
     const files = new Map(transcripts.map((transcript) => [transcript.path, fileOf(catalog, transcript)]))
     const conversation = createConversation(stateOf(catalog, main.session) ?? emptyConversation(main.session))

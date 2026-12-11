@@ -20,6 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A mod that styles reply blocks fits under Claude Code's 1 MB limit for a hooks file again. `cmod publish` and `cmod check` ship `@cmodjs/core`'s markdown reader and its other vendored libraries as their own files beside the bundle.
 - A fork `sessions.start({ fork })` started keeps the `metadata` it was started with, and reads its `forkedFrom` and `agentType` at once.
 - The test kit's `sessions.get` of a session `sessions.start` started reads its `agentType`.
+- A read of a session the index was still reading for the first time, such as one `cmod serve`'s start reads, waits for the whole session. Before, it could answer only the first part after 2 seconds.
 - A `beforePrompt` listener that awaits its program's `provider(name)` in the test kit answers. Before, it waited 60 seconds.
 
 ## [20.2.0] - 2026-12-11
