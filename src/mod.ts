@@ -4,7 +4,8 @@ import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, 
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { isStillInstalling, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { hookMs } from '../node_modules/@cmodjs/core/runtime/deadline.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
 import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
@@ -154,13 +155,18 @@ export const cmodPlugin = defineMod({
     }
     engineOf(mod).holdMailUntil(async () => {
       await loading
-      for (const name of unsettled())
-        void claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
+      const probe = async (name: string): Promise<void> => {
+        const askedAt = await claude.clock.now()
+        await claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
           () => settled(name),
-          (error: unknown) => {
-            if (!isStillInstalling(name, error)) settled(name)
+          async (error: unknown) => {
+            if (isStillInstalling(name, error)) return
+            if (isUnanswered(error) && (await claude.clock.now()) - askedAt >= hookMs) return probe(name)
+            settled(name)
           },
         )
+      }
+      for (const name of unsettled()) void probe(name)
       if (unsettled().length === 0) return
       await new Promise<void>((resolve) => {
         const done = () => {

@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.7.0] - 2026-12-11
+
+### Added
+
+- `mod.js` exports the `Mail` type, the payload of `beforeMail`, `beforeSend`, and `onMail`, and what `Session.mail()` returns.
+
+### Fixed
+
+- A session cmod just started, such as a fork a `beforeMail` redirects mail to, no longer runs its first mail before its mods started. A mod whose hook ran past Claude Code's 10 s budget while it started now holds the mail until it starts, where only a mod whose hooks never loaded lets it through at once.
+- In `testMod`, a mail the tested session sends passes the mod's own `beforeSend` first, so its `from`, `text`, and `type` answers reach the stored mail, and `Session.mail()` reads every mail whose `session`, `to`, `from`, or `sender` names the session, as in a live session.
+- `cmod list` shows each plugin built into Claude Code as `built into Claude Code`, where it said its folder `undefined` was missing, and `cmod update` leaves those plugins to Claude Code's own updates, where it failed on each one.
+- A session cmod starts in a herdr-core terminal no longer inherits cmod's program variables either.
+
 ## [20.6.1] - 2026-12-11
 
 ### Fixed
