@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.9.1] - 2026-12-11
+
+### Fixed
+
+- A forked session's mods keep its source's session values while the cmod plugin is still starting. A mod asked the cmod plugin for the fork's source once, and the cmod plugin refused while it started, so in a busy fork a mod such as modes started without the source's values. A mod now asks again every second while the cmod plugin starts, for a minute at most, as a client retries a 503.
+
 ## [20.9.0] - 2026-12-11
 
 ### Added
