@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.3.1] - 2026-12-11
+
+### Fixed
+
+- A session that held a Board task from before 20.0.0 no longer adds a `cmod serve missed a message` warning to the Log at each session list. `cmod serve` forgets such a task once, because its id names no thread of cmod's Board.
+
 ## [20.3.0] - 2026-12-11
 
 ### Added
