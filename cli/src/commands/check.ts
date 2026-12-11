@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, listPlugins, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
+import { addClaudeApi, listPlugins, loadRefusal, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -67,6 +67,7 @@ const checks: Check[] = [
   packagesCheck,
   ...publishChecks,
   releaseCheck,
+  { heading: 'Loading the checkout', run: checkCheckoutLoads },
   { heading: "Compiling against Claude Code's API", run: checkCompiles },
   { heading: 'Linting', run: checkLint },
   { heading: 'Running tests', run: checkTests },
@@ -348,6 +349,12 @@ async function checkBinaries(plugin: Plugin): Promise<Result> {
   }
   if (binaries.length > 0) return { status: 'fail', text: `Prebuilt binaries in the mod: ${binaries.join(', ')}`, fix: 'Delete them. A program lives as source in cli/, and cmod publish builds it and attaches the builds to the release.' }
   return { status: 'pass', text: 'No prebuilt binaries outside cli/' }
+}
+
+async function checkCheckoutLoads(plugin: Plugin): Promise<Result> {
+  const refusal = await loadRefusal(plugin.root)
+  if (refusal !== undefined) return { status: 'fail', text: `Claude Code refuses to load this checkout, which cmod link and claude --plugin-dir load as it is:\n${refusal.split('\n').map((line) => `      ${line}`).join('\n')}`, fix: 'Fix each reason it names, such as a hooks module that imports a package by name where the checkout needs a relative path, then run cmod check again.' }
+  return { status: 'pass', text: 'Claude Code loads the checkout as cmod link and claude --plugin-dir load it' }
 }
 
 async function checkRelease(plugin: Plugin): Promise<Result> {

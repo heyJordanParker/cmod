@@ -6,7 +6,7 @@ import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { relinkPluginFolders } from '../claude.js'
+import { loadRefusal, relinkPluginFolders } from '../claude.js'
 import { readJson, writeAtomically } from '../files.js'
 import { observe, type Observed, type Observer } from '../observer.js'
 import { readPlugin } from '../plugin.js'
@@ -29,7 +29,8 @@ file's modification time and size with its last look whenever a file event
 hints at a change, and every 400 ms for a minute after a change, then every 30
 seconds, because macOS drops file events under load. Once the folder has been
 quiet for 2 seconds, it bundles the hooks module of a folder whose file
-changed. When a changed file is one the program's
+changed, and checks that Claude Code loads the checkout, with claude plugin
+validate <folder>. When a changed file is one the program's
 build reads, a file in cli/ or one its JavaScript or TypeScript entry imports,
 it also builds the program cli/ declares, as cmod link does, into cmod's
 programs folder, then stops the program's running copy, so the next one starts
@@ -148,6 +149,8 @@ export function linkedChanges(
       attempts.set(folder, attempt)
       if (program !== undefined && (retried !== undefined || (await buildReadsAny(program, sources.map(([file]) => join(plugin.root, file)))))) programsDue.add(folder)
       await bundledHooks(folder)
+      const refusal = await loadRefusal(folder)
+      if (refusal !== undefined) throw new Error(`Claude Code refuses to load ${name}: ${refusal}`)
       if (program !== undefined && programsDue.has(folder)) {
         await installProgram(program, plugin.version, progress)
         programsDue.delete(folder)

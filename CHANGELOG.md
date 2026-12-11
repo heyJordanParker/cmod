@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.9.0] - 2026-12-11
+
+### Added
+
+- `cmod check` and `cmod watch` check that Claude Code loads a mod's checkout as `cmod link` and `claude --plugin-dir` load it. A hooks module that imports a package by name passes in the release, whose bundle inlines the package, but Claude Code refuses it in a checkout, so a linked mod ran in no session while `cmod check` passed. `cmod check` now fails with Claude Code's reason, and `cmod watch` shows it as a failure in the sessions inside the checkout and in the Log, as it shows a checkout that does not build.
+
 ## [20.8.3] - 2026-12-11
 
 ### Fixed

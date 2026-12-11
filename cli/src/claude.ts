@@ -312,6 +312,16 @@ export async function validatePlugin(root: string): Promise<string | undefined> 
   return failures.length === 0 ? undefined : failures.join('\n\n')
 }
 
+export async function loadRefusal(root: string): Promise<string | undefined> {
+  const { exitCode, stdout, stderr } = await capture([claudeCode(), 'plugin', 'validate', root])
+  if (exitCode === 0) return undefined
+  const lines = stdout.split('\n')
+  const block = lines.slice(lines.findIndex((line) => /^✘ Found \d+ errors?:/.test(line)) + 2)
+  const end = block.findIndex((line) => line.trim() === '')
+  const reasons = (end === -1 ? block : block.slice(0, end)).map((line) => line.trim()).filter((line) => line.startsWith('❯ '))
+  return reasons.map((line) => line.slice(2)).join('\n') || stderr.trim() || stdout.trim()
+}
+
 export function testPlugin(root: string): Promise<Captured> {
   return capture([claudeCode(), 'plugin', 'test', root])
 }

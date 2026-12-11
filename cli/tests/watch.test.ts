@@ -48,6 +48,22 @@ test.concurrent("cmod watch hears a linked mod's change through the file system,
   watching.child.kill()
 })
 
+test.concurrent("cmod watch names a linked mod Claude Code refuses to load in build-failures.json, with Claude Code's reason, and reloads no session, though its hooks module bundles", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'Developer/demo-checkout')
+  await writeFiles(root, demoHooks)
+  await writeLinked(home, root)
+  const failuresChanged = await storeChanges(home, 'buildFailures')
+  const watching = await watchingFolders(home, root)
+
+  await writeFiles(root, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', skills: './gone' }) })
+  await failuresChanged()
+
+  expect(JSON.parse(await readFile(store(home, 'build-failures.json'), 'utf8'))).toEqual({ demo: 'Claude Code refuses to load demo: skills: Path not found: ./gone. The runtime loader will report this as a load failure.' })
+  expect(existsSync(store(home, 'plugins-changed'))).toBe(false)
+  watching.child.kill()
+})
+
 const programBuild = `touch ".$(printf '%016x' $$)-00000000.bun-build"; echo built >> "$HOME/builds"; mkdir -p dist && if grep -q broken message; then echo "error: expected ;" >&2; exit 1; fi; for machine in $CMOD_MACHINES; do printf '#!/bin/sh\\necho %s\\n' "$(cat message)" > dist/hello-$machine; done`
 
 async function linkedProgramMod(home: string): Promise<string> {

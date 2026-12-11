@@ -529,6 +529,22 @@ test('cmod check validates the release cmod publish builds, so a path plugin.jso
   expect(listed.exitCode).toBe(0)
 })
 
+test('cmod check fails a checkout Claude Code refuses to load as cmod link loads it, with Claude Code\'s reason, though its release passes', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', skills: './skills' }),
+    'package.json': JSON.stringify({ name: 'demo', files: ['src'] }),
+    'src/count.ts': 'export const count = 1\n',
+  })
+
+  const checked = await cmod(home, 'check', root)
+
+  expect(checked.stdout).toContain('Loading the checkout…\n✘ Claude Code refuses to load this checkout, which cmod link and claude --plugin-dir load as it is:\n      skills: Path not found: ./skills. The runtime loader will report this as a load failure.\n')
+  expect(checked.exitCode).toBe(1)
+})
+
 test('cmod check fails a "files" entry that matches no file in the mod', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')

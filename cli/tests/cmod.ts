@@ -89,6 +89,7 @@ case "$*" in
   "plugin marketplace update "*"-linked"|"plugin marketplace update cmod-releases") ;;
   "plugin install cmod@"*" --json"|"plugin install "*"-linked --json"|"plugin uninstall "*"-linked --json"|"plugin install "*"@cmod-releases --json"|"plugin uninstall "*"@cmod-releases --json") echo '{"outcome":"ok","message":"Installed '"$3"'"}' ;;
   "plugin validate "*" --strict") "${process.execPath}" -e '${validates}' "$3" ;;
+  "plugin validate "*) "${process.execPath}" -e '${validates}' "$3/.claude-plugin/plugin.json" ;;
   "plugin "*) exit 1 ;;
   *)
     echo "$*" >> "$HOME/claude-sessions"
