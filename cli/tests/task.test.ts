@@ -14,7 +14,7 @@ const backgroundClaude = `#!/bin/sh
 case "$1" in
   --bg)
     printf '%s\\n' "$@" > "$HOME/bg-args"
-    printf '%s\\n%s\\n' "$PWD" "\${CLAUDE_CODE_SESSION_ID-unset}" > "$HOME/bg-place"
+    printf '%s\\n%s\\n%s\\n' "$PWD" "\${CLAUDE_CODE_SESSION_ID-unset}" "\${CMOD_MOD-unset} \${CMOD_PROGRAM-unset} \${CMOD_DATA-unset}" > "$HOME/bg-place"
     echo 'backgrounded · 1a2b3c4d'
     ;;
   agents) echo '[{"pid":4242,"id":"1a2b3c4d","cwd":"/work","kind":"background","sessionId":"${sessionId}","name":"Upgrade","status":"running","state":"working"}]' ;;
@@ -29,9 +29,11 @@ async function backgroundHome(files: (home: string) => Record<string, string> = 
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '', ...files(home) })
   await rm(join(home, 'bin/hc'))
-  await startCmodWith(home, { PATH: homePath(home) }, 'serve').firstLine()
+  await startCmodWith(home, { PATH: homePath(home), ...asCmodProgramRuns(home) }, 'serve').firstLine()
   return home
 }
+
+const asCmodProgramRuns = (home: string) => ({ CMOD_MOD: 'cmod', CMOD_PROGRAM: 'cmod', CMOD_DATA: join(home, '.local/share/cmod/data/cmod') })
 
 const withoutHerdrCore = (home: string) => ({ CLAUDE_CODE_SESSION_ID: 'starter', PATH: homePath(home) })
 
@@ -39,7 +41,7 @@ const tasksOf = async (home: string, session: string) => JSON.parse((await cmodW
 
 const lines = async (home: string, file: string) => (await readFile(join(home, file), 'utf8')).trimEnd().split('\n')
 
-test('cmod task start on a computer without herdr-core runs claude --bg named with the task title and with the starting session in --settings env, resolves the short id through claude agents, and prints the task', async () => {
+test('cmod task start on a computer without herdr-core runs claude --bg named with the task title, with the starting session in --settings env and none of the cmod program variables of cmod serve, resolves the short id through claude agents, and prints the task', async () => {
   const home = await backgroundHome()
 
   const started = await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--agent', 'Explore', '--model', 'haiku', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
@@ -51,7 +53,7 @@ test('cmod task start on a computer without herdr-core runs claude --bg named wi
   expect(JSON.parse(started.stdout)).toEqual({ id: sessionId, ...task })
   expect(args).toEqual(['--bg', '--agent', 'Explore', '--model', 'haiku', '--name', 'Upgrade', '--settings', settings, '--', 'Upgrade every dependency.'])
   expect(JSON.parse((JSON.parse(settings) as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toEqual({ session: 'starter', ...task, settings: { agentType: 'Explore', isBackground: true } })
-  expect(await lines(home, 'bg-place')).toEqual([join(home, 'work'), 'unset'])
+  expect(await lines(home, 'bg-place')).toEqual([join(home, 'work'), 'unset', 'unset unset unset'])
 })
 
 test('cmod task start puts each --metadata entry in CMOD_TASK beside the starting session, so the new session records its parent and metadata, and refuses an entry name no mod could have', async () => {
@@ -377,7 +379,7 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect([forked.stderr, JSON.parse(forked.stdout)]).toEqual(['', { id: sessionId, title: 'Try SQL', forkedFrom: 'starter', model: 'opus', openedBy: '', openedAt: expect.any(String), isBackground: true }])
   expect(args).toEqual(['--bg', '--resume', args[2] ?? '', '--model', 'opus', '--effort', 'low', '--name', 'Try SQL', '--settings', args[10] ?? '', '--', 'Rebuild this on SQL.'])
   expect(JSON.parse((JSON.parse(args[10] ?? '{}') as { env: { CMOD_TASK: string } }).env.CMOD_TASK)).toMatchObject({ settings: { effort: 'low', isBackground: true } })
-  expect(await lines(home, 'bg-place')).toEqual([work, 'unset'])
+  expect(await lines(home, 'bg-place')).toEqual([work, 'unset', 'unset unset unset'])
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 

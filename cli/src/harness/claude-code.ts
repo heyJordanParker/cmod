@@ -13,7 +13,7 @@ import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, 
 import { exportFormat, exportVersion } from '../launch.js'
 import { observe } from '../observer.js'
 import { writeAtomically } from '../files.js'
-import { capture, cmodArgv, isAlive } from '../process.js'
+import { capture, cmodArgv, isAlive, sessionEnvironment } from '../process.js'
 import { configRoot } from '../settings.js'
 import { relocate, type Roots as Relocated } from './relocate.js'
 
@@ -203,7 +203,7 @@ export async function trustFolder(given: string): Promise<void> {
 }
 
 export async function detach(args: readonly string[], cwd: string): Promise<string> {
-  const { exitCode, stdout, stderr } = await capture([claudeCode(), '--bg', ...args], { cwd, env: { ...process.env, CLAUDE_CODE_SESSION_ID: undefined } })
+  const { exitCode, stdout, stderr } = await capture([claudeCode(), '--bg', ...args], { cwd, env: sessionEnvironment() })
   const printed = `${stdout}${stderr}`.trim()
   if (exitCode !== 0) throw new Error(`claude --bg exited ${exitCode}${printed === '' ? '' : `:\n${printed.split('\n').slice(-5).join('\n')}`}`)
   const short = /backgrounded · (\S+)/.exec(printed)?.[1]

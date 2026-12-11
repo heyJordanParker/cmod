@@ -89,6 +89,12 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
   }
 }
 
+const programVariables = ['CMOD_MOD', 'CMOD_PROGRAM', 'CMOD_SESSION', 'CMOD_DATA', 'CMOD_CACHE', 'CMOD_TAILNET_NAME', 'CMOD_TAILNET_LOGIN']
+
+export function sessionEnvironment(): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !programVariables.includes(name) && name !== 'CLAUDE_CODE_SESSION_ID'))
+}
+
 let accountShell: Promise<string> | undefined
 
 export async function inLoginShell(argv: readonly string[]): Promise<string[]> {

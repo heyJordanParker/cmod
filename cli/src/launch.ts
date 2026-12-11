@@ -11,7 +11,7 @@ import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { installDevelopmentProgram } from './program.js'
 import { runningOf } from './running.js'
-import { capture, inLoginShell } from './process.js'
+import { capture, inLoginShell, sessionEnvironment } from './process.js'
 import { takeLock } from './store.js'
 
 export type Harness = {
@@ -167,7 +167,7 @@ export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>,
 
 async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<string> {
   if (spec.isDetached === true) {
-    const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...process.env, ...spec.env } })
+    const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...sessionEnvironment(), ...spec.env } })
     const id = stdout.trim().split('\n').at(-1)?.trim()
     if (exitCode !== 0 || id === undefined || id === '') throw new Error(`${spec.program} exited ${exitCode} and printed no session id: ${(stderr || stdout).trim().split('\n').slice(-5).join('\n')}`)
     return id
