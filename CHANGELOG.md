@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.9.3] - 2026-12-11
+
+### Fixed
+
+- A session starts its mods faster. The cmod plugin read every mod's folders, records, services, and Log again each time a mod told its parts, about six times while a session started, even with Settings closed. It now reads them once at its start and again only while Settings shows. In a forked session the first prompt came about 5 seconds sooner.
+
 ## [20.9.2] - 2026-12-11
 
 ### Fixed

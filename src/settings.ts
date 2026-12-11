@@ -288,23 +288,26 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
       return [cmod, ...views.sort((left, right) => left.name.localeCompare(right.name))]
     }
 
-    let isStale = true
+    let isStale = false
 
-    const fillAll = async () => {
+    let isFilled = false
+
+    const reload = async () => {
       isStale = false
-      await Promise.all(mod.state.memory.views.map(fill))
-    }
-
-    const refresh = async () => {
       const failed = (what: string) => (error: unknown) => void (mod.state.session.notice = `${what} did not load: ${messageOf(error)}`)
       await load().then((views) => void (mod.state.memory.views = views), failed('The mods'))
       await readLog(mod).then((log) => void (mod.state.memory.log = log), failed('The Log'))
       await readPreferences(mod).then((preferences) => void (mod.state.memory.preferences = preferences), failed('The preferences'))
-      if (isShown()) await fillAll()
+      isFilled = isShown()
+      if (isFilled) await Promise.all(mod.state.memory.views.map(fill))
+    }
+
+    const refresh = async () => {
+      if (isShown()) await reload()
       else isStale = true
     }
 
-    void refresh()
+    void reload()
 
     const act = (task: () => Promise<string | undefined>): Promise<void> =>
       task()
@@ -497,7 +500,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
       draw(columns, isFocused, surface) {
         const { views } = mod.state.memory
         if (views.length === 0) return Text({ dimColor: true, children: mod.state.session.notice ?? 'Reading your mods…' })
-        if (isStale && isShown()) void fillAll()
+        if (isShown() && (isStale || !isFilled)) void reload()
         const view = selectedView()
         return view === undefined ? modList(views) : detail(view, columns, isFocused, surface)
       },
@@ -514,7 +517,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
         return true
       },
       async show(name, section, params) {
-        await refresh()
+        await reload()
         const view = mod.state.memory.views.find((each) => each.name === name)
         if (view === undefined) throw new Error(`${name} is not a mod cmod set up.`)
         mod.state.session.selected = name
