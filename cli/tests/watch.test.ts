@@ -323,7 +323,7 @@ function recording(root: string) {
   const changes = linkedChanges(new Map(), {
     failures: async (failures) => void failed.push(Object.fromEntries(failures)),
     changed: async (linked) => void marks.push(linked),
-  })
+  }, async () => undefined)
   const observer = observe({
     folders: () => [],
     isRecursive: true,

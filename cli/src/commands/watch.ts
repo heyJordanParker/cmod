@@ -117,6 +117,7 @@ export type LinkedChanges = { changed(folder: string, files: ReadonlyMap<string,
 export function linkedChanges(
   failures: Map<string, string>,
   written: { failures(failures: ReadonlyMap<string, string>): Promise<void>; changed(linked: { readonly mod: string; readonly at: number }): Promise<void> },
+  refusalOf: (folder: string) => Promise<string | undefined>,
 ): LinkedChanges {
   const timers = new Map<string, Timer>()
   const failing = new Set<Timer>()
@@ -149,7 +150,7 @@ export function linkedChanges(
       attempts.set(folder, attempt)
       if (program !== undefined && (retried !== undefined || (await buildReadsAny(program, sources.map(([file]) => join(plugin.root, file)))))) programsDue.add(folder)
       await bundledHooks(folder)
-      const refusal = await loadRefusal(folder)
+      const refusal = await refusalOf(folder)
       if (refusal !== undefined) throw new Error(`Claude Code refuses to load ${name}: ${refusal}`)
       if (program !== undefined && programsDue.has(folder)) {
         await installProgram(program, plugin.version, progress)
@@ -217,7 +218,7 @@ export async function run(argv: string[]): Promise<number> {
   await relinkPluginFolders()
   const observers = new Map<string, Observer>()
   const failures = new Map(Object.entries(((await readJson(buildFailuresPath(storeFolder(process.env)))) ?? {}) as Record<string, string>))
-  const changes = linkedChanges(failures, { failures: writeFailures, changed: markPluginsChanged })
+  const changes = linkedChanges(failures, { failures: writeFailures, changed: markPluginsChanged }, loadRefusal)
   let watched: string | undefined
 
   const follow = async () => {
