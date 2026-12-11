@@ -7,11 +7,13 @@ import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
+import { cmod, deleteTemporaryHomes, temporaryHome } from './cmod.js'
 
 const folders: string[] = []
 
 afterAll(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
+  await deleteTemporaryHomes()
 })
 
 const device = '6649fe3715ce42ba91d9ea8ff5b8f67f'
@@ -515,4 +517,18 @@ test('a Board read from files fires no schedule', async () => {
   expect((await read.thread(null, root.id, {})).replies).toEqual([])
   expect(await read.schedules(null, {})).toMatchObject([{ sent: 0, state: 'pending' }])
   expect(await filesOf(copy)).toEqual(kept)
+})
+
+test("cmod board --store takes every query field of a read as --cli-input-json, and a flag overrides the same field", async () => {
+  const { board, store } = await boardOn()
+  await board.tasksCreate(lead, 'work', 'migrate the schema')
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  const home = await temporaryHome()
+
+  const latest = await cmod(home, 'board', 'tasks', '--store', store, '--device', device, '--json', '--cli-input-json', '{"latest":true,"limit":5}', '--limit', '1')
+  const refused = await cmod(home, 'board', 'tasks', '--store', store, '--device', device, '--cli-input-json', '[1]')
+
+  expect([latest.exitCode, latest.stderr]).toEqual([0, ''])
+  expect((JSON.parse(latest.stdout) as BoardTasks).tasks.map((each) => each.id)).toEqual([task.id])
+  expect(refused.stderr).toBe('cmod board: --cli-input-json takes a JSON object of the query\'s fields, such as {"latest":true}, got: [1]\n')
 })

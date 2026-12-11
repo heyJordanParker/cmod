@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { engineOf } from '../../src/runtime/engine.js'
 import type { Args, Caught, Frozen } from 'claude-code'
 import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
@@ -15,7 +16,7 @@ import { partMethods } from '../../src/runtime/ui.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { createConversation, emptyConversation, type SessionData, type TaskData } from '../../src/session/conversation.js'
+import { createConversation, emptyConversation, type ConversationState, type SessionData, type TaskData } from '../../src/session/conversation.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -333,6 +334,24 @@ test("a message between sessions that reaches a session mid-turn is accepted at 
 
   expect(accepted).toEqual({ value: null })
   expect(beforeTurnEnd).toEqual([])
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
+})
+
+test("mail that reaches an idle session is accepted at once and enters only once the cmod plugin's hold settles, so every mod has started before Claude reads it", async () => {
+  let startEveryMod = () => {}
+  const everyModStarted = new Promise<void>((resolve) => (startEveryMod = resolve))
+  const tested = testMod(defineMod({ name: 'cmod', setup: (mod) => engineOf(mod).holdMailUntil(() => everyModStarted) }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+
+  const accepted = await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
+  await tested.settle()
+  const whileStarting = tested.calls.filter((call) => call.call === 'prompt.submit')
+  startEveryMod()
+  await tested.settle()
+
+  expect(accepted).toEqual({ value: null })
+  expect(whileStarting).toEqual([])
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
@@ -1886,6 +1905,23 @@ test("a session tells cmod serve its status at each main-agent tool call that op
   expect(here.reported).toEqual([])
 })
 
+test("a mod's metadata change on a running session tells a metadata Change, so another session reads it without polling", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const here = await connected(serve, 'here')
+  const changes: unknown[] = []
+  const emit = serve.routing.interfaces.emit.bind(serve.routing.interfaces)
+  serve.routing.interfaces.emit = (name, event, payload, args) => {
+    if (name === sessionsInterface && (payload as { part?: unknown }).part === 'metadata') changes.push(payload)
+    emit(name, event, payload, args)
+  }
+
+  await serve.routing.call(SessionId.parse('here'), 'update', { metadata: { stage: 'review' } }, { caller: 'inbox' })
+  await settled(here)
+
+  expect(changes).toEqual([{ session: 'here', part: 'metadata', sequence: expect.any(String) }])
+  expect(here.reported).toEqual([])
+})
+
 test("a main-agent tool call sends the session's own cmod plugin no $/on, because it hears only the tasks and goal Changes of its session", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const polled: string[] = []
@@ -2652,6 +2688,25 @@ test("a session started with effort high records its settings in its metadata ro
 
   expect(await startedRow(launched)).toEqual([{ effort: 'high' }])
   expect(await startedRow(undefined)).toEqual([undefined])
+})
+
+test("a fork cmod launched resumes its copy and records the metadata it was started with once, and a restart of the cmod plugin keeps what a mod changed since", async () => {
+  const forkRows = async (stored: ConversationState | null) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? stored : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.settings.read = async () => ({ env: { CMOD_TASK: JSON.stringify({ session: '', title: 'Copy', forkedFrom: 'source-session', openedBy: '', openedAt: '2026-12-11T10:00:00.000Z', isBackground: true, metadata: { totalrecall: { copyOf: 'source-session' } } }) } })
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'fork-session', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
+  }
+  const recorded = { harness: claudeCodeHarness, forkedFrom: SessionId.parse('source-session'), isHeadless: false, metadata: { totalrecall: { copyOf: 'source-session' }, demo: { step: 2 } } }
+
+  expect(await forkRows(null)).toEqual([{ harness: claudeCodeHarness, forkedFrom: SessionId.parse('source-session'), isHeadless: false, metadata: { totalrecall: { copyOf: 'source-session' } } }])
+  expect(await forkRows({ ...emptyConversation(SessionId.parse('fork-session')), metadata: recorded })).toEqual([])
 })
 
 test("a resumed session's background tasks from its earlier process end as killed, and it lists background work only while Claude Code still runs one", async () => {

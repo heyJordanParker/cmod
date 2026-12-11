@@ -379,6 +379,31 @@ test('publish --dry-run bundles the hooks module into one file, and leaves out .
   expect(result.stdout).toContain(`and ${tree} to its release branch. Nothing was pushed:`)
 })
 
+test("publish ships @cmodjs/core's vendored libraries as their own files beside the bundle, as built, so a mod that styles replies stays under Claude Code's 1 MB limit for each hooks file", async () => {
+  const home = await temporaryHome()
+  const reader = 'export const shout=(n)=>n.toUpperCase();\n'
+  const root = await committedHooksMod(home, {
+    'node_modules/@cmodjs/core/vendor-markdown.js': reader,
+    'node_modules/@cmodjs/core/ui/markdown.js': "import { shout } from '../vendor-markdown.js'\nexport const loud = (text) => shout(text)\n",
+    'src/greet.ts': "import { loud } from '../node_modules/@cmodjs/core/ui/markdown.js'\nexport async function greet($, e, next) {\n  await $.ui.toast(loud('hello'))\n  return next(e)\n}\n",
+  })
+
+  const result = await cmod(home, 'publish', root, '--dry-run')
+
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  const [archive = ''] = result.stdout.split('\n').filter((line) => line.startsWith('  /')).map((line) => line.trim())
+  const entries = (await new Response(spawned(['unzip', '-Z1', archive], { stdout: 'pipe' }).stdout).text()).split('\n').filter((entry) => entry !== '' && !entry.endsWith('/'))
+  expect(entries).toContain('hooks/cmod-vendor-markdown.js')
+  expect(await zipText(archive, 'hooks/cmod-vendor-markdown.js')).toBe(reader)
+  expect(await zipText(archive, 'hooks/register.js')).toContain('from "./cmod-vendor-markdown.js"')
+  const { register } = (await import(join(dirname(archive), 'release', 'hooks', 'register.js'))) as { register: (on: (event: string, hook: (...args: unknown[]) => Promise<unknown>) => void) => void }
+  const hooks: Record<string, (...args: unknown[]) => Promise<unknown>> = {}
+  register((event, hook) => void (hooks[event] = hook))
+  const toasts: string[] = []
+  await hooks['session.start']?.({ ui: { toast: async (text: string) => void toasts.push(text) } }, 'started', async (e: unknown) => e)
+  expect(toasts).toEqual(['HELLO'])
+})
+
 test('publish writes a control character in the bundle as a \\u escape, so a reader sees it', async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home, { 'src/greet.ts': "export async function greet($, e, next) {\n  await $.ui.toast('delete\u007f')\n  return next(e)\n}\n" })

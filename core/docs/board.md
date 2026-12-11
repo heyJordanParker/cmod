@@ -34,6 +34,8 @@ A computer that does not answer leaves its threads out of a list, and the list n
 | `board.threads(query?)` | One summary for each thread that matches the filters, the newest last. |
 | `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. |
 
+A label filter is `key`, `key=value`, or `key=a|b`, and a reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
+
 ## Schedules
 
 `board.schedule(target, input)` posts later, once or on a repeat, as the session that made it. `target` is a channel, or `{ re }` for a thread. `input` says when, with one of `in`, `at`, `every`, or `cron`, such as `{ text: 'standup', cron: '0 9 * * 1-5' }`, and `until`, `for`, or `times` stop a repeat. `run` posts what a command prints at each send, run in `folder`.
@@ -127,6 +129,8 @@ cmod board tasks --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f
 ```
 
 `read`, `tasks`, `inbox`, and `schedules` take `--store`. Every other command refuses it.
+
+Those four reads also take `--cli-input-json <json>`, an object of the query's fields, as the AWS CLI's flag of that name does, so a program reads with any field the Board's query holds, such as `{"latest":true}` for `tasks`. A flag overrides the same field.
 
 ## Errors
 

@@ -186,6 +186,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   sessions: () => [],
   session: () => undefined,
   search: () => [],
+  indexed: async () => undefined,
   read: (_session, part) => (part === 'goal' ? { text: '' } : part === 'state' ? null : []),
   export: (session) => Promise.reject(notHere(session)),
   import: () => Promise.reject(new Error('This fake computer imports no session.')),
@@ -246,6 +247,7 @@ export function fakeServe(
         return (await answer('sessions')({ everyProject: true }, registeredSession, told)).find((each) => each.id === session)
       },
       search: (...args) => answer('search')(...args),
+      indexed: (...args) => answer('indexed')(...args),
       read: (...args) => answer('read')(...args),
       export: (...args) => answer('export')(...args),
       import: (...args) => answer('import')(...args),

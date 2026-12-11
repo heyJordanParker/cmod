@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Args, Frozen } from 'claude-code'
-import { defineMod, DeviceId, process, providers, sessions } from '../../src/mod.js'
+import { defineMod, DeviceId, process, Prompt, providers, Reply, sessions } from '../../src/mod.js'
 import { ProcessId, SessionId } from '../../src/ids.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
@@ -303,6 +303,15 @@ test('a beforeMail listener answers a refusal or a new text, and an onMail liste
   expect(heard).toEqual([{ ...arrived, deliveredAt: '2026-12-11T10:00:01.000Z' }])
 })
 
+test('a session sessions.start started in a folder reads the agent type it was started as, before its transcript holds it', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
+  await tested.start()
+
+  const started = await sessions.start({ cwd: '/work/app', title: 'Review the release', agentType: 'cto' })
+
+  expect((await sessions.get(started.id)).agentType).toBe('cto')
+})
+
 test('a beforeMail listener awaits sessions.start for a fork and redirects the mail to it', async () => {
   const tested = testMod(
     defineMod({
@@ -397,7 +406,7 @@ test('sessions.current.agentType keeps the agent type the mod read at its start 
   expect(sessions.current.agentType).toBe('reviewer')
 })
 
-test("a beforeToolCall listener is still asked inside the cmod plugin's hook, where an awaited sessions call is skipped", async () => {
+test('a beforeToolCall listener may await a sessions call, because the cmod plugin asks it outside its own call and takes the answer as a reply', async () => {
   const outcomes: string[] = []
   const tested = testMod(
     defineMod({
@@ -414,7 +423,23 @@ test("a beforeToolCall listener is still asked inside the cmod plugin's hook, wh
 
   await tested.raise.beforeToolCall({ name: 'Bash', input: { command: 'ls' }, callId: 'toolu_1' })
 
-  expect(outcomes).toEqual(['cmod did not answer in time, so Claude Code went on without it.'])
+  expect(outcomes).toEqual(['answered'])
+})
+
+test("a beforeTurnEnd listener may await the turn's messages and refuse on what the reply says", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeTurnEnd(async (turn) => ((await turn.messages()).some((message) => message.type === Reply && message.text.includes('TODO')) ? { refuse: 'Finish the TODO first.' } : undefined))
+      },
+    }),
+  )
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Rename the pane' })
+  await tested.add({ type: Reply, text: 'Renamed it. TODO: tests.' })
+
+  expect(await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false, last_assistant_message: 'Renamed it. TODO: tests.' } as never)).toEqual({ block: 'Finish the TODO first.' })
 })
 
 test("testMod's sessions option gives sessions.current its process", async () => {

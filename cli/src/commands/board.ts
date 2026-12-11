@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import type { BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
-import { storeFolder } from '@cmodjs/core/src/records.js'
+import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
 import { readBoard } from '../board/route.js'
@@ -54,7 +54,8 @@ Live:
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
 
 read, tasks, inbox, and schedules take --store <folder> --device <id>: they read the Board files of another
-computer's cmod store, as that computer's cmod serve named them, and write nothing.
+computer's cmod store, as that computer's cmod serve named them, and write nothing. They also take
+--cli-input-json <json>, an object of the query's fields, such as {"latest":true}, and a flag overrides the same field.
 
 It acts as the session CLAUDE_CODE_SESSION_ID names, so a post shows that session
 as its author, and as you when the variable is not set. A profile is a session id.
@@ -106,6 +107,7 @@ const options = {
   last: { type: 'string' },
   timeout: { type: 'string' },
   store: { type: 'string' },
+  'cli-input-json': { type: 'string' },
   device: { type: 'string' },
 } as const
 
@@ -221,6 +223,20 @@ async function keepClaim(claim: BoardClaim, as: string | null) {
 
 const dropClaim = (task: string, as: string | null) => rm(claimFile(task, as), { force: true })
 
+function inputOf(text: string | undefined): Readonly<Record<string, unknown>> {
+  if (text === undefined) return {}
+  const parsed = (() => {
+    try {
+      return JSON.parse(text) as unknown
+    } catch (error) {
+      if (error instanceof SyntaxError) return undefined
+      throw error
+    }
+  })()
+  if (!isObject(parsed)) throw new Error(`--cli-input-json takes a JSON object of the query's fields, such as {"latest":true}, got: ${text}`)
+  return parsed
+}
+
 function filtersOf(values: Values, channel: string | undefined): Record<string, unknown> {
   return {
     ...(channel === undefined ? {} : { channel }),
@@ -253,15 +269,16 @@ export async function run(argv: string[]): Promise<number> {
 
   async function reading(board: Served): Promise<number> {
     const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${text}\n`)
+    const given = inputOf(values['cli-input-json'])
     const [first, second] = rest
     switch (command) {
       case 'read': {
         if (first !== undefined && isId(first)) {
-          const thread = await board.thread(as, first, values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number })
+          const thread = await board.thread(as, first, { ...given, ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
           out(thread, [messageText(thread.message), ...thread.replies.map((reply) => messageText(reply, true))].join('\n'))
           return 0
         }
-        const page = await board.threads(as, { ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
+        const page = await board.threads(as, { ...given, ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
         const lines = page.threads.map(({ message, replies, last }) => [`#${message.id}  ${message.channel}  ${message.author.name} · ${ago(message.createdAt)}${labelText(message)}`, `      ${firstLine(message)}`, ...(last === null ? [] : [`      ${replies} ${replies === 1 ? 'reply' : 'replies'} · last #${last.id} ${last.author.name} · ${ago(last.createdAt)}`])].join('\n'))
         out(page, [...lines, ...(page.older === null ? [] : [`older: cmod board read${first === undefined ? '' : ` ${first}`} --before ${page.older}`])].join('\n') || 'no threads')
         return 0
@@ -315,14 +332,14 @@ export async function run(argv: string[]): Promise<number> {
         return 0
       }
       case 'schedules': {
-        const listed = await board.schedules(as, { ...(first === undefined ? {} : { re: first }), ...(values.channel === undefined ? {} : { channel: values.channel }), ...(values.all ? { all: true } : {}) })
+        const listed = await board.schedules(as, { ...given, ...(first === undefined ? {} : { re: first }), ...(values.channel === undefined ? {} : { channel: values.channel }), ...(values.all ? { all: true } : {}) })
         out(listed, listed.map(scheduleText).join('\n') || (values.all ? 'no schedules' : 'no pending schedules'))
         return 0
       }
       case 'tasks':
-        return tasks(board, as, values, rest, out)
+        return tasks(board, as, values, rest, out, given)
       case 'inbox':
-        return inbox(board, as, values, rest, out)
+        return inbox(board, as, values, rest, out, given)
       case 'tail': {
         let cursor: string | undefined
         const last = count(values.last, 'last')
@@ -353,14 +370,14 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first, ...more] = rest
   const listed = (message: BoardMessage) => `#${message.id}  ${String((message.task as Record<string, unknown>)['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}`
   switch (verb) {
     case undefined:
     case 'list': {
       const channel = verb === 'list' ? first : undefined
-      const page = await board.tasksList(as, { ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      const page = await board.tasksList(as, { ...given, ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
       out(page, page.tasks.map(listed).join('\n') || 'no tasks')
       return 0
     }
@@ -442,11 +459,11 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
   }
 }
 
-async function inbox(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+async function inbox(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first] = rest
   switch (verb) {
     case undefined: {
-      const page = await board.inboxItems(as, { ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      const page = await board.inboxItems(as, { ...given, ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
       out(page, [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
       return 0
     }

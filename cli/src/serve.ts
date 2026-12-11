@@ -116,7 +116,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(kept), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
     }
     await appendFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
-    indexing.mark(session)
+    if (changes.metadata === undefined) indexing.mark(session)
+    else {
+      await index.indexSessions([session])
+      routing.changed({ session, part: 'metadata' })
+    }
     return null
   }
 
@@ -192,7 +196,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
     const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
-    launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }) })
+    launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(started.agentType === undefined ? {} : { agentType: started.agentType }), ...(task.forkedFrom === undefined && task.fork === undefined ? {} : { forkedFrom: SessionId.parse(task.forkedFrom ?? task.fork?.source) }) })
     await refreshRunning()
     return started
   }
@@ -311,11 +315,21 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const hearBoards = () =>
     (hearingBoards = hearingBoards
       .then(async () => {
-        const others = (await otherBoards()).filter((provider) => provider.mod === cmodPluginName)
+        const others = await otherBoards()
+        const devices = others.filter((provider) => provider.mod === cmodPluginName)
+        const mods = others.filter((provider) => provider.mod !== cmodPluginName)
         const replaced = boardsHeard
-        boardsHeard = await Promise.all(others.map((provider) => routing.providers.hear(listeningOf(boardInterface, 'on', 'Change', [], undefined), provider, () => board.heard(deviceKeyOf(provider.device?.id ?? '')))))
+        boardsHeard = await Promise.all([
+          ...devices.map((provider) => routing.providers.hear(listeningOf(boardInterface, 'on', 'Change', [], undefined), provider, () => board.heard(deviceKeyOf(provider.device?.id ?? '')))),
+          ...mods.map((provider) =>
+            routing.providers.hear(listeningOf(boardInterface, 'on', 'Event', [], undefined), provider, (event) => {
+              routing.interfaces.emit(boardInterface, 'Event', event)
+              board.heard()
+            }),
+          ),
+        ])
         for (const each of replaced) each.remove()
-        for (const provider of others) board.heard(deviceKeyOf(provider.device?.id ?? ''))
+        for (const provider of devices) board.heard(deviceKeyOf(provider.device?.id ?? ''))
       })
       .catch(reportBoard))
   const routing = routeSessions({
@@ -366,9 +380,13 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
-        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true }) ?? launchedSession(session)
+        const launch = launchedSession(session)
+        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true }) ?? launch
         if (found === undefined) return undefined
-        return sessionData(found, here, visits, records, told)
+        return sessionData(launch === undefined || found.forkedFrom !== undefined || launch.forkedFrom === undefined ? found : { ...found, forkedFrom: launch.forkedFrom }, here, visits, records, told)
+      },
+      async indexed(session) {
+        await index.indexSessions([session])
       },
       search(text, options) {
         const project = typeof options['project'] === 'string' ? options['project'] : undefined

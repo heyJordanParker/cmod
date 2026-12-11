@@ -11,7 +11,7 @@ import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, settledAfterAbort } from './deadline.js'
 import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
-import type { Conversations } from './conversations.js'
+import type { Conversations, Replies } from './conversations.js'
 import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
@@ -82,6 +82,7 @@ export type ServeCmodPlugin = (served: {
   readonly parts: DrawnParts
   readonly markdownIn: UiArea<object>['markdownIn']
   readonly tellStylers: UiArea<object>['restyled']
+  readonly replies?: Replies
 }) => CmodPlugin
 
 type ModRuntime = {
@@ -1236,16 +1237,20 @@ async function createMod<State extends object, Declared extends Options>(definit
     client.redescribe(told)
     for (const { mod: to } of servedParts?.declared() ?? []) tellMetadata(to, told)
   })
+  const asking = new Map<string, AbortController>()
   const replyToAsk = async (ask: BeforeAsk, replyTo: string) => {
+    const cancel = new AbortController()
+    asking.set(replyTo, cancel)
     await new Promise<void>((resolve) => claude.clock.after(0, resolve))
-    const reply = await client.answerBefore(ask.session, ask.event, ask.change, new AbortController().signal, ask.process).then(
+    const reply = await client.answerBefore(ask.session, ask.event, ask.change, cancel.signal, ask.process).then(
       (value) => ({ replyTo, value: value ?? null }),
       (error: unknown) => {
         const refusal = client.failedBefore(ask.session, ask.event, ask.change, error instanceof Error ? error : new Error(messageOf(error)))
         return refusal === undefined ? { replyTo, error: messageOf(error) } : { replyTo, value: refusal }
       },
     )
-    await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.reply, input: reply }).catch((error: unknown) => report({ id: 'cmod:reply', message: 'Could not send the cmod plugin the answer of a listener', error }))
+    asking.delete(replyTo)
+    if (!cancel.signal.aborted) await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.reply, input: reply }).catch((error: unknown) => report({ id: 'cmod:reply', message: 'Could not send the cmod plugin the answer of a listener', error }))
   }
   router.add('cmod.call', async (e, next) => {
     if (e.to !== definition.name) return next(e)
@@ -1261,6 +1266,12 @@ async function createMod<State extends object, Declared extends Options>(definit
     }
     if (e.method === conversationMethods.sessionMetadata && call.caller === cmodPluginName) {
       client.redescribe(e.input as ToldMetadata)
+      return { value: null }
+    }
+    if (e.method === conversationMethods.cancel && call.caller === cmodPluginName) {
+      const { replyTo } = e.input as { readonly replyTo: string }
+      asking.get(replyTo)?.abort(new Error(`${definition.name}: the cmod plugin cancelled this listener.`))
+      provided.cancel(replyTo)
       return { value: null }
     }
     const forProvider = call.caller === undefined ? undefined : provided.answer(e.method, e.input ?? {}, call.caller, next.signal)
@@ -1308,6 +1319,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     onStoreChange: (listener) => conversations?.onStoreChange(listener),
     storeChanged: (part) => conversations?.tellStore(part),
     onReloadPlugins: (reload) => conversations?.onReloadPlugins(reload),
+    holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...(servedParts === undefined ? {} : { parts: servedParts }),
   })
   const names = new Set<string>()

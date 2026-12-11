@@ -2,7 +2,7 @@ import type { InterfaceName, InterfaceProvider, Job } from '../mod.js'
 import { developmentPath, developmentProgramPath, instancePath, processTypes, type ProcessType } from '../records.js'
 import { cmodPluginName, isUnanswered } from '../runtime/dependencies.js'
 import { engineOf } from '../runtime/engine.js'
-import { interfaceMethods, programsInterface, type ProviderIdentity } from '../runtime/interfaces.js'
+import { interfaceMethods, programsInterface, providerHoldMs, type ProviderIdentity } from '../runtime/interfaces.js'
 import { cmodStore, isHeld } from '../runtime/programs.js'
 import { ifMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
@@ -118,11 +118,14 @@ export function program(options: {
     const providedHere = async (name: string): Promise<unknown> => {
       const deadline = (await claude.clock.now()) + provideWithinMs
       while (state !== 'fatal') {
+        const asked = await claude.clock.now()
         const own = await ownProvider(name).catch((error: unknown) => {
           if (isUnanswered(error)) return undefined
           throw error
         })
         if (own !== undefined) return own
+        const waited = (await claude.clock.now()) - asked
+        if (waited < providerHoldMs) await new Promise<void>((resolve) => claude.clock.after(providerHoldMs - waited, resolve))
         if ((await claude.clock.now()) >= deadline) throw new Error(`${mod.name}: the ${executable} program did not provide ${name} within ${provideWithinMs / 1000} s, and it is ${state}.`)
       }
       throw failure

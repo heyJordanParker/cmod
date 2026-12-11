@@ -199,7 +199,7 @@ type Connection = {
 - `close` ends the connection, and `cmod serve` drops the program's providers with it.
 - A program that only provides prints no address, so its job's `ready()` rejects once it runs. Its mod waits with the job's `provider(name)` instead, which resolves with that program's provider of `name` once the program provides it ([jobs.md](jobs.md#program)).
 
-A `cmod/Sessions` provider answers every method its type in the cmod plugin's types file names. Each method on one session takes the session's id first. For a session the provider does not hold, the method throws `NotHeld`, imported from `rpc.js`, so cmod asks the next provider, as a VS Code `FileSystemProvider` throws `FileSystemError.FileNotFound`. Its message is `This provider holds no session <id>.`, which the caller reads when no provider holds the session. Any other error ends the call with its message, and cmod asks no further provider:
+A `cmod/Sessions` provider answers every method its type in the cmod plugin's types file names. Each method on one session takes the session's id first. For a session the provider does not hold, the method throws `NotHeld`, imported from `rpc.js`, so cmod asks the next provider, as a VS Code `FileSystemProvider` throws `FileSystemError.FileNotFound`. Its message is `This provider holds no session <id>.`, which the caller reads when no provider holds the session. A `cmod/Board` provider names what it lacks as the second argument, as `new NotHeld(id, 'thread')`, whose message is `This provider holds no thread <id>.` Any other error ends the call with its message, and cmod asks no further provider:
 
 ```ts
 import { provide } from '@cmodjs/core/mod.js'

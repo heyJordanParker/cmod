@@ -4,7 +4,7 @@ import { chmod } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { program, type Program } from '@cmodjs/core/src/jobs/program.js'
-import { defineMod, providers, sessions } from '@cmodjs/core/src/mod.js'
+import { board, defineMod, providers, sessions } from '@cmodjs/core/src/mod.js'
 import { DeviceId, SessionId } from '@cmodjs/core/src/ids.js'
 import type { ProgramInstance } from '@cmodjs/core/src/records.js'
 import { interfaceListeners, interfaceServer, listeningOf, methodName, providersIn, type InterfaceListeners } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -259,6 +259,30 @@ test("a program that provides an interface through connect() asks a session mod'
   expect(line).toBe('provided')
   expect(rules?.mod).toBe('rulebook')
   expect(answers).toEqual([{ rules: { a: 'off' } }])
+})
+
+const ticketsProgram = `import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+const tickets = provide('cmod/Board', {
+  post: async (as, channel, input) => {
+    const message = { id: 'tickets:1', channel, text: input.text }
+    tickets.tell('Event', { cursor: '', type: 'message.posted', createdAt: 0, payload: { id: message.id, channel }, message })
+    return message
+  },
+})
+`
+
+test("each Board event a program that provides cmod/Board tells reaches a session's board.onEvent through cmod serve", async () => {
+  const home = await servedHome()
+  await writeFiles(home, { 'tickets.ts': ticketsProgram, 'bin/tickets-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/tickets.ts"\n` })
+  expect(await startCmod(home, 'program', 'tickets', '--no-wait', '--', 'tickets-provider').firstLine()).toBe('provided')
+  await sessionOn(home).start()
+  const heard = new Promise<unknown>((resolve) => board.onEvent({ type: 'message.posted' }, (event) => resolve(event.message?.text)))
+
+  await board.post('tickets:review', { text: 'approve the plan' })
+
+  expect(await heard).toBe('approve the plan')
 })
 
 test('a provider program that dies leaves providers at once, and a call to it fails at once, naming it', async () => {

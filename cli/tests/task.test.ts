@@ -381,6 +381,28 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
+test('a fork cmod sessions start just launched reads the session it copies, before Claude Code records the fork', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+
+  await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--json')
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', sessionId, '--condition', 'starting', '--json')
+
+  expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
+  expect(JSON.parse(waited.stdout)).toMatchObject({ id: sessionId, forkedFrom: 'starter' })
+})
+
+test('a session cmod sessions start just launched as an agent type reads that agent type, before its transcript holds it', async () => {
+  const home = await backgroundHome()
+
+  await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Review the release.', '--title', 'Review', '--cwd', join(home, 'work'), '--agent-type', 'cto', '--json')
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', sessionId, '--condition', 'starting', '--json')
+
+  expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
+  expect(JSON.parse(waited.stdout)).toMatchObject({ id: sessionId, agentType: 'cto' })
+})
+
 test('cmod sessions start --fork --device of another device takes a --cwd that device has, and a fork on the source device refuses one', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

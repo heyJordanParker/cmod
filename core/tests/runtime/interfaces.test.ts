@@ -11,6 +11,9 @@ import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
 import { testDevice } from '../../src/testing/fake-claude.js'
 import { memoryMail, retriesAtOnce, type Mailbox } from '../../src/testing/fake-serve.js'
+import { NotHeld } from '../../src/rpc.js'
+
+declare function setTimeout(run: () => void, ms: number): unknown
 
 declare module 'claude-code' {
   interface CmodInterfaces {
@@ -29,6 +32,7 @@ const noSessions: Computer = {
   sessions: () => [],
   session: () => undefined,
   search: () => [],
+  indexed: async () => undefined,
   read: () => [],
   export: () => Promise.reject(new Error('no session')),
   import: () => Promise.reject(new Error('no session')),
@@ -269,7 +273,7 @@ test("a provider's ask from inside its own beforeToolCall listener, which the cm
     if (ms === 0 && isHolding) {
       held.push(fire)
       heldOne()
-    } else if (ms === 0) void Promise.resolve().then(fire)
+    } else if (ms === 0) setTimeout(fire, 0)
     return { cancel: () => undefined }
   }
   const asks = () => tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { readonly method: string }).method === 'cmod:askProvided').length
@@ -278,6 +282,7 @@ test("a provider's ask from inside its own beforeToolCall listener, which the cm
   await isHeld
   const asksWhileHeld = asks()
   isHolding = false
+  await tested.settle()
   for (const fire of held.splice(0)) fire()
 
   expect(asksWhileHeld).toBe(0)
@@ -311,7 +316,10 @@ test("a mod's providers call from inside its own beforeToolCall listener, which 
   const answer = tested.raise.beforeToolCall({ name: 'Bash', input: { command: 'ls' } })
   await isHeld
   const listsWhileHeld = lists()
-  for (const fire of held.splice(0)) fire()
+  while (held.length > 0) {
+    for (const fire of held.splice(0)) fire()
+    await tested.settle()
+  }
   await answer
 
   expect(listsWhileHeld).toBe(0)
@@ -3144,6 +3152,26 @@ test('program(...).provider asks the cmod plugin again when a cmod:provider goes
   expect(await echo?.echo('ping')).toBe('heard ping')
 })
 
+test("a beforePrompt listener reaches its program's provider, because the cmod plugin asks the listener outside its own call", async () => {
+  let server: Program | undefined
+  const heard: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        server = mod.use(program({ command: ['echo-server'], singleInstance: true }))
+        sessions.current.beforePrompt(async (prompt) => void heard.push(String(await (await (server as Program).provider('demo/Echo')).echo(prompt.text))))
+      },
+    }),
+    { providers: [{ name: 'demo/Echo', mod: 'demo', program: 'echo-server', methods: { echo: (text) => `heard ${text}` } }] },
+  )
+  await tested.start()
+
+  await tested.raise.beforePrompt({ text: 'hi' })
+
+  expect(heard).toEqual(['heard hi'])
+})
+
 test("testMod's fake provider that the test removes leaves providers, and a call to it then fails as in a session", async () => {
   const tested = testMod(defineMod({ name: 'notes', setup: () => undefined }), { providers: [{ name: 'demo/Echo', mod: 'demo', program: 'echo', methods: { echo: (text) => text } }] })
   await tested.start()
@@ -4076,4 +4104,8 @@ test('a cmod/Sessions.export a caller cancels, and one whose caller leaves, abor
   expect(reported).toEqual([])
   await cancelled.close()
   serve.close()
+})
+
+test("NotHeld names what the provider does not hold, so a Board provider's refusal of a thread reads as a thread", () => {
+  expect([new NotHeld('s1').message, new NotHeld('inbox:9', 'thread').message]).toEqual(['This provider holds no session s1.', 'This provider holds no thread inbox:9.'])
 })

@@ -742,12 +742,12 @@ test.concurrent("update on a session a cmod plugin holds reaches that plugin as 
   expect(heardAll).toContainEqual({ action: 'update', input: { metadata: { effort: 'xhigh' } }, project: project(home), caller: 'anyhost' })
 })
 
-test.concurrent("update of metadata on an ended Claude Code session appends one metadata row chained after its last row under the caller's name, which the index then reads, and refuses a call with no caller", async () => {
-  const { home, folder, client, act, indexChanges, stop } = await servedHome()
-  const indexed = await indexChanges()
+test.concurrent("update of metadata on an ended Claude Code session appends one metadata row chained after its last row under the caller's name, tells a metadata Change once the index reads it, and refuses a call with no caller", async () => {
+  const { home, folder, client, act, stop } = await servedHome()
+  const changed = await serveChanges(home).listen('cmod/Sessions', { session: 'ended', part: 'metadata' })
 
   await act('update', 'ended', { metadata: { effort: 'xhigh' } }, { caller: 'anyhost' })
-  await indexed()
+  await changed()
   const described = await client.request<readonly { readonly id: string; readonly metadata: unknown }[]>('cmod/Sessions.sessions', [{ project: project(home), metadata: { anyhost: { effort: 'xhigh' } } }])
   const refused = await act('update', 'ended', { metadata: 1 }).catch((error: unknown) => (error as Error).message)
   const rows = readFileSync(join(home, folder, 'ended.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)

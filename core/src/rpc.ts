@@ -15,8 +15,8 @@ declare function clearTimeout(timer: unknown): void
 export type { Connection }
 
 export class NotHeld extends Error {
-  constructor(session: string) {
-    super(`This provider holds no session ${session}.`)
+  constructor(id: string, kind = 'session') {
+    super(`This provider holds no ${kind} ${id}.`)
   }
 }
 

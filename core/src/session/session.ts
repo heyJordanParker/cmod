@@ -215,7 +215,7 @@ export const waitConditions: readonly WaitCondition[] = ['starting', 'ready', 'r
 
 export type WaitOptions = { readonly condition?: readonly WaitCondition[]; readonly heldMs?: number; readonly timeoutMs?: number }
 
-export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail'
+export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail'
 
 export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart }
 

@@ -25,6 +25,7 @@ export type Engine = {
   readonly onStoreChange: (listener: (part: StorePart | undefined) => void) => void
   readonly storeChanged: (part: StorePart) => void
   readonly onReloadPlugins: (reload: () => Promise<void>) => void
+  readonly holdMailUntil: (started: () => Promise<void>) => void
 }
 
 const engines = new WeakMap<object, Engine>()

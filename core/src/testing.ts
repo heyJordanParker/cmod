@@ -364,7 +364,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const servedParts = serveParts({ claude: cmodClaude, router: cmodBeneath, report: reportPart, tellRefusedPress, widgets: { update: (mod, update) => void widgetsOf().then((served) => served.update(mod, update)) }, parts, tellStylers: () => undefined, tellUi: () => undefined, tellProviders: (names) => void Promise.all(names.map((named) => served.providersChanged(named))).catch(report) })
   servedParts.apply((_mod, requests) => applyRequests(requests))
   const after: Claude['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
-  const replies = createReplies(after)
+  const replies = createReplies(after, (_mod, replyTo) => void asCmodPlugin(() => callMod(conversationMethods.cancel, { replyTo })).catch(report))
   const report = (error: unknown) => reportPart('interfaces', 'A provider listener failed', error)
   const sessionMods = new Map<string, Providers>()
   const served = fake.serve.connect({
@@ -506,7 +506,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const starting = options.state as Record<string, object> | undefined
   const declared = Object.entries(definition.state ?? {}) as [string, object][]
   const state = Object.fromEntries(declared.map(([lifetime, values]) => [lifetime, { ...values, ...starting?.[lifetime] }])) as State
-  const lifecycle = createLifecycle<State, Declared>({ ...definition, state }, () => permissionRoutes, (options.options ?? {}) as PluginOptions, false, definition.name === cmodPluginName ? serveCmodPlugin : undefined)
+  const lifecycle = createLifecycle<State, Declared>({ ...definition, state }, () => permissionRoutes, (options.options ?? {}) as PluginOptions, false, definition.name === cmodPluginName ? (served) => serveCmodPlugin({ ...served, replies }) : undefined)
   let started: Promise<void> | undefined
   let isColorTold = false
   let deviceNoted: Promise<void> | undefined
@@ -552,11 +552,11 @@ export function testMod<State extends object, Declared extends Options = Options
   const cmodPlugin = createRouter()
   const askMod = async (event: BeforeEvent, change: SessionChange, signal?: AbortSignal) => {
     const process = event === Mail ? conversations.process() : undefined
-    const ask = async (replyTo?: string) => {
-      const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), ...(replyTo === undefined ? {} : { replyTo }) }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
+    const ask = async (replyTo: string) => {
+      const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), replyTo }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
       return calledAnswer(cmodPluginName, await asCmodPlugin(() => lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal)))
     }
-    return event === Mail ? replies.ask(name, conversationMethods.before, longestMs + callDeadline.ms, signal, ask) : ask()
+    return replies.ask(name, conversationMethods.before, longestMs + callDeadline.ms, signal, ask)
   }
   const decide =
     (cancel?: AbortSignal): Decide =>

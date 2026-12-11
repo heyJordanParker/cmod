@@ -50,6 +50,7 @@ export const conversationMethods = {
   changed: 'cmod:changed',
   before: 'cmod:before',
   reply: 'cmod:reply',
+  cancel: 'cmod:cancel',
   sessionColor: 'cmod:sessionColor',
   sessionMetadata: 'cmod:sessionMetadata',
   harnesses: 'cmod:harnesses',

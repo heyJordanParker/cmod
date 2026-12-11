@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
 import { callDeadline, listenerMs, longestMs } from './deadline.js'
-import { cmodPluginName, isNotInstalled } from './dependencies.js'
+import { cmodPluginName, isNoMethod, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
@@ -66,7 +66,7 @@ export type Replies = {
 
 export const isReplying = (answer: unknown) => isObject(answer) && answer['isReplying'] === true
 
-export function createReplies(after: Claude['clock']['after']): Replies {
+export function createReplies(after: Claude['clock']['after'], cancelled: (mod: string, replyTo: string) => void): Replies {
   const expected = new Map<string, Expected>()
   const waited = (slot: Expected, mod: string, method: string, ms: number, cancel: AbortSignal | undefined) => {
     let timer: { cancel(): void } | undefined
@@ -90,7 +90,12 @@ export function createReplies(after: Claude['clock']['after']): Replies {
       try {
         const answered = await call(replyTo)
         if (!isReplying(answered)) return answered
-        const reply = slot.reply ?? (await waited(slot, mod, method, ms, cancel))
+        const reply =
+          slot.reply ??
+          (await waited(slot, mod, method, ms, cancel).catch((error: unknown) => {
+            cancelled(mod, replyTo)
+            throw error
+          }))
         if (reply.error !== undefined) throw new Error(reply.error)
         return reply.value ?? null
       } finally {
@@ -120,6 +125,7 @@ export type Conversations = {
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
   onReloadPlugins(reload: () => Promise<void>): void
+  holdMailUntil(started: () => Promise<void>): void
   tellStore(part: StorePart): void
   serveUi(methods: Implementation): void
   tellUi(event: string, payload: object): void
@@ -151,6 +157,7 @@ export function serveConversations({
   sessionCode = () => [],
   provider,
   tell: toldBy,
+  replies: given,
 }: {
   readonly claude: Claude
   readonly router: Router
@@ -162,11 +169,20 @@ export function serveConversations({
   readonly sessionCode?: (name: string) => readonly string[]
   readonly provider?: ProviderIdentity
   readonly tell?: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
+  readonly replies?: Replies
 }): Conversations {
   const folder = dataFolder(store, cmodPluginName)
   const goals = `${folder}/goals`
   const listeners = `${folder}/listeners`
-  const replies = createReplies((ms, run) => claude.clock.after(ms, run))
+  const replies =
+    given ??
+    createReplies(
+      (ms, run) => claude.clock.after(ms, run),
+      (mod, replyTo) =>
+        void claude.cmod.call({ to: mod, method: conversationMethods.cancel, input: { replyTo } }).catch((error: unknown) => {
+          if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error)) report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error)
+        }),
+    )
   const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } }))))))
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
@@ -188,6 +204,7 @@ export function serveConversations({
   let reloadPlugins = async () => {
     await claude.command.run({ command: devCommands.reloadPlugins })
   }
+  let modsStarted = (): Promise<void> => Promise.resolve()
   let isWorking = false
   let waitingFor: ToldWire['waitingFor']
   let waitingOn: string | undefined
@@ -727,7 +744,7 @@ export function serveConversations({
 
   const askHere = async ({ mod, list }: Decider, event: BeforeEvent, change: SessionChange, cancel: AbortSignal | undefined, process: SessionData['process']) => {
     const input = { session, event, change, isInProject: true, ...(process === undefined ? {} : { process }) }
-    const asked = event === Mail ? replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } })) : claude.cmod.call({ to: mod, method: conversationMethods.before, input })
+    const asked = replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } }))
     return asked.catch((error: unknown) => {
       if (!isNotInstalled(mod, error)) throw error
       forgetMod(mod)
@@ -862,6 +879,7 @@ export function serveConversations({
       const appended = await claude.session.append({ message: { type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] } })
       if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the session's metadata row: ${appended.deny}`)
       conversation.changeMetadata(metadata)
+      local.client.notify(sessionActs.changed, { session: id, part: 'metadata' })
       return (await tellMetadata(id)) ?? { session: id, ...metadata }
     })
     describing = Promise.allSettled([written])
@@ -869,9 +887,9 @@ export function serveConversations({
   }
 
   const describeStart = async (id: SessionId, isNew: boolean) => {
-    if (isNew) {
-      const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
-      const started = startedMetadata(env, !isInteractive)
+    const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()])
+    const started = startedMetadata(env, !isInteractive)
+    if (isNew || (started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom)) {
       const parent = started.parent ?? (await shellParent())
       if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)
@@ -1076,7 +1094,7 @@ export function serveConversations({
           })
           .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
       if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
-      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : submitMail(text))
+      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : modsStarted().then(() => submitMail(text)))
       return null
     }
     if (action === 'askMail') {
@@ -1366,6 +1384,9 @@ export function serveConversations({
     },
     onReloadPlugins(reload) {
       reloadPlugins = reload
+    },
+    holdMailUntil(started) {
+      modsStarted = started
     },
     tellStore(part) {
       void local.client.request(methodName(storeInterface, 'changed'), [part]).catch((error: unknown) => {

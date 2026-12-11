@@ -442,6 +442,7 @@ export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
+  indexed(session: SessionId): Promise<void>
   read(session: SessionId, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
   export(session: SessionId, to: { readonly path: string; readonly since?: string }, context: SessionContext, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   import: (from: { readonly paths: readonly string[]; readonly cwd?: string; readonly id?: string; readonly title?: string }, context: SessionContext) => Promise<{ readonly session: SessionId }>
@@ -1016,7 +1017,8 @@ export function routeSessions({
       if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
-      return { id: session, title: started.title, project: cwd, cwd, model: given.model ?? '', harness: HarnessId.parse(given.harness ?? claudeCodeHarness), isHeadless: false, metadata: isObject(given.metadata) ? given.metadata : {}, startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, device: mine }
+      const forkedFrom = given.forkedFrom ?? given.fork?.source
+      return { id: session, title: started.title, project: cwd, cwd, model: given.model ?? '', harness: HarnessId.parse(given.harness ?? claudeCodeHarness), isHeadless: false, metadata: isObject(given.metadata) ? given.metadata : {}, startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, device: mine, ...(given.parent === undefined ? {} : { parent: given.parent }), ...(forkedFrom === undefined ? {} : { forkedFrom }) }
     }
     const listed = await providers.list(sessionsInterface)
     const runners = listed.filter((other) => other.device !== undefined && (other.device.name === named || other.device.id === named)).toSorted((first, second) => Number(second.mod === cmodPluginName) - Number(first.mod === cmodPluginName))
@@ -1634,7 +1636,9 @@ export function routeSessions({
         return { result: {} }
       }
       if (method === sessionActs.changed) {
-        changed(params as SessionsChange)
+        const told = params as SessionsChange
+        if (told.part === 'metadata') await computer.indexed(told.session)
+        changed(told)
         return { result: null }
       }
       if (method === sessionActs.stop) {
@@ -2357,6 +2361,7 @@ export type Providers = {
   providers(name: string): Promise<Readonly<Record<string, unknown>>[]>
   serveProvider(name: string, at?: ProviderIdentity): Readonly<Record<string, unknown>>
   answer(method: string, input: unknown, caller: string, signal: AbortSignal): Promise<unknown> | undefined
+  cancel(replyTo: string): void
 }
 
 export function createProviders({ name, call, changed, after, report }: { readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => void; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
@@ -2368,18 +2373,23 @@ export function createProviders({ name, call, changed, after, report }: { readon
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
     return (await runs(...args)) ?? null
   }
-  const replying = async (replyTo: string, running: Promise<unknown>) => {
-    const reply = await running.then(
+  const replyingTo = new Map<string, AbortController>()
+  const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
+    const cancel = new AbortController()
+    replyingTo.set(replyTo, cancel)
+    await new Promise<void>((resolve) => after(0, resolve))
+    const reply = await run(cancel.signal).then(
       (value) => ({ replyTo, value }),
       (error: unknown) => ({ replyTo, error: messageOf(error) }),
     )
-    await call(cmodPluginName, conversationMethods.reply, reply).catch(report)
+    replyingTo.delete(replyTo)
+    if (!cancel.signal.aborted) await call(cmodPluginName, conversationMethods.reply, reply).catch(report)
   }
   const answer = (method: string, asked: ProvidedCall & ProvidedHeard, caller: string, signal: AbortSignal): Promise<unknown> | undefined => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async () => (await heard.get(asked.id)?.(asked.payload as never, signal)) ?? null
-      if (asked.replyTo === undefined) return run()
-      void replying(asked.replyTo, new Promise<void>((resolve) => after(0, resolve)).then(run))
+      const run = async (within: AbortSignal) => (await heard.get(asked.id)?.(asked.payload as never, within)) ?? null
+      if (asked.replyTo === undefined) return run(signal)
+      void replying(asked.replyTo, run)
       return Promise.resolve({ isReplying: true })
     }
     return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined
@@ -2412,6 +2422,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
     )
   return {
     provided: () => [...provided.keys()],
+    cancel: (replyTo) => replyingTo.get(replyTo)?.abort(new Error(`${name}: the cmod plugin cancelled this listener.`)),
     provide(named, methods) {
       checkInterfaceName(named)
       provided.set(named, methods)

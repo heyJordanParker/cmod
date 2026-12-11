@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, posix } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version as coreVersion } from '@cmodjs/core/package.json'
 import { bundleOptions, isObject, scriptPaths } from '@cmodjs/core/src/records.js'
@@ -256,14 +256,17 @@ function isUnder(path: string, globs: readonly string[]): boolean {
 async function bundleHooks(root: string, tree: string): Promise<string | undefined> {
   const bundled = await bundledHooks(root, tree)
   if (bundled === undefined) return undefined
-  const { hooks, module, code } = bundled
+  const { hooks, module, code, vendored } = bundled
   const bundle = posix.join(posix.dirname(module), `${posix.basename(module, posix.extname(module))}.js`)
   await Bun.write(join(tree, 'hooks', bundle), escapeControlCharacters(code))
+  for (const { name, text } of vendored) await Bun.write(join(tree, 'hooks', posix.dirname(bundle), name), escapeControlCharacters(text))
   await Bun.write(join(tree, 'hooks', 'hooks.json'), `${JSON.stringify({ ...hooks, modules: [`./${bundle}`] }, null, 2)}\n`)
   return bundle
 }
 
-export async function bundledHooks(root: string, tree = root): Promise<{ hooks: Record<string, unknown>; module: string; code: string } | undefined> {
+const vendoredLibrary = /\/node_modules\/@cmodjs\/core\/(vendor(?:-markdown)?\.js)$/
+
+export async function bundledHooks(root: string, tree = root): Promise<{ hooks: Record<string, unknown>; module: string; code: string; vendored: readonly { readonly name: string; readonly text: string }[] } | undefined> {
   const hooksPath = join(tree, 'hooks', 'hooks.json')
   if (!existsSync(hooksPath)) return undefined
   const hooks = JSON.parse(await readFile(hooksPath, 'utf8')) as Record<string, unknown>
@@ -274,12 +277,24 @@ export async function bundledHooks(root: string, tree = root): Promise<{ hooks: 
     return new Error(`Bundling hooks/${module} failed: ${reason}${install}`)
   }
   const { steps } = await readPlugin(root)
-  const built = await Bun.build({ entrypoints: [join(tree, 'hooks', module)], ...bundleOptions(steps) }).catch((error: unknown) => {
+  const vendored = new Map<string, string>()
+  const keepVendored: Bun.BunPlugin = {
+    name: 'the vendored libraries of @cmodjs/core',
+    setup: (build) =>
+      void build.onResolve({ filter: /vendor(-markdown)?\.js$/ }, ({ path, importer }) => {
+        const source = join(dirname(importer), path)
+        const library = vendoredLibrary.exec(source)?.[1]
+        if (library === undefined) return undefined
+        vendored.set(`cmod-${library}`, source)
+        return { path: `./cmod-${library}`, external: true }
+      }),
+  }
+  const built = await Bun.build({ entrypoints: [join(tree, 'hooks', module)], ...bundleOptions(steps), plugins: [keepVendored] }).catch((error: unknown) => {
     throw failed(error instanceof AggregateError ? error.errors.map(String).join('\n') : messageOf(error))
   })
   const [bundled] = built.outputs
   if (!built.success || bundled === undefined) throw failed(built.logs.map(String).join('\n'))
-  return { hooks, module, code: await bundled.text() }
+  return { hooks, module, code: await bundled.text(), vendored: await Promise.all([...vendored].map(async ([name, source]) => ({ name, text: await readFile(source, 'utf8') }))) }
 }
 
 function escapeControlCharacters(code: string): string {

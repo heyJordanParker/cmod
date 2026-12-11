@@ -4,6 +4,24 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.3.0] - 2026-12-11
+
+### Added
+
+- Every `before` listener may await any cmod call, `beforeToolCall`, `beforePrompt`, and `beforeTurnEnd` included, such as a provider's `ask`, `turn.messages()`, or `program(...).provider(name)`. Before, such a call failed with `cmod did not answer in time`, so a rule that checked an edit or a reply stopped checking. Esc, or a listener past its `timeoutMs`, aborts the listener's `signal`.
+- Mail that reaches an idle session enters only once every mod the session loaded has started, or failed to, up to 90 seconds. A mod whose hooks module did not load holds no mail. Before, the first mail of a new fork could reach Claude before the fork's mods finished their setup.
+- A Board event a program's `provide('cmod/Board')` tells reaches every `board.onEvent` listener.
+- A mod's `session.update({ metadata })` tells a `metadata` Change, once `cmod serve` can read the new value, so another session follows a metadata change without polling.
+- `cmod board read`, `tasks`, `inbox`, and `schedules` take `--cli-input-json <json>`, an object of the query's fields, such as `{"latest":true}`, so a program reads with any field, `--store` reads included.
+- `new NotHeld(id, 'thread')` names what a provider does not hold, as `This provider holds no thread <id>.`
+
+### Fixed
+
+- A mod that styles reply blocks fits under Claude Code's 1 MB limit for a hooks file again. `cmod publish` and `cmod check` ship `@cmodjs/core`'s markdown reader and its other vendored libraries as their own files beside the bundle.
+- A fork `sessions.start({ fork })` started keeps the `metadata` it was started with, and reads its `forkedFrom` and `agentType` at once.
+- The test kit's `sessions.get` of a session `sessions.start` started reads its `agentType`.
+- A `beforePrompt` listener that awaits its program's `provider(name)` in the test kit answers. Before, it waited 60 seconds.
+
 ## [20.2.0] - 2026-12-11
 
 ### Added
