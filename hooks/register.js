@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "19.0.3";
+var coreVersion = "19.0.4";
 var oldestCmodVersion = "18.1.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -7935,19 +7935,41 @@ ${target}`;
     if (task.title.trim() === "")
       throw new Error("a task needs a title.");
     const fresh = task;
-    const asked = { id: unsavedTask, title: task.title, ...forkedFrom === undefined ? {} : { forkedFrom }, ...fresh.agentType === undefined ? {} : { agentType: fresh.agentType }, ...fresh.model === undefined ? {} : { model: fresh.model }, openedBy: "", openedAt: new Date().toISOString(), isBackground: true };
-    const answer = await wants(SubagentStart) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined;
-    if (answer?.refuse !== undefined)
-      throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`);
+    const asked = askedSubagent(task.title, fresh, forkedFrom);
+    const answer = await beforeSubagent(asked);
     const owner = forkedFrom === undefined ? answer?.owner ?? {} : {};
     const settings = Object.fromEntries(Object.entries({ ...fresh, ...owner }).filter(([key]) => !forkKeys.has(key)));
     const folder = typeof settings["cwd"] === "string" ? settings["cwd"] : undefined;
     const here = await claude.session.cwd();
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...at === undefined ? {} : { at } };
     const opened = await sessionsAsk(local.client)("start", [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...task.device === undefined ? { cwd: folder === undefined ? here : ve(here, folder) } : folder === undefined ? {} : { cwd: folder }, parent: session, ...fork === undefined ? {} : { fork } }]);
+    return startedSubagent(asked, opened);
+  };
+  const askedSubagent = (title, fresh, forkedFrom) => ({ id: unsavedTask, title, ...forkedFrom === undefined ? {} : { forkedFrom }, ...fresh.agentType === undefined ? {} : { agentType: fresh.agentType }, ...fresh.model === undefined ? {} : { model: fresh.model }, openedBy: "", openedAt: new Date().toISOString(), isBackground: true });
+  const beforeSubagent = async (asked) => {
+    const answer = await wants(SubagentStart) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined;
+    if (answer?.refuse !== undefined)
+      throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`);
+    return answer;
+  };
+  const startedSubagent = (asked, opened) => {
     const started = { ...asked, id: SubagentId.parse(opened.id), title: opened.title, ...opened.model === "" ? {} : { model: opened.model }, ...opened.startedAt === "" ? {} : { openedAt: opened.startedAt } };
     dispatch(conversation.startSubagent(started));
     return started;
+  };
+  const startSession = async (request) => {
+    const asking = { cwd: project(), ...request };
+    if (request["parent"] !== session)
+      return local.client.request(`${sessionsInterface}.start`, [asking]);
+    const fork = isObject(request["fork"]) ? request["fork"] : undefined;
+    const { title, agentType, model } = request;
+    const forkedFrom = fork === undefined ? undefined : SessionId.parse(fork["source"]);
+    const asked = askedSubagent(typeof title === "string" ? title : "", { ...typeof agentType === "string" ? { agentType } : {}, ...typeof model === "string" ? { model } : {} }, forkedFrom);
+    const answer = await beforeSubagent(asked);
+    const owner = forkedFrom === undefined ? answer?.owner ?? {} : {};
+    const opened = await local.client.request(`${sessionsInterface}.start`, [{ ...asking, ...owner, ...answer?.title === undefined ? {} : { title: answer.title }, ...answer?.prompt === undefined ? {} : { prompt: answer.prompt } }]);
+    startedSubagent(asked, opened);
+    return opened;
   };
   const merged = (saved, kept, key) => {
     const keptKeys = new Set(kept.map(key));
@@ -8004,7 +8026,7 @@ ${target}`;
       return found.map(asHeld);
     },
     [conversationMethods.harnesses]: () => local.client.request(`${sessionsInterface}.harnesses`, []),
-    [conversationMethods.start]: (request) => local.client.request(`${sessionsInterface}.start`, [{ cwd: project(), ...request }]),
+    [conversationMethods.start]: (request) => startSession(request),
     [conversationMethods.session]: (request) => sessionNamed(String(request["session"])),
     async[conversationMethods.subscribeSession](request) {
       const id = String(request["session"]);
@@ -12985,7 +13007,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13418,7 +13440,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17420,7 +17442,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17554,7 +17576,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -17696,7 +17718,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17812,7 +17834,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17889,7 +17911,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -18079,7 +18101,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18365,7 +18387,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18395,7 +18417,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -18941,7 +18963,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-vcbcJE/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-LJ1GEp/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

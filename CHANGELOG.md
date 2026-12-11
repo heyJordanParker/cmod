@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [19.0.4] - 2026-12-11
+
+### Fixed
+
+- `sessions.start({ ..., parent: sessions.current.id })` starts a subagent of the current session again: its `beforeSubagentStart` listeners can refuse, retitle, or reprompt it first, and its `onSubagentStart` listeners and `subagents()` see it once it started. Since 19.0.0 such a start skipped both, which `startTask` had done.
+- `cmod sessions start` in a folder reached through a symbolic link, such as a macOS temporary folder under `/var/folders`, starts the session. Before, cmod trusted the linked path while Claude Code asked about the real one, so the session waited on Claude Code's trust question that nobody saw.
+- `cmod sessions wait`, `read`, and every other lookup find a session `cmod sessions start` just launched. Before, they answered `no session` until Claude Code recorded the session a few seconds later.
+- `cmod check` reads the metadata only of the files the mod releases, so a test fixture outside `package.json` `"files"` whose frontmatter is not YAML no longer fails it.
+
 ## [19.0.3] - 2026-12-11
 
 ### Fixed
