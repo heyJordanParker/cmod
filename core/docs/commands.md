@@ -71,7 +71,7 @@ Runs every check this device can run on the mod at `path` (default: the current 
 15. Runs, with `claude plugin test`, the test files that import `claude-code/testing`. It skips this when none does.
 16. Checks its name against other plugins. Only a project plugin, in `.claude/skills/<name>/` of a repository, runs this check: it fails when an installed or linked plugin has the same name and hides the project plugin. Any other mod passes it at once.
 
-The checks that read the mod's files, the metadata, imports, binaries, permission check, and test files, skip every file git ignores, such as scratch work in an ignored folder, because no release holds it.
+The checks that read the mod's files, the binaries, permission check, and test files, skip every file git ignores, such as scratch work in an ignored folder, because no release holds it. The metadata and imports checks read only the files a release holds, the files `package.json` `"files"` lists, so a test fixture outside them never fails a check.
 
 `cmod check` fetches `tsc` 7.0.2 and `oxlint` 1.86.0 into the cmod store the first time. A check it cannot run, such as one that needs Claude Code on a device without it, fails with the reason, and the later checks still run. It ends with a count of passed, failed, and skipped checks, and exits 1 when one failed.
 

@@ -8,7 +8,7 @@ import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardHostInterface, harnessInterface, listeningOf, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardHostInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -191,13 +191,23 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
+  const launched = new Map<SessionId, SessionData>()
+
   const startOn = async (here: { readonly name: string }, task: SessionStart, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
     const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...listsOfStart(task),...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
+    launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }) })
     await refreshRunning()
     return started
+  }
+
+  const launchedSession = (session: SessionId): SessionData | undefined => {
+    const found = launched.get(session)
+    if (found !== undefined && Date.now() - Date.parse(found.startedAt) < lossGraceMs) return found
+    launched.delete(session)
+    return undefined
   }
 
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
@@ -328,7 +338,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
-        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })
+        const found = (await (record === undefined ? index.getSession(request) : index.findSession(request))) ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true }) ?? launchedSession(session)
         if (found === undefined) return undefined
         return sessionData(found, here, visits, records, told)
       },

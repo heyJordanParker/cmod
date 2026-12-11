@@ -1,7 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
 
@@ -235,6 +235,48 @@ esac
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: '', title: 'Upgrade', model: 'haiku' })
   expect(trusted).toEqual({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'], hasTrustDialogAccepted: true } } })
   expect(after).toEqual(trusted)
+})
+
+test('a session cmod sessions start just launched is found at once, before Claude Code records it', async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json')
+  const { id } = JSON.parse(started.stdout) as { readonly id: string }
+  const waited = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', id, '--condition', 'starting', '--json')
+
+  expect([started.exitCode, started.stderr]).toEqual([0, ''])
+  expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
+  expect(JSON.parse(waited.stdout)).toMatchObject({ id, title: 'Upgrade', isRunning: true })
+})
+
+test('cmod sessions start in a folder reached through a symbolic link trusts the real folder, the one Claude Code asks about, as macOS reaches /var/folders through /private', async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    'real/work/.keep': '',
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  await symlink(join(home, 'real'), join(home, 'linked'))
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', join(home, 'linked', 'work'), '--json')
+  const { projects } = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as { readonly projects: Readonly<Record<string, { readonly hasTrustDialogAccepted?: boolean }>> }
+
+  expect([started.exitCode, started.stderr]).toEqual([0, ''])
+  expect(projects[await realpath(join(home, 'real', 'work'))]).toEqual({ hasTrustDialogAccepted: true })
 })
 
 test("a task cmod starts in a herdr-core terminal runs with the environment the person's login shell sets, though herdr-core runs it in its own", async () => {

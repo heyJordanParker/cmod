@@ -1078,18 +1078,43 @@ export function serveConversations({
   const startBackground = async (task: TaskStartArgs, forkedFrom?: SessionId, at?: string): Promise<TaskData> => {
     if (task.title.trim() === '') throw new Error('a task needs a title.')
     const fresh: Partial<TaskStartArgs> = task
-    const asked: TaskData = { id: unsavedTask, title: task.title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
-    const answer = (await wants(SubagentStart)) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined
-    if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
+    const asked = askedSubagent(task.title, fresh, forkedFrom)
+    const answer = await beforeSubagent(asked)
     const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
     const settings: Readonly<Record<string, unknown>> = Object.fromEntries(Object.entries({ ...fresh, ...owner }).filter(([key]) => !forkKeys.has(key)))
     const folder = typeof settings['cwd'] === 'string' ? settings['cwd'] : undefined
     const here = await claude.session.cwd()
     const fork = forkedFrom === undefined ? undefined : { source: forkedFrom, ...(at === undefined ? {} : { at }) }
     const opened = (await sessionsAsk(local.client)('start', [{ ...settings, title: answer?.title ?? task.title, prompt: answer?.prompt ?? task.prompt, ...(task.device === undefined ? { cwd: folder === undefined ? here : resolve(here, folder) } : folder === undefined ? {} : { cwd: folder }), parent: session, ...(fork === undefined ? {} : { fork }) }])) as SessionData
+    return startedSubagent(asked, opened)
+  }
+
+  const askedSubagent = (title: string, fresh: Partial<Pick<TaskData, 'agentType' | 'model'>>, forkedFrom: SessionId | undefined): TaskData => ({ id: unsavedTask, title, ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fresh.agentType === undefined ? {} : { agentType: fresh.agentType }), ...(fresh.model === undefined ? {} : { model: fresh.model }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true })
+
+  const beforeSubagent = async (asked: TaskData) => {
+    const answer = (await wants(SubagentStart)) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined
+    if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
+    return answer
+  }
+
+  const startedSubagent = (asked: TaskData, opened: SessionData): TaskData => {
     const started: TaskData = { ...asked, id: SubagentId.parse(opened.id), title: opened.title, ...(opened.model === '' ? {} : { model: opened.model }), ...(opened.startedAt === '' ? {} : { openedAt: opened.startedAt }) }
     dispatch(conversation.startSubagent(started))
     return started
+  }
+
+  const startSession = async (request: Request): Promise<SessionData> => {
+    const asking = { cwd: project(), ...request }
+    if (request['parent'] !== session) return local.client.request<SessionData>(`${sessionsInterface}.start`, [asking])
+    const fork = isObject(request['fork']) ? request['fork'] : undefined
+    const { title, agentType, model } = request
+    const forkedFrom = fork === undefined ? undefined : SessionId.parse(fork['source'])
+    const asked = askedSubagent(typeof title === 'string' ? title : '', { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}) }, forkedFrom)
+    const answer = await beforeSubagent(asked)
+    const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
+    const opened = await local.client.request<SessionData>(`${sessionsInterface}.start`, [{ ...asking, ...owner, ...(answer?.title === undefined ? {} : { title: answer.title }), ...(answer?.prompt === undefined ? {} : { prompt: answer.prompt }) }])
+    startedSubagent(asked, opened)
+    return opened
   }
 
   const merged = <Item>(saved: readonly Item[], kept: readonly Item[], key: (item: Item) => string): Item[] => {
@@ -1154,7 +1179,7 @@ export function serveConversations({
       return found.map(asHeld)
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
-    [conversationMethods.start]: (request) => local.client.request<SessionData>(`${sessionsInterface}.start`, [{ cwd: project(), ...request }]),
+    [conversationMethods.start]: (request) => startSession(request),
     [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])

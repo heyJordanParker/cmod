@@ -448,6 +448,22 @@ test('cmod check names the line of a metadata block it cannot read', async () =>
   expect(shown.stdout).toContain('Reading the metadata…\n✘ 1 file with metadata cmod cannot read\n    fix: skills/commit/SKILL.md line 3: metadata holds a single value. Write a map of each mod\'s name to its value, such as metadata: { mymod: { key: value } }.')
 })
 
+test('cmod check reads the metadata only of the files the mod releases, so a test fixture with frontmatter that is not YAML passes', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
+    'package.json': JSON.stringify({ name: 'demo', files: ['skills'] }),
+    'skills/commit/SKILL.md': '---\nname: commit\nmetadata: { demo: { mode: build } }\n---\n',
+    'engine/tests/fixture.md': '---\ntitle: @frontmatter.md\n---\n',
+  })
+
+  const shown = await cmod(home, 'check', root)
+
+  expect(shown.stdout).toContain('Reading the metadata…\n✔ cmod reads the metadata of 1 file')
+})
+
 test('cmod check type-checks tests/ with tests/tsconfig.json beside the root config', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')

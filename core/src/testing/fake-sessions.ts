@@ -133,6 +133,15 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 
   const currentSession = () => sessionOf(current)
 
+  const startBackground = async (session: Kept, caller: string, title: string, fresh: Pick<TaskData, 'agentType' | 'model' | 'forkedFrom'>, metadata: unknown): Promise<TaskData> => {
+    const asked: TaskData = { id: unsavedTask, title, ...fresh, openedBy: '', openedAt: now(), isBackground: true }
+    const answer = wantsBefore(caller, SubagentStart) ? await decide(SubagentStart, { type: SubagentStart, task: { ...asked, context: session.conversation.state.context } }) : undefined
+    if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
+    const owner = fresh.forkedFrom === undefined ? (answer?.owner ?? {}) : {}
+    const chosen = { ...(owner.agentType === undefined ? {} : { agentType: owner.agentType }), ...(owner.model === undefined ? {} : { model: owner.model }) }
+    return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(isObject(metadata) ? { metadata: metadata as Metadata } : {}) })
+  }
+
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
 
   const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata, lists, taskLists } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(lists === undefined ? {} : { lists }), ...(taskLists === undefined ? {} : { taskLists }) })
@@ -179,9 +188,15 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       return { sequence: Sequence.of(testEpoch, 0), changes: [], snapshot: session.data }
     },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
-    [conversationMethods.start](request) {
+    async [conversationMethods.start](request, caller) {
       if (!['id', 'title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
       const title = typeof request['title'] === 'string' ? request['title'] : ''
+      if (current !== noSession && request['parent'] === current) {
+        const fork = isObject(request['fork']) ? request['fork'] : undefined
+        const { agentType, model } = request
+        const fresh = fork === undefined ? { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}) } : { forkedFrom: SessionId.parse(fork['source']) }
+        return sessionOf((await startBackground(currentSession(), caller, title, fresh, request['metadata'])).id).data
+      }
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
       const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true })
@@ -298,13 +313,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         const fresh = { ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }), ...(forkedFrom === undefined ? {} : { forkedFrom }) }
         if (!isBackground) return openTask(session, { title, ...fresh })
         if (input['name'] !== undefined) throw new Error('a background task takes no name.')
-        const asked: TaskData = { id: unsavedTask, title, ...fresh, openedBy: '', openedAt: now(), isBackground: true }
-        const answer = wantsBefore(caller, SubagentStart) ? await decide(SubagentStart, { type: SubagentStart, task: { ...asked, context: session.conversation.state.context } }) : undefined
-        if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
-        const owner = forkedFrom === undefined ? (answer?.owner ?? {}) : {}
-        const chosen = { ...(owner.agentType === undefined ? {} : { agentType: owner.agentType }), ...(owner.model === undefined ? {} : { model: owner.model }) }
-        const metadata = isObject(input['metadata']) ? (input['metadata'] as Metadata) : undefined
-        return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(metadata === undefined ? {} : { metadata }) })
+        return startBackground(session, caller, title, fresh, input['metadata'])
       }
       if (session.data.id === current) return resultOf(place(), { name: String(input['name']), input: input['input'] as Readonly<Record<string, unknown>>, cwd: project() }, await callTool({ tool: String(input['name']), input: input['input'] as Record<string, unknown> }))
       return { id: '', type: ToolResult, at: now(), session: session.data.id, context: session.conversation.state.context, callId: '', name: '', input: {}, cwd: project(), files: noFiles, output: '', isError: false }

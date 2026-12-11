@@ -181,7 +181,8 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
   return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
 }
 
-export async function trustFolder(cwd: string): Promise<void> {
+export async function trustFolder(given: string): Promise<void> {
+  const cwd = realpathSync(given)
   const path = join(process.env['CLAUDE_CONFIG_DIR'] || homedir(), '.claude.json')
   const text = await readFile(path, 'utf8').catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '{}'

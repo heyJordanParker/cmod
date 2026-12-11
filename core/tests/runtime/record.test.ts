@@ -209,6 +209,31 @@ test("a session refuses its own top-level subagent starts", async () => {
   expect(await claudeCodeOf(tested).fire('agent.spawn', { prompt: 'Find the pane', description: 'Find', tool_use_id: 'toolu_9', parentModel: 'opus' } as never)).toEqual({ deny: 'No new subagents' })
 })
 
+test('sessions.start with the current session as its parent asks beforeSubagentStart, which refuses or retitles it, and onSubagentStart hears the subagent it started', async () => {
+  const heard: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeSubagentStart((subagent) => (subagent.title === 'Drop the database' ? { refuse: 'No drops' } : { title: `${subagent.title} safely` }))
+        sessions.current.onSubagentStart((subagent) => void heard.push(subagent.title))
+      },
+    }),
+  )
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Upgrade the app' })
+  const parent = sessions.current.id
+
+  const refused = sessions.start({ prompt: 'Drop it.', title: 'Drop the database', parent })
+  await expect(refused).rejects.toThrow('No drops')
+  const started = await sessions.start({ prompt: 'Upgrade every dependency.', title: 'Upgrade', parent })
+  await tested.settle()
+
+  expect(started.title).toBe('Upgrade safely')
+  expect(heard).toEqual(['Upgrade safely'])
+  expect((await sessions.current.subagents()).map((subagent) => String(subagent.id))).toEqual([String(started.id)])
+})
+
 test("a subagent's owner keeps its context through a compaction and its turn through a stop, when its listeners refuse", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
