@@ -968,6 +968,9 @@ pragma user_version = 10;`
 const mailVia = `alter table queue add column via text;
 pragma user_version = 11;`
 
+const mailBoardIds = `update sessions set boardTask = null, claim = null where boardTask not glob '*[^0-9]*';
+pragma user_version = 12;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1035,6 +1038,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 8) db.transaction(() => db.exec(mailHeld))()
   if (version() === 9) db.transaction(() => db.exec(mailQueue))()
   if (version() === 10) db.transaction(() => db.exec(mailVia))()
+  if (version() === 11) db.transaction(() => db.exec(mailBoardIds))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
