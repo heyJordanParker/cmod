@@ -18,6 +18,7 @@ import { permissionRoutes } from '../../src/runtime/permission-check.js'
 import { sessionKeyOf } from '../../src/runtime/state.js'
 import { installFix, oldestCmodVersion, readSteps, scriptsSha256, secretFix } from '../../src/records.js'
 import { runCmod } from '../../src/runtime/programs.js'
+import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { createToaster } from '../../src/runtime/toaster.js'
 import type { ShownToast } from '../../src/testing.js'
 import { calledAnswer, fakeClaude } from '../../src/testing/fake-claude.js'
@@ -2598,6 +2599,26 @@ test('a conversation forked into a new Claude Code process starts with the sessi
   const fork = await notes.session()
 
   expect(fork.state.session.draft).toBe('call mum')
+})
+
+test("a fork's mod asks for its parent again while the cmod plugin is still starting, so it starts with the parent's session values, as a client retries a 503", async () => {
+  const notes = notesIn('/work/a')
+  notes.startConversation('parent')
+  const parent = await notes.session()
+  parent.state.session.draft = 'call mum'
+  await notes.settle()
+  let asks = 0
+  notes.fakes.cmod.call = async (input) => {
+    if (input.method !== 'forkParent') return calledAnswer('other', { deny: `no ${input.method}` })
+    asks += 1
+    return calledAnswer('other', asks < 3 ? { deny: stillInstalling('cmod') } : { value: 'parent' })
+  }
+
+  notes.startConversation('fork')
+  const fork = await notes.session()
+
+  expect(fork.state.session.draft).toBe('call mum')
+  expect(asks).toBe(3)
 })
 
 test('a conversation with saved session values keeps them and never asks cmod for a parent', async () => {

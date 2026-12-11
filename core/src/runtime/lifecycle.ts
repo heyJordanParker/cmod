@@ -136,6 +136,10 @@ const cmodSlowCheckMs = 10_000
 
 const startHoldMs = hookMs / 2
 
+const parentAskMs = 60_000
+
+const parentRetryMs = 1000
+
 const stallTicks = 3
 
 const stallMs = 60_000
@@ -864,12 +868,19 @@ async function createMod<State extends object, Declared extends Options>(definit
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
   const askParent = async (): Promise<SessionId | undefined> => {
     if (definition.name === cmodPluginName) return undefined
-    try {
-      const parent = await claude.cmod.call({ to: cmodPluginName, method: 'forkParent', input: null })
-      return SessionId.is(parent) ? parent : undefined
-    } catch (error) {
-      claude.ui.warn('fork:values', `${definition.name} starts without the session values of the conversation it was forked from: ${messageOf(error)}`)
-      return undefined
+    const givesUpAt = (await claude.clock.now()) + parentAskMs
+    for (;;) {
+      try {
+        const parent = await claude.cmod.call({ to: cmodPluginName, method: 'forkParent', input: null })
+        return SessionId.is(parent) ? parent : undefined
+      } catch (error) {
+        if (isStillInstalling(cmodPluginName, error) && (await claude.clock.now()) < givesUpAt) {
+          await new Promise<void>((resolve) => claude.clock.after(parentRetryMs, resolve))
+          continue
+        }
+        claude.ui.warn('fork:values', `${definition.name} starts without the session values of the conversation it was forked from: ${messageOf(error)}`)
+        return undefined
+      }
     }
   }
   const forkParent = () =>
