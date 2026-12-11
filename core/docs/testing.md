@@ -44,7 +44,7 @@ type FakeProvider = {
   readonly program?: string
   readonly device?: { readonly id: string; readonly name: string }
   readonly isStarted?: false
-  readonly methods: InterfaceMethods<name>
+  readonly methods: Partial<InterfaceMethods<name>>
 }
 ```
 
@@ -430,6 +430,7 @@ test('the Mode prompt follows the mode', async () => {
 - With a `program`, it is that program of `mod`, connected to the test kit's `cmod serve`.
 - With a `program` and a `device`, it is that program on that device. The test kit reaches the device as `cmod serve` does, through a `cmod/Devices` provider, the `devices` program of `testMod`, which `providers('cmod/Devices')` lists too.
 - With no `program`, it is the session code of `mod`, another mod in this session. It takes no `device`, and `mod` is never the tested mod.
+- Named `cmod/Board` with `mod: 'cmod'`, `program: 'cmod'`, and no `device`, it is the test kit's `cmod serve`'s own Board. Its `methods` answer every `board` call, and `tell('Event', event)` reaches every `board.onEvent` listener whose matcher fits. It runs from the start and never leaves, so it takes no `isStarted`, and `start()` and `remove()` throw.
 
 `providers(name)` lists each fake with its `device`, this computer's unless it names one. A `program` job's `provider(name)` resolves with the fake of its own program, and a fake of the tested mod's program stands for that program, so the job spawns nothing the test fakes.
 

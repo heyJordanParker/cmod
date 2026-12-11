@@ -8,6 +8,14 @@ Never: a tag in a heading, a code span, a path, a command, or text the person co
 ### Mark a key with `<kbd>`, a change with `<ins>` or `<del>`, an aside with `<small>`, and progress with `<progress>`
 Example: `Press <kbd>ctrl+o</kbd>. The flag is <del>--all</del> <ins>--every-project</ins>. <small>Older builds still read both.</small> Tests <progress value="12" max="40" class="warning"></progress> 12/40`
 
+### Draw an icon with `<icon name="check"/>`
+Its name is one of check, x, clock, eye, star, wrench, rocket, ban, shield, user, branch, question, warning, spinner, lightbulb, plus, pencil, trash, lock, search, terminal, folder, file, bolt, arrow-right, undo, list, info, gear, tag, link, bug, flag, heart, play, stop, history, dollar. A name outside that set draws as typed.
+Example: `<icon name="check"/> Parser fixed, <icon name="warning"/> docs stale.`
+
+### Show what belongs to what as a nested list
+A list inside a list item draws its items as subitems joined to the parent by tree lines, as many levels deep as the facts go.
+Example: `- Deploy`, then `  - [x] build` and `  - [ ] publish`, each on its own line.
+
 ### Call out what the person must not miss with a callout
 GitHub's `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, and `[!CAUTION]` draw as boxes in their color, and a title after the type replaces its own, as `> [!warning] Deletes the index`. Any other type, such as `[!decision]`, draws as a note titled with its name. A callout, a quote, and a list item draw every block inside them, so a callout can hold a task list, a diff, or another callout.
 

@@ -1,8 +1,8 @@
 import type { Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { CodeBlock } from '../node_modules/@cmodjs/core/ui/markdown.js'
-import { Box, Code, Link, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
-import { cellsOf } from './blocks.js'
+import { Box, Button, Code, Link, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { cellsOf } from './emphasis.js'
 
 type Sign = '+' | '-' | ' '
 
@@ -89,17 +89,21 @@ function treeOf(rows: readonly TreeRow[]): JSX.Element {
   })
 }
 
-function headerOf(title: string | undefined, language: string | undefined, root: string | undefined): JSX.Element[] {
-  if (title === undefined && language === undefined) return []
+function headerOf(title: string | undefined, language: string | undefined, root: string | undefined, copy: JSX.Element): JSX.Element {
   const path = title === undefined ? undefined : pathOf(root, title)
   const named = Text({ bold: true, children: title ?? '' })
-  return [
-    Box({
-      backgroundColor: header,
-      paddingX: 1,
-      children: [path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }), Box({ flexGrow: 1, minWidth: 1 }), Text({ color: 'inactive', children: language ?? '' })],
-    }),
-  ]
+  return Box({
+    backgroundColor: header,
+    paddingX: 1,
+    columnGap: 1,
+    children: [
+      path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }),
+      Box({ flexGrow: 1, minWidth: 1 }),
+      Text({ color: 'inactive', children: language ?? '' }),
+      ...(path === undefined ? [] : [Button({ plain: true, key: 'open', label: 'Open', href: `file://${path}` })]),
+      copy,
+    ],
+  })
 }
 
 function linesOf(lines: readonly CodeLine[], language: string | undefined): JSX.Element[] {
@@ -126,13 +130,19 @@ export function code<State extends object>(mod: Mod<State>): void {
       const isDiff = lang === 'diff'
       const raw = value.split('\n')
       const lines = raw.map((line) => lineOf(line, isDiff))
-      if (isDiff && raw.some((line) => treeGlyph.test(line))) return treeOf(treeRows(lines, root))
+      const copy = Button({
+        plain: true,
+        key: 'copy',
+        label: 'Copy',
+        onPress: ({ surface }) => void engineOf(mod).claude.ui.copy(surface === 'browser' || surface === 'herdr' ? { text: value } : { text: value, surface }).catch((error: unknown) => mod.log(`cmod could not copy a code block: ${String(error)}`, { level: 'warning' })),
+      })
+      if (isDiff && raw.some((line) => treeGlyph.test(line))) return Box({ flexDirection: 'column', children: [headerOf(undefined, undefined, root, copy), treeOf(treeRows(lines, root))] })
       const language = isDiff ? metaOf(meta, 'lang') : lang
       const title = metaOf(meta, 'title')
       const pad = Box({ backgroundColor: body, children: Text({ children: ' ' }) })
       const isWhole = !isDiff && lines.every((line) => line.note === undefined)
       const content = isWhole ? [Box({ backgroundColor: body, paddingX: 1, children: language === undefined ? Text({ children: value }) : Code({ source: value, language }) })] : linesOf(lines, language)
-      return Box({ flexDirection: 'column', children: [...headerOf(title, language, root), pad, ...content, pad] })
+      return Box({ flexDirection: 'column', children: [headerOf(title, language, root, copy), pad, ...content, pad] })
     },
   })
 }

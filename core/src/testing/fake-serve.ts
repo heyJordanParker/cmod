@@ -213,10 +213,11 @@ export function fakeServe(
     clock = realClock,
     terminals,
     files,
+    board,
     report = (error) => {
       throw error
     },
-  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly report?: (error: unknown) => void },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -228,6 +229,7 @@ export function fakeServe(
     device,
     ...(terminals === undefined ? {} : { terminals }),
     ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),
+    ...(board === undefined ? {} : { board }),
     programs: {
       store: programs?.store ?? '/test/store',
       files: programs?.files ?? { list: async () => [], read: async () => undefined },

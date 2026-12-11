@@ -4,6 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.5.0] - 2026-12-11
+
+### Added
+
+- A status badge in a reply is a rounded pill with the word's icon when your terminal has Nerd Font symbols, and a square chip without one. A badge draws code, keys, icons, bold, italic, strikethrough, links, and skills inside it, and code and keys keep their own chips there.
+- A reply draws `<icon name="check"/>` as an icon, in Nerd Font or as a plain symbol, by name.
+- A nested list in a reply draws its items as subitems behind tree lines, `├──` and `└──`.
+- A table in a reply whose cells hold a badge, an icon, or a skill draws each cell as written, in Claude Code's own table shape.
+- A skill a reply names, such as `/commit`, draws in the color Claude Code draws a typed skill in.
+- Every code block in a reply has a header with a Copy button, and an Open button when it names a file.
+- A test fakes `cmod serve`'s own Board with `{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods }` in `providers`: its methods answer the mod's `board` calls, and its `tell('Event', event)` reaches every `board.onEvent` listener.
+
+### Changed
+
+- An Evidence block in a reply draws its summary with badges, icons, and code.
+- A fake provider in `testMod`'s `providers` gives only the methods the test needs, and a call to any other method fails as it would in a session.
+
 ## [20.4.0] - 2026-12-11
 
 ### Added

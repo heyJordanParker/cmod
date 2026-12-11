@@ -61,7 +61,7 @@ import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
 import { callDeadline, longestMs } from './runtime/deadline.js'
 import { createReplies } from './runtime/conversations.js'
-import { createProviders, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
+import { askListeners, boardInterface, createProviders, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
 import { inheriting, openLink, partMethods, type DrawnPart, type PartPress, type PartRequest, type PartsUpdate } from './runtime/ui.js'
 import { bindPerChain } from './runtime/bound.js'
 import type { Imports } from './mod.js'
@@ -98,7 +98,7 @@ export type ShownPart = {
 export type Shown = ShownByClaude & { readonly toasts: readonly ShownToast[]; readonly sent: FakeSessions['sent']; readonly ended: FakeSessions['ended']; readonly pane: ShownPart; readonly view: ShownPart; readonly page: ShownPart }
 
 export type FakeProvider = {
-  readonly [Name in InterfaceName]: { readonly name: Name; readonly mod: string; readonly program?: string; readonly device?: { readonly id: string; readonly name: string }; readonly isStarted?: false; readonly methods: InterfaceMethods<Name> }
+  readonly [Name in InterfaceName]: { readonly name: Name; readonly mod: string; readonly program?: string; readonly device?: { readonly id: string; readonly name: string }; readonly isStarted?: false; readonly methods: Partial<InterfaceMethods<Name>> }
 }[InterfaceName]
 
 export type TestOptions<State extends object, Declared extends Options = Options, Given extends readonly FakeProvider[] = readonly FakeProvider[]> = {
@@ -189,6 +189,9 @@ export function testMod<State extends object, Declared extends Options = Options
   installJsx()
   const name = definition.name
   const given: readonly FakeProvider[] = options.providers ?? []
+  const isServedBoard = (each: FakeProvider | undefined) => each?.name === boardInterface && each.mod === cmodPluginName && each.program === cmodPluginName && each.device === undefined
+  const servedBoard = given.find(isServedBoard)
+  if (servedBoard?.isStarted === false) throw new Error(`cmod serve runs its ${boardInterface} from its start, so the fake of it takes no isStarted.`)
   for (const each of given) {
     if (each.program !== undefined) continue
     if (each.mod === name) throw new Error(`${name} is the tested mod, so its own provide answers ${each.name}. Fake another mod's provider, or a program's with program: '<executable>'.`)
@@ -197,7 +200,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const isProjectPlugin = options.scope === 'project'
   let projectRoot = options.projectRoot ?? (isProjectPlugin ? '/test/project' : `/test/plugins/${name}`)
   const root = isProjectPlugin ? `${projectRoot}/.claude/skills/${name}` : `/test/plugins/${name}`
-  const fake = fakeClaude({ name, root })
+  const fake = fakeClaude({ name, root }, servedBoard === undefined ? {} : { board: servedBoard.methods })
   let cwd = options.cwd ?? projectRoot
   let cwdAfterPrompt: string | undefined
   let sessionId = 'test-session'
@@ -404,11 +407,23 @@ export function testMod<State extends object, Declared extends Options = Options
   let fakesReady: Promise<readonly (ProvidedHandle | undefined)[]> | undefined
   const fakeProviders = () =>
     (fakesReady ??= (async () => {
-      const first = given.flatMap((each, index) => (each.program !== undefined && isFirst(index) ? [index] : []))
+      const first = given.flatMap((each, index) => (each.program !== undefined && isFirst(index) && !isServedBoard(each) ? [index] : []))
       const programs = await fake.serve.provide(first.map(asProgram), { after, report })
       return given.map((_each, index) => providedInSession[index] ?? (first.includes(index) ? programs[first.indexOf(index)] : undefined))
     })())
   const fakeProvider = (index: number): ProvidedHandle & { start(): void } => {
+    if (isServedBoard(given[index])) {
+      const interfaces = () => fakeProviders().then(() => fake.serve.routing.interfaces)
+      const stays = () => {
+        throw new Error(`cmod serve runs its ${boardInterface} for as long as it runs, so the fake of it neither starts later nor leaves.`)
+      }
+      return {
+        start: stays,
+        remove: stays,
+        tell: (event, payload) => void modeling(interfaces().then((served) => served.emit(boardInterface, event, payload)).then(() => fake.settle())),
+        ask: (event, payload) => modeling(interfaces().then((served) => askListeners(served, boardInterface, event, payload, after, report))),
+      }
+    }
     const reached = async (): Promise<ProvidedHandle> => {
       const started = late.get(index)
       const each = (await fakeProviders())[index] ?? (started === undefined ? undefined : await started)

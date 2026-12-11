@@ -10,7 +10,7 @@ import { elements } from './fake-elements.js'
 import { fakeFiles } from './fake-files.js'
 import type { FileSystem } from '../runtime/files.js'
 import { fakeServe, type FakeServe } from './fake-serve.js'
-import type { SessionComputer } from '../runtime/interfaces.js'
+import type { Implementation, SessionComputer } from '../runtime/interfaces.js'
 
 export type TestCall = {
   readonly call: string
@@ -72,7 +72,7 @@ export function calledAnswer(caller: string, answer: EventResult<'cmod.call'>): 
   return isObject(answer) ? answer['value'] : undefined
 }
 
-export function fakeClaude(plugin: { readonly name: string; readonly root: string }): FakeClaude {
+export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {
   const calls: TestCall[] = []
   const fakes: Fakes = { process: {}, fs: {}, http: {}, settings: {}, config: {}, command: {}, ui: {}, session: {}, prompt: {}, model: {}, agent: {}, clock: {}, cmod: {}, tool: {}, device: {}, serve: {} }
   const emptyDisk = fakeFiles({})
@@ -87,6 +87,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
     stat: (path, options) => (fakes.fs.stat ?? emptyDisk.stat)(path, options),
   }
   const serve = fakeServe(() => fakes.serve, {
+    ...served,
     files: disk,
     device: async () => {
       const { id, name } = await (fakes.device.read ?? (async () => testDevice))()

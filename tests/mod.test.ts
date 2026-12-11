@@ -3090,7 +3090,7 @@ test('a list draws each item with its tags, and a tag inside a code span stays a
     '',
     `– Parser ${nbsp}Fixed`,
     `– Docs ${nbsp}Stale`,
-    `  – Write ${nbsp}<mark>Done</mark>${nbsp} for a pill`,
+    `  └── Write ${nbsp}<mark>Done</mark>${nbsp} for a pill`,
   ])
 })
 
@@ -3163,6 +3163,7 @@ test('a diff fence drawn as a tree marks each row by what it means, and lines up
 
   expect(await tested.lines(Reply, { text: tree } as never)).toEqual([
     '',
+    `${' '.repeat(75)}Copy`,
     '  src/',
     '  ├── messages.ts',
     '- │   ├── badgeColor(agent): ThemeKey',
@@ -3178,14 +3179,14 @@ test('a code block draws its title and language over its code, and a diff fence 
 
   expect(await tested.lines(Reply, { text: diff } as never)).toEqual([
     '',
-    ` src/messages.ts${' '.repeat(61)}ts`,
+    ` src/messages.ts${' '.repeat(51)}ts Open Copy`,
     '',
     ' - const color = badgeColors[hashOf(agent) % 8]',
     ' + const color = session.color ?? definedColor(folders, name)  <- own color',
     '   return `${color}_FOR_SUBAGENTS_ONLY`',
     '',
   ])
-  expect(await tested.lines(Reply, { text: '```ts\nconst a = 1\n```' } as never)).toEqual(['', `${' '.repeat(77)}ts`, '', ' const a = 1', ''])
+  expect(await tested.lines(Reply, { text: '```ts\nconst a = 1\n```' } as never)).toEqual(['', `${' '.repeat(72)}ts Copy`, '', ' const a = 1', ''])
 })
 
 test("a callout draws its type's icon and title in a box of its color, and a type cmod does not know draws as a note with its own name", async () => {
@@ -3261,6 +3262,158 @@ test('a details block draws its summary closed, opens to its body when pressed, 
   await pressDetails(tested, reply, '▾ Evidence')
   expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Evidence'])
   expect(await tested.lines(Reply, { text: '<details open>\n<summary>Evidence</summary>\n\nproof\n</details>' } as never, 'msg_2')).toEqual(['', '▾ Evidence', '  proof'])
+})
+
+type DrawnText = { readonly color?: string; readonly backgroundColor?: string; readonly bold?: true; readonly children?: unknown }
+
+async function drawnTexts(tested: ReturnType<typeof testMod>, text: string): Promise<DrawnText[]> {
+  const texts = spyOn(elements, 'Text')
+  try {
+    await tested.lines(Reply, { text } as never)
+    return texts.mock.calls.map(([props]) => props as DrawnText)
+  } finally {
+    texts.mockRestore()
+  }
+}
+
+async function inNerdFont() {
+  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/preferences.json`]: '{ "roundsBarEnds": true }' } })
+  await tested.start()
+  await tested.settle()
+  return tested
+}
+
+test('a badge with a Nerd Font draws round caps and its word\'s icon, and code and a key inside a badge keep their own chips', async () => {
+  const tested = await inNerdFont()
+
+  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark>, odd <mark>Bananas</mark>' } as never)).toEqual(['', `Parser ${nbsp}Done, deploy ${nbsp}Needs${nbsp}you, odd Bananas`])
+  expect(await tested.lines(Reply, { text: '<mark><icon name="star"/> Passed `12` <kbd>ctrl o</kbd> **all**</mark>' } as never)).toEqual(['', `${nbsp}Passed${nbsp}${nbsp}12${nbsp}${nbsp}${nbsp}ctrl${nbsp}o${nbsp}${nbsp}all`])
+  const texts = await drawnTexts(tested, 'Parser <mark>Done</mark>')
+  expect(texts).toContainEqual({ color: 'success', children: '' })
+  expect(texts).toContainEqual({ color: 'success', children: '' })
+  expect(texts).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: `${nbsp}` })
+  expect(texts).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: 'Done' })
+  const composite = await drawnTexts(tested, '<mark>Failed `x` <kbd>ctrl</kbd> <del>old</del></mark>')
+  expect(composite).toContainEqual({ color: 'permission', backgroundColor: 'userMessageBackground', children: `${nbsp}x${nbsp}` })
+  expect(composite).toContainEqual({ bold: true, backgroundColor: 'subtle', children: 'ctrl' })
+  expect(composite).toContainEqual(expect.objectContaining({ color: 'inverseText', backgroundColor: 'error', strikethrough: true, children: 'old' }))
+})
+
+test('a badge without a Nerd Font draws as a square chip with no icon, and still draws what it holds', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark> now' } as never)).toEqual(['', `Parser ${nbsp}Done${nbsp}, deploy ${nbsp}Needs${nbsp}you${nbsp} now`])
+  expect(await tested.lines(Reply, { text: '<mark>Failed `x` <icon name="x"/> <kbd>ctrl</kbd></mark> now' } as never)).toEqual(['', `${nbsp}Failed${nbsp}${nbsp}x${nbsp}${nbsp}✗${nbsp}${nbsp}ctrl${nbsp}${nbsp} now`])
+})
+
+test('<icon name> draws its Nerd Font glyph, its plain symbol without a Nerd Font, and an unknown name as typed', async () => {
+  const tested = await inNerdFont()
+  const plain = testMod(cmodPlugin, { state: bound })
+  const text = 'Ship <icon name="check"/> and <icon name="x"></icon> and <icon name="nope"/> and <icon name="dollar"/>'
+
+  expect(await tested.lines(Reply, { text } as never)).toEqual(['', 'Ship  and  and <icon name="nope"/> and '])
+  expect(await plain.lines(Reply, { text } as never)).toEqual(['', 'Ship ✓ and ✗ and <icon name="nope"/> and $'])
+})
+
+test('a nested list draws its items as subitems behind tree connectors, and a deeper level carries the parent\'s line', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  expect(await tested.lines(Reply, { text: '- Docs\n  - one\n  - two\n    - deep\n    - deeper\n  - [x] three\n- Last' } as never)).toEqual([
+    '',
+    '– Docs',
+    '  ├── one',
+    '  ├── two',
+    '  │   ├── deep',
+    '  │   └── deeper',
+    '  └── ☑ three',
+    '– Last',
+  ])
+  expect(await tested.lines(Reply, { text: '1. Plan\n   1. read\n   2. write\n      - test' } as never)).toEqual(['', '1. Plan', '   ├── 1. read', '   └── 2. write', '       └── test'])
+  expect((await drawnTexts(tested, '- Docs\n  - one')).filter(({ color }) => color === 'inactive').map(({ children }) => children)).toContain('  └── ')
+})
+
+test('a details summary draws its badges', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const reply = { text: 'Done.\n\n<details>\n<summary><mark>Verified</mark> Evidence</summary>\n\n- a\n</details>\n\nNext.' }
+
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Verified Evidence', 'AssistantMessage', '  text: "Next."'])
+  const texts = spyOn(elements, 'Text')
+  await tested.lines(Reply, reply as never, 'msg_1')
+  expect(texts.mock.calls.map(([props]) => props)).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: 'Verified' } as never)
+  texts.mockRestore()
+  await pressDetails(tested, reply, '▸ Verified Evidence')
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾ Verified Evidence', '  – a', 'AssistantMessage', '  text: "Next."'])
+})
+
+test('a table whose cells hold badges draws them as badges, and a table wider than the reply draws through Claude Code', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const table = '| Step | State |\n| --- | --- |\n| Build | <mark>Done</mark> |\n| Deploy | <mark>Blocked</mark> |'
+
+  expect(await tested.lines(Reply, { text: table } as never)).toEqual([
+    '',
+    '┌────────┬───────────┐',
+    '│  Step  │   State   │',
+    '├────────┼───────────┤',
+    `│ Build  │ ${nbsp}Done${nbsp}    │`,
+    '├────────┼───────────┤',
+    `│ Deploy │ ${nbsp}Blocked${nbsp} │`,
+    '└────────┴───────────┘',
+  ])
+  expect((await drawnTexts(tested, table)).filter(({ children }) => children === 'Done' || children === 'Blocked').map(({ backgroundColor, children }) => [backgroundColor, children])).toEqual([
+    ['success', 'Done'],
+    ['error', 'Blocked'],
+  ])
+  const wide = `| Step | State |\n| --- | --- |\n| ${'long '.repeat(20)}| <mark>Done</mark> |`
+  const drawn = (await tested.lines(Reply, { text: wide } as never)).join('\n')
+  expect(drawn).not.toContain('┌')
+  expect(drawn).toContain('**Done**')
+})
+
+test('a known /skill draws in the permission color in a paragraph, a list item, and a heading, and an unknown one, one in a code span, and one in a link stay plain', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.command.list = async () => [
+    { name: 'commit', description: '', source: 'plugin' },
+    { name: 'pstack:tdd', description: '', source: 'plugin' },
+  ]
+  await tested.start()
+  await tested.settle()
+  const skillsIn = async (text: string) => (await drawnTexts(tested, text)).filter(({ color, children }) => color === 'permission' && typeof children === 'string' && children.startsWith('/')).map(({ children }) => children)
+
+  expect(await skillsIn('Run /commit now, then /nope, `/commit`, [/commit](https://example.com), (/pstack:tdd) and /commit.')).toEqual(['/commit', '/pstack:tdd', '/commit'])
+  expect(await skillsIn('- Use /commit')).toEqual(['/commit'])
+  expect(await skillsIn('## About /commit')).toEqual(['/commit'])
+  expect(await skillsIn('Run /nope and a/commit and /commits')).toEqual([])
+  expect(await tested.lines(Reply, { text: 'Run /commit now' } as never)).toEqual(['', 'Run /commit now'])
+})
+
+test('a code block draws Open and Copy, Open only when its title names a file, and Copy copies its raw text', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const copies: unknown[] = []
+  const runs: unknown[] = []
+  tested.fakes.process.run = (async (command: readonly string[]) => (runs.push(command), { stdout: 'Darwin\n', stderr: '', exitCode: 0 })) as never
+  tested.fakes.ui.copy = async (args) => (copies.push(args), { isCopied: true as const })
+  const drawn = (text: string) => tested.fire('ui.render', { surface: 'terminal', component: 'AssistantMessage', requestId: 'msg_1', props: { text }, viewport: { columns: 80, rows: 24 } } as never, { type: 'Text', children: ['x'] } as never)
+  const titled = await drawn('```ts title="/work/app/src/a.ts"\nconst a = 1\nconst b = 2\n```')
+  const open = findElement(titled, 'Button', (key) => key.endsWith('open'))
+  const copy = findElement(titled, 'Button', (key) => key.endsWith('copy'))
+
+  expect(open).toMatchObject({ label: 'Open' })
+  await (open as { onPress: (press: { surface: string }) => unknown }).onPress({ surface: 'terminal' })
+  await tested.settle()
+  expect(runs).toContainEqual(['open', 'file:///work/app/src/a.ts'])
+  expect(copy).toMatchObject({ label: 'Copy' })
+  await (copy as { onPress: (press: { surface: string }) => unknown }).onPress({ surface: 'terminal' })
+  expect(copies).toEqual([{ text: 'const a = 1\nconst b = 2', surface: 'terminal' }])
+  tested.fakes.ui.copy = async () => Promise.reject(new Error('no clipboard'))
+  expect(() => (copy as { onPress: (press: { surface: string }) => unknown }).onPress({ surface: 'terminal' })).not.toThrow()
+  await tested.settle()
+  const untitled = await drawn('```\nplain\n```')
+  expect(findElement(untitled, 'Button', (key) => key.endsWith('open'))).toBeUndefined()
+  expect(findElement(untitled, 'Button', (key) => key.endsWith('copy'))).toMatchObject({ label: 'Copy' })
+  const tree = await drawn('```diff\n  src/\n+ └── a.ts\n```')
+  expect(findElement(tree, 'Button', (key) => key.endsWith('open'))).toBeUndefined()
+  expect(findElement(tree, 'Button', (key) => key.endsWith('copy'))).toMatchObject({ label: 'Copy' })
+  expect(await tested.lines(Reply, { text: '```ts title="/work/app/src/a.ts"\nconst a = 1\n```' } as never)).toEqual(['', ` /work/app/src/a.ts${' '.repeat(48)}ts Open Copy`, '', ' const a = 1', ''])
 })
 
 test('a SendMessage tool call to another session, by its socket or its name, becomes cmod mail and starts no Claude Code delivery', async () => {
