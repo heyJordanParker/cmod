@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.6.1] - 2026-12-11
+
+### Fixed
+
+- A session cmod starts no longer inherits `CMOD_MOD`, `CMOD_PROGRAM`, `CMOD_DATA`, `CMOD_CACHE`, or the tailnet variables of `cmod serve`, so a process that session runs never reads cmod's program variables as its own.
+
 ## [20.6.0] - 2026-12-11
 
 ### Added
