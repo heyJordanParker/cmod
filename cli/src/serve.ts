@@ -280,7 +280,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     sessions: {
       titleOf,
       folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
-      wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from }) }),
+      wake: ({ session, text }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text }),
       holds: async (session) => runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || hasTranscript(SessionId.parse(session), ''),
       forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(session))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
     },

@@ -456,6 +456,19 @@ test('a prompt with a pasted image holds the image beside its text', () => {
   expect(opened.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text: "[Image #3] I'm getting popups.", images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] } })
 })
 
+test('a tool result holds each image Claude read and each tool a ToolSearch loaded, beside its text', () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const screenshot = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
+  conversation.add(typed('Load the dent tools and look at the screenshot'))
+  conversation.add(said({ type: 'tool_use', id: 'toolu_search', name: 'ToolSearch', input: { query: 'select:mcp__dent__schema,mcp__dent__actions' } }, { type: 'tool_use', id: 'toolu_read', name: 'Read', input: { file_path: '/work/shot.png' } }))
+
+  const searched = conversation.add(line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_search', content: [{ type: 'tool_reference', tool_name: 'mcp__dent__schema' }, { type: 'tool_reference', tool_name: 'mcp__dent__actions' }] }] } }))
+  const read = conversation.add(line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: [screenshot] }] } }))
+
+  expect(searched.find((change) => change.type === Message)).toMatchObject({ message: { type: ToolResult, name: 'ToolSearch', output: '', images: [], loadedTools: ['mcp__dent__schema', 'mcp__dent__actions'] } })
+  expect(read.find((change) => change.type === Message)).toMatchObject({ message: { type: ToolResult, name: 'Read', output: '', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }], loadedTools: [] } })
+})
+
 test('a local command and its output read as Commands, and open no turn', () => {
   const conversation = createConversation(emptyConversation(s1))
 

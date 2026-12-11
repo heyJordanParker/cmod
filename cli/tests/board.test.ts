@@ -167,15 +167,15 @@ test('threads read only the ones whose root carries a label', async () => {
   expect((await board.threads(null, { channel: 'dev', label: 'kind=bug' })).threads.map((each) => each.message.id)).toEqual([bug.id])
 })
 
-test('a post in a thread labeled wake=<session> wakes that session as a prompt, except its own posts', async () => {
+test('a post in a thread labeled wake=<session> wakes that session as a prompt the Board sends, except its own posts', async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(worker, root.id, 'looking')
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => [wake.session, wake.from?.session])).toEqual([
-    [worker, lead],
-    [worker, lead],
+  expect(wakes.map((wake) => [wake.session, 'from' in wake])).toEqual([
+    [worker, false],
+    [worker, false],
   ])
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })

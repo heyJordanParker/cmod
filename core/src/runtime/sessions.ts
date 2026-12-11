@@ -934,7 +934,7 @@ function hookAnswerOf(name: string, named: string, answer: HookFields): HookFiel
 }
 
 export function resultOf(where: Pick<Place, 'session' | 'context' | 'turn'>, call: ToolCallArgs & { readonly cwd: string }, answered: Awaited<ReturnType<Claude['tool']['call']>>): ToolResult {
-  const base: Omit<ToolResult, 'output' | 'isError'> = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...(where.turn === undefined ? {} : { turn: where.turn.prompt.id }), callId: '', name: call.name, input: call.input, cwd: call.cwd, files: noFiles }
+  const base: Omit<ToolResult, 'output' | 'isError'> = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...(where.turn === undefined ? {} : { turn: where.turn.prompt.id }), callId: '', name: call.name, input: call.input, cwd: call.cwd, files: noFiles, images: [], loadedTools: [] }
   if (answered.deny !== undefined) return { ...base, output: answered.deny, isError: true }
   return { ...base, output: answered.result ?? answered.text, isError: answered.isError === true }
 }

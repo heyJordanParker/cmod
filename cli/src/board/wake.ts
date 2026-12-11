@@ -1,7 +1,7 @@
 import { rootOf, type BoardEntry, type Log } from './record.js'
 import { eventView, messageView, type Author } from './views.js'
 
-export type Wake = { readonly session: string; readonly text: string; readonly from?: { readonly session: string; readonly title: string } }
+export type Wake = { readonly session: string; readonly text: string }
 
 export function wakesOf(log: Log, entries: readonly BoardEntry[], authorOf: (actor: string) => Author, cursorOf: (entry: BoardEntry) => string): Wake[] {
   return entries.flatMap((entry) => {
@@ -12,6 +12,6 @@ export function wakesOf(log: Log, entries: readonly BoardEntry[], authorOf: (act
     const poster = entry.payload.by.profile
     if (poster === session && entry.payload.schedule === undefined) return []
     const event = eventView(entry, cursorOf(entry), messageView(message, authorOf), authorOf)
-    return [{ session, text: `<board-event>${JSON.stringify(event)}</board-event>`, ...(poster === null ? {} : { from: { session: poster, title: authorOf(entry.payload.by.actor).name } }) }]
+    return [{ session, text: `<board-event>${JSON.stringify(event)}</board-event>` }]
   })
 }

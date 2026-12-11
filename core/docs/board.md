@@ -67,7 +67,7 @@ A `BoardClaim` is `{ task, epoch, token, until }`. It holds data and no methods,
 
 ## Wake a session
 
-Label a thread `wake=<session id>` and `cmod serve` sends that session a prompt for each message posted in the thread, `<board-event>` holding the event's JSON. A post by the session itself wakes nothing, except one its own schedule sent.
+Label a thread `wake=<session id>` and `cmod serve` sends that session a prompt for each message posted in the thread, `<board-event>` holding the event's JSON. A post by the session itself wakes nothing, except one its own schedule sent. The Board sends the prompt, not the session that posted, so the woken agent answers in the thread, with `board.reply` or `cmod board reply <message id>`, and the event's `by` names who posted.
 
 ```ts
 import { board, sessions } from '../node_modules/@cmodjs/core/mod.js'

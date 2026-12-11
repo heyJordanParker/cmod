@@ -671,7 +671,7 @@ function saveChanges(history: History, writes: ShardWrites, session: SessionId, 
 }
 
 function storedOf(message: Unplaced): Uint8Array {
-  const kept = message.type === ToolResult ? Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'input' && key !== 'output')) : message.type === ToolCall ? { ...message, input: cappedStrings(message.input) } : message
+  const kept = message.type === ToolResult ? Object.fromEntries(Object.entries(message).filter(([key]) => key !== 'input' && key !== 'output' && key !== 'images')) : message.type === ToolCall ? { ...message, input: cappedStrings(message.input) } : message
   return Bun.zstdCompressSync(Buffer.from(JSON.stringify(kept)))
 }
 

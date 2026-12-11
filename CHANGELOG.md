@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.1.0] - 2026-12-11
+
+### Added
+
+- A `ToolResult` holds each image Claude read in it, in `images`, and each tool a ToolSearch result loaded, in `loadedTools`. Before, a Read of a picture and a ToolSearch result both read as an empty `output`.
+
+### Fixed
+
+- A Board wake reaches the woken session as a prompt from the Board, not from the session that posted, so the agent answers in the thread with `cmod board reply` instead of mailing the poster.
+
 ## [20.0.0] - 2026-12-11
 
 ### Added

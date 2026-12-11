@@ -135,7 +135,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
     const callId = String(e['tool_use_id'])
     const input = (typeof e['tool_input'] === 'object' && e['tool_input'] !== null ? e['tool_input'] : {}) as Readonly<Record<string, unknown>>
     const task = typeof e['agent_id'] === 'string' ? AgentId.parse(e['agent_id']) : undefined
-    const result = { id: MessageId.parse(callId), at: now(), type: ToolResult, callId, name, input, cwd: String(e['cwd']), files: noFiles, output: isFailure ? e['error'] : e['tool_response'], isError: isFailure } as const
+    const result = { id: MessageId.parse(callId), at: now(), type: ToolResult, callId, name, input, cwd: String(e['cwd']), files: noFiles, output: isFailure ? e['error'] : e['tool_response'], images: [], loadedTools: [], isError: isFailure } as const
     const answer = await asked(ToolResult, message(where, result, task), fold(next.signal))
     const below = await next(e as never)
     const rewritten = answer.output === undefined || isFailure ? {} : name.startsWith('mcp__') ? { updatedMCPToolOutput: answer.output } : { updatedToolOutput: answer.output }

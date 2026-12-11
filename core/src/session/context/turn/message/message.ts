@@ -156,7 +156,7 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   }
   if (row.isSummary) return []
   const results = row.content.filter(isToolResultBlock)
-  if (results.length > 0) return results.map((block) => ({ ...base, type: ToolResult, callId: block['tool_use_id'] as string, name: '', input: {}, cwd: row.cwd ?? '', files: noFiles, output: textOf(block['content']), isError: block['is_error'] === true }))
+  if (results.length > 0) return results.map((block) => ({ ...base, type: ToolResult, callId: block['tool_use_id'] as string, name: '', input: {}, cwd: row.cwd ?? '', files: noFiles, output: textOf(block['content']), images: Array.isArray(block['content']) ? imagesOf(block['content']) : [], loadedTools: loadedToolsOf(block['content']), isError: block['is_error'] === true }))
   if (text === '') return []
   if (text.startsWith(skillPrefix)) return [{ ...base, type: Skill, name: basename(text.slice(skillPrefix.length).split('\n')[0]?.trim() ?? ''), text }]
   if (text.startsWith('<task-notification')) {
@@ -190,6 +190,11 @@ function commandsOf(base: { readonly id: MessageId; readonly at: string }, text:
 
 function resultOf(text: string): string | undefined {
   return /<result>([\s\S]*)<\/result>/.exec(text)?.[1]?.trim()
+}
+
+function loadedToolsOf(content: unknown): string[] {
+  if (!Array.isArray(content)) return []
+  return content.flatMap((block) => (isObject(block) && block['type'] === 'tool_reference' && typeof block['tool_name'] === 'string' ? [block['tool_name']] : []))
 }
 
 function imagesOf(content: readonly unknown[]): Image[] {
