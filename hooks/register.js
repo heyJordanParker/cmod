@@ -528,8 +528,8 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.0.0";
-var oldestCmodVersion = "20.0.0";
+var coreVersion = "20.1.0";
+var oldestCmodVersion = "20.1.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -1249,7 +1249,7 @@ function unplacedOf(row, isInTask) {
     return [];
   const results = row.content.filter(isToolResultBlock);
   if (results.length > 0)
-    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf(block["content"]), isError: block["is_error"] === true }));
+    return results.map((block) => ({ ...base, type: ToolResult, callId: block["tool_use_id"], name: "", input: {}, cwd: row.cwd ?? "", files: noFiles, output: textOf(block["content"]), images: Array.isArray(block["content"]) ? imagesOf(block["content"]) : [], loadedTools: loadedToolsOf(block["content"]), isError: block["is_error"] === true }));
   if (text === "")
     return [];
   if (text.startsWith(skillPrefix))
@@ -1288,6 +1288,11 @@ function commandsOf(base, text) {
 }
 function resultOf(text) {
   return /<result>([\s\S]*)<\/result>/.exec(text)?.[1]?.trim();
+}
+function loadedToolsOf(content) {
+  if (!Array.isArray(content))
+    return [];
+  return content.flatMap((block) => isObject(block) && block["type"] === "tool_reference" && typeof block["tool_name"] === "string" ? [block["tool_name"]] : []);
 }
 function imagesOf(content) {
   return content.filter(isObject).flatMap((block) => {
@@ -3319,7 +3324,7 @@ function installBefore({ claude, router, hooks }) {
     const callId = String(e["tool_use_id"]);
     const input = typeof e["tool_input"] === "object" && e["tool_input"] !== null ? e["tool_input"] : {};
     const task = typeof e["agent_id"] === "string" ? AgentId.parse(e["agent_id"]) : undefined;
-    const result = { id: MessageId.parse(callId), at: now(), type: ToolResult, callId, name, input, cwd: String(e["cwd"]), files: noFiles, output: isFailure ? e["error"] : e["tool_response"], isError: isFailure };
+    const result = { id: MessageId.parse(callId), at: now(), type: ToolResult, callId, name, input, cwd: String(e["cwd"]), files: noFiles, output: isFailure ? e["error"] : e["tool_response"], images: [], loadedTools: [], isError: isFailure };
     const answer = await asked(ToolResult, message(where, result, task), fold(next.signal));
     const below = await next(e);
     const rewritten = answer.output === undefined || isFailure ? {} : name.startsWith("mcp__") ? { updatedMCPToolOutput: answer.output } : { updatedToolOutput: answer.output };
@@ -6868,7 +6873,7 @@ function hookAnswerOf(name, named, answer) {
   return refuse === undefined ? undefined : { block: refuse };
 }
 function resultOf2(where, call, answered) {
-  const base = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...where.turn === undefined ? {} : { turn: where.turn.prompt.id }, callId: "", name: call.name, input: call.input, cwd: call.cwd, files: noFiles };
+  const base = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...where.turn === undefined ? {} : { turn: where.turn.prompt.id }, callId: "", name: call.name, input: call.input, cwd: call.cwd, files: noFiles, images: [], loadedTools: [] };
   if (answered.deny !== undefined)
     return { ...base, output: answered.deny, isError: true };
   return { ...base, output: answered.result ?? answered.text, isError: answered.isError === true };
@@ -12999,7 +13004,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13432,7 +13437,7 @@ function settings2(mod) {
     };
   };
 }
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -17434,7 +17439,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress)\b[^>]*>/i;
 var progressTag = /^<progress\b([^>]*?)\/?>$/i;
 var progressClose = /^<\/progress\s*>$/i;
@@ -17568,7 +17573,7 @@ function emphasis(mod) {
   mod.styles.add({ kind: Table, render: (_current, { source, Default }) => Default(hasTag(source) ? { source: asMarkdown(source) } : {}) });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -17710,7 +17715,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -17826,7 +17831,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -17903,7 +17908,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -18093,7 +18098,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -18379,7 +18384,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -18409,7 +18414,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -18982,7 +18987,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-pr2ryE/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-K8DJKk/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
