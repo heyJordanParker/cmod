@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.8.1] - 2026-12-11
+
+### Fixed
+
+- A session's first mail waits for every mod the session loaded, even one whose hooks Claude Code loads seconds after the session starts. The cmod plugin asks such a mod every 2 seconds until it answers, starts, or fails, and gives the mail after 90 seconds at most, naming the mod that held it. Before, Claude Code's at-once answer for a mod not loaded yet counted as a mod that never would, so the mail went out without it.
+
 ## [20.8.0] - 2026-12-11
 
 ### Added

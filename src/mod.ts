@@ -5,7 +5,6 @@ import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheck
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
 import { isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
-import { hookMs } from '../node_modules/@cmodjs/core/runtime/deadline.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
 import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
@@ -93,6 +92,8 @@ const shownChanges = 3
 
 const modsStartMs = 90_000
 
+const modProbeMs = 2000
+
 type SyncedRules = {
   readonly linked: readonly { readonly mod: string; readonly rules: readonly { readonly name: string; readonly isGlobal: boolean; readonly text: string }[] }[]
   readonly placed: readonly string[]
@@ -148,6 +149,7 @@ export const cmodPlugin = defineMod({
     unloaded.clear()
     const settledMods = new Set<string>()
     const settleWaiters = new Set<() => void>()
+    const probing = new Set<string>()
     const unsettled = () => [...loadedMods].filter((name) => !settledMods.has(name))
     const settled = (name: string) => {
       settledMods.add(name)
@@ -155,18 +157,21 @@ export const cmodPlugin = defineMod({
     }
     engineOf(mod).holdMailUntil(async () => {
       await loading
-      const probe = async (name: string): Promise<void> => {
-        const askedAt = await claude.clock.now()
-        await claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
+      const probe = (name: string) => {
+        if (probing.has(name)) return
+        probing.add(name)
+        void claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
           () => settled(name),
-          async (error: unknown) => {
-            if (isStillInstalling(name, error)) return
-            if (isUnanswered(error) && (await claude.clock.now()) - askedAt >= hookMs) return probe(name)
-            settled(name)
+          (error: unknown) => {
+            if (!isStillInstalling(name, error) && !isUnanswered(error)) return settled(name)
+            mod.after(modProbeMs, () => {
+              probing.delete(name)
+              if (settleWaiters.size > 0 && !settledMods.has(name)) probe(name)
+            })
           },
         )
       }
-      for (const name of unsettled()) void probe(name)
+      for (const name of unsettled()) probe(name)
       if (unsettled().length === 0) return
       await new Promise<void>((resolve) => {
         const done = () => {
