@@ -8,8 +8,8 @@ import { ToolResult } from './context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from './context/turn/turn.js'
 import { Subagent, SubagentEnd, SubagentStart, type SubagentStatus } from './subagent.js'
 import type { BoardThread } from '../mod.js'
-import { claudeCodeHarness, isObject, sessionMetadataOf, type AgentLists, type Metadata, type SessionMetadata } from '../records.js'
-import type { ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
+import { claudeCodeHarness, isObject, sessionMetadataOf, type Metadata, type SessionMetadata } from '../records.js'
+import type { Mail, Offer, ReleasePolicy, Session, SessionEnd, SessionProcess, UsageChange, Usage } from './session.js'
 import { SessionId, type HarnessId, type SubagentId } from '../ids.js'
 
 export type SessionData = {
@@ -23,8 +23,6 @@ export type SessionData = {
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
-  readonly lists?: AgentLists
-  readonly taskLists?: Readonly<Record<string, AgentLists>>
   readonly startedAt: string
   readonly lastAt: string
   readonly forkedFrom?: SessionId
@@ -81,6 +79,8 @@ export type SessionChange =
   | { readonly type: typeof SubagentStart | typeof SubagentEnd; readonly task: RunningTask }
   | { readonly type: typeof GoalChange; readonly goal: GoalData }
   | { readonly type: typeof UsageChange; readonly usage: Usage }
+  | { readonly type: typeof Mail; readonly mail: Mail }
+  | { readonly type: typeof Offer; readonly offer: Offer }
 
 export type ConversationState = {
   readonly session: SessionId
@@ -125,8 +125,8 @@ export function metadataOf(state: Pick<ConversationState, 'metadata' | 'isHeadle
 
 export function startedMetadata(env: unknown, isHeadless: boolean): SessionMetadata {
   const asked = isObject(env) ? env[taskVariable] : undefined
-  const { session, forkedFrom, metadata, settings, lists } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly forkedFrom?: unknown; readonly metadata?: unknown; readonly settings?: unknown; readonly lists?: unknown }
-  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), ...(SessionId.is(forkedFrom) ? { forkedFrom } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}), ...(isObject(lists) ? { lists } : {}) }
+  const { session, forkedFrom, metadata, settings } = (typeof asked === 'string' ? JSON.parse(asked) : {}) as { readonly session?: unknown; readonly forkedFrom?: unknown; readonly metadata?: unknown; readonly settings?: unknown }
+  return { harness: claudeCodeHarness, ...(SessionId.is(session) ? { parent: session } : {}), ...(SessionId.is(forkedFrom) ? { forkedFrom } : {}), isHeadless, metadata: isObject(metadata) ? (metadata as Metadata) : {}, ...(isObject(settings) ? { settings: settings as Metadata } : {}) }
 }
 
 export function startedColor(env: unknown): string | undefined {

@@ -1,0 +1,224 @@
+export const taskLabel = 'board.task'
+
+export type TaskState = 'waiting' | 'ready' | 'claimed' | 'blocked' | 'completed' | 'failed' | 'canceled'
+
+export type By = { readonly actor: string; readonly principal: string; readonly profile: string | null }
+
+export type Labels = Record<string, string>
+
+export type Task = {
+  state: TaskState
+  owner: string
+  by: string
+  for: string | null
+  needs: string[]
+  epoch: number
+  claim: { actor: string; until: string; token: string } | null
+  blocked: { kind: string | null; reason: string } | null
+  result: string | null
+  reason: string | null
+}
+
+export type Message = {
+  id: string
+  key: string | null
+  channel: string
+  text: string
+  re: string | null
+  replyTo: string | null
+  labels: Labels
+  reactions: Record<string, string[]>
+  by: By
+  noSync: boolean
+  createdAt: string
+  editedAt: string | null
+  schedule?: { id: string; n: number }
+  task?: Task
+  version: number
+  revision: number
+}
+
+type Of<Type extends string, Payload> = { readonly seq: number; readonly at: string; readonly type: Type; readonly payload: Payload }
+
+type OnMessage = { readonly id: string; readonly thread: string }
+type OnTask = OnMessage
+type ByWhom = { readonly by: By }
+
+export type BoardEntry =
+  | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
+  | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
+  | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
+  | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
+  | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null }>
+  | Of<'task.assigned', OnTask & ByWhom & { readonly for: string | null }>
+  | Of<'task.ready', OnTask & { readonly for: string | null }>
+  | Of<'task.claimed', OnTask & ByWhom & { readonly epoch: number; readonly until: string; readonly token: string }>
+  | Of<'task.renewed', OnTask & ByWhom & { readonly epoch: number; readonly until: string }>
+  | Of<'task.expired', OnTask & { readonly epoch: number }>
+  | Of<'task.completed', OnTask & ByWhom & { readonly epoch: number; readonly result: string | null }>
+  | Of<'task.failed', OnTask & ByWhom & { readonly epoch: number; readonly reason: string }>
+  | Of<'task.blocked', OnTask & ByWhom & { readonly kind: string | null; readonly reason: string }>
+  | Of<'task.unblocked', OnTask & ByWhom>
+  | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
+
+export type EntryType = BoardEntry['type']
+
+export type Thread = { readonly root: Message; readonly replies: Message[] }
+
+export type Log = {
+  readonly messages: Map<string, Message>
+  readonly threads: Map<string, string[]>
+  readonly entries: BoardEntry[]
+  seq: number
+}
+
+export const emptyLog = (): Log => ({ messages: new Map(), threads: new Map(), entries: [], seq: 0 })
+
+export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
+  log.entries.push(entry)
+  log.seq = Math.max(log.seq, entry.seq)
+  const changed = foldMessage(log, entry)
+  if (changed === undefined) return undefined
+  changed.version = entry.seq
+  if (entry.type === 'message.posted' || entry.type === 'message.edited') changed.revision = entry.seq
+  return changed
+}
+
+function foldMessage(log: Log, entry: BoardEntry): Message | undefined {
+  if (entry.type === 'message.posted') {
+    const { payload } = entry
+    const message: Message = {
+      id: payload.id,
+      key: payload.key,
+      channel: payload.channel,
+      text: payload.text,
+      re: payload.re,
+      replyTo: payload.replyTo,
+      labels: { ...payload.labels },
+      reactions: {},
+      by: payload.by,
+      noSync: payload.noSync,
+      createdAt: entry.at,
+      editedAt: null,
+      ...(payload.schedule === undefined ? {} : { schedule: { ...payload.schedule } }),
+      version: entry.seq,
+      revision: entry.seq,
+    }
+    log.messages.set(message.id, message)
+    if (payload.re === null) log.threads.set(message.id, [])
+    else log.threads.get(payload.re)?.push(message.id)
+    return message
+  }
+  const message = log.messages.get(entry.payload.id)
+  if (message === undefined) return undefined
+  switch (entry.type) {
+    case 'message.edited':
+      message.text = entry.payload.text
+      message.editedAt = entry.at
+      return message
+    case 'reaction.added': {
+      const actors = message.reactions[entry.payload.emoji]
+      if (actors?.includes(entry.payload.by.actor)) return undefined
+      message.reactions[entry.payload.emoji] = [...(actors ?? []), entry.payload.by.actor]
+      return message
+    }
+    case 'reaction.removed': {
+      const actors = message.reactions[entry.payload.emoji]
+      if (actors?.includes(entry.payload.by.actor) !== true) return undefined
+      const left = actors.filter((actor) => actor !== entry.payload.by.actor)
+      if (left.length > 0) message.reactions[entry.payload.emoji] = left
+      else delete message.reactions[entry.payload.emoji]
+      return message
+    }
+    case 'labels.changed':
+      for (const [key, value] of Object.entries(entry.payload.set)) message.labels[key] = value
+      for (const key of entry.payload.unset) delete message.labels[key]
+      return message
+    case 'task.created': {
+      if (message.re !== null || message.task !== undefined) return undefined
+      const { needs, by } = entry.payload
+      message.task = { state: needs.length > 0 ? 'waiting' : 'ready', owner: by.principal, by: by.actor, for: entry.payload.for, needs: [...needs], epoch: 0, claim: null, blocked: null, result: null, reason: null }
+      return labeled(message)
+    }
+    default:
+      return message.task !== undefined && foldTask(message.task, entry) ? labeled(message) : undefined
+  }
+}
+
+function labeled(message: Message): Message {
+  message.labels[taskLabel] = (message.task as Task).state
+  return message
+}
+
+const holds = (task: Task, epoch: number) => task.state === 'claimed' && task.epoch === epoch
+
+type TaskEntry = Exclude<Extract<BoardEntry, { readonly type: `task.${string}` }>, { readonly type: 'task.created' }>
+
+function foldTask(task: Task, entry: TaskEntry): boolean {
+  switch (entry.type) {
+    case 'task.assigned':
+      if (task.for === entry.payload.for) return false
+      task.for = entry.payload.for
+      return true
+    case 'task.ready':
+      if (task.state !== 'waiting') return false
+      task.state = 'ready'
+      return true
+    case 'task.claimed': {
+      const { epoch, until, token, by } = entry.payload
+      if (task.state !== 'ready' || epoch !== task.epoch + 1) return false
+      task.state = 'claimed'
+      task.epoch = epoch
+      task.claim = { actor: by.actor, until, token }
+      return true
+    }
+    case 'task.renewed':
+      if (!holds(task, entry.payload.epoch) || task.claim === null) return false
+      task.claim.until = entry.payload.until
+      return true
+    case 'task.expired':
+      if (!holds(task, entry.payload.epoch)) return false
+      task.state = 'ready'
+      task.claim = null
+      return true
+    case 'task.completed':
+      if (!holds(task, entry.payload.epoch)) return false
+      task.state = 'completed'
+      task.claim = null
+      task.result = entry.payload.result
+      return true
+    case 'task.failed':
+      if (!holds(task, entry.payload.epoch)) return false
+      task.state = 'failed'
+      task.claim = null
+      task.reason = entry.payload.reason
+      return true
+    case 'task.blocked':
+      if (task.state !== 'waiting' && task.state !== 'ready' && task.state !== 'claimed') return false
+      task.state = 'blocked'
+      task.claim = null
+      task.blocked = { kind: entry.payload.kind, reason: entry.payload.reason }
+      return true
+    case 'task.unblocked':
+      if (task.state !== 'blocked') return false
+      task.state = task.needs.length > 0 ? 'waiting' : 'ready'
+      task.blocked = null
+      return true
+    case 'task.canceled':
+      if (task.state === 'completed' || task.state === 'canceled') return false
+      task.state = 'canceled'
+      task.claim = null
+      task.blocked = null
+      task.reason = entry.payload.reason
+      return true
+  }
+}
+
+export function rootOf(log: Log, id: string): Message | undefined {
+  const message = log.messages.get(id)
+  return message === undefined ? undefined : message.re === null ? message : log.messages.get(message.re)
+}
+
+export function threadOf(log: Log, root: Message): Thread {
+  return { root, replies: (log.threads.get(root.id) ?? []).map((id) => log.messages.get(id)).filter((reply): reply is Message => reply !== undefined) }
+}

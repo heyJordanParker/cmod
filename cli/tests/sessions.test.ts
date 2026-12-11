@@ -468,6 +468,32 @@ test.concurrent('cmod sessions wait --condition ready exits 0 and prints the ses
   expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toMatchObject([0, '', { id: 'worker', isRunning: true, process: { status: 'ready' } }])
 })
 
+test.concurrent('cmod sessions wait --notify returns at once, and cmod serve mails the calling session once the session reaches the condition', async () => {
+  const { home, acted, actedTimes, stop } = await servedSessions({ planner: {} }, { isFake: true })
+  const record = (status: string) => ({ pid: process.pid, cwd: home, status, startedAt: '2026-12-09T10:00:00.000Z' })
+  await fakeRunning(home, { worker: record('running') })
+
+  const armed = await cmodWith(home, { ...outside, CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'wait', 'worker', '--condition', 'ready', '--notify')
+  const before = acted.length
+  await fakeRunning(home, { worker: record('ready') }, 'status')
+  await actedTimes('planner', 1)
+  stop()
+
+  expect(armed).toEqual({ exitCode: 0, stdout: 'cmod serve mails this session when session worker reaches ready.\n', stderr: '' })
+  expect(before).toBe(0)
+  expect(acted).toMatchObject([['planner', 'send', { type: 'note', text: expect.stringContaining('Session worker reached ready.') }]])
+})
+
+test.concurrent('cmod sessions wait --notify outside Claude Code names the session it cannot mail', async () => {
+  const { home, stop } = await servedSessions({}, { isFake: true })
+  await fakeRunning(home, { worker: { pid: process.pid, cwd: home, status: 'running', startedAt: '2026-12-09T10:00:00.000Z' } })
+
+  const refused = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--notify')
+  stop()
+
+  expect(refused).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: wait --notify mails the session it runs in, and this command runs outside Claude Code.\n' })
+})
+
 test.concurrent('cmod sessions end --message records the message in the end of the session, and list --json shows it, and says its terminal closed with it when the process had none', async () => {
   const { home, stop } = await servedSessions({})
   const worker = spawned(['sleep', '60'])

@@ -63,7 +63,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions visit <session> [--at <time>]
        cmod sessions stop <session>
        cmod sessions end <session> [--message <text>]
-       cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--json]
+       cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--notify] [--json]
        cmod sessions compact [<session>] [--keep <text>]
        cmod sessions reload-plugins [<session>]
        cmod sessions reload-skills [<session>]
@@ -224,7 +224,9 @@ separated by commas, ended by default. --held keeps waiting until the condition 
 held that long without a break, and --timeout fails once that long passes. Both
 take 30s, 5m, 6h, 2d, or 1w. wait prints the session and the status it reached,
 or the session with --json, and exits 0. A timeout, or an end it did not wait
-for, prints why and exits 1. compact compacts
+for, prints why and exits 1. With --notify, wait returns at once and cmod serve keeps
+a one-time subscription that mails the session it runs in, as a note from the waited
+session, when the condition is reached, until cmod serve restarts. compact compacts
 the conversation once its turn ends, keeping what --keep names, and then
 prompts Claude to carry on. reload-plugins, reload-skills, and restart run
 Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
@@ -334,6 +336,7 @@ const options = {
   message: { type: 'string' },
   condition: { type: 'string' },
   held: { type: 'string' },
+  notify: { type: 'boolean' },
   timeout: { type: 'string' },
 } as const
 
@@ -622,6 +625,13 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const condition = waitConditionOf(values['condition'])
     const heldMs = values['held'] === undefined ? undefined : durationOf('--held', String(values['held']))
     const timeoutMs = values['timeout'] === undefined ? undefined : durationOf('--timeout', String(values['timeout']))
+    if (values['notify'] === true) {
+      if (own === undefined) throw new Error('wait --notify mails the session it runs in, and this command runs outside Claude Code.')
+      const conditions = condition ?? ['ended']
+      await (script.serve(sessionsInterface) as { notify(session: string, options: object): Promise<null> }).notify(session, { condition: conditions, session: own })
+      print({ session, condition: conditions, notify: own }, () => `cmod serve mails this session when session ${session} reaches ${conditions.join(' or ')}.\n`)
+      return 0
+    }
     const reached = await (await script.sessions.get(session)).wait({ ...(condition === undefined ? {} : { condition }), ...(heldMs === undefined ? {} : { heldMs }), ...(timeoutMs === undefined ? {} : { timeoutMs }) }).catch((error: unknown) => Promise.reject(new Error(messageOf(error).replace(/^sessions: /, ''))))
     print({ ...reached, goal: undefined }, () => `Session ${session} reached ${reached.isRunning ? (reached.process?.status ?? 'starting') : 'ended'}.\n`)
     return 0

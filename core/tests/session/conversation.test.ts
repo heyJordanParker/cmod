@@ -496,11 +496,11 @@ test('a typed command that no local_command row follows still opens its turn as 
   expect(kinds(answered)).toContain(TurnStart)
 })
 
-test("a task notification's result stays whole beside its summary", () => {
+test("a task notification's result stays whole beside its summary, from the task its id names", () => {
   const conversation = createConversation(emptyConversation(s1))
   const result = '**Findings.**\n\n## 1. Prices\n\n| id | Source |\n|---|---|\n| `unit_amount` | Stripe |'
 
   const notified = conversation.add(line({ type: 'user', isMeta: true, message: { role: 'user', content: `<task-notification>\n<task-id>a178bd40030a9f4cd</task-id>\n<status>completed</status>\n<summary>Agent "Map price capture" finished</summary>\n<note>It may notify more than once.</note>\n<result>${result}</result>\n</task-notification>` } }))
 
-  expect(notified.find((change) => change.type === Message)).toMatchObject({ message: { type: Note, text: 'Agent "Map price capture" finished', result, from: { type: 'task' } } })
+  expect(notified.find((change) => change.type === Message)).toMatchObject({ message: { type: Note, text: 'Agent "Map price capture" finished', result, from: { type: 'task', id: 'a178bd40030a9f4cd' } } })
 })

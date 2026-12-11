@@ -553,9 +553,9 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '19.0.4'
+export const coreVersion = '20.0.0'
 
-export const oldestCmodVersion = '18.1.0'
+export const oldestCmodVersion = '20.0.0'
 
 export function hotkeyCommand(mod: string, hotkey: string): string {
   return `${mod}--${hotkey}`
@@ -696,10 +696,6 @@ export type { JsonValue }
 
 export type Metadata = Readonly<Record<string, JsonValue>>
 
-export const listNames = ['tools', 'agentTypes', 'skills'] as const
-
-export type AgentLists = { readonly [Name in (typeof listNames)[number]]?: readonly string[] }
-
 export type SessionMetadata = {
   readonly harness: HarnessId
   readonly parent?: SessionId
@@ -707,8 +703,6 @@ export type SessionMetadata = {
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly settings?: Metadata
-  readonly lists?: AgentLists
-  readonly taskLists?: Readonly<Record<string, AgentLists>>
 }
 
 const durationUnits: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
@@ -741,26 +735,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?: from .+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null } & { readonly [Name in (typeof listNames)[number]]?: readonly string[] | null }
-
-export type HeldLists = { readonly lists?: AgentLists; readonly taskLists?: Readonly<Record<string, AgentLists>> }
-
-function listsChanged(held: AgentLists | undefined, changes: Readonly<Record<string, unknown>>): AgentLists | undefined {
-  const changed = Object.fromEntries(listNames.flatMap((name) => (changes[name] === undefined ? [[name, held?.[name]]] : changes[name] === null ? [] : [[name, changes[name]]])).filter(([, list]) => list !== undefined)) as AgentLists
-  return Object.keys(changed).length === 0 ? undefined : changed
-}
-
-export function withLists<Held extends HeldLists>(held: Held, changes: Readonly<Record<string, unknown>>, task?: string): Held {
-  const { lists, taskLists = {}, ...rest } = held
-  if (task === undefined) {
-    const changed = listsChanged(lists, changes)
-    return { ...rest, ...(changed === undefined ? {} : { lists: changed }), ...(Object.keys(taskLists).length === 0 ? {} : { taskLists }) } as unknown as Held
-  }
-  const { [task]: held_, ...others } = taskLists
-  const changed = listsChanged(held_, changes)
-  const kept = changed === undefined ? others : { ...others, [task]: changed }
-  return { ...rest, ...(lists === undefined ? {} : { lists }), ...(Object.keys(kept).length === 0 ? {} : { taskLists: kept }) } as unknown as Held
-}
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null }
 
 export const settingCommands = { title: 'rename', color: 'color' } as const
 
@@ -769,22 +744,18 @@ export const runningSettings = ['color'] as const
 const startSettings = ['model', 'effort']
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release, tools, agentTypes, skills }.')
-  const named = [...Object.keys(settingCommands), 'metadata', 'release', ...listNames]
+  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release }.')
+  const named = [...Object.keys(settingCommands), 'metadata', 'release']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
   const atStart = unknown.filter((key) => startSettings.includes(key))
   if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
-  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, release, tools, agentTypes, and skills, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, and release, not ${unknown.join(', ')}.`)
   if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
-  for (const name of listNames) {
-    const list = input[name]
-    if (list !== undefined && list !== null && !isTextList(list)) throw new Error(`update takes ${name} as a list of names, or null to allow everything again.`)
-  }
   for (const key of Object.keys(settingCommands)) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, release, tools, agentTypes, or skills.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, or release.')
   return input
 }
 
@@ -826,7 +797,7 @@ export function sessionMetadataOf(text: string): SessionMetadata | undefined {
 export function sessionMetadataFrom(value: unknown): SessionMetadata | undefined {
   if (!isObject(value) || !HarnessId.is(value['harness']) || typeof value['isHeadless'] !== 'boolean') return undefined
   const metadata = isObject(value['metadata']) ? (value['metadata'] as Metadata) : {}
-  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}), ...(isObject(value['lists']) ? { lists: value['lists'] } : {}), ...(isObject(value['taskLists']) ? { taskLists: value['taskLists'] as Readonly<Record<string, AgentLists>> } : {}) }
+  return { harness: value['harness'], ...(SessionId.is(value['parent']) ? { parent: value['parent'] } : {}), ...(SessionId.is(value['forkedFrom']) ? { forkedFrom: value['forkedFrom'] } : {}), isHeadless: value['isHeadless'], metadata, ...(isObject(value['settings']) ? { settings: value['settings'] as Metadata } : {}) }
 }
 
 function isTextList(value: unknown): value is string[] {

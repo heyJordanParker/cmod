@@ -58,7 +58,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -70,7 +70,7 @@ export function memoryMail(): Mailbox {
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
   const tasks = new Map<SessionId, KeptTask>()
-  const queue = (mail: Omit<Mail, 'id'>) => MailId.parse(kept.push({ ...mail, id: MailId.parse(kept.length + 1) }))
+  const queue = (mail: Omit<Mail, 'id' | 'via'>) => MailId.parse(kept.push({ ...mail, via: [], id: MailId.parse(kept.length + 1) }))
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
   const rendered = (wake: MailId) => {
     const texts = carried(wake).flatMap((task) => (task.wakeText === undefined ? [] : [task.wakeText]))
@@ -92,6 +92,7 @@ export function memoryMail(): Mailbox {
   }
   return {
     queue: async (mail) => queue(mail),
+    amend: async (id, fields) => change(id, fields),
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
     moveTask: async (child, decide, sentAt) => {
       const task = tasks.get(child)
@@ -258,6 +259,7 @@ export function fakeServe(
       start: (...args) => answer('start')(...args),
       ended: (...args) => answer('ended')(...args),
       queue: (...args) => answer('queue')(...args),
+      amend: (...args) => answer('amend')(...args),
       queued: (...args) => answer('queued')(...args),
       queuedSessions: (...args) => answer('queuedSessions')(...args),
       delivered: (...args) => answer('delivered')(...args),

@@ -166,7 +166,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
     ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
   }
-  if (intent.parent === undefined && intent.metadata === undefined && intent.lists === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
+  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
   const task: Omit<TaskData, 'id'> & { readonly session: string } = {
     session: intent.parent ?? '',
     title: intent.title ?? '',
@@ -177,7 +177,7 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     openedAt: now.toISOString(),
     isBackground: true,
   }
-  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.lists === undefined ? {} : { lists: intent.lists }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
+  const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
   return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
 }
 

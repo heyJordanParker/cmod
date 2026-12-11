@@ -158,11 +158,19 @@ export type BoardFilters = { channel?: string; label?: Record<string, string> | 
 
 export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; cursor: string }
 
-export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null }
+export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null; unreached?: string[] }
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 
-export type BoardEvents = { events: BoardEvent[]; cursor: string }
+export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: string[] }
+
+export type BoardChange = { holder: string; seq: number }
+
+export type BoardWrite = { session: string; action: 'post' | 'reply' | 'edit'; target: string; text: string; labels?: Record<string, string> }
+
+export type BoardWriteAnswer = { text?: string; labels?: Record<string, string> } | { refuse: string }
+
+export type BoardWriteListener = (write: BoardWrite, signal: AbortSignal) => BoardWriteAnswer | void | Promise<BoardWriteAnswer | void>
 
 export type BoardClaim = { task: BoardMessage; epoch: number; token: string; until: string }
 
@@ -174,7 +182,34 @@ export type BoardInboxItem = { id: string; [field: string]: JsonValue }
 
 export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
 
-export type BoardSchedule = { text: string; in?: string; at?: string; every?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean }
+export type BoardSchedule = { text?: string; run?: string; folder?: string; in?: string; at?: string; every?: string; cron?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean }
+
+export type BoardScheduleView = {
+  id: string
+  channel: string
+  re: string | null
+  text: string | null
+  run: string | null
+  folder: string | null
+  labels: Record<string, string>
+  noSync: boolean
+  first: string
+  every: number | null
+  cron: string | null
+  until: string | null
+  times: number | null
+  sent: number
+  next: string | null
+  last: string | null
+  paused: boolean
+  state: 'pending' | 'paused' | 'done' | 'canceled'
+  canceled: { by: BoardActor | null; reason: 'canceled' | 'thread_deleted' } | null
+  by: BoardActor
+  author: BoardMessage['author']
+  createdAt: string
+}
+
+export type BoardSchedulesQuery = { re?: string; channel?: string; all?: boolean }
 
 export type BoardThreadsQuery = BoardFilters & { limit?: number; before?: string }
 
@@ -189,7 +224,6 @@ export type BoardEventsQuery = BoardFilters & { after?: string; wait?: number; a
 
 export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
 
-export type BoardHttpInit = { method?: string; headers?: Record<string, string>; body?: string }
 
 declare module 'claude-code' {
   interface CmodInterfaces {
@@ -200,7 +234,11 @@ declare module 'claude-code' {
         edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
         label(as: string | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
         react(as: string | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
-        schedule(as: string | null, target: string | { re: string }, input: BoardSchedule): Record<string, JsonValue>
+        schedule(as: string | null, target: string | { re: string }, input: BoardSchedule): BoardScheduleView
+        schedules(as: string | null, query?: BoardSchedulesQuery): BoardScheduleView[]
+        cancelSchedule(as: string | null, id: string): { schedule: BoardScheduleView; canceled: boolean }
+        pauseSchedule(as: string | null, id: string): BoardScheduleView
+        resumeSchedule(as: string | null, id: string): BoardScheduleView
         thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
         threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
         tasksCreate(as: string | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
@@ -218,13 +256,8 @@ declare module 'claude-code' {
         inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem
         inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
         inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
-        request(as: string | null, path: string, init: BoardHttpInit): { status: number; headers: Record<string, string>; body: string }
       }
-      events: {}
-    }
-    'cmod/BoardHost': {
-      methods: { host(): { url: string; token: string } }
-      events: {}
+      events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite }
     }
     'cmod/Sessions': {
       methods: {
@@ -401,7 +434,11 @@ export type Imports = {
     edit(id: string, text: string, options?: { revision?: number }): Promise<{ ok: true }>
     label(id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): Promise<{ ok: true }>
     react(id: string, emoji: string, options?: { remove?: boolean }): Promise<{ ok: true }>
-    schedule(target: string | { re: string }, input: BoardSchedule): Promise<Record<string, JsonValue>>
+    schedule(target: string | { re: string }, input: BoardSchedule): Promise<BoardScheduleView>
+    schedules(query?: BoardSchedulesQuery): Promise<BoardScheduleView[]>
+    cancelSchedule(id: string): Promise<{ schedule: BoardScheduleView; canceled: boolean }>
+    pauseSchedule(id: string): Promise<BoardScheduleView>
+    resumeSchedule(id: string): Promise<BoardScheduleView>
     thread(id: string, range?: { after?: string; limit?: number }): Promise<BoardThread>
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
     readonly tasks: {
@@ -423,8 +460,13 @@ export type Imports = {
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
     }
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
+    onEvent: ProviderOn<BoardEvent>
+    beforePost: {
+      (listener: BoardWriteListener, options?: ProviderListenOptions): Subscription
+      (matcher: Matcher<BoardWrite>, listener: BoardWriteListener, options?: ProviderListenOptions): Subscription
+    }
   }
-  provide<Name extends InterfaceName>(name: Name, methods: InterfaceMethods<Name>): Provided<Name>
+  provide<Name extends InterfaceName>(name: Name, methods: Partial<InterfaceMethods<Name>>): Provided<Name>
   providers<Name extends InterfaceName>(name: Name): Promise<InterfaceProvider<Name>[]>
 }
 
@@ -494,6 +536,10 @@ export const board: Imports['board'] = {
   label: (id, change) => bound().board.label(id, change),
   react: (id, emoji, options) => bound().board.react(id, emoji, options),
   schedule: (target, input) => bound().board.schedule(target, input),
+  schedules: (query) => bound().board.schedules(query),
+  cancelSchedule: (id) => bound().board.cancelSchedule(id),
+  pauseSchedule: (id) => bound().board.pauseSchedule(id),
+  resumeSchedule: (id) => bound().board.resumeSchedule(id),
   thread: (id, range) => bound().board.thread(id, range),
   threads: (query) => bound().board.threads(query),
   tasks: {
@@ -515,6 +561,8 @@ export const board: Imports['board'] = {
     follow: (target) => bound().board.inbox.follow(target),
   },
   poll: (query) => bound().board.poll(query),
+  onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],
+  beforePost: ((...args: Parameters<Imports['board']['beforePost']>) => bound().board.beforePost(...(args as [never, never]))) as Imports['board']['beforePost'],
 }
 
 export const metadata: Imports['metadata'] = {
@@ -632,7 +680,7 @@ export { AbovePrompt, BelowPrompt, Dashboard, TurnEnd, Working, type Area, type 
 export type { Step } from './installer.js'
 export type { SlashCommand } from './jobs/slash-command.js'
 export type { Tool } from './jobs/tool.js'
-export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type HarnessCapabilities, type HarnessChange, type HarnessRunning, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type SubagentOwner, type SessionStart, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type Job as SessionJob, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart } from './session/session.js'
+export { Session, type AnswerOptions, type BeforeMethods, type Surface, type Listener, type ListenerTime, type OnMethods, type ReadOptions, type RecordPart, type Refusal, type SearchOptions, type ListOptions, type JsonValue, type HarnessCapabilities, type HarnessChange, type HarnessRunning, type LaunchIntent, type LaunchSpec, type SessionSend, type SendReceipt, type CommandRunsAt, type Sessions, type CurrentSession, type Placement, type ProjectSetup, type SessionStartAsked, type SessionStarted, type SessionEnded, type ModelChange, type CwdChange, type DirectoryAdd, type Worktree, type Notification, type Elicitation, type ElicitationResponse, type McpServer, type PermissionUpdate, type PermissionCheck, type PermissionRequest, type PermissionDenial, type BatchedCall, type ToolBatch, type Todo, type ReplyDisplay, type Offer, type SubagentOwner, type SessionStart, type ToolCallArgs, type Usage, type RateLimit, type CommandRun, type CommandRunAnswer, type ProcessStatus, type SessionProcess, type Job as SessionJob, type ProcessRunner, type ReleasePolicy, type SessionEvent, type SessionPart } from './session/session.js'
 export { AgentId, DeviceId, HarnessId, MailId, MessageId, NativeId, ProcessId, Sequence, SessionId, SubagentId, type HarnessRef } from './ids.js'
 export type { Context } from './session/context/context.js'
 export type { Turn } from './session/context/turn/turn.js'

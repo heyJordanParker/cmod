@@ -1,105 +1,439 @@
-import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterAll, expect, test } from 'bun:test'
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
-import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmod, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+import type { BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import { nextCron, parseCron } from '../src/board/cron.js'
+import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
+import { openBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import type { Wake } from '../src/board/wake.js'
 
-setDefaultTimeout(spawningTestLimitMs)
-const clients: RpcClient[] = []
+const folders: string[] = []
 
 afterAll(async () => {
-  for (const client of clients.splice(0)) await client.close()
-  await deleteTemporaryHomes()
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
 
-type Acted = readonly [session: string, action: string, input: unknown]
+const device = '6649fe3715ce42ba91d9ea8ff5b8f67f'
+const worker = '11111111-2222-4333-8444-555555555555'
+const lead = '99999999-8888-4777-8666-555555555555'
 
-async function servedBoard(sessions: readonly string[]) {
-  const home = await temporaryHome()
-  const serving = startCmodWith(home, {}, 'serve')
-  expect(await serving.firstLine()).toBe(`unix:${join(home, '.local/share/cmod/serve.sock')}`)
-  const socket = join(home, '.local/share/cmod/serve.sock')
-  const acted: Acted[] = []
-  for (const session of sessions) {
-    const plugin = connectRpc({
-      call: async (path, init) => {
-        const answer = await fetch(`http://localhost${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), unix: socket } as RequestInit)
-        return { status: answer.status, text: await answer.text() }
-      },
-      handle: async (method, params) => {
-        if (method !== '$/act') throw new Error(`The fake cmod plugin answers no ${method}.`)
-        const { action, input } = params as { readonly action: string; readonly input: unknown }
-        acted.push([session, action, input])
-        return null
-      },
-      clock: stoppedClock,
-    })
-    clients.push(plugin)
-    await plugin.request('$/registerSession', { session, project: home, cwd: home })
+type Timer = { readonly at: number; readonly run: () => unknown }
+
+function fakeClock(start = Date.parse('2026-12-11T09:00:00Z')) {
+  let now = start
+  const timers: Timer[] = []
+  return {
+    now: () => now,
+    after: (ms: number, run: () => unknown) => void timers.push({ at: now + ms, run }),
+    async advance(ms: number) {
+      const until = now + ms
+      for (;;) {
+        timers.sort((left, right) => left.at - right.at)
+        const due = timers[0]
+        if (due === undefined || due.at > until) break
+        timers.shift()
+        now = due.at
+        await due.run()
+      }
+      now = until
+    },
   }
-  const as = (session: string, ...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'board', ...args)
-  return { home, acted, as, stop: () => serving.child.kill() }
 }
 
-test("a session's post shows it as author and its wake label wakes it", async () => {
-  const { home, acted, as, stop } = await servedBoard(['4d5e6f70-0000-4000-8000-0000000000aa', 'session-b'])
-  const nextMailChange = await serveChanges(home).listen('cmod/Sessions', { session: 'session-b', part: 'mail' })
+type Board = {
+  post(as: string | null, channel: string, input: unknown): Promise<BoardMessage>
+  edit(as: string | null, id: string, text: string): Promise<{ ok: true }>
+  reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
+  label(as: string | null, id: string, change: unknown): Promise<{ ok: true }>
+  thread(as: string | null, id: string): Promise<BoardThread>
+  threads(as: string | null, query?: unknown): Promise<BoardThreads>
+  poll(as: string | null, query?: unknown): Promise<BoardEvents>
+  tasksCreate(as: string | null, target: unknown, input?: unknown): Promise<{ task: BoardMessage; claim?: BoardClaim }>
+  tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
+  tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
+  inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
+  inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
+  schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
+  schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
+  pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
+  resumeSchedule(as: string | null, id: string): Promise<BoardScheduleView>
+}
 
-  const posted = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'post', 'general', 'hello')
-  const id = posted.stdout.trim()
-  const labeled = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'label', id, 'wake=session-b')
-  const replied = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'reply', id, 'ping')
-  await nextMailChange()
-  await nextMailChange()
-  const read = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'read', 'general', '--json')
-  stop()
-
-  const woken = acted.filter(([session, action]) => session === 'session-b' && action === 'send')
-  const read_ = JSON.parse(read.stdout) as { readonly threads: readonly { readonly message: { readonly by: { readonly actor: string } } }[] }
-  expect([posted.exitCode, labeled.exitCode, replied.exitCode]).toEqual([0, 0, 0])
-  expect(posted.stderr).toBe('')
-  expect(read_.threads[0]?.message.by.actor).toBe('board:client:session-4d5e6f70-0000-4000-8000-0000000000aa')
-  expect(woken).toHaveLength(1)
-  const sent = woken[0]?.[2] as { readonly type: string; readonly text: string } | undefined
-  expect(sent?.type).toBe('note')
-  const event = JSON.parse((sent?.text ?? '').slice('<board-event>'.length, -'</board-event>'.length)) as { readonly type: string; readonly message: { readonly text: string; readonly re: string } }
-  expect([event.type, event.message.text, event.message.re]).toEqual(['message.posted', 'ping', id])
-})
-
-test('two sessions that claim one task get the claim to one, and the other gets task_claimed', async () => {
-  const { as, stop } = await servedBoard(['4d5e6f70-0000-4000-8000-0000000000aa', 'session-b'])
-
-  const created = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'tasks', 'create', 'work', 'fix the parser')
-  const id = created.stdout.trim()
-  const first = await as('4d5e6f70-0000-4000-8000-0000000000aa', 'tasks', 'claim', id)
-  const second = await as('session-b', 'tasks', 'claim', id, '--json')
-  stop()
-
-  expect([created.exitCode, first.exitCode]).toEqual([0, 0])
-  expect(second.exitCode).toBe(1)
-  expect(second.stdout + second.stderr).toContain('task_claimed')
-})
-
-test("a session's call reaches the Board a cmod/BoardHost provider names, with the token it answers", async () => {
-  const sent: (string | null)[] = []
-  const hosted = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (request) => (sent.push(request.headers.get('authorization')), Response.json({ error: { code: 'down', message: 'down' } }, { status: 503 })) })
-  const { home, as, stop } = await servedBoard(['4d5e6f70-0000-4000-8000-0000000000aa'])
-  await writeFiles(home, {
-    'host.ts': [
-      "import { provide } from '@cmodjs/core/mod.js'",
-      `provide('cmod/BoardHost', { host: async () => ({ url: 'http://127.0.0.1:${hosted.port}/v1/board', token: 'host-token' }) })`,
-      "console.log('provided')",
-      'await new Promise(() => undefined)',
-    ].join('\n'),
+async function boardOn(options: { readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]> } = {}) {
+  const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
+  if (options.store === undefined) folders.push(store)
+  const clock = options.clock ?? fakeClock()
+  const wakes: Wake[] = []
+  const served = openBoard({
+    store,
+    device: Promise.resolve(options.device ?? device),
+    now: clock.now,
+    after: clock.after,
+    report: (error) => {
+      throw error
+    },
+    sessions: {
+      titleOf: (session) => ({ [worker]: 'Fix the login bug', [lead]: 'Lead' })[session],
+      folderOf: async () => store,
+      wake: async (wake) => void wakes.push(wake),
+      holds: async () => true,
+      forbids: async () => null,
+      ...options.sessions,
+    },
+    ...(options.run === undefined ? {} : { run: options.run }),
+    ...(options.peers === undefined ? {} : { peers: options.peers }),
+    ...(options.changed === undefined ? {} : { changed: options.changed }),
+    ...(options.told === undefined ? {} : { told: options.told }),
+    ...(options.ask === undefined ? {} : { ask: options.ask }),
   })
-  const provider = startCmod(home, 'run', 'host.ts')
-  expect(await provider.firstLine()).toBe('provided')
+  await served.opened
+  return { board: served.implementation as unknown as Board, served, store, clock, wakes }
+}
 
-  await as('4d5e6f70-0000-4000-8000-0000000000aa', 'read', 'general')
-  provider.child.kill()
-  stop()
-  await hosted.stop(true)
+const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-  expect(sent.length).toBeGreaterThan(0)
-  expect(new Set(sent)).toEqual(new Set(['Bearer host-token']))
+async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}) {
+  const clock = fakeClock()
+  const reached = { devbox: true }
+  const boards: { mac?: Awaited<ReturnType<typeof boardOn>>; devbox?: Awaited<ReturnType<typeof boardOn>> } = {}
+  const peerOf = (name: 'mac' | 'devbox', key: string): BoardPeer => ({
+    key,
+    name,
+    isDevice: true,
+    call: async (method, args) => {
+      if (name === 'devbox' && !reached.devbox) throw new RpcUnreached('The cmod serve of devbox has not linked yet.')
+      const served = boards[name]?.served.implementation as unknown as Record<string, (...args: readonly unknown[]) => unknown> | undefined
+      return served?.[method]?.(...args)
+    },
+  })
+  const told: { mac: BoardEvent[]; devbox: BoardEvent[] } = { mac: [], devbox: [] }
+  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: (event) => told.mac.push(event) })
+  boards.devbox = await boardOn({ clock, device: devboxDevice, sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
+  boards.mac.served.heard('0a1b2c3d')
+  boards.devbox.served.heard('6649fe37')
+  return { mac: boards.mac, devbox: boards.devbox, clock, reached, told }
+}
+
+const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
+
+test('a post and its replies read back as one thread, each by the session that wrote it', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(worker, 'dev', { text: 'checkout times out', labels: { kind: 'bug' } })
+  const reply = await board.reply(lead, root.id, 'on it')
+
+  const thread = await board.thread(null, reply.id)
+
+  expect(root.id).toBe('6649fe37-1')
+  expect(thread.message).toMatchObject({ id: root.id, channel: 'dev', text: 'checkout times out', labels: { kind: 'bug' }, author: { kind: 'agent', handle: '11111111', name: 'Fix the login bug' } })
+  expect(thread.replies).toMatchObject([{ id: reply.id, re: root.id, text: 'on it', author: { name: 'Lead' } }])
+})
+
+test('the Board keeps every thread across a restart of cmod serve', async () => {
+  const first = await boardOn()
+  const root = await first.board.post(null, 'dev', 'deploys are green again')
+  await first.board.reply(worker, root.id, 'confirmed')
+
+  const again = await boardOn({ store: first.store })
+
+  expect(await repliesOf(again.board, root.id)).toEqual(['confirmed'])
+  expect((await again.board.post(null, 'dev', 'next')).id).toBe('6649fe37-3')
+})
+
+test('a post with an idempotency key posts once, however often it is sent', async () => {
+  const { board } = await boardOn()
+  const first = await board.post(worker, 'dev', { text: 'once', id: 'deploy-7' })
+  const second = await board.post(worker, 'dev', { text: 'once', id: 'deploy-7' })
+
+  expect(second.id).toBe(first.id)
+  expect((await board.threads(null, { channel: 'dev' })).threads).toHaveLength(1)
+})
+
+test('a label with an if precondition is refused once another writer changed it', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(null, 'dev', 'take me')
+  await board.label(worker, root.id, { set: { owner: 'worker' }, if: { owner: null } })
+
+  await expect(board.label(lead, root.id, { set: { owner: 'lead' }, if: { owner: null } })).rejects.toThrow('owner is set')
+  expect((await board.thread(null, root.id)).message.labels).toEqual({ owner: 'worker' })
+})
+
+test('threads read only the ones whose root carries a label', async () => {
+  const { board } = await boardOn()
+  const bug = await board.post(null, 'dev', 'flaky test')
+  await board.post(null, 'dev', 'unrelated')
+  await board.label(null, bug.id, { set: { kind: 'bug' } })
+
+  expect((await board.threads(null, { channel: 'dev', label: 'kind=bug' })).threads.map((each) => each.message.id)).toEqual([bug.id])
+})
+
+test('a post in a thread labeled wake=<session> wakes that session as a prompt, except its own posts', async () => {
+  const { board, wakes } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  await board.reply(worker, root.id, 'looking')
+  await board.reply(lead, root.id, 'thanks')
+
+  expect(wakes.map((wake) => [wake.session, wake.from?.session])).toEqual([
+    [worker, lead],
+    [worker, lead],
+  ])
+  expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
+})
+
+test('a claimed task is fenced: once its lease lapses, the old claim completes nothing and another session claims it', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', labels: { step: 'fix' } })
+  const held = (await board.tasksClaim(worker, task.id, { lease: 60 })) as BoardClaim
+
+  await clock.advance(61_000)
+
+  await expect(board.tasksComplete(worker, task.id, { epoch: held.epoch, token: held.token }, 'done')).rejects.toThrow(`this claim on #${task.id} is over`)
+  expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
+})
+
+test('completing a task makes the task that needs it ready', async () => {
+  const { board } = await boardOn()
+  const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
+  const { task: review } = await board.tasksCreate(lead, 'work', { text: 'review it', needs: [fix.id] })
+  const claim = (await board.tasksClaim(worker, fix.id)) as BoardClaim
+
+  await board.tasksComplete(worker, fix.id, { epoch: claim.epoch, token: claim.token }, 'fixed in a1b2c3')
+
+  expect((await board.thread(null, review.id)).message.task).toMatchObject({ state: 'ready' })
+  expect(await board.tasksClaim(worker, { channel: 'work' })).toMatchObject({ task: { id: review.id } })
+})
+
+test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const root = await board.post(worker, 'dev', 'I am the worker')
+  await board.reply(lead, root.id, '@11111111 please look')
+
+  const unread = await board.inboxItems(worker, { unread: true })
+  await board.inboxMark(worker, root.id)
+
+  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 1 }])
+  expect((await board.inboxItems(worker, { unread: true })).items).toEqual([])
+})
+
+test('a schedule posts at each send, and skips while paused', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  const made = await board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+
+  await clock.advance(30 * 60_000)
+  await board.pauseSchedule(lead, made.id)
+  await clock.advance(60 * 60_000)
+  await board.resumeSchedule(lead, made.id)
+  await clock.advance(30 * 60_000)
+
+  expect((await board.thread(null, root.id)).replies.map((reply) => [reply.text, (reply as BoardMessage & { schedule?: unknown }).schedule])).toEqual([
+    ['tick', { id: made.id, n: 0 }],
+    ['tick', { id: made.id, n: 1 }],
+  ])
+  expect(await board.schedules(null)).toMatchObject([{ id: made.id, sent: 2, state: 'pending' }])
+})
+
+test("a run schedule posts what its command printed at each send, and keeps the whole output in the schedule's log", async () => {
+  const clock = fakeClock()
+  const ran: string[] = []
+  const { board, store } = await boardOn({ clock, run: async (command, folder) => (ran.push(`${command} in ${folder}`), { exit: 0, output: 'loop.md says: fix the flaky test\n' }) })
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  const made = await board.schedule(lead, { re: root.id }, { run: 'cat loop.md', folder: '/work', in: '5m' })
+
+  await clock.advance(5 * 60_000)
+
+  expect(ran).toEqual(['cat loop.md in /work'])
+  expect(await repliesOf(board, root.id)).toEqual(['loop.md says: fix the flaky test\n'])
+  expect(await readFile(join(store, 'schedules', made.id, '0.log'), 'utf8')).toBe('loop.md says: fix the flaky test\n')
+})
+
+test("a schedule skips a send while its session's last send is not done, as a CronJob with Forbid does", async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock, sessions: { forbids: async () => 'its last tick is still queued' } })
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+
+  await clock.advance(60 * 60_000)
+
+  expect(await repliesOf(board, root.id)).toEqual(['tick'])
+})
+
+test('a schedule keeps its sends across a restart, and sends once for the slot it missed', async () => {
+  const clock = fakeClock()
+  const first = await boardOn({ clock })
+  const root = await first.board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await first.board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+  const later = fakeClock(clock.now() + 50 * 60_000)
+
+  const again = await boardOn({ store: first.store, clock: later })
+  await later.advance(0)
+
+  expect(await repliesOf(again.board, root.id)).toEqual(['tick'])
+})
+
+test("a session's schedule waits while it is unknown whether this computer holds the session, and sends here again once the session comes back", async () => {
+  const clock = fakeClock()
+  let held: boolean | 'unknown' = true
+  const { board, served } = await boardOn({ clock, sessions: { holds: async () => held } })
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+
+  held = 'unknown'
+  await clock.advance(30 * 60_000)
+  const whileUnknown = await repliesOf(board, root.id)
+  held = true
+  await clock.advance(60_000)
+  const onceHeld = await repliesOf(board, root.id)
+  held = false
+  await clock.advance(29 * 60_000)
+  const whileAway = (await board.schedules(null)).length
+  held = true
+  await served.openSession(lead)
+  await clock.advance(0)
+
+  expect(whileUnknown).toEqual([])
+  expect(onceHeld).toEqual(['tick'])
+  expect(whileAway).toBe(0)
+  expect(await repliesOf(board, root.id)).toEqual(['tick', 'tick'])
+})
+
+test("a session's threads and schedules that arrive in its folder are read once the session runs here", async () => {
+  const clock = fakeClock()
+  let held = false
+  const before = await boardOn({ clock, sessions: { holds: async () => !held } })
+  const root = await before.board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await before.board.reply(lead, root.id, 'first pass done')
+  await before.board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+  const after = await boardOn({ clock, sessions: { holds: async () => held } })
+
+  await cp(join(before.store, 'sessions', lead), join(after.store, 'sessions', lead), { recursive: true })
+  held = true
+  await after.served.openSession(lead)
+  await clock.advance(30 * 60_000)
+
+  expect(await repliesOf(after.board, root.id)).toEqual(['first pass done', 'tick'])
+  expect(await readFile(join(before.store, 'sessions', lead, 'threads', `${root.id}.jsonl`), 'utf8')).not.toContain('tick')
+})
+
+test('a cron schedule names its next send, such as 9:00 on the next weekday', () => {
+  const friday = new Date(2026, 11, 11, 10, 0).getTime()
+
+  expect(new Date(nextCron(parseCron('0 9 * * 1-5'), friday, friday + 7 * 86_400_000) as number)).toEqual(new Date(2026, 11, 14, 9, 0))
+  expect(() => parseCron('0 9 * *')).toThrow("isn't a cron of five fields")
+})
+
+test("a thread another device holds reads, takes replies, and lists from this device by its id, beside this device's own threads", async () => {
+  const { mac, devbox } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
+  const here = await mac.board.post(lead, 'dev', 'the mac build is green')
+
+  await mac.board.reply(lead, there.id, 'looking')
+  await mac.board.label(null, there.id, { set: { status: 'triaged' } })
+
+  expect(there.id).toBe('0a1b2c3d-1')
+  expect(await repliesOf(devbox.board, there.id)).toEqual(['looking'])
+  expect((await devbox.board.thread(null, there.id)).message.labels).toEqual({ status: 'triaged' })
+  expect((await mac.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
+  expect((await devbox.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
+})
+
+test('a thread for a session lives on the device that holds the session, and its posts wake the session there', async () => {
+  const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
+
+  const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
+
+  expect(thread.id).toStartWith(`${worker}-`)
+  expect(devbox.wakes.map((wake) => wake.session)).toEqual([worker])
+  expect(mac.wakes).toEqual([])
+  expect(await repliesOf(mac.board, thread.id)).toEqual([])
+})
+
+test("a wait on this device's events returns as soon as another device's Board changes", async () => {
+  const { mac, devbox, clock } = await linkedDevices()
+  const start = await mac.board.poll(null, {})
+
+  const waiting = mac.board.poll(null, { after: start.cursor, wait: 20 })
+  await devbox.board.post(worker, 'dev', 'deployed')
+  const heard = await waiting
+
+  expect(heard.events.map((event) => event.message?.text)).toEqual(['deployed'])
+  expect(clock.now()).toBe(Date.parse('2026-12-11T09:00:00Z'))
+  expect((await mac.board.poll(null, { after: heard.cursor })).events).toEqual([])
+})
+
+test('a device that does not answer leaves its threads out of lists, named as unreached, and refuses a write to them by name', async () => {
+  const { mac, devbox, reached } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
+  await mac.board.post(lead, 'dev', 'held on the mac')
+  reached.devbox = false
+
+  const listed = await mac.board.threads(null, { channel: 'dev' })
+  const refused = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
+
+  expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
+  expect(listed.unreached).toEqual(['devbox'])
+  expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
+})
+
+test("a claim from this device takes a ready task another device holds, and the claim's proof completes it there", async () => {
+  const { mac, devbox } = await linkedDevices()
+  const { task } = await devbox.board.tasksCreate(lead, 'work', 'migrate the schema')
+
+  const claim = await mac.board.tasksClaim(worker, { channel: 'work' })
+  if (claim === null) throw new Error('the mac claimed nothing')
+  await mac.board.tasksComplete(worker, claim.task.id, { epoch: claim.epoch, token: claim.token }, 'migrated')
+
+  expect(claim.task.id).toBe(task.id)
+  expect((await devbox.board.thread(null, task.id)).message.task).toMatchObject({ state: 'completed', result: 'migrated' })
+})
+
+test("a person's inbox lists the mentions every device holds, newest first", async () => {
+  const { mac, devbox, clock } = await linkedDevices()
+  await mac.board.post(worker, 'dev', 'first @person')
+  await clock.advance(60_000)
+  await devbox.board.post(worker, 'dev', 'second @person')
+
+  const inbox = await mac.board.inboxItems(null, {})
+
+  expect(inbox.items.map((item) => (item['last'] as BoardMessage).text)).toEqual(['second @person', 'first @person'])
+})
+
+test("a session's post, reply, and edit take the text and labels a beforePost listener gives, and a person's post asks nothing", async () => {
+  const asked: BoardWrite[] = []
+  const { board } = await boardOn({ ask: async (write) => (asked.push(write), [{ text: `${write.text} [checked]`, labels: { checked: 'yes' } }]) })
+
+  const root = await board.post(worker, 'dev', { text: 'deploy failed', labels: { kind: 'bug' } })
+  const reply = await board.reply(worker, root.id, 'retrying')
+  await board.edit(worker, reply.id, 'retried')
+  const personal = await board.post(null, 'dev', 'by hand')
+
+  const thread = await board.thread(null, root.id)
+  expect(thread.message).toMatchObject({ text: 'deploy failed [checked]', labels: { kind: 'bug', checked: 'yes' } })
+  expect(thread.replies.map((each) => each.text)).toEqual(['retried [checked]'])
+  expect(personal.text).toBe('by hand')
+  expect(asked.map(({ action, target, session }) => `${action} ${target} ${session}`)).toEqual([`post dev ${worker}`, `reply ${root.id} ${worker}`, `edit ${reply.id} ${worker}`])
+})
+
+test('a beforePost refusal stops the post and says why', async () => {
+  const { board } = await boardOn({ ask: async () => [{ refuse: 'no deploy talk on Fridays' }] })
+
+  const refused = await board.post(worker, 'dev', 'deploying now').catch((error: unknown) => (error as Error).message)
+
+  expect(refused).toBe('A beforePost listener refused the post: no deploy talk on Fridays')
+  expect((await board.threads(null, { channel: 'dev' })).threads).toEqual([])
+})
+
+test("every Board event of this device and of each device it reaches is told on this device once, in order", async () => {
+  const { mac, devbox, told } = await linkedDevices()
+
+  const here = await mac.board.post(lead, 'dev', 'on the mac')
+  const there = await devbox.board.post(worker, 'dev', 'on the devbox')
+  await devbox.board.reply(lead, here.id, 'seen from the devbox')
+  await mac.board.post(lead, 'dev', 'flush')
+
+  expect(told.mac.map((event) => `${event.type} ${event.message?.text ?? ''}`)).toEqual(['message.posted on the mac', 'message.posted on the devbox', 'message.posted seen from the devbox', 'message.posted flush'])
+  expect(told.devbox.map((event) => event.message?.id)).toContain(there.id)
 })

@@ -17,7 +17,7 @@ import type { ToolResult } from './context/turn/message/tool-result.js'
 import type { Turn, TurnEnd, TurnStart } from './context/turn/turn.js'
 import type { Subagent, SubagentEnd, SubagentStart } from './subagent.js'
 import type { BoardThread } from '../mod.js'
-import type { AgentLists, JsonValue, Metadata, SessionUpdate } from '../records.js'
+import type { JsonValue, Metadata, SessionUpdate } from '../records.js'
 import type { HarnessId, HarnessRef, MailId, NativeId, ProcessId, Sequence, SessionId, SubagentId } from '../ids.js'
 
 export type { JsonValue, SessionUpdate } from '../records.js'
@@ -26,7 +26,13 @@ export const Session = 'session'
 
 export const UsageChange = 'usageChange'
 
-export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof SubagentStart | typeof SubagentEnd | typeof UsageChange
+export const Mail = 'mail'
+
+export const Offer = 'offer'
+
+export type Offer = { readonly session: SessionId; readonly task?: SubagentId; readonly agentType?: string; readonly kind: 'tool' | 'skill' | 'agentType'; readonly name: string }
+
+export type RecordEvent = typeof Message | MessageType | typeof ContextStart | typeof ContextEnd | typeof TurnStart | typeof TurnEnd | typeof SubagentStart | typeof SubagentEnd | typeof UsageChange | typeof Mail | typeof Offer
 
 export type SessionPayload = {
   readonly message: Message
@@ -46,6 +52,8 @@ export type SessionPayload = {
   readonly taskStart: Subagent
   readonly taskEnd: Subagent
   readonly usageChange: Usage
+  readonly mail: Mail
+  readonly offer: Offer
 }
 
 export type Refusal = { readonly refuse: string }
@@ -60,9 +68,11 @@ export type BeforeAnswer = {
   readonly toolCall: { readonly input?: Readonly<Record<string, unknown>>; readonly note?: string } | { readonly result: unknown; readonly note?: string } | Refusal
   readonly toolResult: { readonly output?: unknown; readonly isError?: true; readonly note?: string }
   readonly notice: { readonly text: string }
-  readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: AgentLists & { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
+  readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
   readonly turnEnd: { readonly note: string } | Refusal
   readonly contextEnd: { readonly summary: string } | Refusal
+  readonly mail: { readonly text?: string; readonly session?: SessionId } | Refusal
+  readonly offer: Refusal
 }
 
 export type BeforeEvent = keyof BeforeAnswer
@@ -98,9 +108,11 @@ export const sessionEvents = {
   SubagentStart: 'taskStart',
   SubagentEnd: 'taskEnd',
   UsageChange: 'usageChange',
+  Mail: 'mail',
+  Offer: 'offer',
 } as const satisfies Readonly<Record<string, RecordEvent>>
 
-export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'SubagentStart', 'TurnEnd', 'ContextEnd'] as const satisfies readonly (keyof typeof sessionEvents)[]
+export const beforeEvents = ['Prompt', 'Note', 'Skill', 'InstructionFile', 'AttachedFile', 'Reply', 'ToolCall', 'ToolResult', 'Notice', 'SubagentStart', 'TurnEnd', 'ContextEnd', 'Mail', 'Offer'] as const satisfies readonly (keyof typeof sessionEvents)[]
 
 export type EventName = keyof typeof sessionEvents
 
@@ -128,7 +140,7 @@ export type BeforeMethod<Payload, Answer> = {
   (matcher: Matcher<Payload>, listener: Listener<Payload, Answer>, options?: AnswerOptions): Subscription
 }
 
-export type OnMethods = { readonly [Name in EventName as `on${Name}`]: OnMethod<PayloadOf<Name>> }
+export type OnMethods = { readonly [Name in Exclude<EventName, 'Offer'> as `on${Name}`]: OnMethod<PayloadOf<Name>> }
 
 export type BeforeMethods = { readonly [Name in BeforeName as `before${Name}`]: BeforeMethod<PayloadOf<Name>, AnswerOf<Name>> }
 
@@ -152,6 +164,7 @@ export type Mail = {
   readonly type: typeof Prompt | typeof Note
   readonly text: string
   readonly replyTo?: MailId
+  readonly via: readonly SessionId[]
   readonly asUser: boolean
   readonly sentAt: string
   readonly deliveredAt?: string
@@ -198,6 +211,8 @@ export type SessionEndRequest = { readonly message?: string }
 
 export type WaitCondition = ProcessStatus | 'ended'
 
+export const waitConditions: readonly WaitCondition[] = ['starting', 'ready', 'running', 'waiting', 'stopped', 'error', 'ended']
+
 export type WaitOptions = { readonly condition?: readonly WaitCondition[]; readonly heldMs?: number; readonly timeoutMs?: number }
 
 export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'deleted' | 'messages' | 'indexed' | 'mail'
@@ -220,7 +235,6 @@ export type LaunchIntent = {
   readonly parent?: SessionId
   readonly forkedFrom?: SessionId
   readonly metadata?: JsonValue
-  readonly lists?: AgentLists
   readonly color?: string
   readonly options?: Readonly<Record<string, string>>
   readonly pluginDirs?: readonly string[]
@@ -244,7 +258,7 @@ export type HarnessRunning = {
   readonly isHosted: boolean
 }
 
-type StartSettings = AgentLists & {
+type StartSettings = {
   readonly model?: string
   readonly effort?: string
   readonly agentType?: string
@@ -277,9 +291,6 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly parent?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
-  readonly tools?: readonly string[]
-  readonly agentTypes?: readonly string[]
-  readonly skills?: readonly string[]
   readonly cwd: string
   readonly isRunning: boolean
   readonly startedAt: string

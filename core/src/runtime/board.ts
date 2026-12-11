@@ -1,7 +1,6 @@
-import type { BoardClaim, Imports, InterfaceProvider } from '../mod.js'
+import type { BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProvider } from '../mod.js'
 
 type Served = InterfaceProvider<'cmod/Board'>
-
 
 export function createModBoard({ served, session }: { readonly served: () => Served; readonly session: () => Promise<string> }): Imports['board'] {
   const proof = ({ epoch, token }: BoardClaim) => ({ epoch, token })
@@ -12,6 +11,10 @@ export function createModBoard({ served, session }: { readonly served: () => Ser
     label: async (id, change) => served().label(await session(), id, change),
     react: async (id, emoji, options) => served().react(await session(), id, emoji, options),
     schedule: async (target, input) => served().schedule(await session(), target, input),
+    schedules: async (query) => served().schedules(await session(), query),
+    cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
+    pauseSchedule: async (id) => served().pauseSchedule(await session(), id),
+    resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
     thread: async (id, range) => served().thread(await session(), id, range),
     threads: async (query) => served().threads(await session(), query),
     tasks: {
@@ -33,5 +36,12 @@ export function createModBoard({ served, session }: { readonly served: () => Ser
       follow: async (target) => served().inboxFollow(await session(), target),
     },
     poll: async (query) => served().poll(await session(), query),
+    onEvent: ((...args: unknown[]) => (served().onEvent as (...given: unknown[]) => unknown)(...args)) as Imports['board']['onEvent'],
+    beforePost: ((...args: unknown[]) => {
+      const hasMatcher = typeof args[1] === 'function'
+      const listener = (hasMatcher ? args[1] : args[0]) as BoardWriteListener
+      const own = async (write: BoardWrite, signal: AbortSignal) => (write.session === (await session()) ? listener(write, signal) : undefined)
+      return (served().beforePost as (...given: unknown[]) => unknown)(...(hasMatcher ? [args[0], own, args[2]] : [own, args[1]]))
+    }) as Imports['board']['beforePost'],
   }
 }

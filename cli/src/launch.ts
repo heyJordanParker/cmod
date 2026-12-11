@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { developmentPath, isObject, storeFolder, type AgentLists, type JsonValue } from '@cmodjs/core/src/records.js'
+import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
@@ -61,7 +61,6 @@ export type SessionStart = {
   readonly cwd: string
   readonly fields?: Readonly<Record<string, string>>
   readonly metadata?: JsonValue
-  readonly lists?: AgentLists
   readonly color?: string
   readonly parent?: SessionId
   readonly fork?: { readonly source: SessionId; readonly at?: string }
@@ -138,8 +137,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...Object.fromEntries(intentFields.flatMap((field) => (fields[field] === undefined ? [] : [[field, fields[field]]]))),
     ...(Object.keys(options).length === 0 ? {} : { options }),
     ...(start.metadata === undefined ? {} : { metadata: start.metadata }),
-    ...(start.lists === undefined ? {} : { lists: start.lists }),
-    ...(start.color === undefined ? {} : { color: start.color }),
+      ...(start.color === undefined ? {} : { color: start.color }),
     ...(start.parent === undefined ? {} : { parent: start.parent }),
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),

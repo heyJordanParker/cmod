@@ -539,8 +539,6 @@ export function testMod<State extends object, Declared extends Options = Options
     claude: fake.claude,
     router: cmodPlugin,
     hooks: {
-      lists: async () => conversations.lists(),
-      keepLists: async (task, lists) => conversations.keepLists(task, lists),
       place: async () => conversations.place(),
       wants: async (event) => conversations.wants(name, event),
       fold: decide,

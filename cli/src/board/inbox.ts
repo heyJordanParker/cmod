@@ -1,0 +1,285 @@
+import { join } from 'node:path'
+import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
+import { appendLines, listLineFiles, readLines } from './files.js'
+import { person } from './identity.js'
+import { rootOf, threadOf, type BoardEntry, type Log, type Message } from './record.js'
+import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, type Author } from './views.js'
+
+type Reason = 'mention' | 'task' | 'thread' | 'channel'
+
+const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
+
+type ReaderEntry =
+  | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
+  | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
+  | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
+  | { readonly type: 'item.read'; readonly thread: string; readonly through: string; readonly at: string }
+  | { readonly type: 'item.unread'; readonly thread: string; readonly unread: readonly string[]; readonly at: string }
+  | { readonly type: 'item.snoozed'; readonly thread: string; readonly until: string | null; readonly at: string }
+  | { readonly type: 'item.woke'; readonly thread: string; readonly at: string }
+
+type Item = { thread: string; reasons: Reason[]; unread: string[]; task: 'assigned' | 'ready' | null; snoozed: string | null; at: string; order: number; version: number }
+
+type Reader = {
+  readonly actor: string
+  readonly channels: Map<string, string>
+  readonly threads: Map<string, { readonly by: string; readonly at: string }>
+  readonly items: Map<string, Item>
+  order: number
+}
+
+export type Inbox = ReturnType<typeof createInbox>
+
+export function createInbox({ store, now, logs, authorOf }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author }) {
+  const folder = join(store, 'inbox')
+  const readers = new Map<string, Reader>()
+
+  const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
+
+  const blank = (actor: string): Reader => ({ actor, channels: new Map(), threads: new Map(), items: new Map(), order: 0 })
+
+  const fold = (reader: Reader, entry: ReaderEntry) => {
+    reader.order += 1
+    const item = 'thread' in entry && entry.type !== 'thread.followed' ? reader.items.get(entry.thread) : undefined
+    switch (entry.type) {
+      case 'channel.followed':
+        reader.channels.set(entry.channel, entry.at)
+        return
+      case 'thread.followed':
+        if (!reader.threads.has(entry.thread)) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
+        return
+      case 'item.arrived': {
+        const found = item ?? { thread: entry.thread, reasons: [], unread: [], task: null, snoozed: null, at: entry.at, order: reader.order, version: reader.order }
+        found.reasons = reasonOrder.filter((reason) => found.reasons.includes(reason) || entry.reasons.includes(reason))
+        if (entry.message !== null && !found.unread.includes(entry.message)) found.unread = [...found.unread, entry.message].slice(-1000)
+        if (entry.task !== undefined) found.task = entry.task
+        found.snoozed = null
+        found.at = entry.at
+        found.order = reader.order
+        found.version = reader.order
+        reader.items.set(entry.thread, found)
+        return
+      }
+      case 'item.read':
+        if (item === undefined) return
+        item.unread = entry.through === entry.thread ? [] : item.unread.filter((id) => !isAtOrBefore(entry.thread, id, entry.through))
+        if (entry.through === entry.thread || item.unread.length === 0) item.task = null
+        item.version = reader.order
+        return
+      case 'item.unread':
+        if (item === undefined) return
+        item.unread = [...entry.unread]
+        item.version = reader.order
+        return
+      case 'item.snoozed':
+        if (item === undefined) return
+        item.snoozed = entry.until
+        item.version = reader.order
+        return
+      case 'item.woke':
+        if (item === undefined) return
+        item.snoozed = null
+        item.at = entry.at
+        item.order = reader.order
+        item.version = reader.order
+        return
+    }
+  }
+
+  const isAtOrBefore = (thread: string, id: string, through: string) => {
+    for (const log of logs()) {
+      const ids = log.threads.get(thread)
+      if (ids === undefined) continue
+      const at = ids.indexOf(id)
+      const bound = ids.indexOf(through)
+      return at !== -1 && bound !== -1 && at <= bound
+    }
+    return false
+  }
+
+  const append = async (reader: Reader, entries: readonly ReaderEntry[]) => {
+    for (const entry of entries) fold(reader, entry)
+    await appendLines(fileOf(reader.actor), entries)
+  }
+
+  const readerOf = (actor: string) => {
+    const found = readers.get(actor)
+    if (found !== undefined) return found
+    const fresh = blank(actor)
+    readers.set(actor, fresh)
+    return fresh
+  }
+
+  const located = (id: string): { readonly log: Log; readonly message: Message; readonly root: Message } | undefined => {
+    for (const log of logs()) {
+      const message = log.messages.get(id)
+      if (message !== undefined) return { log, message, root: rootOf(log, id) as Message }
+    }
+    return undefined
+  }
+
+  const follows = (reader: Reader, root: Message) => reader.threads.has(root.id)
+
+  const followsChannel = (reader: Reader, channel: string) => [...reader.channels.keys()].some((followed) => inChannel(channel, followed))
+
+  const iso = () => new Date(now()).toISOString()
+
+  const arrivalsFor = (log: Log, entry: BoardEntry): Map<string, ReaderEntry[]> => {
+    const at = iso()
+    const out = new Map<string, ReaderEntry[]>()
+    const add = (actor: string, each: ReaderEntry) => out.set(actor, [...(out.get(actor) ?? []), each])
+    if (entry.type === 'message.posted') {
+      const { payload } = entry
+      const root = rootOf(log, payload.id) as Message
+      const writer = payload.by.actor
+      if (!readerOf(writer).threads.has(root.id)) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
+      if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
+      const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
+      const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [named] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
+      for (const actor of new Set([...readers.keys(), ...mentioned])) {
+        if (actor === writer) continue
+        const reader = readerOf(actor)
+        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
+        if (reasons.length === 0) continue
+        if (mentioned.has(actor) && !follows(reader, root)) add(actor, { type: 'thread.followed', thread: root.id, by: 'mentioned', at })
+        add(actor, { type: 'item.arrived', thread: root.id, message: payload.id, reasons, at })
+      }
+      return out
+    }
+    if (entry.type === 'task.created' || entry.type === 'task.assigned') {
+      const target = entry.payload.for
+      if (target !== null && target !== entry.payload.by.actor) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
+      return out
+    }
+    if (entry.type === 'task.ready') {
+      const root = log.messages.get(entry.payload.id)
+      if (root === undefined) return out
+      for (const actor of new Set([...readers.keys(), ...(entry.payload.for === null ? [] : [entry.payload.for])])) {
+        const reader = readerOf(actor)
+        const reasons: Reason[] = [...(entry.payload.for === actor ? (['task'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
+        if (reasons.length > 0) add(actor, { type: 'item.arrived', thread: root.id, message: null, reasons, task: 'ready', at })
+      }
+    }
+    return out
+  }
+
+  const itemView = (reader: Reader, item: Item): BoardInboxItem | undefined => {
+    const found = located(item.thread)
+    if (found === undefined) return undefined
+    const { replies } = threadOf(found.log, found.root)
+    const last = replies.at(-1) ?? found.root
+    return {
+      id: item.thread,
+      thread: item.thread,
+      message: null,
+      reader: reader.actor,
+      first: messageView(found.root, authorOf),
+      last: messageView(last, authorOf),
+      unread: item.unread.length,
+      unreadFrom: item.unread[0] ?? null,
+      unreadTask: item.task,
+      reasons: [...item.reasons],
+      snoozed: item.snoozed,
+      at: item.at,
+      version: item.version,
+    }
+  }
+
+  const itemOf = (reader: Reader, id: string) => {
+    const found = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
+    const item = reader.items.get(found.root.id) ?? refuse('not_in_inbox', 404, `#${id} isn't in your inbox`)
+    return { found, item }
+  }
+
+  const isUnread = (item: Item) => item.unread.length > 0 || item.task !== null
+
+  return {
+    orderOf: (actor: string, thread: string): number => readerOf(actor).items.get(thread)?.order ?? 0,
+
+    async open(): Promise<void> {
+      for (const file of await listLineFiles(folder)) {
+        const reader = readerOf(file.slice(0, -'.jsonl'.length))
+        for (const entry of (await readLines(join(folder, file))) as ReaderEntry[]) fold(reader, entry)
+      }
+    },
+
+    async heard(log: Log, entries: readonly BoardEntry[]): Promise<void> {
+      for (const entry of entries)
+        for (const [actor, each] of arrivalsFor(log, entry)) await append(readerOf(actor), each)
+    },
+
+    async items(actor: string, query: Readonly<Record<string, unknown>> = {}): Promise<BoardInboxPage> {
+      const reader = readerOf(actor)
+      if (query['unread'] === true && query['read'] === true) return refuse('invalid_request', 400, 'read: `unread` and `read` contradict each other: pass one')
+      const woke = [...reader.items.values()].filter((item) => item.snoozed !== null && Date.parse(item.snoozed) <= now())
+      if (woke.length > 0) await append(reader, woke.map((item) => ({ type: 'item.woke', thread: item.thread, at: iso() })))
+      const limit = query['limit'] === undefined ? 50 : typeof query['limit'] === 'number' && Number.isInteger(query['limit']) && query['limit'] >= 1 && query['limit'] <= 500 ? query['limit'] : refuse('invalid_request', 400, 'limit: a page is 1 to 500 items')
+      const before = query['before'] === undefined ? undefined : Number(query['before'])
+      if (before !== undefined && !Number.isSafeInteger(before)) return refuse('invalid_cursor', 400, `${String(query['before'])} isn't a page of this inbox`)
+      const labels = labelFiltersOf(query['label'])
+      const ordered = [...reader.items.values()].sort((left, right) => right.order - left.order).filter((item) => before === undefined || item.order < before)
+      const shown: BoardInboxItem[] = []
+      let looked = 0
+      let lastLooked: Item | undefined
+      for (const item of ordered) {
+        if (shown.length >= limit || looked >= 500) break
+        looked += 1
+        lastLooked = item
+        if ((query['snoozed'] === true) !== (item.snoozed !== null)) continue
+        if (query['unread'] === true && !isUnread(item)) continue
+        if (query['read'] === true && isUnread(item)) continue
+        const found = located(item.thread)
+        if (found === undefined) continue
+        if (labels.length > 0 && !matches(found.root, found.root, { label: labels }, { actor, handle: '' }, authorOf)) continue
+        const shownItem = itemView(reader, item)
+        if (shownItem !== undefined) shown.push(shownItem)
+      }
+      const hasMore = lastLooked !== undefined && ordered.indexOf(lastLooked) < ordered.length - 1
+      return {
+        items: shown,
+        cursor: String(reader.order),
+        older: hasMore && lastLooked !== undefined ? String(lastLooked.order) : null,
+        unread: [...reader.items.values()].filter((item) => item.snoozed === null && isUnread(item) && located(item.thread) !== undefined).length,
+      }
+    },
+
+    async mark(actor: string, id: string, options: { readonly unread?: boolean } = {}): Promise<BoardInboxItem> {
+      const reader = readerOf(actor)
+      const { found, item } = itemOf(reader, id)
+      if (options.unread === true) {
+        const ids = [found.root.id, ...(found.log.threads.get(found.root.id) ?? [])]
+        const from = ids.slice(ids.indexOf(found.message.id)).filter((each) => found.log.messages.get(each)?.by.actor !== actor)
+        await append(reader, [{ type: 'item.unread', thread: item.thread, unread: from.length === 0 ? [found.message.id] : from.slice(-1000), at: iso() }])
+      } else if (isUnread(item)) await append(reader, [{ type: 'item.read', thread: item.thread, through: found.message.id, at: iso() }])
+      return itemView(reader, item) as BoardInboxItem
+    },
+
+    async snooze(actor: string, id: string, until: string | null): Promise<BoardInboxItem> {
+      const reader = readerOf(actor)
+      if (until !== null && !(Date.parse(until) > now())) return refuse('invalid_request', 400, 'until: a snooze ends later than now')
+      const { item } = itemOf(reader, id)
+      await append(reader, [{ type: 'item.snoozed', thread: item.thread, until, at: iso() }])
+      return itemView(reader, item) as BoardInboxItem
+    },
+
+    async follow(actor: string, target: string | { readonly channel?: string; readonly id?: string }): Promise<{ follow: Record<string, string> }> {
+      const reader = readerOf(actor)
+      const channel = typeof target === 'string' ? (located(target) === undefined ? target : undefined) : target.channel
+      if (channel !== undefined) {
+        if (!/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/.test(channel)) return refuse('invalid_request', 400, 'channel: follow a channel, or a subtree such as work/')
+        const at = reader.channels.get(channel)
+        if (at !== undefined) return { follow: { channel, by: 'asked', at } }
+        const followedAt = iso()
+        await append(reader, [{ type: 'channel.followed', channel, at: followedAt }])
+        return { follow: { channel, by: 'asked', at: followedAt } }
+      }
+      const id = typeof target === 'string' ? target : (target.id ?? refuse('invalid_request', 400, 'follow a channel, or a thread by the id of any of its messages'))
+      const found = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
+      const followed = reader.threads.get(found.root.id)
+      if (followed !== undefined) return { follow: { thread: found.root.id, by: followed.by, at: followed.at } }
+      const at = iso()
+      await append(reader, [{ type: 'thread.followed', thread: found.root.id, by: 'asked', at }])
+      return { follow: { thread: found.root.id, by: 'asked', at } }
+    },
+  }
+}

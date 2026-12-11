@@ -452,7 +452,7 @@ pragma user_version = 4;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 11 })
   expect(migrated.query('select session as child, round, acknowledged, wakeText from sessions where parent is not null order by session').all()).toEqual([
     { child: 'api', round: 1, acknowledged: 0, wakeText: 'Task api (API) [answered]:\nDone.' },
     { child: 'ui', round: 1, acknowledged: 0, wakeText: null },
@@ -482,7 +482,7 @@ pragma user_version = 5;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 11 })
   expect(migrated.query('select session as child, taskStatus as status, taskPausedWith as pausedWith from sessions where parent is not null').all()).toEqual([{ child: 'ui', status: 'running', pausedWith: null }])
   expect(migrated.query('select count(*) as sessions from sessions where isKept = 1').get()).toEqual({ sessions: 0 })
   migrated.close()
@@ -511,7 +511,7 @@ pragma user_version = 6;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 11 })
   expect(migrated.query('select session, isTurnOpen from sessions where isKept = 1').all()).toEqual([{ session: 'cut', isTurnOpen: 1 }])
   expect((migrated.query('pragma table_info(sessions)').all() as readonly { readonly name: string }[]).map((column) => column.name).filter((name) => /^(end|exit)/.test(name))).toEqual(['endedAt', 'endReason', 'endedBy', 'exitCode', 'exitSignal', 'endMessage'])
   migrated.close()
@@ -540,7 +540,7 @@ pragma user_version = 8;`)
   await serving.child.exited
 
   const migrated = new Database(path, { readonly: true })
-  expect({ version: migrated.query('pragma user_version').get(), tasks: migrated.query('select session as child, taskStatus as status, held from sessions where parent is not null').all() }).toEqual({ version: { user_version: 10 }, tasks: [{ child: 'ui', status: 'running', held: null }] })
+  expect({ version: migrated.query('pragma user_version').get(), tasks: migrated.query('select session as child, taskStatus as status, held from sessions where parent is not null').all() }).toEqual({ version: { user_version: 11 }, tasks: [{ child: 'ui', status: 'running', held: null }] })
   migrated.close()
 })
 
@@ -571,7 +571,7 @@ pragma user_version = 9;`)
 
   const migrated = new Database(path, { readonly: true })
   const names = (migrated.query("select name from sqlite_master where type = 'table' order by name").all() as readonly { readonly name: string }[]).map((table) => table.name)
-  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 10 })
+  expect(migrated.query('pragma user_version').get()).toEqual({ user_version: 11 })
   expect(names.filter((name) => ['mail', 'queue', 'tasks'].includes(name))).toEqual(['queue'])
   expect(migrated.query('select session, text from queue order by id').all()).toEqual([
     { session: 'ui', text: 'Start on the UI.' },

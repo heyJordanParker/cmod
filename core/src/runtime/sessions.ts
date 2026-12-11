@@ -10,7 +10,7 @@ import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { TurnEnd, TurnStart, type Turn } from '../session/context/turn/turn.js'
 import { forkAgentType, GoalChange, searchLimit, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData } from '../session/conversation.js'
 import { SubagentEnd, SubagentStart, type Subagent } from '../session/subagent.js'
-import { beforeEvents, processEvents, Session, sessionEvents, type BeforeEvent, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type RecordEvent, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type EveryAgent, type Sessions, type SubagentOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
+import { beforeEvents, Offer, processEvents, Session, sessionEvents, type BeforeEvent, type Placement, type BeforeMethods, type Surface, type OnMethods, type ProcessBeforeMethods, type ProcessName, type ProcessOnMethods, type RecordPart, type SearchOptions, type SendReceipt, type RecordEvent, type SessionEvent, type ListOptions, type SessionSend, type CommandRunsAt, type EveryAgent, type Sessions, type SubagentOwner, type TaskStartArgs, type ToolCallArgs, type Usage } from '../session/session.js'
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type SessionMetadata, type SessionUpdate } from '../records.js'
@@ -60,14 +60,14 @@ export type SessionColor = { readonly session: SessionId; readonly color?: strin
 
 const resetColors: readonly string[] = ['default', 'reset', 'none', 'gray', 'grey']
 
-const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'process' | 'release' | 'end' | 'lists' | 'taskLists'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true }
+const sessionFields: Readonly<Record<Exclude<keyof SessionData, 'harness' | 'process' | 'release' | 'end'>, true>> = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true }
 
 export function pickedColor(args: string): string | undefined {
   const picked = args.trim().toLowerCase()
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release', 'askMail', 'tellMail'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -110,6 +110,8 @@ export function payloadOf(change: SessionChange): unknown {
     return { id, title, openedBy, openedAt, ...(closedAt === undefined ? {} : { closedAt }), ...(isBackground === true ? { isBackground } : {}), owner }
   }
   if ('usage' in change) return change.usage
+  if ('mail' in change) return change.mail
+  if ('offer' in change) return change.offer
   return change.goal
 }
 
@@ -128,6 +130,7 @@ function taskOfChange(change: SessionChange): SubagentId | undefined {
   if (change.type === TurnStart || change.type === TurnEnd) return change.turn.prompt.task
   if (change.type === ContextStart || change.type === ContextEnd) return change.context.task
   if (change.type === GoalChange) return change.goal.task
+  if (change.type === Offer) return change.offer.task
   return undefined
 }
 
@@ -302,7 +305,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       return add(into, scope, event, named, args, subscribe)
     }
     return Object.fromEntries([
-      ...Object.entries(sessionEvents).map(([named, event]) => [`on${named}`, method(listening, `on${named}`, event)]),
+      ...Object.entries(sessionEvents).filter(([named]) => named !== 'Offer').map(([named, event]) => [`on${named}`, method(listening, `on${named}`, event)]),
       ...(hasBefore ? beforeEvents.map((named) => [`before${named}`, method(deciding, `before${named}`, sessionEvents[named])]) : []),
     ]) as OnMethods & Partial<BeforeMethods>
   }
@@ -385,6 +388,8 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     if ('context' in change) return contextOf(scope, change.context)
     if ('task' in change) return subagentOf(session, change.task)
     if ('usage' in change) return change.usage
+    if ('mail' in change) return change.mail
+    if ('offer' in change) return change.offer
     return change.goal
   }
 
@@ -464,9 +469,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       {
         ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key as keyof SessionData])])),
         native: field(() => nativeOf(read().harness, read().id)),
-        tools: field(() => read().lists?.tools),
-        agentTypes: field(() => read().lists?.agentTypes),
-        skills: field(() => read().lists?.skills),
         process: field(() => processOf(read())),
         releasePolicy: field(() => withRelease(defaultReleasePolicy, read().release)),
       },
@@ -588,7 +590,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     const isBackground = data.isBackground === true
     return sessionOf(
       () => {
-        const lists = isBackground ? known.get(data.id)?.lists : (session === current.id ? current : known.get(session))?.taskLists?.[data.id]
         return {
         id: ownedSession(data),
         title: data.title,
@@ -599,7 +600,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         ...(isBackground ? { parent: session } : {}),
         isHeadless: isBackground ? (known.get(data.id)?.isHeadless ?? false) : (parent?.isHeadless ?? false),
         metadata: (isBackground ? known.get(data.id)?.metadata : undefined) ?? {},
-        ...(lists === undefined ? {} : { lists }),
         cwd: parent?.cwd ?? '',
         isRunning: data.closedAt === undefined && (isBackground || (parent?.isRunning ?? true)),
         startedAt: data.openedAt,

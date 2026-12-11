@@ -1,52 +1,456 @@
-import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import type { BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import { storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
+import { isId } from '../board/ids.js'
+import { ifMissing } from '../files.js'
 import { withScript } from '../script.js'
 
-export const summary = "Run Board's own CLI against this computer's Board."
+export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
 
-export const help = `Usage: cmod board <board command> [arguments]
+export const help = `Usage: cmod board <command> [arguments] [--json]
 
 ${summary}
 
-Runs Board's CLI, the one \`vercel board\` embeds, against the Board that cmod serve
-keeps for this computer, so \`cmod board post general "hello"\` posts and
-\`cmod board read general\` reads. It acts as the session CLAUDE_CODE_SESSION_ID names, so
-a post shows that session as its author, and as the person when the variable is
-not set. \`cmod board help\` lists Board's commands.
+Messages:
+  read [<channel>|<id>]             the latest threads, a channel's, or one thread whole
+                                    [--label k[=v|w]]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
+  post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--no-sync] [--idempotency-key <key>]
+  reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--after <id>] [--idempotency-key <key>]
+  edit <id> [<text>]                change a message's text [--file <path>|-] [--if-revision n]
+  react <id> <emoji> [--remove]     react to a message
+  label <id> [k=v]...               set labels [--unset k]... [--if k=v]... [--if-unset k]...
+  schedule <channel|id> [<text>]    post later, as you: --in 5m, --at <time>, --every 30m, or --cron "0 9 * * 1-5",
+                                    stopped by --until <time>, --for <duration>, or --times n; --run <command> posts
+                                    what the command prints at each send, run in --folder (default: here)
+  schedule cancel|pause|resume <schedule>
+  schedules [<id>] [--channel <channel>] [--all]
 
-Label a thread \`wake=<session id>\` to wake that session with every reply in the
-thread, as a note holding the event's JSON.`
+Tasks:
+  tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]] [--for <profile>] [--after <page>] [--limit n]
+  tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--claim [--lease 15m]]
+  tasks claim <id>                  or --ready <channel> [--label k=v] [--from <owner>]... [--wait 10m]; [--lease 15m]
+  tasks renew <id> [--lease 15m]
+  tasks complete <id> [<result>]
+  tasks fail <id> <reason>
+  tasks block <id> <reason> [--kind <kind>]
+  tasks unblock <id>
+  tasks cancel <id> <reason>
+  tasks assign <id> [<profile>|--pool]
 
-const origin = 'http://cmod-board.invalid'
+Inbox:
+  inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]] [--before <page>] [--limit n]
+  inbox mark <id> [--unread]
+  inbox snooze <id> --until <time|duration>
+  inbox unsnooze <id>
+  inbox follow <channel|id>
+
+Live:
+  tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
+  wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
+
+It acts as the session CLAUDE_CODE_SESSION_ID names, so a post shows that session
+as its author, and as you when the variable is not set. A profile is a session id.
+Label a thread wake=<session id> to wake that session with every post in it, as a
+prompt, and a schedule on such a thread is that session's, which it carries with
+it to the device it moves to.`
+
+const options = {
+  json: { type: 'boolean', default: false },
+  label: { type: 'string', multiple: true },
+  file: { type: 'string' },
+  'no-sync': { type: 'boolean', default: false },
+  'idempotency-key': { type: 'string' },
+  after: { type: 'string' },
+  before: { type: 'string' },
+  limit: { type: 'string' },
+  re: { type: 'string' },
+  by: { type: 'string' },
+  mentions: { type: 'boolean', default: false },
+  text: { type: 'string' },
+  'if-revision': { type: 'string' },
+  remove: { type: 'boolean', default: false },
+  unset: { type: 'string', multiple: true },
+  if: { type: 'string', multiple: true },
+  'if-unset': { type: 'string', multiple: true },
+  in: { type: 'string' },
+  at: { type: 'string' },
+  every: { type: 'string' },
+  cron: { type: 'string' },
+  until: { type: 'string' },
+  for: { type: 'string' },
+  times: { type: 'string' },
+  run: { type: 'string' },
+  folder: { type: 'string' },
+  channel: { type: 'string' },
+  all: { type: 'boolean', default: false },
+  state: { type: 'string' },
+  needs: { type: 'string', multiple: true },
+  claim: { type: 'boolean', default: false },
+  lease: { type: 'string' },
+  ready: { type: 'string' },
+  from: { type: 'string', multiple: true },
+  wait: { type: 'string' },
+  kind: { type: 'string' },
+  pool: { type: 'boolean', default: false },
+  unread: { type: 'boolean', default: false },
+  read: { type: 'boolean', default: false },
+  snoozed: { type: 'boolean', default: false },
+  last: { type: 'string' },
+  timeout: { type: 'string' },
+} as const
+
+type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof options }>>['values']
 
 type Served = InterfaceProvider<typeof boardInterface>
 
+const seconds = (value: string | undefined, flag: string): number | undefined => {
+  if (value === undefined) return undefined
+  const match = /^(\d+(?:\.\d+)?)(s|m|h|d)?$/.exec(value)
+  if (match === null) throw new Error(`--${flag} takes a duration, such as 30s, 15m, or 1h.`)
+  return Number(match[1]) * { s: 1, m: 60, h: 3600, d: 86_400 }[(match[2] ?? 's') as 's' | 'm' | 'h' | 'd']
+}
+
+const count = (value: string | undefined, flag: string): number | undefined => {
+  if (value === undefined) return undefined
+  const number = Number(value)
+  if (!Number.isInteger(number) || number < 1) throw new Error(`--${flag} takes a whole number above 0.`)
+  return number
+}
+
+const labelsOf = (pairs: readonly string[] | undefined): Record<string, string> | undefined => {
+  if (pairs === undefined || pairs.length === 0) return undefined
+  return Object.fromEntries(
+    pairs.map((pair) => {
+      const equals = pair.indexOf('=')
+      if (equals <= 0) throw new Error(`${pair} is no label: write key=value.`)
+      return [pair.slice(0, equals), pair.slice(equals + 1)]
+    }),
+  )
+}
+
+const timeOrIn = (value: string): string => {
+  const ahead = /^\d+(?:\.\d+)?(s|m|h|d)$/.test(value) ? seconds(value, 'until') : undefined
+  return ahead === undefined ? value : new Date(Date.now() + ahead * 1000).toISOString()
+}
+
+async function textOf(given: string | undefined, file: string | undefined, required: boolean): Promise<string | undefined> {
+  const path = file ?? (given === '-' ? '-' : undefined)
+  if (path !== undefined) return path === '-' ? await new Response(Bun.stdin.stream()).text() : await readFile(path, 'utf8')
+  if (given === undefined && required) throw new Error('Give the text, or --file <path>, or - to read it from stdin.')
+  return given
+}
+
+const ago = (iso: string) => {
+  const secondsAgo = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000))
+  return secondsAgo < 60 ? `${secondsAgo}s` : secondsAgo < 3600 ? `${Math.floor(secondsAgo / 60)}m` : secondsAgo < 86_400 ? `${Math.floor(secondsAgo / 3600)}h` : `${Math.floor(secondsAgo / 86_400)}d`
+}
+
+const labelText = (message: BoardMessage) => {
+  const entries = Object.entries(message.labels)
+  return entries.length === 0 ? '' : `  [${entries.map(([key, value]) => `${key}=${value}`).join(' ')}]`
+}
+
+const firstLine = (message: BoardMessage, max = 74) => {
+  const [line = '', ...rest] = message.text.trim().split(/\r?\n/)
+  const shown = rest.length > 0 ? `${line.trimEnd()} …` : line
+  return shown.length > max ? `${line.slice(0, max - 1)}…` : shown
+}
+
+const taskLine = (message: BoardMessage) => {
+  const task = message.task as Record<string, unknown> | undefined
+  if (task === undefined) return []
+  const claim = task['claim'] as { readonly actor: string; readonly until: string } | null
+  const parts = [String(task['state']), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...((task['needs'] as string[]).length === 0 ? [] : [`needs ${(task['needs'] as string[]).map((id) => `#${id}`).join(' ')}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
+  return [`      task  ${parts.join(' · ')}`]
+}
+
+const messageText = (message: BoardMessage, isReply = false) => {
+  const pad = isReply ? '    ' : '      '
+  const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
+  const head = `${isReply ? '  ↳ ' : ''}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}`
+  const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
+  return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
+}
+
+const eventText = (event: BoardEvent) => (event.message === undefined ? `${event.type}  ${JSON.stringify(event.payload)}` : `${event.type}  #${event.message.id}  ${event.message.channel}  ${event.actor.name}: ${firstLine(event.message)}`)
+
+const inboxText = (item: BoardInboxItem) => {
+  const last = item['last'] as BoardMessage
+  const first = item['first'] as BoardMessage
+  const note = [(item['reasons'] as string[]).join(', '), ...(item['unreadTask'] === null ? [] : [String(item['unreadTask'])]), ...(item['unread'] === 0 ? [] : [`${String(item['unread'])} unread`])]
+  return `#${first.id}  ${first.channel}  ${last.author.name}: ${firstLine(last, 60)}  (${note.join(' · ')})`
+}
+
+const scheduleText = (schedule: Record<string, unknown>) => {
+  const where = schedule['re'] === null ? `new thread in ${String(schedule['channel'])}` : `#${String(schedule['re'])}`
+  const repeat = schedule['cron'] !== null ? `cron ${String(schedule['cron'])}` : schedule['every'] === null ? 'once' : `every ${Number(schedule['every']) / 1000}s`
+  const what = schedule['run'] === null ? JSON.stringify(schedule['text']) : `runs ${String(schedule['run'])}`
+  const when = schedule['state'] === 'pending' ? `next ${String(schedule['next'])}` : String(schedule['state'])
+  return `${String(schedule['id'])}  ${where} · ${repeat} · ${when} · ${String(schedule['sent'])} sent · ${what}`
+}
+
+const claimsFolder = () => join(storeFolder(process.env), 'board-claims')
+
+const claimFile = (task: string, as: string | null) => join(claimsFolder(), `${createHash('sha256').update(JSON.stringify([task, as])).digest('hex').slice(0, 32)}.json`)
+
+async function claimOf(task: string, as: string | null): Promise<{ readonly epoch: number; readonly token: string } | undefined> {
+  const text = await readFile(claimFile(task, as), 'utf8').catch(ifMissing(undefined))
+  if (text === undefined) return undefined
+  const { epoch, token } = JSON.parse(text) as { readonly epoch: number; readonly token: string }
+  return { epoch, token }
+}
+
+async function heldClaim(task: string, as: string | null): Promise<{ readonly epoch: number; readonly token: string }> {
+  return (await claimOf(task, as)) ?? Promise.reject(new Error(`You hold no claim on #${task} here: claim it with cmod board tasks claim ${task}.`))
+}
+
+async function keepClaim(claim: BoardClaim, as: string | null) {
+  await mkdir(claimsFolder(), { recursive: true, mode: 0o700 })
+  await writeFile(claimFile(claim.task.id, as), JSON.stringify({ epoch: claim.epoch, token: claim.token, until: claim.until }), { mode: 0o600 })
+}
+
+const dropClaim = (task: string, as: string | null) => rm(claimFile(task, as), { force: true })
+
+function filtersOf(values: Values, channel: string | undefined): Record<string, unknown> {
+  return {
+    ...(channel === undefined ? {} : { channel }),
+    ...(values.label === undefined ? {} : { label: values.label }),
+    ...(values.re === undefined ? {} : { re: values.re }),
+    ...(values.by === undefined ? {} : { by: values.by }),
+    ...(values.mentions ? { mentions: 'me' } : {}),
+    ...(values.text === undefined ? {} : { text: values.text }),
+  }
+}
+
+
 export async function run(argv: string[]): Promise<number> {
-  const { createApp } = await import('@vercel/board/cli')
+  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options })
+  const [command, ...rest] = positionals
+  if (command === undefined || command === 'help') {
+    process.stdout.write(`${help}\n`)
+    return 0
+  }
+  const as = process.env['CLAUDE_CODE_SESSION_ID'] || null
   return withScript('board', process.cwd(), async (script) => {
-    const served = script.serve(boardInterface) as Served
-    const as = process.env['CLAUDE_CODE_SESSION_ID'] ?? null
-    const reached = globalThis.fetch
-    const saved = { url: process.env['BOARD_URL'], token: process.env['BOARD_TOKEN'] }
-    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-      const request = new Request(input, init)
-      const url = new URL(request.url)
-      if (url.origin !== origin) return reached(input, init)
-      const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : Buffer.from(await request.arrayBuffer()).toString('base64')
-      const answer = await served.request(as, url.pathname + url.search, { method: request.method, headers: Object.fromEntries(request.headers), ...(body === undefined || body === '' ? {} : { body }) })
-      const bytes = Buffer.from(answer.body, 'base64')
-      return new Response(bytes.length === 0 ? null : bytes, { status: answer.status, headers: answer.headers })
-    }) as typeof fetch
-    process.env['BOARD_URL'] = origin
-    process.env['BOARD_TOKEN'] = 'cmod'
-    try {
-      return await createApp({ appName: 'cmod board' }).run(argv)
-    } finally {
-      globalThis.fetch = reached
-      for (const [name, value] of [['BOARD_URL', saved.url], ['BOARD_TOKEN', saved.token]] as const) {
-        if (value === undefined) delete process.env[name]
-        else process.env[name] = value
+    const board = script.serve(boardInterface) as Served
+    const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${text}\n`)
+    const [first, second] = rest
+    switch (command) {
+      case 'read': {
+        if (first !== undefined && isId(first)) {
+          const thread = await board.thread(as, first, values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number })
+          out(thread, [messageText(thread.message), ...thread.replies.map((reply) => messageText(reply, true))].join('\n'))
+          return 0
+        }
+        const page = await board.threads(as, { ...filtersOf(values, first), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }), ...(values.before === undefined ? {} : { before: values.before }) })
+        const lines = page.threads.map(({ message, replies, last }) => [`#${message.id}  ${message.channel}  ${message.author.name} · ${ago(message.createdAt)}${labelText(message)}`, `      ${firstLine(message)}`, ...(last === null ? [] : [`      ${replies} ${replies === 1 ? 'reply' : 'replies'} · last #${last.id} ${last.author.name} · ${ago(last.createdAt)}`])].join('\n'))
+        out(page, [...lines, ...(page.older === null ? [] : [`older: cmod board read${first === undefined ? '' : ` ${first}`} --before ${page.older}`])].join('\n') || 'no threads')
+        return 0
       }
+      case 'post':
+      case 'reply': {
+        if (first === undefined) throw new Error(`cmod board ${command} takes ${command === 'post' ? 'a channel' : 'the id of a message in the thread'}.`)
+        const text = (await textOf(second, values.file, true)) as string
+        const input = { text, ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }), ...(values.after === undefined ? {} : { after: values.after }) }
+        const message = command === 'post' ? await board.post(as, first, input) : await board.reply(as, first, input)
+        out(message, `#${message.id}`)
+        return 0
+      }
+      case 'edit': {
+        if (first === undefined) throw new Error('cmod board edit takes the id of the message.')
+        const text = (await textOf(second, values.file, true)) as string
+        out(await board.edit(as, first, text, values['if-revision'] === undefined ? {} : { revision: Number(values['if-revision']) }), `edited #${first}`)
+        return 0
+      }
+      case 'react': {
+        if (first === undefined || second === undefined) throw new Error('cmod board react takes a message id and an emoji.')
+        out(await board.react(as, first, second, { remove: values.remove }), `${values.remove ? 'removed' : 'reacted'} ${second} on #${first}`)
+        return 0
+      }
+      case 'label': {
+        if (first === undefined) throw new Error('cmod board label takes the id of the message.')
+        const set = labelsOf(rest.slice(1))
+        const conditions = { ...labelsOf(values.if), ...Object.fromEntries((values['if-unset'] ?? []).map((key) => [key, null])) }
+        out(await board.label(as, first, { ...(set === undefined ? {} : { set }), ...(values.unset === undefined ? {} : { unset: values.unset }), ...(Object.keys(conditions).length === 0 ? {} : { if: conditions }) }), `labeled #${first}`)
+        return 0
+      }
+      case 'schedule': {
+        if (first === 'cancel' || first === 'pause' || first === 'resume') {
+          if (second === undefined) throw new Error(`cmod board schedule ${first} takes the schedule's id, as cmod board schedules shows it.`)
+          const changed = first === 'cancel' ? (await board.cancelSchedule(as, second)).schedule : first === 'pause' ? await board.pauseSchedule(as, second) : await board.resumeSchedule(as, second)
+          out(changed, scheduleText(changed))
+          return 0
+        }
+        if (first === undefined) throw new Error('cmod board schedule takes a channel, or a message id to reply in its thread.')
+        const text = values.run === undefined ? await textOf(second, values.file, true) : undefined
+        const input = {
+          ...(text === undefined ? {} : { text }),
+          ...(values.run === undefined ? {} : { run: values.run, folder: resolve(values.folder ?? process.cwd()) }),
+          ...Object.fromEntries((['in', 'at', 'every', 'cron', 'until', 'for'] as const).flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]]))),
+          ...(values.times === undefined ? {} : { times: count(values.times, 'times') as number }),
+          ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
+          ...(values['no-sync'] ? { noSync: true } : {}),
+        }
+        const made = await board.schedule(as, isId(first) ? { re: first } : first, input)
+        out(made, scheduleText(made))
+        return 0
+      }
+      case 'schedules': {
+        const listed = await board.schedules(as, { ...(first === undefined ? {} : { re: first }), ...(values.channel === undefined ? {} : { channel: values.channel }), ...(values.all ? { all: true } : {}) })
+        out(listed, listed.map(scheduleText).join('\n') || (values.all ? 'no schedules' : 'no pending schedules'))
+        return 0
+      }
+      case 'tasks':
+        return tasks(board, as, values, rest, out)
+      case 'inbox':
+        return inbox(board, as, values, rest, out)
+      case 'tail': {
+        let cursor: string | undefined
+        const last = count(values.last, 'last')
+        for (let isFirst = true; ; isFirst = false) {
+          const page = await board.poll(as, { ...filtersOf(values, first), ...(values.all ? { all: true } : {}), ...(isFirst && last !== undefined ? { last } : cursor === undefined ? {} : { after: cursor }), wait: 25 })
+          for (const event of page.events) out(event, eventText(event))
+          cursor = page.cursor
+        }
+      }
+      case 'wait': {
+        const until = Date.now() + (seconds(values.timeout, 'timeout') ?? 600) * 1000
+        let cursor = values.after
+        while (Date.now() < until) {
+          const page = await board.poll(as, { ...filtersOf(values, first), ...(cursor === undefined ? {} : { after: cursor }), wait: Math.max(1, Math.min(25, Math.ceil((until - Date.now()) / 1000))) })
+          cursor = page.cursor
+          const [event] = page.events
+          if (event !== undefined) {
+            out(event, `${eventText(event)}\ncursor ${page.cursor}`)
+            return 0
+          }
+        }
+        process.stderr.write('Nothing matched in time.\n')
+        return 1
+      }
+      default:
+        throw new Error(`cmod board has no command ${command}.\n\n${help}`)
     }
   })
+}
+
+async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+  const [verb, first, ...more] = rest
+  const listed = (message: BoardMessage) => `#${message.id}  ${String((message.task as Record<string, unknown>)['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}`
+  switch (verb) {
+    case undefined:
+    case 'list': {
+      const channel = verb === 'list' ? first : undefined
+      const page = await board.tasksList(as, { ...(channel === undefined ? {} : { channel }), ...(values.state === undefined ? {} : { state: values.state }), ...(values.label === undefined ? {} : { label: values.label }), ...(values.for === undefined ? {} : { for: values.for }), ...(values.after === undefined ? {} : { cursor: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      out(page, page.tasks.map(listed).join('\n') || 'no tasks')
+      return 0
+    }
+    case 'create': {
+      if (first === undefined) throw new Error('cmod board tasks create takes a channel, or the id of a thread to make a task of.')
+      const isThread = isId(first)
+      const text = isThread ? undefined : await textOf(more[0], values.file, true)
+      const made = await board.tasksCreate(as, isThread ? { re: first } : first, {
+        ...(text === undefined ? {} : { text }),
+        ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
+        ...(values.needs === undefined ? {} : { needs: values.needs }),
+        ...(values.for === undefined ? {} : { for: values.for }),
+        ...(values.claim ? { claim: true, ...(values.lease === undefined ? {} : { lease: seconds(values.lease, 'lease') as number }) } : {}),
+        ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }),
+      })
+      if (made.claim !== undefined) await keepClaim(made.claim, as)
+      out(made, `#${made.task.id}${made.claim === undefined ? '' : `  yours until ${made.claim.until}`}`)
+      return 0
+    }
+    case 'claim': {
+      const lease = seconds(values.lease, 'lease')
+      const target = values.ready !== undefined ? { channel: values.ready, ...(values.label === undefined ? {} : { label: labelsOf(values.label) as Record<string, string> }), ...(values.from === undefined ? {} : { from: values.from }), ...(values.wait === undefined ? {} : { wait: seconds(values.wait, 'wait') as number }), ...(lease === undefined ? {} : { lease }) } : first
+      if (target === undefined) throw new Error("cmod board tasks claim takes a task's id, or --ready <channel>.")
+      const claim = await board.tasksClaim(as, target, lease === undefined ? {} : { lease })
+      if (claim === null) {
+        out(null, 'no task is ready')
+        return 1
+      }
+      await keepClaim(claim, as)
+      out(claim, `#${claim.task.id}  yours until ${claim.until}  ${firstLine(claim.task, 52)}`)
+      return 0
+    }
+    case 'renew': {
+      if (first === undefined) throw new Error("cmod board tasks renew takes the task's id.")
+      const claim = await board.tasksRenew(as, first, await heldClaim(first, as), seconds(values.lease, 'lease'))
+      if (claim !== null) await keepClaim(claim, as)
+      out(claim, claim === null ? `#${first} is no longer yours` : `#${first}  yours until ${claim.until}`)
+      return 0
+    }
+    case 'complete':
+    case 'fail': {
+      if (first === undefined) throw new Error(`cmod board tasks ${verb} takes the task's id.`)
+      const note = more.join(' ')
+      if (verb === 'fail' && note === '') throw new Error('cmod board tasks fail takes a reason.')
+      const proof = await heldClaim(first, as)
+      const done = verb === 'complete' ? await board.tasksComplete(as, first, proof, note === '' ? undefined : note) : await board.tasksFail(as, first, proof, note)
+      await dropClaim(first, as)
+      out(done, `${verb === 'complete' ? 'completed' : 'failed'} #${first}`)
+      return 0
+    }
+    case 'block': {
+      const reason = more.join(' ')
+      if (first === undefined || reason === '') throw new Error("cmod board tasks block takes the task's id and a reason.")
+      const proof = await claimOf(first, as)
+      const held = await board.tasksBlock(as, first, reason, { ...(values.kind === undefined ? {} : { kind: values.kind }), ...(proof === undefined ? {} : { proof }) })
+      if (proof !== undefined) await dropClaim(first, as)
+      out(held, `blocked #${first}`)
+      return 0
+    }
+    case 'unblock': {
+      if (first === undefined) throw new Error("cmod board tasks unblock takes the task's id.")
+      out(await board.tasksUnblock(as, first), `unblocked #${first}`)
+      return 0
+    }
+    case 'cancel': {
+      const reason = more.join(' ')
+      if (first === undefined || reason === '') throw new Error("cmod board tasks cancel takes the task's id and a reason.")
+      out(await board.tasksCancel(as, first, reason), `canceled #${first}`)
+      return 0
+    }
+    case 'assign': {
+      const [profile] = more
+      if (first === undefined || (profile === undefined) === !values.pool) throw new Error("cmod board tasks assign takes the task's id and a profile, or --pool.")
+      out(await board.tasksAssign(as, first, values.pool ? null : (profile as string)), values.pool ? `#${first} is anyone's` : `#${first} is for ${profile as string}`)
+      return 0
+    }
+    default:
+      throw new Error(`cmod board tasks has no command ${verb}.\n\n${help}`)
+  }
+}
+
+async function inbox(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+  const [verb, first] = rest
+  switch (verb) {
+    case undefined: {
+      const page = await board.inboxItems(as, { ...(values.unread ? { unread: true } : {}), ...(values.read ? { read: true } : {}), ...(values.snoozed ? { snoozed: true } : {}), ...(values.label === undefined ? {} : { label: values.label }), ...(values.before === undefined ? {} : { before: values.before }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+      out(page, [...page.items.map(inboxText), ...(page.older === null ? [] : [`older: cmod board inbox --before ${page.older}`])].join('\n') || 'nothing reached you')
+      return 0
+    }
+    case 'mark':
+      if (first === undefined) throw new Error('cmod board inbox mark takes a message id.')
+      out(await board.inboxMark(as, first, { unread: values.unread }), `${values.unread ? 'unread' : 'read'} #${first}`)
+      return 0
+    case 'snooze':
+    case 'unsnooze': {
+      if (first === undefined) throw new Error(`cmod board inbox ${verb} takes a message id.`)
+      if (verb === 'snooze' && values.until === undefined) throw new Error('cmod board inbox snooze takes --until <time|duration>.')
+      out(await board.inboxSnooze(as, first, verb === 'snooze' ? timeOrIn(values.until as string) : null), `${verb}d #${first}`)
+      return 0
+    }
+    case 'follow':
+      if (first === undefined) throw new Error('cmod board inbox follow takes a channel, a path prefix such as www/, or a message id.')
+      out(await board.inboxFollow(as, first), `following ${first}`)
+      return 0
+    default:
+      throw new Error(`cmod board inbox has no command ${verb}.\n\n${help}`)
+  }
 }

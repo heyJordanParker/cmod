@@ -1695,29 +1695,17 @@ test("a mod's action on another running session reaches that session through cmo
   expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'surfaces', input: null }, caller: 'demo' })).toEqual({ value: ['mobile'] })
 })
 
-test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {
-  const running = (id: SessionId) => ({ id, title: id === 'here' ? 'Plan the release' : 'Deploy', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
+test("a mod's prompt to another running session reaches it through that session's own cmod plugin, and never through this session's Claude Code", async () => {
+  const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
   const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
   const sent: unknown[] = []
   const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async (args) => (sent.push(args), { isDelivered: true })) })
   const other = await connected(serve, 'other')
 
-  expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })).toEqual({ value: { id: 1, state: 'queued', isConnected: true, isHeld: true } })
-  await settled(here, other)
-
-  expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])
-  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
-})
-
-test("a prompt to a running session that Claude Code's session.send refuses as ended reaches it through cmod, and cmod logs nothing, because Claude Code reaches only some running sessions", async () => {
-  const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
-  const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
-  const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async () => Promise.reject(new Error('cmod: $.session.send: session other has ended'))) })
-  const other = await connected(serve, 'other')
-
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
   await settled(here, other)
 
+  expect(sent).toEqual([])
   expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here)'])
   expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
 })
@@ -2507,7 +2495,7 @@ test('session.update runs /rename and /color in that session and refuses a model
   expect(compacted).toEqual({ runs: 'now' })
   expect(plugin.rows()).toHaveLength(1)
   expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
-  expect(empty).toBe('demo: update needs a change: title, color, metadata, release, tools, agentTypes, or skills.')
+  expect(empty).toBe('demo: update needs a change: title, color, metadata, or release.')
   plugin.close()
 })
 
@@ -2695,4 +2683,39 @@ test("a resumed session's background tasks from its earlier process end as kille
 
   expect(await resumed(['live'])).toEqual({ reported: [], listed: true, tasks: [['dead', 'killed', false], ['live', 'running', true]] })
   expect(await resumed([])).toEqual({ reported: [], listed: false, tasks: [['dead', 'killed', false], ['live', 'killed', false]] })
+})
+
+const arrivedMail = { id: 3, session: 'test-session', from: '4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57', type: 'prompt', text: 'Rerun the deploy', asUser: false, sentAt: '2026-12-11T10:00:00.000Z', via: [] }
+
+test("the cmod plugin answers the askMail act with what a mod's beforeMail answers, and with nothing when no mod listens", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const asked: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    asked.push(input)
+    return { session: 'fork', text: 'Rerun the deploy, please.' }
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: arrivedMail } }, caller: 'cmod' } as never)
+
+  expect(await ask()).toEqual({ value: null })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
+
+  expect(await ask()).toEqual({ value: { session: 'fork', text: 'Rerun the deploy, please.' } })
+  expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: arrivedMail } } }])
+})
+
+test('the cmod plugin tells the mods that listen to mail each step of it a tellMail act carries', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const told: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    told.push(input)
+    return null
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'demo' } as never)
+
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'tellMail', input: { mail: { ...arrivedMail, deliveredAt: '2026-12-11T10:00:01.000Z' } } }, caller: 'cmod' } as never)
+  await tested.settle()
+
+  expect(told).toMatchObject([{ to: 'demo', method: conversationMethods.changed, input: { session: 'test-session', change: { type: 'mail', mail: { id: 3, deliveredAt: '2026-12-11T10:00:01.000Z' } } } }])
 })

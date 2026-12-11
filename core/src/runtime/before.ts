@@ -1,6 +1,6 @@
 import type { Args, EventResult, Frozen } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
-import { agentOf, AgentId, MessageId, unsavedMessage, unsavedTask, type SubagentId } from '../ids.js'
+import { agentOf, AgentId, MessageId, unsavedMessage, unsavedTask, type SessionId, type SubagentId } from '../ids.js'
 import { ContextEnd } from '../session/context/context.js'
 import { AttachedFile, attachedPathOf, attachmentTypeOf } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile, isRulePath } from '../session/context/turn/message/instruction-file.js'
@@ -16,13 +16,12 @@ import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { TurnEnd } from '../session/context/turn/turn.js'
 import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, type RunningTask, type SessionChange, type TurnData } from '../session/conversation.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
-import { sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
+import { Mail, Offer, sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { resolve } from '../vendor.js'
-import type { AgentLists, HeldLists, listNames } from '../records.js'
 
 export type Place = Pick<ConversationState, 'session' | 'agentType' | 'context' | 'contextOpenedAt' | 'turn' | 'tasks' | 'taskTurns' | 'openCalls'>
 
@@ -38,14 +37,13 @@ export type Answers = {
   readonly input: Readonly<Record<string, unknown>>
   readonly result: unknown
   readonly prompt: string
-  readonly owner: AgentLists & { readonly agentType?: string; readonly model?: string; readonly cwd?: string }
+  readonly owner: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }
   readonly isAsync: boolean
   readonly summary: string
+  readonly session: SessionId
 }
 
 export type BeforeHooks = {
-  readonly lists: () => Promise<HeldLists>
-  readonly keepLists: (task: string, lists: AgentLists) => Promise<void>
   readonly place: () => Promise<Place>
   readonly wants: (event: BeforeEvent) => Promise<boolean>
   readonly fold: (cancel: AbortSignal) => Decide
@@ -72,13 +70,8 @@ export function relayOf(e: Frozen<Args<'session.receive'>>): string | undefined 
 }
 
 export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): Subscription {
-  const { lists, keepLists, place, wants, fold, failedBefore } = hooks
+  const { place, wants, fold, failedBefore } = hooks
   const now = () => new Date().toISOString()
-  const allowedOf = async (name: (typeof listNames)[number], agentId: string | undefined) => {
-    const held = await lists()
-    return (agentId === undefined ? held.lists : held.taskLists?.[agentId])?.[name]
-  }
-  const refusedFor = (kind: string, name: string, allowed: readonly string[]) => `This agent may use only these ${kind}: ${allowed.join(', ')}. ${name} is not one of them.`
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
   const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false)
@@ -87,10 +80,19 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   const toolCalled = (e: Frozen<Args<'tool.call'>>, cwd: string) => (where: Place) => message(where, { id: MessageId.parse(e.tool_use_id), at: now(), type: ToolCall, callId: e.tool_use_id, name: e.tool, input: toolInputOf(e), cwd, files: noFiles }, agentOf(e.agentId))
   const cwdOf = async (agentId: string | undefined) => (agentId === undefined ? undefined : agentFolders.get(agentId)) ?? (await claude.session.cwd())
   const startedTask = (e: Frozen<Args<'agent.spawn'>>, where: Place): RunningTask => ({ id: unsavedTask, title: e.description, ...ownerOfSpawn(e.subagentType, where.session), model: e.model ?? e.parentModel, openedBy: e.tool_use_id, openedAt: now(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }), context: where.context })
-  const withListedSkills = (e: Frozen<Args<'prompt.attachment'>>, allowed: readonly string[] | undefined): Frozen<Args<'prompt.attachment'>> => {
-    if (allowed === undefined) return e
-    const kept = skillEntriesOf(e.text).filter(({ name }) => name === undefined || allowed.includes(name))
-    return { ...e, text: kept.map(({ lines }) => lines.join('\n')).join('\n') }
+  const refusedOffer = async (kind: Offer['kind'], name: string, agentId: string | undefined, signal: AbortSignal): Promise<string | undefined> => {
+    if (!(await wants(Offer))) return undefined
+    const where = await place()
+    const task = agentOf(agentId)
+    const agentType = task === undefined ? where.agentType : where.tasks[task]?.agentType
+    const offer: Offer = { session: where.session, ...(task === undefined ? {} : { task }), ...(agentType === undefined ? {} : { agentType }), kind, name }
+    return (await asked(Offer, { type: Offer, offer }, fold(signal))).refuse
+  }
+  const withOfferedSkills = async (e: Frozen<Args<'prompt.attachment'>>, signal: AbortSignal): Promise<Frozen<Args<'prompt.attachment'>>> => {
+    if (e.type !== 'skill_listing' || !(await wants(Offer))) return e
+    const entries = skillEntriesOf(e.text)
+    const refused = await Promise.all(entries.map(({ name }) => (name === undefined ? undefined : refusedOffer('skill', name, e.agentId, signal))))
+    return { ...e, text: entries.filter((_entry, index) => refused[index] === undefined).map(({ lines }) => lines.join('\n')).join('\n') }
   }
   const attachmentOf = (e: Frozen<Args<'prompt.attachment'>>): { readonly event: BeforeEvent; readonly found: Unplaced } | undefined => {
     if (e.type === 'nested_memory') return { event: InstructionFile, found: { id: unsavedMessage, at: now(), type: InstructionFile, path: instructionPathOf(e.text), text: e.text, isRule: isRulePath(instructionPathOf(e.text)) } }
@@ -185,7 +187,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       return answer.text === undefined ? next(e) : { text: answer.text }
     }),
     router.add('prompt.attachment', async (given, next) => {
-      const e = given.type === 'skill_listing' ? withListedSkills(given, await allowedOf('skills', given.agentId)) : given
+      const e = await withOfferedSkills(given, next.signal)
       const attachment = attachmentOf(e)
       if (attachment === undefined || !(await wants(attachment.event))) return next(e)
       const answer = await asked(attachment.event, message(await place(), attachment.found, agentOf(e.agentId)), fold(next.signal))
@@ -214,18 +216,12 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       }
       return next(texts.size === 0 ? e : { ...e, message: { ...e.message, content: withTexts(row, texts) as typeof e.message.content } })
     }),
-    router.add('tool.offer', async (e, next) => {
-      const allowed = await allowedOf('tools', e.agentId)
-      return allowed === undefined || allowed.includes(e.tool) ? next(e) : { isOffered: false }
-    }, (e, _error, next) => next(e)),
-    router.add('agent.offer', async (e, next) => {
-      const allowed = await allowedOf('agentTypes', undefined)
-      return allowed === undefined || allowed.includes(e.agent) ? next(e) : { isOffered: false }
-    }, (e, _error, next) => next(e)),
+    router.add('tool.offer', async (e, next) => ((await refusedOffer('tool', e.tool, e.agentId, next.signal)) === undefined ? next(e) : { isOffered: false }), (e, _error, next) => next(e)),
+    router.add('agent.offer', async (e, next) => ((await refusedOffer('agentType', e.agent, undefined, next.signal)) === undefined ? next(e) : { isOffered: false }), (e, _error, next) => next(e)),
     router.add('tool.call', async (e, next) => {
       const skill = e.tool === 'Skill' ? toolInputOf(e)['skill'] : undefined
-      const allowedSkills = typeof skill === 'string' ? await allowedOf('skills', e.agentId) : undefined
-      if (typeof skill === 'string' && allowedSkills !== undefined && !allowedSkills.includes(skill)) return { deny: refusedFor('Skills', skill, allowedSkills) }
+      const skillRefusal = typeof skill === 'string' ? await refusedOffer('skill', skill, e.agentId, next.signal) : undefined
+      if (skillRefusal !== undefined) return { deny: skillRefusal }
       if (!(await wants(ToolCall))) return next(e)
       const where = await place()
       const answer = await asked(ToolCall, toolCalled(e, await cwdOf(e.agentId))(where), fold(next.signal))
@@ -240,12 +236,11 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       return refusal === undefined ? undefined : { deny: refusal }
     }),
     router.add('agent.spawn', async (e, next) => {
-      const allowed = await allowedOf('agentTypes', e.parentAgentId)
-      if (allowed !== undefined && !allowed.includes(e.subagentType)) return { deny: refusedFor('agent types', e.subagentType, allowed) }
+      const agentRefusal = await refusedOffer('agentType', e.subagentType, e.parentAgentId, next.signal)
+      if (agentRefusal !== undefined) return { deny: agentRefusal }
       spawned.set(e.tool_use_id, { prompt: e.prompt, agentType: e.subagentType })
-      const start = async (args: typeof e, given?: AgentLists) => {
+      const start = async (args: typeof e) => {
         const started = await next(args)
-        if (started.agentId !== undefined && given !== undefined && Object.keys(given).length > 0) await keepLists(started.agentId, given)
         if (started.agentId === undefined) spawned.delete(e.tool_use_id)
         else if (spawned.has(e.tool_use_id)) startedBy.set(started.agentId, e.tool_use_id)
         const folder = args.isTeammate === true ? undefined : (args.cwd ?? (args.parentAgentId === undefined ? undefined : agentFolders.get(args.parentAgentId)))
@@ -261,8 +256,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       }
       if (e.workflow !== undefined) return start(e)
       const isFork = task.forkedFrom !== undefined
-      const { agentType, model, cwd, tools, agentTypes, skills } = (isFork ? undefined : answer.owner) ?? {}
-      const given: AgentLists = { ...(tools === undefined ? {} : { tools }), ...(agentTypes === undefined ? {} : { agentTypes }), ...(skills === undefined ? {} : { skills }) }
+      const { agentType, model, cwd } = (isFork ? undefined : answer.owner) ?? {}
       const isAsync = isFork ? undefined : answer.isAsync
       const answered = {
         ...e,
@@ -274,7 +268,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
         ...(isAsync === undefined ? {} : { background: isAsync }),
       }
       spawned.set(e.tool_use_id, { prompt: answered.prompt, agentType: answered.subagentType })
-      return start(answered, given)
+      return start(answered)
     }, (e, error, next) => {
       const refusal = refusedOnFailure(SubagentStart, (where) => ({ type: SubagentStart, task: startedTask(e, where) }), error, next)
       if (refusal === undefined) return undefined
@@ -341,6 +335,7 @@ export function withAnswer(change: SessionChange, answer: Partial<Answers>): Ses
   if (change.type === Message && answer.output !== undefined && change.message.type === ToolResult) return { ...change, message: { ...change.message, output: answer.output } }
   if (change.type === Message && answer.text !== undefined) return { ...change, message: { ...change.message, text: answer.text } as Message }
   if (change.type === Message && answer.input !== undefined && change.message.type === ToolCall) return { ...change, message: { ...change.message, input: answer.input } }
+  if (change.type === Mail) return answer.text === undefined ? change : { ...change, mail: { ...change.mail, text: answer.text } }
   if (change.type === SubagentStart) {
     const { agentType, model } = answer.owner ?? {}
     return { ...change, task: { ...change.task, ...(answer.title === undefined ? {} : { title: answer.title }), ...(agentType === undefined ? {} : { agentType }), ...(model === undefined ? {} : { model }) } }
@@ -363,10 +358,12 @@ export const beforeAnswerKeys: Readonly<Record<BeforeEvent, readonly (keyof Answ
   taskStart: ['prompt', 'title', 'owner', 'isAsync', 'refuse'],
   turnEnd: ['refuse', 'note'],
   contextEnd: ['refuse', 'summary'],
+  mail: ['text', 'session', 'refuse'],
+  offer: ['refuse'],
 }
 
 export function foldBefore(event: BeforeEvent, change: SessionChange, askers: readonly ((change: SessionChange) => Promise<unknown>)[], report: (error: unknown) => void): Promise<Partial<Answers> | undefined> {
-  return foldAnswers(methodOf('before', event), beforeAnswerKeys[event], ['refuse', 'result'], change, askers, report, withAnswer)
+  return foldAnswers(methodOf('before', event), beforeAnswerKeys[event], ['refuse', 'result', 'session'], change, askers, report, withAnswer)
 }
 
 export function takenAnswer(method: string, takes: readonly string[], answer: unknown): unknown {

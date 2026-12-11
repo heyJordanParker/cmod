@@ -161,7 +161,8 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   if (text.startsWith(skillPrefix)) return [{ ...base, type: Skill, name: basename(text.slice(skillPrefix.length).split('\n')[0]?.trim() ?? ''), text }]
   if (text.startsWith('<task-notification')) {
     const result = resultOf(text)
-    return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Subagent }, ...(result === undefined ? {} : { result }) }]
+    const task = tagOf(text, 'task-id')
+    return [{ ...base, type: Note, text: tagOf(text, 'summary') ?? text, from: { type: Subagent, ...(task === undefined ? {} : { id: task }) }, ...(result === undefined ? {} : { result }) }]
   }
   if (interruption.test(text)) return []
   const from = senderOf(row.origin, isInTask)

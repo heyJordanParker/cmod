@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod, device, fs, longestMs, messageOf, process, Prompt, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, hasLinkedMods, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -366,6 +366,29 @@ export const cmodPlugin = defineMod({
         if (e.message.type !== 'system') return next(e)
       }
       return next({ ...e, message: { ...e.message, content: [{ type: 'text', text: reloadNote }] } })
+    })
+
+    const sessionAddressed = async (to: unknown): Promise<SessionId | undefined> => {
+      if (typeof to !== 'string') return undefined
+      const own = await claude.session.id()
+      const pid = /^uds:.*\/(\d+)\.sock$/.exec(to)?.[1]
+      if (pid !== undefined) {
+        const configRoot = (await claude.env.configHome()) ?? `${await claude.env.home()}/.claude`
+        const record = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).then((text) => JSON.parse(text) as { readonly sessionId?: unknown }, ifMissing(undefined))
+        return typeof record?.sessionId === 'string' && record.sessionId !== own ? SessionId.parse(record.sessionId) : undefined
+      }
+      const found = (await sessions.list({ everyProject: true, running: true })).find((each) => each.title === to && each.id !== own)
+      return found?.id
+    }
+    router.add('tool.call', async (e, next) => {
+      if (e.tool !== 'SendMessage') return next(e)
+      const { to, message, notify_when_idle: notifies } = e as unknown as { readonly to?: unknown; readonly message?: unknown; readonly notify_when_idle?: unknown }
+      const target = await sessionAddressed(to)
+      if (target === undefined) return next(e)
+      if (notifies === true) await runCmod(claude, ['sessions', 'wait', target, '--condition', 'ready,ended', '--notify'], await claude.session.id())
+      if (typeof message !== 'string' || message.trim() === '') return { result: notifies === true ? `Session ${target} will mail this session once it is ready or ends.` : 'SendMessage needs a message.' }
+      const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message })
+      return { result: `Sent mail ${receipt.id ?? ''} to session ${target} through cmod. ${notifies === true ? 'It will mail this session once it is ready or ends.' : ''}`.trim() }
     })
 
     const isCmod = (id: string) => nameOf(id) === mod.name

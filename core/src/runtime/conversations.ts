@@ -1,11 +1,11 @@
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
-import { claudeCodeHarness, coreVersion, dataFolder, isObject, listNames, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withLists, withMetadataEntry, type SessionMetadata } from '../records.js'
+import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
-import { Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
+import { Mail, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
 import { SubagentEnd, SubagentStart } from '../session/subagent.js'
@@ -385,13 +385,6 @@ export function serveConversations({
       const { saved, options } = (isObject(params) ? params : {}) as { readonly saved?: unknown; readonly options?: unknown }
       return liveTasksOver(Array.isArray(saved) ? (saved as TaskData[]) : [], isObject(options) ? options : {})
     }
-    if (method === sessionActs.message) {
-      const { to, text } = (isObject(params) ? params : {}) as { readonly to?: unknown; readonly text?: unknown }
-      if (typeof to !== 'string' || typeof text !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.message} takes the session to message and the text.`)
-      const sent = await claude.session.send({ to: { sessionId: to }, text }).catch((error: unknown) => ({ isDelivered: false, reason: messageOf(error) }))
-      if (sent.isDelivered !== true) throw new RpcError(rpcCodes.notHeld, `Claude Code delivered nothing to session ${to}: ${sent.reason}`)
-      return null
-    }
     if (method === sessionActs.act) {
       const { action, input, caller, task } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string }
       if (!isAct(action)) throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message)
@@ -456,7 +449,7 @@ export function serveConversations({
     const id = session
     const pid = await processId()
     const isHeadless = !(await claude.session.isInteractive())
-    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
   }
 
@@ -724,13 +717,6 @@ export function serveConversations({
     claude,
     router,
     hooks: {
-      lists: async () => {
-        await starting
-        return heldMetadata()
-      },
-      keepLists: async (task, lists) => {
-        await describe((held) => withLists(held, lists, task))
-      },
       place: async () => {
         await starting
         return place()
@@ -833,10 +819,9 @@ export function serveConversations({
     await tellMetadata(id)
   }
 
-  const update = async (caller: string, input: unknown, task?: string) => {
+  const update = async (caller: string, input: unknown) => {
     const changes = updateOf(input)
     const { metadata } = changes
-    const isListed = listNames.some((name) => changes[name] !== undefined)
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {
       const value = changes[setting as keyof typeof settingCommands]
@@ -844,11 +829,8 @@ export function serveConversations({
       if (engineTurns.has('')) settingsAfterTurn.set(command, value)
       else await claude.command.run({ command, args: value })
     }
-    if (metadata === undefined && !isListed) return null
-    return describe((held) => {
-      const described = metadata === undefined ? held : { ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }
-      return isListed ? withLists(described, changes, task) : described
-    })
+    if (metadata === undefined) return null
+    return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
   }
 
   const openTasks = () => liveTasks().filter((task) => task.isBackground === true && task.closedAt === undefined)
@@ -994,7 +976,7 @@ export function serveConversations({
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
-    if (action === 'update') return update(caller, input, task)
+    if (action === 'update') return update(caller, input)
     if (action === 'end') {
       endMessage = isObject(input) && typeof input['message'] === 'string' ? input['message'] : undefined
       if (engineTurns.has('')) {
@@ -1034,6 +1016,11 @@ export function serveConversations({
           .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
       if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
       else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : submitMail(text))
+      return null
+    }
+    if (action === 'askMail') return askMail((input as { readonly mail: Mail }).mail)
+    if (action === 'tellMail') {
+      dispatch([{ type: Mail, mail: (input as { readonly mail: Mail }).mail }])
       return null
     }
     if (action === 'startTask') return spawnTask(claude, input as TaskStartArgs)
@@ -1095,6 +1082,11 @@ export function serveConversations({
     const answer = (await wants(SubagentStart)) ? await decide()(SubagentStart, { type: SubagentStart, task: { ...asked, context: conversation.state.context } }) : undefined
     if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
     return answer
+  }
+
+  const askMail = async (mail: Mail) => {
+    const answer = (await wants(Mail)) ? await decide()(Mail, { type: Mail, mail }) : undefined
+    return answer === undefined ? null : { ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.session === undefined ? {} : { session: answer.session }), ...(answer.refuse === undefined ? {} : { refuse: answer.refuse }) }
   }
 
   const startedSubagent = (asked: TaskData, opened: SessionData): TaskData => {

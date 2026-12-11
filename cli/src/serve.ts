@@ -3,24 +3,24 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, listNames, runningSettings, sessionMetadataText, updateOf, withLists, withMetadataEntry, type AgentLists, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardHostInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
-import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
+import { askListeners, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
-import type { BoardHost, OpenedBoard } from './board.js'
-import { serveBoard } from './board-served.js'
+import { deviceKeyOf } from './board/ids.js'
+import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
@@ -40,12 +40,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', ...listNames])
-
-function listsOfStart(task: SessionStart): { readonly lists?: AgentLists } {
-  const { lists } = withLists<{ readonly lists?: AgentLists }>({}, task)
-  return lists === undefined ? {} : { lists }
-}
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -104,7 +99,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { session }
   }
 
-  const update = async (session: SessionId, project: string, input: unknown, caller: unknown, task?: unknown) => {
+  const update = async (session: SessionId, project: string, input: unknown, caller: unknown) => {
     const changes = updateOf(input)
     const live = runningSettings.filter((setting) => changes[setting] !== undefined)
     if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
@@ -114,12 +109,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const path = found.transcriptPath
     const rows: Record<string, unknown>[] = []
     if (changes.title !== undefined) rows.push({ type: 'custom-title', customTitle: changes.title, sessionId: session })
-    if (changes.metadata !== undefined || listNames.some((name) => changes[name] !== undefined)) {
-      const kept: SessionMetadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: changes.metadata === undefined ? found.metadata : withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }), ...(found.lists === undefined ? {} : { lists: found.lists }), ...(found.taskLists === undefined ? {} : { taskLists: found.taskLists }) }
-      const metadata = withLists(kept, changes, typeof task === 'string' ? task : undefined)
+    if (changes.metadata !== undefined) {
+      const kept: SessionMetadata = { harness: found.harness, ...(found.parent === undefined ? {} : { parent: found.parent }), ...(found.forkedFrom === undefined ? {} : { forkedFrom: found.forkedFrom }), isHeadless: found.isHeadless, metadata: withMetadataEntry(found.metadata, String(caller), changes.metadata), ...(found.settings === undefined ? {} : { settings: found.settings }) }
       const last = (await readFile(path, 'utf8')).trimEnd().split('\n').findLast((line) => line.includes('"uuid"'))
       const parentUuid = last === undefined ? null : ((JSON.parse(last) as { readonly uuid?: string }).uuid ?? null)
-      rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(metadata), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
+      rows.push({ parentUuid, isSidechain: false, userType: 'external', cwd: found.cwd, sessionId: session, type: 'system', subtype: 'informational', content: sessionMetadataText(kept), isMeta: false, timestamp: new Date().toISOString(), uuid: randomUUID(), level: 'info' })
     }
     await appendFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
     indexing.mark(session)
@@ -197,7 +191,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
-    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...listsOfStart(task),...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
+    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
     launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }) })
     await refreshRunning()
     return started
@@ -269,33 +263,67 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let isClosed = false
   const supervised = new Map<string, Supervised>()
   const reportBoard = (error: unknown) => report('missed a message of the Board', error, 'warning')
-  const openedBoard = async (host: BoardHost | undefined) => (await import('./board.js')).openBoard({ store: storeFolder(process.env), host, wake: (session, text) => routing.call(SessionId.parse(session), 'send', { type: 'note', text }), report: reportBoard })
-  let boardOpen: Promise<OpenedBoard> | undefined
-  let boardReads = Promise.resolve()
-  const boardHost = async (): Promise<BoardHost | undefined> => {
-    const [provider] = await routing.providers.list(boardHostInterface, (await device).device?.id ?? noDevice)
-    if (provider === undefined) return undefined
-    const answer = await routing.providers.call({ interface: boardHostInterface, method: 'host', args: [], ...provider })
-    return isObject(answer) && typeof answer['url'] === 'string' && typeof answer['token'] === 'string' ? { url: answer['url'], token: answer['token'] } : undefined
+  const titles = new Map<string, string>()
+  const indexedSession = (session: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions() })
+  const titleOf = (session: string) => {
+    const title = newestRunning(session)?.title
+    if (title !== undefined && title !== '') titles.set(session, title)
+    else if (!titles.has(session)) void indexedSession(session).then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
+    return titles.get(session)
   }
-  const reopenBoard = () =>
-    (boardReads = boardReads.then(async () => {
-      const host = await boardHost().catch((error: unknown) => (reportBoard(error), undefined))
-      const previous = boardOpen === undefined ? undefined : await boardOpen
-      if (previous === undefined || (host?.url === previous.host?.url && host?.token === previous.host?.token)) return
-      boardOpen = openedBoard(host)
-      await previous.close()
-    }))
-  const currentBoard = async () => {
-    await boardReads
-    boardOpen ??= boardHost()
-      .catch((error: unknown) => (reportBoard(error), undefined))
-      .then(openedBoard)
-    return (await boardOpen).handle
+  const board = openBoard({
+    store: storeFolder(process.env),
+    device: device.then((measured) => measured.device?.id ?? noDevice),
+    now: () => Date.now(),
+    after: (ms, run) => void setTimeout(run, ms).unref(),
+    report: reportBoard,
+    sessions: {
+      titleOf,
+      folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
+      wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from }) }),
+      holds: async (session) => runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || hasTranscript(SessionId.parse(session), ''),
+      forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(session))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
+    },
+    peers: () => boardPeers(),
+    changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
+    told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
+    ask: (write) => askListeners(routing.interfaces, boardInterface, 'Post', write, (ms, run) => {
+      const timer = setTimeout(run, ms).unref()
+      return { cancel: () => clearTimeout(timer) }
+    }, reportBoard),
+  })
+  const otherBoards = async () => {
+    const here = (await device).device?.id ?? noDevice
+    return (await routing.providers.list(boardInterface)).filter((provider) => !(provider.mod === cmodPluginName && provider.program === cmodPluginName && (provider.device === undefined || provider.device.id === here)))
   }
+  const boardPeers = async (): Promise<BoardPeer[]> =>
+    (await otherBoards()).map((provider) => {
+      const serve = provider.mod === cmodPluginName && provider.program === cmodPluginName ? provider.device : undefined
+      return {
+        key: serve === undefined ? `${provider.mod}:` : deviceKeyOf(serve.id),
+        name: serve === undefined ? provider.mod : serve.name,
+        isDevice: serve !== undefined,
+        call: (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal),
+      }
+    })
+  let boardsHeard: readonly Subscription[] = []
+  let hearingBoards = Promise.resolve()
+  const hearBoards = () =>
+    (hearingBoards = hearingBoards
+      .then(async () => {
+        const others = (await otherBoards()).filter((provider) => provider.mod === cmodPluginName)
+        const replaced = boardsHeard
+        boardsHeard = await Promise.all(others.map((provider) => routing.providers.hear(listeningOf(boardInterface, 'on', 'Change', [], undefined), provider, () => board.heard(deviceKeyOf(provider.device?.id ?? '')))))
+        for (const each of replaced) each.remove()
+        for (const provider of others) board.heard(deviceKeyOf(provider.device?.id ?? ''))
+      })
+      .catch(reportBoard))
   const routing = routeSessions({
-    board: serveBoard(currentBoard),
-    onProvidersChange: (name) => (name === harnessInterface ? void hearHarnesses() : name === boardHostInterface ? void reopenBoard().catch(reportBoard) : undefined),
+    board: board.implementation,
+    onProvidersChange: (name) => {
+      if (name === harnessInterface) void hearHarnesses()
+      if (name === boardInterface || name === sessionsInterface) void hearBoards()
+    },
     device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
@@ -404,7 +432,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (action === 'surfaces') return []
         if (action === 'end') return null
         if (action === 'send') return resume(session, project, input)
-        if (action === 'update') return update(session, project, input, context['caller'], context['task'])
+        if (action === 'update') return update(session, project, input, context['caller'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },
       async visit(session, at, registeredSession) {
@@ -508,6 +536,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const readRunning = (next: readonly Running[]) => {
     running = next.toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
+    for (const session of read.keys()) void board.openSession(session).catch(reportBoard)
     if (isBaseline) {
       known = read
       return
@@ -683,7 +712,6 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
-      void boardOpen?.then((opened) => opened.close()).catch(reportBoard)
     },
   }
 }
@@ -833,7 +861,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
 
@@ -919,6 +947,9 @@ drop index tasks_by_parent;
 drop table tasks;
 pragma user_version = 10;`
 
+const mailVia = `alter table queue add column via text;
+pragma user_version = 11;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -965,7 +996,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -985,8 +1016,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 7) db.transaction(() => db.exec(mailEndMessages))()
   if (version() === 8) db.transaction(() => db.exec(mailHeld))()
   if (version() === 9) db.transaction(() => db.exec(mailQueue))()
+  if (version() === 10) db.transaction(() => db.exec(mailVia))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
-  const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>) =>
+  const queue = (sent: Omit<Mail, 'id' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
       db
         .query('insert into queue (session, "from", fromTitle, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -1027,10 +1059,12 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
     ...(row.failure === null ? {} : { failure: row.failure }),
     ...(row.task === null ? {} : { task: SessionId.parse(row.task) }),
+    via: row.via === null ? [] : (JSON.parse(row.via) as string[]).map((each) => SessionId.parse(each)),
   })
   return {
     computer: {
       queue: async (sent) => queue(sent),
+      amend: async (id, { session, via, text }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, id),
       keepTask: async (task) =>
         void db
           .query(

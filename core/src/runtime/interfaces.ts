@@ -1,6 +1,6 @@
 import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
 import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId } from '../ids.js'
-import type { BoardClaim, BoardThread } from '../mod.js'
+import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
 import type { Message } from '../session/context/turn/message/message.js'
@@ -9,10 +9,10 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { SubagentStatus } from '../session/subagent.js'
-import type { EndReason, ListOptions, ProcessStatus, ReleasePolicy, SendReceipt, SessionEnd, SessionPart, SessionProcess, SessionStart } from '../session/session.js'
+import { waitConditions, type EndReason, type ListOptions, type ProcessStatus, type ReleasePolicy, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStart, type WaitCondition } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
-import { callSummary, firstLine, messageOf } from '../utils/text.js'
+import { callSummary, firstLine, listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
@@ -57,7 +57,6 @@ export const sessionActs = {
   ui: '$/ui',
   uiEvent: '$/uiEvent',
   tasks: '$/tasks',
-  message: '$/message',
 } as const
 
 export const terminalInterface = 'cmod/Terminal'
@@ -80,7 +79,7 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly isHeadless?: true; readonly pid?: number }
+export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly isHeadless?: true; readonly pid?: number }
 
 export type SessionEnded = { readonly session: SessionId; readonly reason: string }
 
@@ -122,7 +121,8 @@ export const filesInterface = 'cmod/Files'
 
 export const boardInterface = 'cmod/Board'
 
-export const boardHostInterface = 'cmod/BoardHost'
+const boardEvents: readonly string[] = ['Change', 'Event', 'Post'] satisfies (keyof InterfaceProvider<'cmod/Board'> extends infer Key ? (Key extends `on${infer Event}` ? Event : never) : never)[]
+
 
 export type ProgramsChange = { readonly mod: string; readonly program: string }
 
@@ -212,7 +212,7 @@ export function wantsPart({ matcher }: Pick<Listening, 'matcher'>, wanted: Sessi
   return part === wanted || (Array.isArray(part) && part.includes(wanted))
 }
 
-export type Implementation = Readonly<Record<string, (...args: never[]) => unknown>>
+export type Implementation = Readonly<Record<string, ((...args: never[]) => unknown) | undefined>>
 
 const cancellableMark = Symbol('cancellable')
 
@@ -454,7 +454,8 @@ export type SessionComputer = {
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
-  queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure'>): Promise<MailId>
+  queue(mail: Omit<Mail, 'id' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
+  amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
   delivered(id: MailId, at: string): Promise<void>
@@ -597,6 +598,7 @@ export function routeSessions({
     kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
+    if (part === 'status' || part === 'running') void notified(session).catch(report)
     if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
   }
 
@@ -917,7 +919,6 @@ export function routeSessions({
     return run
   }
 
-  const senderOf = (mail: Mail) => (mail.from === undefined || mail.type !== Prompt || mail.asUser ? undefined : registrationOf(mail.from))
 
   const accepted = async (by: Registration, method: string, params: object): Promise<unknown> => {
     const passed = new AbortController()
@@ -933,8 +934,19 @@ export function routeSessions({
     }
   }
 
+  const heardMail = (mail: Mail, also: readonly SessionId[] = []) => {
+    for (const session of new Set([mail.session, ...(mail.from === undefined ? [] : [mail.from]), ...also])) {
+      const registration = registrationOf(session)
+      if (registration?.asksMail !== true) continue
+      void accepted(registration, sessionActs.act, { action: 'tellMail', input: { mail } }).catch((error: unknown) => {
+        if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
+      })
+    }
+  }
+
   const bounce = async (mail: Mail, failure: string) => {
     await computer.failed(mail.id, failure)
+    heardMail({ ...mail, failure })
     waking.delete(mail.session)
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
@@ -942,17 +954,6 @@ export function routeSessions({
     await computer.queue({ session: mail.from, type: Note, text: `Mail ${mail.id} to session ${mail.session} bounced: ${failure}`, asUser: false, sentAt: new Date(now()).toISOString() })
     changed({ session: mail.from, part: 'mail' })
     void deliver(mail.from).catch(report)
-  }
-
-  const messagedBySender = async (sender: Registration, mail: Mail): Promise<boolean> => {
-    try {
-      await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
-      return true
-    } catch (error) {
-      if (error instanceof Undelivered) throw error
-      if (!(error instanceof RpcError && (error.code === rpcCodes.methodNotFound || error.code === rpcCodes.notHeld))) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
-      return false
-    }
   }
 
   const providersHere = async (): Promise<ProviderIdentity[]> => {
@@ -1251,11 +1252,63 @@ export function routeSessions({
     for (const task of await computer.tasks({ isElsewhere: true })) if ((isRelinked && task.device === on) || !follows.has(task.child)) await followTask(task).catch(report)
   }
 
+  const startsTurn = ({ connection }: Registration) => {
+    const registration = registrations.get(connection)
+    if (registration === undefined || (registration.told.status !== undefined && registration.told.status !== 'ready')) return
+    registrations.set(connection, { ...registration, told: { ...registration.told, status: 'running' }, toldAt: now() })
+    changed({ session: registration.session, part: 'status' })
+  }
+
+  const asked = new Set<string>()
+
+  const consult = async (mail: Mail, registration: Registration): Promise<Mail | undefined> => {
+    const key = `${mail.id}@${mail.session}`
+    if (registration.asksMail !== true || asked.has(key)) return mail
+    asked.add(key)
+    let answer: Readonly<Record<string, unknown>> = {}
+    try {
+      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail } })
+      if (isObject(given)) answer = given
+    } catch (error) {
+      if (error instanceof Undelivered) {
+        await bounce(mail, error.message)
+        return undefined
+      }
+      if (!(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) report(error)
+      return mail
+    }
+    if (typeof answer['refuse'] === 'string') {
+      await bounce(mail, answer['refuse'])
+      return undefined
+    }
+    const text = typeof answer['text'] === 'string' ? answer['text'] : undefined
+    const reworded = text === undefined ? mail : { ...mail, text }
+    if (text !== undefined) await computer.amend(mail.id, { text })
+    const target = answer['session']
+    if (!SessionId.is(target)) return reworded
+    if ([...mail.via, mail.session].includes(target)) {
+      await bounce(reworded, `mail ${mail.id} looped`)
+      return undefined
+    }
+    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt())) === undefined) {
+      await bounce(reworded, `Session ${target} is not on this computer, so mail ${mail.id} cannot go there.`)
+      return undefined
+    }
+    const moved: Mail = { ...reworded, session: target, via: [...mail.via, mail.session] }
+    await computer.amend(mail.id, { session: target, via: moved.via })
+    changed({ session: mail.session, part: 'mail' })
+    changed({ session: target, part: 'mail' })
+    heardMail(moved, [mail.session])
+    void deliver(target).catch(report)
+    return undefined
+  }
+
   const deliver = (session: SessionId) =>
     inOrder(session, async () => {
       const done: MailId[] = []
       let unheld: Unheld | undefined
-      for (const mail of await computer.queued(session)) {
+      for (const listed of await computer.queued(session)) {
+        let mail = listed
         if (mail.task === undefined && now() - Date.parse(mail.sentAt) > mailTtlMs) {
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
           continue
@@ -1268,16 +1321,20 @@ export function routeSessions({
           continue
         }
         if (route.to === 'wake' && done.length > 0) break
+        if (route.to === 'registration') {
+          const consulted = await consult(mail, route.registration)
+          if (consulted === undefined) continue
+          mail = consulted
+        }
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
-        const sender = route.to === 'registration' ? senderOf(mail) : undefined
         try {
           if (route.to === 'wake') {
             await computer.unheld(session, 'send', sent, context, registeredSession)
             waking.delete(session)
           }
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
-          else if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
+          else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
         } catch (error) {
           if (error instanceof Undelivered) {
             await bounce(mail, error.message)
@@ -1288,7 +1345,10 @@ export function routeSessions({
           break
         }
         refused.delete(mail.id)
-        await computer.delivered(mail.id, new Date(now()).toISOString())
+        const deliveredAt = new Date(now()).toISOString()
+        await computer.delivered(mail.id, deliveredAt)
+        heardMail({ ...mail, deliveredAt })
+        if (route.to === 'registration' && route.registration.asksMail === true && mail.type === Prompt) startsTurn(route.registration)
         changed({ session, part: 'mail' })
         done.push(mail.id)
       }
@@ -1313,10 +1373,38 @@ export function routeSessions({
     if (found?.isRunning === false && !found.isHeadless) waking.add(session)
     if (sent.type === Prompt) await startRound(session)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
-    const id = await computer.queue({ session, ...sent, ...caller, sentAt: new Date(now()).toISOString() })
+    const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
+    const id = await computer.queue(stored)
+    heardMail({ ...stored, id, via: [] })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
     return { id, state: 'queued', isConnected, isHeld: isConnected }
+  }
+
+  type Notify = { readonly session: SessionId; readonly condition: readonly WaitCondition[]; readonly caller: SessionId }
+  const notifying = new Set<Notify>()
+
+  const notified = async (session: SessionId) => {
+    for (const each of [...notifying].filter((entry) => entry.session === session)) {
+      const listed = await computer.session(session, registeredSession, toldAt())
+      if (listed === undefined) continue
+      const data = await viewOf(listed)
+      const reached: WaitCondition = data.isRunning ? (data.process?.status ?? 'starting') : 'ended'
+      if (!each.condition.includes(reached) || !notifying.delete(each)) continue
+      await send(each.caller, { type: Note, text: `Session ${session} reached ${reached}.`, from: { session, title: data.title } }, {})
+    }
+  }
+
+  const notify = async (session: unknown, options: unknown) => {
+    const target = SessionId.parse(session)
+    const { condition, session: caller } = (isObject(options) ? options : {}) as { readonly condition?: unknown; readonly session?: unknown }
+    if (!SessionId.is(caller)) throw new RpcError(rpcCodes.invalidParams, 'notify takes the session to message, as { session }.')
+    const conditions = Array.isArray(condition) && condition.length > 0 ? condition : ['ended']
+    if (!conditions.every((each): each is WaitCondition => typeof each === 'string' && waitConditions.includes(each as WaitCondition))) throw new RpcError(rpcCodes.invalidParams, `notify takes a condition of ${waitConditions.join(', ')}.`)
+    if (registrationOf(target) === undefined && (await computer.session(target, registeredSession, toldAt())) === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${target} on this computer.`)
+    notifying.add({ session: target, condition: conditions, caller })
+    void notified(target).catch(report)
+    return null
   }
 
   const readMail = async (session: SessionId, options: Readonly<Record<string, unknown>>) => {
@@ -1398,7 +1486,8 @@ export function routeSessions({
         throw error
       })
     },
-    ...Object.fromEntries(sessionActions.map((action) => [action, (session: unknown, input?: unknown, context?: unknown) => call(SessionId.parse(session), action, input ?? null, isObject(context) ? context : {})])),
+    notify: (session: unknown, options?: unknown) => notify(session, options),
+  ...Object.fromEntries(sessionActions.map((action) => [action, (session: unknown, input?: unknown, context?: unknown) => call(SessionId.parse(session), action, input ?? null, isObject(context) ? context : {})])),
   }
 
   const showing = async (session: string) => {
@@ -1492,6 +1581,10 @@ export function routeSessions({
         if (!terminalEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${terminalInterface} tells only ${terminalEvents.join(' and ')}.`)
         return
       }
+      if (listening.interface === boardInterface) {
+        if (!boardEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${boardInterface} tells only ${listed(boardEvents)}.`)
+        return
+      }
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
     extraMethod: async (connection, method, params) => {
@@ -1502,12 +1595,12 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.register || method === registerBefore12) {
-        const { session, project, cwd, acceptsMail, isHeadless, pid } = params as RegisteredSession
+        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid } = params as RegisteredSession
         const olderProcess = pid === undefined ? undefined : computer.olderProcess(session, pid)
         if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         waking.delete(session)
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
@@ -2178,6 +2271,14 @@ export type ProvidedTell = { readonly interface: string; readonly event: string;
 
 type Asked = Pick<Listening, 'event' | 'timeoutMs' | 'onFailure'> & { readonly listener?: string; ask(signal: AbortSignal): Promise<unknown> }
 
+export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: string, event: string, payload: unknown, after: Claude['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
+  return askInTurn(
+    server.listeners(name, event).filter((listening) => listening.kind === 'before' && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal: AbortSignal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
+    after,
+    report,
+  )
+}
+
 async function askInTurn(asked: readonly Asked[], after: Claude['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
   const answers: unknown[] = []
   for (const { event, timeoutMs = listenerMs, onFailure, listener, ask } of asked) {
@@ -2377,12 +2478,7 @@ export function serveProviders({
     if (kept.delete(`${caller}\n${id}`)) changed()
     return null
   }
-  const ask = (name: string, event: string, payload: unknown) =>
-    askInTurn(
-      server.listeners(name, event).filter((listening) => listening.kind === 'before' && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal: AbortSignal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
-      after,
-      report,
-    )
+  const ask = (name: string, event: string, payload: unknown) => askListeners(server, name, event, payload, after, report)
   const listed = async (named: string): Promise<ProviderList> => {
     const mods = sessionCode(named)
     const asking = session?.()

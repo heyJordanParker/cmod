@@ -277,3 +277,51 @@ test("a session started with effort high reads its effort, and one nobody launch
 
   expect([launched.effort, unlaunched.effort]).toEqual(['high', undefined])
 })
+
+const arrived = { id: 7, session: 'test-session', from: '4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57', type: 'prompt', text: 'Rerun the deploy', asUser: false, sentAt: '2026-12-11T10:00:00.000Z', via: [] }
+
+const askedMail = (event: 'mail', method: string) => ({ to: 'demo', caller: 'cmod', method, input: { session: 'test-session', event, change: { type: 'mail', mail: arrived } } }) as unknown as Frozen<Args<'cmod.call'>>
+
+test("a beforeMail listener forks its busy session and answers the fork's id, which the cmod plugin applies as a redirect", async () => {
+  const forks: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail(async (mail) => {
+          const fork = await sessions.start({ fork: { source: sessions.current.id }, title: `Handles ${mail.text}` })
+          forks.push(fork.id)
+          return { session: fork.id }
+        })
+      },
+    }),
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await tested.settle()
+
+  const answer = await claudeCodeOf(tested).fire('cmod.call', askedMail('mail', conversationMethods.before))
+
+  expect(forks).toHaveLength(1)
+  expect(answer).toEqual({ value: { session: forks[0] } })
+})
+
+test('a beforeMail listener answers a refusal or a new text, and an onMail listener hears the mail the cmod plugin tells it', async () => {
+  const heard: unknown[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail({ text: /deploy/ }, () => ({ refuse: 'No deploys today.' }))
+        sessions.current.onMail((mail) => void heard.push(mail))
+      },
+    }),
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await tested.settle()
+
+  const answer = await claudeCodeOf(tested).fire('cmod.call', askedMail('mail', conversationMethods.before))
+  await claudeCodeOf(tested).fire('cmod.call', { ...askedMail('mail', conversationMethods.changed), input: { session: 'test-session', change: { type: 'mail', mail: { ...arrived, deliveredAt: '2026-12-11T10:00:01.000Z' } } } } as never)
+
+  expect(answer).toEqual({ value: { refuse: 'No deploys today.' } })
+  expect(heard).toEqual([{ ...arrived, deliveredAt: '2026-12-11T10:00:01.000Z' }])
+})

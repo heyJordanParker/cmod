@@ -7,6 +7,7 @@ import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
+import { memoryMail } from '../node_modules/@cmodjs/core/testing/fake-serve.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { claudeCodeHarness, sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
 import { register } from '../hooks/register.js'
@@ -3210,4 +3211,24 @@ test('a details block draws its summary closed, opens to its body when pressed, 
   await pressDetails(tested, reply, '▾ Evidence')
   expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Evidence'])
   expect(await tested.lines(Reply, { text: '<details open>\n<summary>Evidence</summary>\n\nproof\n</details>' } as never, 'msg_2')).toEqual(['', '▾ Evidence', '  proof'])
+})
+
+test('a SendMessage tool call to another session, by its socket or its name, becomes cmod mail and starts no Claude Code delivery', async () => {
+  const recipient = { id: SessionId.parse('recipient'), title: 'Orchestrator', project: '/work', cwd: '/work', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
+  const tested = testMod(cmodPlugin, { files: { '/test/home/.claude/sessions/4242.json': JSON.stringify({ pid: 4242, sessionId: 'recipient' }) } })
+  Object.assign(tested.fakes.serve, memoryMail(), { session: (id: string) => (id === 'recipient' ? recipient : undefined), sessions: () => [recipient] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  const bySocket = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_1', to: 'uds:/tmp/cc-socks/4242.sock', message: 'Rerun the deploy' } as never)
+  const byName = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_2', to: 'Orchestrator', message: 'And the tests.' } as never)
+  const teammate = await claudeCodeOf(tested).fire('tool.call', { tool: 'SendMessage', tool_use_id: 'toolu_3', to: 'researcher', message: 'Hi' } as never, { result: 'Claude Code delivered it.' } as never)
+
+  expect((await tested.fakes.serve.mail?.(SessionId.parse('recipient'), {}))?.map((mail) => [mail.type, mail.text])).toEqual([
+    ['prompt', 'Rerun the deploy'],
+    ['prompt', 'And the tests.'],
+  ])
+  expect(bySocket).toMatchObject({ result: expect.stringContaining('to session recipient through cmod') })
+  expect(byName).toMatchObject({ result: expect.stringContaining('to session recipient through cmod') })
+  expect(teammate).toEqual({ result: 'Claude Code delivered it.' })
+  expect(tested.calls.filter((call) => call.call === 'session.send')).toEqual([])
 })

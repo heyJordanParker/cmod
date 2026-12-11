@@ -18,6 +18,7 @@ export type SenderType = typeof Person | typeof Mod | 'session' | typeof Subagen
 export type Sender = {
   readonly type: SenderType
   readonly name?: string
+  readonly id?: string
   readonly as?: typeof Person
 }
 

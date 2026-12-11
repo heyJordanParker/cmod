@@ -1,0 +1,139 @@
+import type { BoardEvent, BoardMessage } from '@cmodjs/core/src/mod.js'
+import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
+import type { BoardEntry, Labels, Log, Message } from './record.js'
+
+export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
+
+export type Cursor = Readonly<Record<string, number>>
+
+export function refuse(code: string, status: number, message: string): never {
+  throw new RpcError(status >= 500 ? rpcCodes.internal : rpcCodes.invalidParams, message, { code, status })
+}
+
+export function cursorText(cursor: Cursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString('base64url')
+}
+
+const parsedJson = (text: string): unknown => {
+  try {
+    return JSON.parse(Buffer.from(text, 'base64url').toString())
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
+export function isCursor(text: string): boolean {
+  const parsed = parsedJson(text)
+  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && Object.values(parsed).every((seq) => Number.isSafeInteger(seq))
+}
+
+export function parseCursor(text: string | undefined): Cursor {
+  if (text === undefined || text === '') return {}
+  if (isCursor(text)) return parsedJson(text) as Cursor
+  return refuse('invalid_cursor', 400, `${text} isn't a cursor on this board`)
+}
+
+export function messageView(message: Message, authorOf: (actor: string) => Author): BoardMessage {
+  return {
+    id: message.id,
+    channel: message.channel,
+    text: message.text,
+    re: message.re,
+    replyTo: message.replyTo,
+    thread: message.re ?? message.id,
+    labels: { ...message.labels },
+    reactions: Object.fromEntries(Object.entries(message.reactions).map(([emoji, actors]) => [emoji, [...actors]])),
+    by: { ...message.by },
+    noSync: message.noSync,
+    createdAt: message.createdAt,
+    editedAt: message.editedAt,
+    deleted: false,
+    attachments: [],
+    links: [],
+    version: message.version,
+    revision: message.revision,
+    author: authorOf(message.by.actor),
+    ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
+    ...(message.task === undefined ? {} : { task: { ...message.task, needs: [...message.task.needs], claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
+  }
+}
+
+export function eventView(entry: BoardEntry, cursor: string, message: BoardMessage | undefined, authorOf: (actor: string) => Author): BoardEvent {
+  const payload = Object.fromEntries(Object.entries(entry.payload).filter(([key]) => key !== 'token'))
+  const by = 'by' in entry.payload ? entry.payload.by : undefined
+  return {
+    cursor,
+    type: entry.type,
+    createdAt: entry.at,
+    payload: payload as BoardEvent['payload'],
+    ...(message === undefined ? {} : { message }),
+    ...(by === undefined ? {} : { actor: { id: by.actor, ...authorOf(by.actor) } }),
+  } as BoardEvent
+}
+
+export type LabelFilter = readonly [key: string, values: readonly string[] | null]
+
+export type Filters = {
+  readonly channel?: string
+  readonly re?: string
+  readonly by?: string
+  readonly mentions?: string
+  readonly label?: readonly LabelFilter[]
+  readonly text?: string
+}
+
+const labelFilterShape = /^[a-z0-9][a-z0-9_.-]*(=.*)?$/
+
+export function labelFiltersOf(label: unknown): LabelFilter[] {
+  if (label === undefined) return []
+  const written = Array.isArray(label) ? label : typeof label === 'string' ? [label] : typeof label === 'object' && label !== null ? Object.entries(label).map(([key, value]) => `${key}=${String(value)}`) : refuse('invalid_request', 400, 'label filters look like key, key=value, or key=a|b')
+  return written.map((each) => {
+    if (typeof each !== 'string' || !labelFilterShape.test(each)) return refuse('invalid_request', 400, 'label filters look like key, key=value, or key=a|b')
+    const equals = each.indexOf('=')
+    return equals === -1 ? [each, null] : [each.slice(0, equals), each.slice(equals + 1).split('|')]
+  })
+}
+
+export function filtersOf(query: Readonly<Record<string, unknown>> | undefined): Filters {
+  const given = query ?? {}
+  const text = (key: string) => (typeof given[key] === 'string' && given[key] !== '' ? { [key]: given[key] } : {})
+  const label = labelFiltersOf(given['label'])
+  return { ...text('channel'), ...text('re'), ...text('by'), ...text('mentions'), ...text('text'), ...(label.length === 0 ? {} : { label }) }
+}
+
+export const hasCriteria = (filters: Filters): boolean => Object.keys(filters).length > 0
+
+export const inChannel = (channel: string, wanted: string): boolean => (wanted.endsWith('/') ? channel === wanted.slice(0, -1) || channel.startsWith(wanted) : channel === wanted)
+
+const labelHolds = (labels: Labels, [key, values]: LabelFilter) => (values === null ? key in labels : labels[key] !== undefined && values.includes(labels[key]))
+
+export function mentionsOf(text: string): Set<string> {
+  const outside = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
+  const found = new Set<string>()
+  for (const match of outside.matchAll(/@\[([^\]\s]+)\]/g)) found.add(match[1] as string)
+  for (const match of outside.matchAll(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)/gi)) found.add((match[1] as string).toLowerCase())
+  return found
+}
+
+export function matches(message: Message, root: Message, filters: Filters, caller: { readonly actor: string; readonly handle: string }, authorOf: (actor: string) => Author): boolean {
+  if (filters.channel !== undefined && !inChannel(root.channel, filters.channel)) return false
+  if (filters.re !== undefined && root.id !== filters.re && message.id !== filters.re) return false
+  if (filters.by !== undefined) {
+    const wanted = filters.by === 'me' ? caller.actor : filters.by.toLowerCase()
+    const author = authorOf(message.by.actor)
+    const under = wanted.endsWith('/') ? wanted : undefined
+    if (!(message.by.actor === wanted || author.handle.toLowerCase() === wanted || message.by.principal === wanted || (under !== undefined && (message.by.actor.startsWith(under.slice(0, -1)) || author.handle.toLowerCase().startsWith(under))))) return false
+  }
+  if (filters.mentions !== undefined) {
+    const mentioned = mentionsOf(message.text)
+    const wanted = filters.mentions === 'me' ? [caller.actor, caller.handle.toLowerCase()] : [filters.mentions.replace(/^@/, '').toLowerCase()]
+    if (!wanted.some((each) => mentioned.has(each))) return false
+  }
+  if (filters.text !== undefined && !message.text.toLowerCase().includes(filters.text.toLowerCase())) return false
+  return (filters.label ?? []).every((filter) => labelHolds(message.labels, filter) || labelHolds(root.labels, filter))
+}
+
+export function entryMessage(log: Log, entry: BoardEntry): Message | undefined {
+  return log.messages.get(entry.payload.id)
+}
