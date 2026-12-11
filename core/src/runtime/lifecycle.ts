@@ -1343,6 +1343,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   agentType = await failsAs('its session info did not load', async () => (await claude.session.info()).agentType)
   await failsAs('the details of its session did not load', () => followCurrent(session, undefined))
   const returned = await failsAs('its setup function threw', () => definition.setup(mod))
+  conversations?.ready()
   api = apiOf(definition.name, returned)
   await failsAs('its open panes did not load', () => area.restorePanes())
   await client.subscribed()

@@ -126,6 +126,7 @@ export type Conversations = {
   onStoreChange(listener: (part: StorePart | undefined) => void): void
   onReloadPlugins(reload: () => Promise<void>): void
   holdMailUntil(started: () => Promise<void>): void
+  ready(): void
   tellStore(part: StorePart): void
   serveUi(methods: Implementation): void
   tellUi(event: string, payload: object): void
@@ -204,6 +205,8 @@ export function serveConversations({
   let reloadPlugins = async () => {
     await claude.command.run({ command: devCommands.reloadPlugins })
   }
+  let markReady = () => {}
+  const isReady = new Promise<void>((resolve) => (markReady = resolve))
   let modsStarted = (): Promise<void> => Promise.resolve()
   let isWorking = false
   let waitingFor: ToldWire['waitingFor']
@@ -1094,7 +1097,7 @@ export function serveConversations({
           })
           .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
       if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
-      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : modsStarted().then(() => submitMail(text)))
+      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(() => modsStarted()).then(() => submitMail(text)))
       return null
     }
     if (action === 'askMail') {
@@ -1393,6 +1396,9 @@ export function serveConversations({
     },
     holdMailUntil(started) {
       modsStarted = started
+    },
+    ready() {
+      markReady()
     },
     tellStore(part) {
       void local.client.request(methodName(storeInterface, 'changed'), [part]).catch((error: unknown) => {

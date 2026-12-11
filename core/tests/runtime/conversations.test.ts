@@ -355,6 +355,29 @@ test("mail that reaches an idle session is accepted at once and enters only once
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
+test("mail cmod serve delivers before the cmod plugin's setup holds it waits for that hold, so a fork's first mail, queued before its session registered, enters only once every mod has started", async () => {
+  const plugin = await heldByStub({})
+  const holder = plugin.holder()
+  if (holder === undefined) throw new Error('The cmod plugin never held its session.')
+
+  const accepted = await holder.request(sessionActs.act, { action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' }, caller: 'demo' })
+  await settled({ fake: plugin.fake })
+  const beforeSetup = plugin.fake.calls.filter((call) => call.call === 'prompt.submit')
+  let startEveryMod = () => {}
+  plugin.served.holdMailUntil(() => new Promise<void>((resolve) => (startEveryMod = resolve)))
+  plugin.served.ready()
+  await settled({ fake: plugin.fake })
+  const whileStarting = plugin.fake.calls.filter((call) => call.call === 'prompt.submit')
+  startEveryMod()
+  await settled({ fake: plugin.fake })
+
+  expect(accepted).toBeNull()
+  expect(beforeSetup).toEqual([])
+  expect(whileStarting).toEqual([])
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
+  plugin.close()
+})
+
 const mail = `<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker, cmod successor" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts second line.\nIts third line.\n</cmod-message>`
 const mailLine = 'Message 8068 from Site worker, cmod successor (52e137af)'
 const mailSent = { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: mail } }, caller: 'demo' }
@@ -1620,6 +1643,7 @@ async function connected(serve: FakeServe, session: string, { project = '/work/a
   configure(fake)
   const reported: string[] = []
   const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {} })
+  served.ready()
   await router.dispatch('classic.SessionStart', { session_id: session, source: 'startup' } as never, async () => ({}))
   await fake.settle()
   return { fake, router, served, reported }
