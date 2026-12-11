@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.8.0] - 2026-12-11
+
+### Added
+
+- `testMod` takes a `mail` option with mail `cmod serve` already holds, such as a reply another session sent, and `raise.beforeMail` keeps the arriving mail as the listener answered it, redirected with its `via` or refused with its `failure`, so a test reads a mod's routing from each session's `mail()`.
+
+### Fixed
+
+- A mod tells the cmod plugin it started only once the cmod plugin holds every listener its setup added, so a session's first prompt, such as the mail a fork starts on, runs every mod's `beforeSend`, `beforePrompt`, and `onTurnEnd`. Before, the start could reach the cmod plugin ahead of the mod's `before` listeners, and the mail went out without them.
+
 ## [20.7.0] - 2026-12-11
 
 ### Added
