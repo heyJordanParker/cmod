@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.9.2] - 2026-12-11
+
+### Fixed
+
+- A session `cmod sessions start --fork` started keeps its source's session values, such as the mode modes keeps. The cmod plugin found a fork's source only by matching its newest messages against each session's newest turn, which a fork cmod started could miss, so its mods started with none of the source's values. It now names the source the fork was started from first.
+- `cmod sessions start --fork <session> --plugin-dir <folder>` loads each folder in the fork, as `cmod sessions start --plugin-dir` does, so a mod can be measured in a fork on its checkout. It takes no `--device`, because the folders are this computer's.
+
 ## [20.9.1] - 2026-12-11
 
 ### Fixed

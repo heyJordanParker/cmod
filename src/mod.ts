@@ -10,7 +10,7 @@ import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
 import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
-import type { SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
+import { startedMetadata, type SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
 import { failedMethod, type LoggedFailure } from '../node_modules/@cmodjs/core/runtime/toaster.js'
 import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
@@ -661,6 +661,8 @@ export const cmodPlugin = defineMod({
     const logFailure = failureLog(mod)
     return {
       async forkParent() {
+        const { forkedFrom } = startedMetadata((await claude.settings.read())['env'], false)
+        if (forkedFrom !== undefined) return forkedFrom
         const tip = await tipOf(mod)
         if (tip === null) return null
         const current = await claude.session.id()
