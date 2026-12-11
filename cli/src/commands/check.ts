@@ -236,7 +236,9 @@ function withoutShebang(text: string): string {
 async function checkMetadata(plugin: Plugin): Promise<Result> {
   const problems: string[] = []
   let count = 0
-  for (const file of (await releasedFiles(plugin)).map((path) => join(plugin.root, path))) {
+  const released = await releasedFiles(plugin).catch((error: unknown) => messageOf(error))
+  if (typeof released === 'string') return { status: 'skip', text: `No metadata read, because ${released}` }
+  for (const file of released.map((path) => join(plugin.root, path))) {
     if (file.endsWith(sidecarSuffix)) continue
     const extensionless = !basename(file).includes('.')
     const format = formatOf(file, extensionless ? (await readText(file))?.split('\n', 1)[0] : undefined)
