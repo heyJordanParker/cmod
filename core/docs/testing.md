@@ -60,6 +60,7 @@ type FakeProvider = {
 | `links` | Symbolic links in the fake file system, absolute link path to its target | no links |
 | `secrets` | The mod's secrets `mod.secrets` starts with, key to value. The fake keeps what the mod stores in memory, and `tested.calls` never holds a value | no secrets |
 | `sessions` | The earlier conversations `sessions.list` and `sessions.search` read, each `{ id, messages?, … }` ([Build a conversation](#build-a-conversation)) | none: only the current session, `test-session` |
+| `mail` | Mail `cmod serve` already holds, each a `Mail` with at least its `session`, such as a reply another session sent, which each named session's `mail()` reads | none |
 | `providers` | The providers of interfaces other mods and programs run, which `providers(name)` and a `program` job's `provider(name)` find ([providers](#providers)) | none: only the tested mod's own `provide` |
 
 A project plugin finds its repository through a `.git` entry at `projectRoot`, so a test of one puts it in `files`, such as `files: { '/test/project/.git': '' }`. Without it the project plugin has no repository, and its rules match calls in every folder, as a user mod's do.
@@ -110,7 +111,7 @@ Starts the mod: loads its state, runs `setup`, and adds its listeners, views, pa
 - `raise.beforeTurnEnd({ answer?, failure? })` asks about the open turn ending. It rejects when no turn is open: add a `Prompt` first.
 - `raise.beforeContextEnd()` asks about a compaction of the open context, and resolves with the mod's answer, such as `{ summary }`. `{ task }` asks about the compaction of a subagent's context, a subagent `tested.startSubagent` started.
 - `raise.beforeSessionStart({ source: 'compact' })` asks about the main agent's compaction.
-- `raise.beforeMail({ text, from })` asks about a mail arriving for the session, as `cmod serve` asks it, and resolves with the answer, such as `{ session }` for a redirect. The listener may await any `sessions` call, as it may in a session.
+- `raise.beforeMail({ text, from })` asks about a mail arriving for the session, as `cmod serve` asks it, and resolves with the answer, such as `{ session }` for a redirect. The listener may await any `sessions` call, as it may in a session. The kit keeps the mail as the answer leaves it, as `cmod serve` does: a redirect moves its `session` and adds this session to its `via`, a `{ refuse }` sets its `failure`, so each session's `mail()` reads it afterwards.
 - A `note` that `raise` returns is the mod's own text. What Claude Code receives, as `claudeCodeOf(tested).fire` shows it, holds the note inside the mod's tag, such as `<my-mod_mod>…</my-mod_mod>`.
 
 ```ts

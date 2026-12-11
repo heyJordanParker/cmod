@@ -1345,6 +1345,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   const returned = await failsAs('its setup function threw', () => definition.setup(mod))
   api = apiOf(definition.name, returned)
   await failsAs('its open panes did not load', () => area.restorePanes())
+  await client.subscribed()
   area.started()
   void removeUndeclaredServices().catch((error: unknown) => report({ id: 'program:services', message: 'Could not stop a service it no longer runs', error }))
   return { mod, added, imports, raise: client.raise, settingsLoaded, area }

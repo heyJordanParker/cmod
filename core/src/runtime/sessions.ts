@@ -80,6 +80,7 @@ export type Scope = { readonly session?: SessionId; readonly context?: number; r
 
 export type SessionsClient = {
   readonly sessions: Sessions
+  subscribed(): Promise<void>
   changed(session: SessionId, change: SessionChange, cancel: AbortSignal): void
   answerBefore(session: SessionId, event: BeforeEvent, change: SessionChange, cancel: AbortSignal, process?: SessionData['process']): Promise<unknown>
   failedBefore(session: SessionId, event: BeforeEvent, change: SessionChange, error: Error): { readonly refuse: string } | undefined
@@ -200,10 +201,12 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const keyOf = (scope: Scope) => scope.session ?? current.id
 
+  const tellings = new Set<Promise<void>>()
+
   const subscribe = (key: string) => {
     if (queued.has(key)) return
     queued.add(key)
-    void Promise.resolve().then(async () => {
+    const telling = Promise.resolve().then(async () => {
       queued.delete(key)
       const heard = (from: Map<string, Set<Listening>>): Listened[] =>
         [...(from.get(key) ?? [])].map(({ event, matcher, options, scope }) => ({ event, matcher: matcher === undefined ? undefined : sentMatcher(matcher), scope, ...(options.onFailure === 'refuse' ? { onFailure: 'refuse' as const } : {}), ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }))
@@ -213,6 +216,12 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       await call(conversationMethods.watchBefore, { session: key, subscriptions: heard(deciding) }).catch((error: unknown) => report(`before:${key}`, `Changes nothing in session ${key}`, error))
       if (tracksTasks) await Promise.resolve(parentsOf(SessionId.parse(key))).catch((error: unknown) => report(`tasks:${key}`, 'Could not read the tasks it listens under', error))
     })
+    tellings.add(telling)
+    void telling.finally(() => tellings.delete(telling))
+  }
+
+  const subscribed = async (): Promise<void> => {
+    while (tellings.size > 0) await Promise.all(tellings)
   }
 
   const parentsOf = (session: SessionId) => {
@@ -766,6 +775,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
   }
 
   return {
+    subscribed,
     sessions: {
       get current() {
         return currentSession

@@ -2589,3 +2589,48 @@ test("a mail the session sends goes out as its beforeSend answers, sent by the s
   expect((await ofEach(SessionId.parse('orchestrator'))).map((mail) => mail.text)).toEqual(['Deploy it.'])
   expect((await ofEach(here)).map((mail) => mail.text)).toEqual(['Deploy it.'])
 })
+
+test("a mod tells the cmod plugin it started only after it told every listener its setup added, so the session's first prompt never runs before the mod hears it", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeSend(() => undefined)
+        sessions.current.onTurnEnd(() => undefined)
+      },
+    }),
+  )
+  await tested.start()
+  const told = tested.calls.flatMap(({ call, args: [input] }) => {
+    if (call !== 'cmod.call') return []
+    const { method, input: sent } = input as { readonly method: string; readonly input: { readonly isStart?: true } }
+    return method === 'cmod:partsChanged' ? (sent.isStart === true ? ['started'] : []) : method === 'cmod:subscribe' || method === 'cmod:watchBefore' ? [method] : []
+  })
+
+  expect(told).toEqual(['cmod:subscribe', 'cmod:watchBefore', 'started'])
+})
+
+test("raise.beforeMail keeps the mail as the listener answered it, redirected with its via, and testMod's mail option keeps mail other sessions sent, so a test reads routing from stored mail", async () => {
+  const child = SessionId.parse('child')
+  const jarvis = SessionId.parse('jarvis')
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail(async (mail) => {
+          const replies = await sessions.current.mail()
+          const routed = replies.find((each) => each.to === mail.from && each.sender !== undefined)
+          return routed?.sender === undefined ? undefined : { session: routed.sender }
+        })
+      },
+    }),
+    { sessions: [{ id: 'child', title: 'Child', isRunning: true }], mail: [{ session: jarvis, from: SessionId.parse('test-session'), sender: child, text: 'Done.' }] },
+  )
+  await tested.start()
+
+  expect(await tested.raise.beforeMail({ from: jarvis, text: 'One more thing.' })).toEqual({ session: child })
+  expect((await (await sessions.get(child)).mail()).map((mail) => [mail.session, mail.via, mail.text])).toEqual([
+    [jarvis, [], 'Done.'],
+    [child, [SessionId.parse('test-session')], 'One more thing.'],
+  ])
+})

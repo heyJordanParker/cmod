@@ -72,6 +72,8 @@ export type FakeSessions = {
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: SessionId; readonly task?: SubagentId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
   readonly ended: { readonly session: SessionId; readonly message?: string }[]
+  keepMail(mail: Omit<Mail, 'id'> & { readonly id?: MailId }): Mail
+  nextMailId(): MailId
 }
 
 export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
@@ -85,6 +87,12 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   let clock = Date.parse('2026-01-01T00:00:00.000Z')
   let ids = 0
   const now = () => new Date((clock += 1000)).toISOString()
+  const nextMailId = () => MailId.parse(mailed.length + 1)
+  const keepMail = (mail: Omit<Mail, 'id'> & { readonly id?: MailId }): Mail => {
+    const kept: Mail = { ...mail, id: mail.id ?? nextMailId() }
+    mailed.push(kept)
+    return kept
+  }
 
   const keep = (data: Omit<SessionData, keyof SessionMetadata> & Partial<SessionMetadata>): Kept => {
     const session: Kept = { data: { device: { id: testDevice.id, name: testDevice.name }, harness: claudeCodeHarness, isHeadless: false, metadata: {}, ...data }, conversation: createConversation(emptyConversation(data.id)), messages: [], turns: new Map(), contexts: new Map(), tasks: new Map() }
@@ -300,15 +308,14 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       }
       if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'now' }
       if (action === 'send') {
-        const written = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
-        sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(written === undefined ? {} : { from: written }) })
+        const author = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
+        sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(author === undefined ? {} : { from: author }) })
         if (task !== undefined) return null
-        const draft: Mail = { id: unsavedMail, session: session.data.id, to: session.data.id, ...(written === undefined ? {} : { from: written }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] }
-        const answer = written === current && wantsBefore(caller, Send) ? await decide(Send, { type: Send, mail: draft }) : undefined
+        const written: Omit<Mail, 'id'> = { session: session.data.id, to: session.data.id, ...(author === undefined ? {} : { from: author }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] }
+        const answer = author === current && wantsBefore(caller, Send) ? await decide(Send, { type: Send, mail: { ...written, id: unsavedMail } }) : undefined
         if (answer?.refuse !== undefined) throw new Error(`a beforeSend listener of session ${current} refused the mail: ${answer.refuse}`)
-        const from = answer?.from !== undefined && answer.from !== written ? { from: answer.from, sender: current } : {}
-        const id = MailId.parse(mailed.length + 1)
-        mailed.push({ ...draft, id, ...from, ...(answer?.text === undefined ? {} : { text: answer.text }), ...(answer?.type === undefined ? {} : { type: answer.type }) })
+        const from = answer?.from !== undefined && answer.from !== author ? { from: answer.from, sender: current } : {}
+        const { id } = keepMail({ ...written, ...from, ...(answer?.text === undefined ? {} : { text: answer.text }), ...(answer?.type === undefined ? {} : { type: answer.type }) })
         return { id, state: 'queued' }
       }
       const text = (key: string) => (typeof input[key] === 'string' ? input[key] : undefined)
@@ -343,6 +350,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   }
 
   return {
+    keepMail,
+    nextMailId,
     answer(caller, method, input) {
       const run = methods[method]
       if (run === undefined) return undefined

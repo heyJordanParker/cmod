@@ -112,6 +112,7 @@ export type TestOptions<State extends object, Declared extends Options = Options
   readonly links?: Readonly<Record<string, string>>
   readonly secrets?: Readonly<Record<string, string>>
   readonly sessions?: readonly FakeSession[]
+  readonly mail?: readonly (Partial<Mail> & Pick<Mail, 'session'>)[]
   readonly providers?: Given
 }
 
@@ -237,6 +238,7 @@ export function testMod<State extends object, Declared extends Options = Options
     },
   })
   conversations.start(sessionId)
+  for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...kept })
   const callMod = async (method: string, input: unknown, caller = cmodPluginName) => calledAnswer(caller, await lifecycle.route('cmod.call', { to: name, method, input, caller } as unknown as Frozen<Args<'cmod.call'>>, async () => ({ deny: notInstalled(name) })))
   const tellColor = async (told: SessionColor) => {
     if (name !== cmodPluginName) await callMod(conversationMethods.sessionColor, told)
@@ -841,7 +843,12 @@ export function testMod<State extends object, Declared extends Options = Options
     }],
     ['beforeMail', async (mail: Partial<Mail> = {}) => {
       await start()
-      return asked(Mail, { type: Mail, mail: { id: 1, session: sessionId, to: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as unknown as Mail })
+      const { id = conversations.nextMailId(), ...given } = mail
+      const here = SessionId.parse(sessionId)
+      const arriving: Mail = { id, session: here, to: here, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...given }
+      const answer = await asked(Mail, { type: Mail, mail: arriving })
+      conversations.keepMail(keptMail(arriving, answer))
+      return answer
     }],
     ['beforeSend', async (mail: Partial<Mail> = {}) => {
       await start()
@@ -1071,4 +1078,11 @@ function installJsx(): void {
     return tag({ ...props, children })
   }
   scope['Fragment'] ??= (props: { children?: RenderChildren }) => elements.Box({ flexDirection: 'column', children: props.children })
+}
+
+function keptMail(arriving: Mail, answer: AnswerOf<'Mail'> | undefined): Mail {
+  if (answer === undefined) return arriving
+  if ('refuse' in answer) return { ...arriving, failure: answer.refuse }
+  const changed = { ...arriving, ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.type === undefined ? {} : { type: answer.type }) }
+  return answer.session === undefined || answer.session === arriving.session ? changed : { ...changed, session: answer.session, via: [...arriving.via, arriving.session] }
 }
