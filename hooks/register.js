@@ -528,8 +528,8 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.5.0";
-var oldestCmodVersion = "20.4.0";
+var coreVersion = "20.6.0";
+var oldestCmodVersion = "20.6.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -886,6 +886,7 @@ function nameOf(kind) {
 var Session = "session";
 var UsageChange = "usageChange";
 var Mail = "mail";
+var Send = "send";
 var Offer = "offer";
 var sessionEvents = {
   Message: "message",
@@ -906,9 +907,10 @@ var sessionEvents = {
   SubagentEnd: "taskEnd",
   UsageChange: "usageChange",
   Mail: "mail",
+  Send: "send",
   Offer: "offer"
 };
-var beforeEvents = ["Prompt", "Note", "Skill", "InstructionFile", "AttachedFile", "Reply", "ToolCall", "ToolResult", "Notice", "SubagentStart", "TurnEnd", "ContextEnd", "Mail", "Offer"];
+var beforeEvents = ["Prompt", "Note", "Skill", "InstructionFile", "AttachedFile", "Reply", "ToolCall", "ToolResult", "Notice", "SubagentStart", "TurnEnd", "ContextEnd", "Mail", "Send", "Offer"];
 var processEvents = {
   ProjectSetup: { on: "Setup", before: "Setup" },
   SessionStart: { on: "SessionStart", before: "SessionStart" },
@@ -2133,8 +2135,8 @@ function withAnswer(change, answer) {
     return { ...change, message: { ...change.message, text: answer.text } };
   if (change.type === Message && answer.input !== undefined && change.message.type === ToolCall)
     return { ...change, message: { ...change.message, input: answer.input } };
-  if (change.type === Mail)
-    return answer.text === undefined ? change : { ...change, mail: { ...change.mail, text: answer.text } };
+  if (change.type === Mail || change.type === Send)
+    return { ...change, mail: { ...change.mail, ...answer.text === undefined ? {} : { text: answer.text }, ...answer.type === undefined ? {} : { type: answer.type }, ...answer.from === undefined ? {} : { from: answer.from } } };
   if (change.type === SubagentStart) {
     const { agentType, model } = answer.owner ?? {};
     return { ...change, task: { ...change.task, ...answer.title === undefined ? {} : { title: answer.title }, ...agentType === undefined ? {} : { agentType }, ...model === undefined ? {} : { model } } };
@@ -2155,7 +2157,8 @@ var beforeAnswerKeys = {
   taskStart: ["prompt", "title", "owner", "isAsync", "refuse"],
   turnEnd: ["refuse", "note"],
   contextEnd: ["refuse", "summary"],
-  mail: ["text", "session", "refuse"],
+  mail: ["text", "type", "session", "refuse"],
+  send: ["text", "type", "from", "refuse"],
   offer: ["refuse"]
 };
 function foldBefore(event, change, askers, report) {
@@ -3552,7 +3555,7 @@ function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
 }
-var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "forkSession", "update", "open", "release", "askMail", "tellMail"];
+var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "forkSession", "update", "open", "release", "askMail", "askSend", "tellMail"];
 var isAct = (action) => acts.includes(action);
 async function usageOf(claude) {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()]);
@@ -3765,7 +3768,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       return add(into, scope, event, named, args, subscribe);
     };
     return Object.fromEntries([
-      ...Object.entries(sessionEvents).filter(([named]) => named !== "Offer").map(([named, event]) => [`on${named}`, method(listening, `on${named}`, event)]),
+      ...Object.entries(sessionEvents).filter(([named]) => named !== "Offer" && named !== "Send").map(([named, event]) => [`on${named}`, method(listening, `on${named}`, event)]),
       ...hasBefore ? beforeEvents.map((named) => [`before${named}`, method(deciding, `before${named}`, sessionEvents[named])]) : []
     ]);
   };
@@ -3989,6 +3992,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
         }
         return await act(id(), "send", message, owned) ?? { state: "delivered" };
       },
+      mail: async (options = {}) => call(conversationMethods.mail, { session: id(), ...options }),
       async end(request = {}) {
         await act(id(), "end", request.message === undefined ? null : { message: request.message }, owned);
       },
@@ -5359,8 +5363,12 @@ function createState({ name, initial, session, root, claude, report, changed: re
   const storeKey = (lifetime, key, owner) => lifetime === "global" ? `${name}.${key}` : `${ownersKey(lifetime, key)}${owner}`;
   const read = (lifetime, key, owner) => claude.store.get(storeKey(lifetime, key, owner));
   const write = async (lifetime, key, value, owner) => {
-    if (lifetime !== "project")
-      return claude.store.set(storeKey(lifetime, key, owner), value);
+    if (lifetime !== "project") {
+      const stored = storeKey(lifetime, key, owner);
+      if (JSON.stringify(await claude.store.get(stored)) === JSON.stringify(value))
+        return;
+      return claude.store.set(stored, value);
+    }
     await claude.store.delete(storeKey(lifetime, key, owner));
     await claude.store.set(storeKey(lifetime, key, owner), value);
     const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)));
@@ -6529,6 +6537,8 @@ ${target}`;
       const { mail, process } = input;
       return askMail(mail, process);
     }
+    if (action === "askSend")
+      return askSend(input.mail);
     if (action === "tellMail") {
       dispatch([{ type: Mail, mail: input.mail }]);
       return null;
@@ -6604,7 +6614,11 @@ ${target}`;
   };
   const askMail = async (mail, process) => {
     const answer = await wants(Mail) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined;
-    return answer === undefined ? null : { ...answer.text === undefined ? {} : { text: answer.text }, ...answer.session === undefined ? {} : { session: answer.session }, ...answer.refuse === undefined ? {} : { refuse: answer.refuse } };
+    return answer === undefined ? null : picked(answer, ["text", "type", "session", "refuse"]);
+  };
+  const askSend = async (mail) => {
+    const answer = await wants(Send) ? await decide()(Send, { type: Send, mail }) : undefined;
+    return answer === undefined ? null : picked(answer, ["text", "type", "from", "refuse"]);
   };
   const startedSubagent = (asked, opened) => {
     const started = { ...asked, id: SubagentId.parse(opened.id), title: opened.title, ...opened.model === "" ? {} : { model: opened.model }, ...opened.startedAt === "" ? {} : { openedAt: opened.startedAt } };
@@ -6753,7 +6767,7 @@ ${target}`;
       return read(id, "goal", task === undefined ? {} : { task });
     },
     async[conversationMethods.mail](request) {
-      return read(String(request["session"]), "mail", fields(request, ["last"]));
+      return read(String(request["session"]), "mail", fields(request, ["last", "id"]));
     },
     async[conversationMethods.updateGoal](request) {
       const id = String(request["session"]);
@@ -6878,6 +6892,9 @@ ${target}`;
       }
     }
   };
+}
+function picked(answer, keys) {
+  return Object.fromEntries(keys.filter((key) => answer[key] !== undefined).map((key) => [key, answer[key]]));
 }
 function taskStartArgsOf(sent) {
   const { machine, ...task } = sent;
@@ -11728,7 +11745,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12165,7 +12182,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12365,10 +12382,10 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12421,7 +12438,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12701,7 +12718,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -12854,7 +12871,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -12979,7 +12996,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13056,7 +13073,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13246,7 +13263,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13532,7 +13549,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13562,7 +13579,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -13933,22 +13950,24 @@ var cmodPlugin = defineMod({
         const record = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).then((text) => JSON.parse(text), ifMissing(undefined));
         return typeof record?.sessionId === "string" && record.sessionId !== own ? SessionId.parse(record.sessionId) : undefined;
       }
-      const found = (await sessions.list({ everyProject: true, running: true })).find((each) => each.title === to && each.id !== own);
-      return found?.id;
+      const name = to.replace(/ \[[^\]]*\]$/, "");
+      const named = (await sessions.list({ everyProject: true, running: true })).filter((each) => each.title === name && each.id !== own);
+      return named.length === 1 ? named[0]?.id : undefined;
     };
     router.add("tool.call", async (e, next) => {
       if (e.tool !== "SendMessage")
         return next(e);
       const { to, message, notify_when_idle: notifies } = e;
-      const target = await sessionAddressed(to);
+      const target = await sessionAddressed(to).catch((error) => claude.ui.warn("send-message", `cmod: SendMessage to ${String(to)} went to Claude Code, because cmod could not list the sessions: ${messageOf(error)}`));
       if (target === undefined)
         return next(e);
       if (notifies === true)
         await runCmod(claude, ["sessions", "wait", target, "--condition", "ready,ended", "--notify"], await claude.session.id());
+      const notice = notifies === true ? ` Session ${target} will mail this session once it is ready or ends.` : "";
       if (typeof message !== "string" || message.trim() === "")
-        return { result: notifies === true ? `Session ${target} will mail this session once it is ready or ends.` : "SendMessage needs a message." };
-      const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message });
-      return { result: `Sent mail ${receipt.id ?? ""} to session ${target} through cmod. ${notifies === true ? "It will mail this session once it is ready or ends." : ""}`.trim() };
+        return { result: notifies === true ? { success: true, message: notice.trim() } : { success: false, message: "SendMessage needs a message." } };
+      const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message, as: Session });
+      return { result: { success: true, message: `Sent mail ${receipt.id ?? ""} to session ${target} through cmod.${notice}`, ...receipt.id === undefined ? {} : { msg_id: String(receipt.id) } } };
     });
     const isCmod = (id) => nameOf3(id) === mod.name;
     const updatedFor = "cmod:cmod-updated-for";
@@ -13981,7 +14000,7 @@ var cmodPlugin = defineMod({
           checked = await pluginsChangedAt(pluginsFile);
           off = needing(await listed());
         }
-        if (reason === "")
+        if (reason === "" && await claude.store.get(updatedFor) !== undefined)
           await claude.store.delete(updatedFor);
         if (off.length > 0)
           report({ id: "needs-cmod", message: `${off.map((row) => row.name).join(", ")} ${off.length === 1 ? "is" : "are"} off`, description: off.map((row) => row.state).join(`
@@ -14188,7 +14207,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-BU61LB/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-v0jdi4/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
