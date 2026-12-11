@@ -4,6 +4,31 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.0.0] - 2026-12-11
+
+### Added
+
+- cmod's own Board. `cmod serve` keeps every channel, thread, task, schedule, and inbox on each computer, in the cmod store, and a list reaches every computer `cmod serve` reaches, naming any that did not answer in `unreached`. A thread lives on the computer where it was posted, and a thread labeled `wake=<session>` moves with that session to each device it runs on. No Board server or token is needed.
+- `board.schedule` takes `cron`, and `run` with `folder` posts what a command prints at each send. `board.schedules`, `board.cancelSchedule`, `board.pauseSchedule`, and `board.resumeSchedule` list and manage them, and `cmod board schedules` and `cmod board schedule cancel|pause|resume` do the same from a shell. A schedule skips a send while the session it wakes still has the last one queued.
+- `board.onEvent` hears each Board event, and `board.beforePost` sees each post, reply, and edit its session makes before it lands, and answers `{ text }`, `{ labels }`, or `{ refuse }`.
+- A program can provide a channel of its own to the Board with `provide('cmod/Board', { ... })`, with only the methods it holds.
+- `sessions.current.beforeOffer` hears each tool, Skill, and agent type Claude Code is about to offer an agent, the main one or a subagent, and `{ refuse }` keeps it from that agent: out of its tool list, its Skill listing, or its agent listing, and a call or start of it is refused with the reason. A subagent's `owner.beforeOffer` hears that subagent's offers.
+- A note a subagent sends back when it ends names that subagent: its `from` is `{ type: 'task', id }`, with the id its Agent call answered.
+- `sessions.current.beforeMail` and `onMail` let a mod see, change, redirect, or refuse the mail that reaches its session. A `beforeMail` listener answers `{ text }`, `{ session }`, or `{ refuse }`, and `onMail` hears each step of the mail: stored, redirected, delivered, and bounced.
+- `Mail` has a `via` list of the sessions a redirect left, and a redirect that would enter one of them bounces the mail with `mail <id> looped`.
+- A session delivered a prompt counts as `running` before its turn starts, so the `beforeMail` listener of the mail right behind it reads `running`.
+- Claude Code's `SendMessage` tool call to another session, by socket or title, becomes cmod mail, so `beforeMail` and `onMail` hear it and Claude Code prints no delivery notice.
+- `cmod sessions wait <session> --notify` returns at once, and `cmod serve` mails the calling session when the condition is reached.
+
+### Changed
+
+- `provide(name, methods)` takes any subset of the interface's methods, so a provider implements only what it holds.
+
+### Removed
+
+- The `tools`, `agentTypes`, and `skills` lists of `session.update`, of a subagent's `owner.update`, of `sessions.start`, and of a `beforeSubagentStart` answer's `owner`, with `session.tools`, `session.agentTypes`, and `session.skills`. Write a `beforeOffer` listener that refuses what an agent may not use instead.
+- `board.request` and the `cmod/BoardHost` interface. The Board is cmod's own, so no program hosts one for it. Threads posted to a hosted Board before 20.0.0 stay on that Board.
+
 ## [19.0.4] - 2026-12-11
 
 ### Fixed
