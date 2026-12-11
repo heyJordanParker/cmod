@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { changePlugin, listPlugins } from '../claude.js'
+import { changePlugin, readPluginList } from '../claude.js'
 import { startProgress } from '../progress.js'
 
 export const summary = 'Turn a plugin on in Claude Code.'
@@ -20,10 +20,12 @@ export async function switchPlugin(action: 'enable' | 'disable', argv: string[],
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   if (positionals.length !== 1) throw new Error(`cmod ${action} takes one name.\n\n${usage}`)
   const name = positionals[0] as string
-  const matching = (await listPlugins()).filter((plugin) => plugin.name === name || plugin.id === name)
-  const installed = matching.find((plugin) => plugin.isLinked) ?? matching[0]
+  const { installed: plugins, builtIn } = await readPluginList()
+  const matching = plugins.filter((plugin) => plugin.name === name || plugin.id === name)
+  const linked = matching.find((plugin) => plugin.isLinked)
+  if (linked !== undefined) throw new Error(`${linked.id} is linked from ${linked.installPath}, so Claude Code loads it in every session. cmod unlink stops loading it.`)
+  const installed = matching[0] ?? builtIn.find((plugin) => plugin.name === name || plugin.id === name)
   if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
-  if (installed.isLinked) throw new Error(`${installed.id} is linked from ${installed.installPath}, so Claude Code loads it in every session. cmod unlink stops loading it.`)
 
   const progress = startProgress()
   const word = action === 'enable' ? 'on' : 'off'

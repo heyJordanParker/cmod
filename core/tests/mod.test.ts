@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -2567,4 +2567,25 @@ test('Session.mail reads the mail a session received, and one mail by its id', a
     ],
     ['Then tell me.'],
   ])
+})
+
+test("a mail the session sends goes out as its beforeSend answers, sent by the session, and each session it names reads it", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeSend({ session: SessionId.parse('worker') }, () => ({ from: SessionId.parse('orchestrator') }))
+      },
+    }),
+    { sessions: [{ id: SessionId.parse('worker'), title: 'Worker', isRunning: true }, { id: SessionId.parse('orchestrator'), title: 'Orchestrator', isRunning: true }] },
+  )
+  await tested.start()
+  const here = sessions.current.id
+  const worker = await sessions.get(SessionId.parse('worker'))
+  await worker.send({ type: Prompt, text: 'Deploy it.', as: Session })
+  const ofEach = async (id: SessionId): Promise<readonly Mail[]> => (await sessions.get(id)).mail()
+
+  expect((await ofEach(SessionId.parse('worker'))).map((mail) => [mail.to, mail.from, mail.sender, mail.text])).toEqual([['worker', 'orchestrator', here, 'Deploy it.']])
+  expect((await ofEach(SessionId.parse('orchestrator'))).map((mail) => mail.text)).toEqual(['Deploy it.'])
+  expect((await ofEach(here)).map((mail) => mail.text)).toEqual(['Deploy it.'])
 })

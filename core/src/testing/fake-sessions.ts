@@ -1,4 +1,4 @@
-import { MailId, MessageId, noSession, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
+import { MailId, MessageId, noSession, unsavedMail, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -8,7 +8,7 @@ import { Notice } from '../session/context/turn/message/notice.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
-import { Session, type Mail, type ReleasePolicy, type SessionProcess } from '../session/session.js'
+import { Send, Session, type Mail, type ReleasePolicy, type SessionProcess } from '../session/session.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Skill } from '../session/context/turn/message/skill.js'
 import { ToolCall } from '../session/context/turn/message/tool-call.js'
@@ -300,11 +300,15 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       }
       if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'now' }
       if (action === 'send') {
-        const from = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
-        sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(from === undefined ? {} : { from }) })
+        const written = isObject(input['from']) ? SessionId.parse(input['from']['session']) : input['as'] === Session ? current : undefined
+        sent.push({ session: session.data.id, ...(task === undefined ? {} : { task }), type: String(input['type']), text: String(input['text']), ...(input['as'] === Person ? { as: Person } : {}), ...(written === undefined ? {} : { from: written }) })
         if (task !== undefined) return null
+        const draft: Mail = { id: unsavedMail, session: session.data.id, to: session.data.id, ...(written === undefined ? {} : { from: written }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] }
+        const answer = written === current && wantsBefore(caller, Send) ? await decide(Send, { type: Send, mail: draft }) : undefined
+        if (answer?.refuse !== undefined) throw new Error(`a beforeSend listener of session ${current} refused the mail: ${answer.refuse}`)
+        const from = answer?.from !== undefined && answer.from !== written ? { from: answer.from, sender: current } : {}
         const id = MailId.parse(mailed.length + 1)
-        mailed.push({ id, session: session.data.id, to: session.data.id, ...(from === undefined ? {} : { from }), type: input['type'] === Note ? Note : Prompt, text: String(input['text']), asUser: input['as'] === Person, sentAt: now(), via: [] })
+        mailed.push({ ...draft, id, ...from, ...(answer?.text === undefined ? {} : { text: answer.text }), ...(answer?.type === undefined ? {} : { type: answer.type }) })
         return { id, state: 'queued' }
       }
       const text = (key: string) => (typeof input[key] === 'string' ? input[key] : undefined)
@@ -326,7 +330,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     },
     [conversationMethods.mail](request) {
       const session = String(request['session'])
-      const read = mailed.filter((mail) => (mail.session === session || mail.from === session) && (request['id'] === undefined || mail.id === request['id']))
+      const read = mailed.filter((mail) => [mail.session, mail.to, mail.from, mail.sender].includes(SessionId.parse(session)) && (request['id'] === undefined || mail.id === request['id']))
       return typeof request['last'] === 'number' ? read.slice(-request['last']) : read
     },
     [conversationMethods.subscribe](request, caller) {

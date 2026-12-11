@@ -600,6 +600,27 @@ test('cmod list shows a plugin with no cmod steps as Claude Code holds it', asyn
   expect(existsSync(storeOf(home))).toBe(false)
 })
 
+test('cmod list shows a plugin built into Claude Code as built in, and cmod update leaves it to Claude Code\'s own updates', async () => {
+  const home = await marketplaceHome({ plain: plainFiles('plain') })
+  await writeFiles(home, {
+    'installed/plain@market': JSON.stringify({ id: 'plain@market', version: '2.0.0', scope: 'user', enabled: true, installPath: join(home, 'market/plain') }),
+    'installed/cc-plugin-verbs@builtin': JSON.stringify({ id: 'cc-plugin-verbs@builtin', version: 'unknown', scope: 'user', enabled: true, displayName: 'Verbs' }),
+    'installed/cc-plugin-privacy@builtin': JSON.stringify({ id: 'cc-plugin-privacy@builtin', version: 'unknown', scope: 'user', enabled: false, displayName: 'Privacy' }),
+  })
+
+  const listed = await cmod(home, 'list')
+  const json = await cmod(home, 'list', '--json')
+  await claudeCalls(home)
+  const updated = await cmod(home, 'update')
+
+  expect(listed.stdout).toContain('cc-plugin-privacy@builtin           built into Claude Code, disabled\ncc-plugin-verbs@builtin             built into Claude Code\n')
+  expect(JSON.parse(json.stdout)).toContainEqual({ name: 'cc-plugin-verbs@builtin', version: '', state: 'built into Claude Code', unsatisfied: [] })
+  expect(updated.exitCode).toBe(0)
+  expect(updated.stdout).toContain('✔ Updated plain@market through Claude Code\n')
+  expect(updated.stdout).not.toContain('@builtin')
+  expect(await claudeCalls(home)).not.toContain('@builtin')
+})
+
 test('cmod list says why Claude Code turned a mod off, and --json names each dependency it needs newer', async () => {
   const home = await marketplaceHome({ 'demo': stepFreeFiles('demo') })
   const unmet = 'Requires "cmod@market" >=4.0.3, installed 4.0.2'

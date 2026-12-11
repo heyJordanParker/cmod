@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { isObject } from '@cmodjs/core/src/records.js'
 import type { SessionTerminals } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import { capture } from './process.js'
+import { capture, sessionEnvironment } from './process.js'
 import mainJs from '../../herdr/cmod/main.js' with { type: 'text' }
 import modJson from '../../herdr/cmod/mod.json' with { type: 'json' }
 import panelJs from '../../herdr/cmod/panel.js' with { type: 'text' }
@@ -130,7 +130,7 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
   const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
-  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', ...placed, '--cwd', cwd, '--', ...argv])
+  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', ...placed, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']

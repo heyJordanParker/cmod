@@ -7,6 +7,7 @@ import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { didNotAnswer, stillInstalling } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { hookMs } from '../node_modules/@cmodjs/core/runtime/deadline.js'
 import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { memoryMail } from '../node_modules/@cmodjs/core/testing/fake-serve.js'
@@ -2499,14 +2500,14 @@ test('a message typed during a turn leaves a Reload pressed in that turn waiting
 
 const installedJson = (versions: Readonly<Record<string, string>>) => JSON.stringify({ version: 2, plugins: Object.fromEntries(Object.entries(versions).map(([id, version]) => [id, [{ scope: 'user', installPath: `/test/home/.claude/plugins/cache/${id}`, version }]])) })
 
-async function mailWhileModsStart(settle: (tested: ReturnType<typeof testMod>) => Promise<unknown>, probed: () => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
+async function mailWhileModsStart(settle: (tested: ReturnType<typeof testMod>) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
   const manifest = (dependencies: readonly object[]) => JSON.stringify({ name: 'mod', version: '1.0.0', dependencies })
-  const { tested, tick } = await startedWith(
+  const { tested, tick, advance } = await startedWith(
     { 'totalrecall@market': '1.0.0', 'context7@market': '1.0.0' },
     { '/test/home/.claude/plugins/cache/totalrecall@market/.claude-plugin/plugin.json': manifest([{ name: 'cmod', version: '>=20.0.0' }]), '/test/home/.claude/plugins/cache/context7@market/.claude-plugin/plugin.json': manifest([]) },
   )
   const callUnfaked = tested.fakes.cmod.call
-  tested.fakes.cmod.call = async (call) => (call.to === 'totalrecall' && call.method === partMethods.list ? probed() : callUnfaked?.(call))
+  tested.fakes.cmod.call = async (call) => (call.to === 'totalrecall' && call.method === partMethods.list ? probed(advance) : callUnfaked?.(call))
   const submitted = () => tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])
   const accepted = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
   await tick()
@@ -2530,6 +2531,19 @@ test("the cmod plugin gives its session mail at once when a mod's hooks module n
   const neverLoaded = async () => Promise.reject(new Error(didNotAnswer('totalrecall')))
 
   expect(await mailWhileModsStart(async () => undefined, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [{ text: 'Rerun the deploy' }], after: [{ text: 'Rerun the deploy' }] })
+})
+
+test("the cmod plugin holds its session mail when a starting mod's hook ran past Claude Code's 10 s budget, since only a hook that never loaded answers at once, and gives it once that mod started", async () => {
+  let probes = 0
+  const overranOnce = async (advance: (ms: number) => Promise<void>) => {
+    probes += 1
+    if (probes > 1) throw new Error(stillInstalling('totalrecall'))
+    await advance(hookMs)
+    throw new Error(didNotAnswer('totalrecall'))
+  }
+
+  expect(await mailWhileModsStart((tested) => startedMod(tested, 'totalrecall'), overranOnce)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+  expect(probes).toBe(2)
 })
 
 async function startedWith(from: Readonly<Record<string, string>>, files: Readonly<Record<string, string>> = {}) {

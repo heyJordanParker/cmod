@@ -14,6 +14,8 @@ import { changeLinks, storePath } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
 
+export type BuiltInPlugin = { id: string; name: string; enabled: boolean }
+
 export type Marketplace = { name: string; source: string; repo?: string; path?: string; installLocation?: string }
 
 export const cmodPluginEntry = {
@@ -51,11 +53,18 @@ function readlinkOf(path: string): string | undefined {
 }
 
 export async function listPlugins(): Promise<InstalledPlugin[]> {
+  return (await readPluginList()).installed
+}
+
+export async function readPluginList(): Promise<{ installed: InstalledPlugin[]; builtIn: BuiltInPlugin[] }> {
   const entries = parse(await run([claudeCode(), 'plugin', 'list', '--json']), 'claude plugin list --json')
   if (!Array.isArray(entries)) throw new Error('claude plugin list --json printed no list. Update Claude Code to 2.1.289 or later.')
   const linked = new Map((await linkedPlugins()).map((plugin) => [plugin.id, plugin.folder]))
-  return Promise.all(
-    entries.filter(isObject).map(async (entry) => {
+  const isBuiltIn = (entry: Record<string, unknown>) => typeof entry['installPath'] !== 'string' && !linked.has(String(entry['id']))
+  const objects = entries.filter(isObject)
+  const builtIn = objects.filter(isBuiltIn).map((entry) => ({ id: String(entry['id']), name: nameOf(String(entry['id'])), enabled: entry['enabled'] === true }))
+  const installed = await Promise.all(
+    objects.filter((entry) => !isBuiltIn(entry)).map(async (entry) => {
       const id = String(entry['id'])
       const scope = String(entry['scope'])
       const checkout = linked.get(id)
@@ -65,9 +74,14 @@ export async function listPlugins(): Promise<InstalledPlugin[]> {
       const details = Array.isArray(entry['errorDetails']) ? entry['errorDetails'].filter(isObject) : []
       const unsatisfied = details.filter((detail) => detail['type'] === 'dependency-version-unsatisfied' && typeof detail['dependency'] === 'string').map((detail) => String(detail['dependency']))
       const version = isObject(manifest) && typeof manifest['version'] === 'string' ? manifest['version'] : String(entry['version'])
-      return { id, name: id.slice(0, id.lastIndexOf('@')), version, scope, enabled: entry['enabled'] === true, isLinked: scope === 'session' || checkout !== undefined, installPath, errors, unsatisfied }
+      return { id, name: nameOf(id), version, scope, enabled: entry['enabled'] === true, isLinked: scope === 'session' || checkout !== undefined, installPath, errors, unsatisfied }
     }),
   )
+  return { installed, builtIn }
+}
+
+function nameOf(id: string): string {
+  return id.slice(0, id.lastIndexOf('@'))
 }
 
 export async function listMarketplaces(): Promise<Marketplace[]> {

@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { version as cmodVersion } from '../../package.json'
 import { dataFolder, isAtLeast, readRecord, storeFolder } from '@cmodjs/core/src/records.js'
-import { listPlugins } from '../claude.js'
+import { readPluginList } from '../claude.js'
 import { readText } from '../files.js'
 import { readPlugin, usesCmod, type Plugin } from '../plugin.js'
 import { serviceNames } from '../service.js'
@@ -15,7 +15,8 @@ export const help = `Usage: cmod list [--json]
 
 ${summary}
 
-Lists every plugin Claude Code has installed or linked, with its version. A
+Lists every plugin Claude Code has installed or linked, with its version, and
+each plugin built into Claude Code, which updates with Claude Code itself. A
 mod shows whether cmod set it up, and any other plugin shows whether Claude
 Code enabled it. A plugin Claude Code turned off shows why. Also lists every
 mod Claude Code removed whose uninstall step has not run yet.
@@ -40,7 +41,9 @@ export async function run(argv: string[]): Promise<number> {
   const shown = new Set<string>()
   const loadedRoots = new Set<string>()
 
-  for (const installed of await listPlugins()) {
+  const { installed: plugins, builtIn } = await readPluginList()
+  for (const plugin of builtIn) rows.push({ name: plugin.id, version: '', state: plugin.enabled ? 'built into Claude Code' : 'built into Claude Code, disabled', unsatisfied: [] })
+  for (const installed of plugins) {
     if (!existsSync(installed.installPath)) {
       rows.push({ name: installed.id, version: installed.version, state: `${installed.installPath} is missing: run claude plugin update ${installed.id}`, unsatisfied: installed.unsatisfied })
       continue

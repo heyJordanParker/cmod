@@ -118,13 +118,13 @@ test("cmod task start runs the task as a sub-agent of the starting session's her
     'bin/hc': `#!/bin/sh
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t2","pid":1},{"address":"t7","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
-  run) printf '%s\\n' "$@" > "$HOME/hc-args"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  run) printf '%s\\n' "$@" > "$HOME/hc-args"; printf '%s\\n' "\${CMOD_MOD-unset} \${CMOD_PROGRAM-unset} \${CMOD_DATA-unset}" > "$HOME/hc-variables"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
   *) exit 2 ;;
 esac
 `,
   })
 
-  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--agent', 'Explore', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter', ...asCmodProgramRuns(home) }, 'task', 'start', '--title', 'Upgrade', '--agent', 'Explore', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
   const task = JSON.parse(started.stdout) as Readonly<Record<string, unknown>> & { readonly id: string }
   const args = await lines(home, 'hc-args')
   const claudeAt = args.indexOf('--') + 1
@@ -132,6 +132,7 @@ esac
   expect(started.stderr).toBe('')
   expect(task).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
   expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', join(home, 'work'), '--'])
+  expect(await lines(home, 'hc-variables')).toEqual(['unset unset unset'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 6)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
   expect(args.slice(-2)).toEqual(['--', 'Upgrade every dependency.'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
