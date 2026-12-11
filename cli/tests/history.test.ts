@@ -1274,6 +1274,7 @@ test('an index row an older cmod stored with labels and no metadata lists with m
   await writeHistory(home)
   await indexed(home)
   const db = new Database(join(home, '.local/share/cmod/history.sqlite'))
+  db.exec('pragma busy_timeout = 10000')
   db.query("update sessions set metadata = ? where id = 's0'").run('{"harness":"claude-code","isHeadless":false,"labels":{}}')
   db.close()
 
