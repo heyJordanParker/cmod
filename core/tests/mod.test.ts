@@ -2521,3 +2521,20 @@ test('a removed timer stops, and says it stopped', async () => {
   expect(timer?.isRunning).toBe(false)
   expect(fired).toBe(0)
 })
+
+test('setting mod.state.global to the value another session already stored writes nothing, so a store another session holds locked fails nothing', async () => {
+  let held: Mod<{ global: { checkedAt: readonly number[] } }> | undefined
+  const lifecycle = createLifecycle(defineMod({ name: 'demo', state: { global: { checkedAt: [0, 0] as readonly number[] } }, setup: (mod) => void (held = mod) }))
+  const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
+  fake.store.set('demo.checkedAt', [1, 2])
+  const lockHeld = async () => {
+    throw new Error('demo: $.store.set failed: Lock file is already being held')
+  }
+  await lifecycle.start({ ...fake.claude, store: { ...fake.claude.store, set: lockHeld, delete: lockHeld } }, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+
+  if (held === undefined) throw new Error('demo did not set up')
+  held.state.global.checkedAt = [1, 2]
+  await fake.settle()
+
+  expect([fake.store.get('demo.checkedAt'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.checkedAt')).length]).toEqual([[1, 2], 0])
+})

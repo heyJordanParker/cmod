@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.5.1] - 2026-12-11
+
+### Fixed
+
+- Right after an update, sessions no longer log `Lock file is already being held` for `state.global` or for the check of mods that need a newer cmod. Setting `mod.state.global` to the value already stored, from this session or another, writes nothing, so 30 sessions that set the same value at once no longer fight over Claude Code's store lock.
+
 ## [20.5.0] - 2026-12-11
 
 ### Added

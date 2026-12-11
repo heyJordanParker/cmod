@@ -79,7 +79,11 @@ export function createState<State extends object>({ name, initial, session, root
   const read = (lifetime: SavedLifetime, key: string, owner: string) => claude.store.get(storeKey(lifetime, key, owner))
 
   const write = async (lifetime: SavedLifetime, key: string, value: unknown, owner: string) => {
-    if (lifetime !== 'project') return claude.store.set(storeKey(lifetime, key, owner), value)
+    if (lifetime !== 'project') {
+      const stored = storeKey(lifetime, key, owner)
+      if (JSON.stringify(await claude.store.get(stored)) === JSON.stringify(value)) return
+      return claude.store.set(stored, value)
+    }
     await claude.store.delete(storeKey(lifetime, key, owner))
     await claude.store.set(storeKey(lifetime, key, owner), value)
     const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)))
