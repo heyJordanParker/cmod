@@ -176,6 +176,10 @@ function isRunOf(typedRow: Row, row: Row): boolean {
   return row.type === 'system' && row.name === 'local_command' && tagOf(textOf(row.content), 'command-name') === tagOf(textOf(typedRow.content), 'command-name')
 }
 
+export function historyOf({ turn, ...copied }: ConversationState): ConversationState {
+  return { ...copied, taskTurns: {} }
+}
+
 export function createConversation(start: ConversationState): Conversation {
   let { agentType, context, contextOpenedAt, turn, goal, device, metadata, isHeadless } = start
   const agentCalls = new Set(start.agentCalls)

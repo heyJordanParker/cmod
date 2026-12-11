@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.8.3] - 2026-12-11
+
+### Fixed
+
+- Every mod of a forked session loads its state in about a second. The cmod plugin found a fork's source by reading the newest turn of every session that ever ran, one stored value at a time, so on a computer with a thousand sessions each mod of a fork waited about a minute before its setup, and a slow mod held the fork's first mail for 90 seconds. Each session now keeps its newest turn as the name of a stored key, which one list of the keys finds.
+- A fork raises `onTurnEnd` only for its own turns. A turn the source left open came over with the copy and ended when the fork's first turn started, so a mod that ends a session at its turn's end ended the fork before it answered.
+
 ## [20.8.2] - 2026-12-11
 
 ### Fixed

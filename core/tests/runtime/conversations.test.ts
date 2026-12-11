@@ -17,6 +17,7 @@ import { conversationMethods, createSessionsClient } from '../../src/runtime/ses
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { createConversation, emptyConversation, type ConversationState, type SessionData, type TaskData } from '../../src/session/conversation.js'
+import { rowOfLine } from '../../src/session/context/turn/message/message.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
@@ -2731,6 +2732,39 @@ test("a fork cmod launched resumes its copy and records the metadata it was star
 
   expect(await forkRows(null)).toEqual([{ harness: claudeCodeHarness, forkedFrom: SessionId.parse('source-session'), isHeadless: false, metadata: { totalrecall: { copyOf: 'source-session' } } }])
   expect(await forkRows({ ...emptyConversation(SessionId.parse('fork-session')), metadata: recorded })).toEqual([])
+})
+
+test("a fork's turn copied open from its source ends with the copy, so the fork's mods hear only the fork's own turns end", async () => {
+  const source = createConversation(emptyConversation(SessionId.parse('source-session')))
+  const copiedPrompt = rowOfLine({ uuid: 'copied-1', timestamp: '2026-12-11T09:00:00.000Z', type: 'user', message: { role: 'user', content: 'Say ready.' } })
+  if (copiedPrompt === undefined) throw new Error('not a transcript row')
+  source.add(copiedPrompt)
+  const forkOf = async (isFork: boolean) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? { ...source.state, session: SessionId.parse('fork-session') } : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.settings.read = async () => (isFork ? { env: { CMOD_TASK: JSON.stringify({ session: '', title: 'Copy', forkedFrom: 'source-session', openedBy: '', openedAt: '2026-12-11T10:00:00.000Z', isBackground: true }) } } : {})
+    const told: unknown[] = []
+    fake.fakes.cmod.call = async ({ method, input }) => {
+      const { change } = (input ?? {}) as { readonly change?: { readonly type: string; readonly turn?: { readonly prompt?: { readonly text?: string } } } }
+      if (method === conversationMethods.changed && change !== undefined) told.push([change.type, change.turn?.prompt?.text])
+      return null
+    }
+    const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    served.ready()
+    await router.dispatch('classic.SessionStart', { session_id: 'fork-session', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+    await served.answer({ to: 'cmod', method: conversationMethods.subscribe, input: { session: 'fork-session', subscriptions: [{ event: 'turnStart' }, { event: 'turnEnd' }] }, caller: 'demo' })
+    const appended = { uuid: 'fork-1', door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text: 'Rerun the deploy' }] } }
+    await router.dispatch('session.append', appended as never, async () => appended as never)
+    await fake.settle()
+    return told
+  }
+
+  expect(await forkOf(true)).toEqual([['turnStart', 'Rerun the deploy']])
+  expect(await forkOf(false)).toEqual([['turnEnd', 'Say ready.'], ['turnStart', 'Rerun the deploy']])
 })
 
 test("a resumed session's background tasks from its earlier process end as killed, and it lists background work only while Claude Code still runs one", async () => {

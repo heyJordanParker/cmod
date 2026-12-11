@@ -4,7 +4,7 @@ import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, 
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
-import { createConversation, emptyConversation, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
+import { createConversation, emptyConversation, historyOf, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Mail, Send, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
 import { GoalChange } from '../session/conversation.js'
 import { TurnEnd, TurnStart } from '../session/context/turn/turn.js'
@@ -834,9 +834,12 @@ export function serveConversations({
     if (!isNew) readColor(id)
     starting = isNew
       ? Promise.resolve(dispatch(conversation.startContext(new Date().toISOString())))
-      : read<ConversationState | null>(id, 'state').then(
-          (state) => {
-            if (session === id && state !== null) conversation = createConversation({ ...emptyConversation(id), ...state, ...runsAs })
+      : Promise.all([read<ConversationState | null>(id, 'state'), claude.settings.read()]).then(
+          ([state, { env }]) => {
+            if (session !== id || state === null) return
+            const { forkedFrom } = startedMetadata(env, false)
+            const isFork = source === 'fork' || (forkedFrom !== undefined && state.metadata?.forkedFrom !== forkedFrom)
+            conversation = createConversation({ ...emptyConversation(id), ...(isFork ? historyOf(state) : state), ...runsAs })
           },
           (error: unknown) => report('state', `Starts session ${id} without its earlier turns`, error),
         )

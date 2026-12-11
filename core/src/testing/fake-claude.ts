@@ -227,7 +227,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       call: (args) => (calls.push({ call: 'agent.call', args: [args] }), toolCall({ ...args.input, tool: args.tool } as never)),
     },
     store: {
-      get: async (key) => store.get(key),
+      get: async (key) => (calls.push({ call: 'store.get', args: [key] }), store.get(key)),
       set: async (key, value) => {
         store.set(key, JSON.parse(JSON.stringify(value)))
       },

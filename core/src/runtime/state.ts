@@ -46,15 +46,6 @@ export function sessionKeyOf(name: string, key: string, session: string): string
   return `${name}.${key}.sessions.${session}`
 }
 
-export async function sessionsWith(claude: Pick<Claude, 'store'>, name: string, key: string, value: unknown): Promise<string[]> {
-  const prefix = sessionKeyOf(name, key, '')
-  const found: string[] = []
-  for (const stored of (await claude.store.keys()).filter((each) => each.startsWith(prefix))) {
-    if ((await claude.store.get(stored)) === value) found.push(stored.slice(prefix.length))
-  }
-  return found
-}
-
 export function createState<State extends object>({ name, initial, session, root, claude, report, changed: redraw, forkParent }: StateOptions): ModState<State> {
   const changed = () => {
     redraw()

@@ -2189,6 +2189,24 @@ test('forkParent names the session whose last turn ended on this conversation, a
   expect(asked).toEqual([{ last: 8 }, { last: 8 }])
 })
 
+test("forkParent reads one list of the store's keys and no stored value, however many sessions kept a tip, so every mod of a fork loads its state at once", async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
+  const conversation = [
+    { role: 'user' as const, text: 'fix the failing test', toolUses: [] },
+    { role: 'assistant' as const, text: 'Fixed it.', toolUses: [] },
+  ]
+  tested.fakes.session.messages = (async () => conversation) as unknown as Claude['session']['messages']
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+  await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
+  while (tested.state.session.tip === null) await settled()
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: 'forked-elsewhere' })
+  const readsBefore = tested.calls.filter((call) => call.call === 'store.get').length
+
+  expect(await tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null })).toEqual({ value: 'test-session' })
+  expect(tested.calls.filter((call) => call.call === 'store.get').length).toBe(readsBefore)
+})
+
 function watchedStore(tested: ReturnType<typeof testMod>) {
   type Timed = { at: number; readonly every?: number; readonly fire: () => void }
   let now = 0
