@@ -267,6 +267,19 @@ test("mail the cmod plugin appended beside its one-line prompt reads back as one
   expect(note.flatMap((change) => (change.type === Message ? [change.message] : []))).toMatchObject([{ type: Prompt, text: mail, from: { type: 'mod', name: 'cmod' } }])
 })
 
+test("mail Claude Code held until the turn ended reads back once, as the Prompt its released row holds as plain strings", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  conversation.add(typed('Reply READY'))
+  const mail = '<cmod-message id="15949">\n<board-event>{"type":"message.posted"}</board-event>\n</cmod-message>'
+  const messagesOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message ? [change.message] : []))
+
+  const held = messagesOf(line({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', rowUuid: 'released-1', content: [], heldContent: [mail] } }))
+  const released = messagesOf(line({ type: 'attachment', attachment: { type: 'plugin_note', plugin: 'cmod', rowUuid: 'released-1', content: [mail], sentAs: 'beside', heldContent: [] } }))
+
+  expect(held).toEqual([])
+  expect(released).toMatchObject([{ type: Prompt, text: mail, from: { type: 'mod', name: 'cmod' } }])
+})
+
 test("a prompt typed while Claude works reads as the person's Prompt at the queued row's time, whether its words are a string or blocks", () => {
   const conversation = createConversation(emptyConversation(s1))
   conversation.add(typed('Run the suite'))

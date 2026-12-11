@@ -2681,6 +2681,27 @@ test('cmod serve asks every cmod/Sessions provider at once whether it runs a ses
   serve.close()
 })
 
+test('the program that owns a session on this computer says which computer holds it, and a program that cannot tell leaves it unknown', async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  const holders: Readonly<Record<string, string>> = { here: 'mac-id', there: 'devbox-id' }
+  program.served.provide('cmod/Sessions', {
+    session: async (id: string) => {
+      if (id === 'offline') throw new Error('anyhost has not reached R2 since it woke.')
+      const holder = holders[id]
+      if (holder === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${id} in anyhost.`)
+      return { ...sessionNamed(id, false), device: { id: holder, name: holder } }
+    },
+  })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+
+  const answers = await Promise.all(['here', 'there', 'offline', 'unknown'].map((id) => serve.ownerHolds(SessionId.parse(id))))
+
+  expect(answers).toEqual([true, false, 'unknown', undefined])
+  await program.client.close()
+  serve.close()
+})
+
 test("cmod serve reads a session's mail, sent to it and sent by it, newest last, and answers not held for a session it has no mail or record of", async () => {
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' || id === planner.session ? sessionNamed(id, true) : undefined) } })
   const { app, send } = appOn(fetch)

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Args, Frozen } from 'claude-code'
-import { defineMod, DeviceId, process, sessions } from '../../src/mod.js'
+import { defineMod, DeviceId, process, providers, sessions } from '../../src/mod.js'
 import { ProcessId, SessionId } from '../../src/ids.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
@@ -282,29 +282,6 @@ const arrived = { id: 7, session: 'test-session', from: '4b1e9c2a-7d3f-4e15-9a0b
 
 const askedMail = (event: 'mail', method: string) => ({ to: 'demo', caller: 'cmod', method, input: { session: 'test-session', event, change: { type: 'mail', mail: arrived } } }) as unknown as Frozen<Args<'cmod.call'>>
 
-test("a beforeMail listener forks its busy session and answers the fork's id, which the cmod plugin applies as a redirect", async () => {
-  const forks: string[] = []
-  const tested = testMod(
-    defineMod({
-      name: 'demo',
-      setup() {
-        sessions.current.beforeMail(async (mail) => {
-          const fork = await sessions.start({ fork: { source: sessions.current.id }, title: `Handles ${mail.text}` })
-          forks.push(fork.id)
-          return { session: fork.id }
-        })
-      },
-    }),
-  )
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
-  await tested.settle()
-
-  const answer = await claudeCodeOf(tested).fire('cmod.call', askedMail('mail', conversationMethods.before))
-
-  expect(forks).toHaveLength(1)
-  expect(answer).toEqual({ value: { session: forks[0] } })
-})
-
 test('a beforeMail listener answers a refusal or a new text, and an onMail listener hears the mail the cmod plugin tells it', async () => {
   const heard: unknown[] = []
   const tested = testMod(
@@ -324,4 +301,127 @@ test('a beforeMail listener answers a refusal or a new text, and an onMail liste
 
   expect(answer).toEqual({ value: { refuse: 'No deploys today.' } })
   expect(heard).toEqual([{ ...arrived, deliveredAt: '2026-12-11T10:00:01.000Z' }])
+})
+
+test('a beforeMail listener awaits sessions.start for a fork and redirects the mail to it', async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail(async () => {
+          const fork = await sessions.start({ fork: { source: sessions.current.id }, title: 'Handles the mail' })
+          return { session: fork.id }
+        })
+      },
+    }),
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  const answer = await tested.raise.beforeMail({ text: 'Rerun the deploy' })
+
+  const redirected = answer !== undefined && 'session' in answer ? answer.session : undefined
+  expect((await sessions.list()).map((session) => session.id)).toContain(redirected as SessionId)
+  expect(redirected).not.toBe('test-session')
+})
+
+test("a mod's provider listener awaits a sessions read and a provider call, as a board.onEvent listener does", async () => {
+  const seen: unknown[] = []
+  let isSeen: () => void = () => undefined
+  const heard = new Promise<void>((resolve) => void (isSeen = resolve))
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      async setup() {
+        const [echo] = await providers('demo/Echo')
+        echo?.onChange(async () => {
+          try {
+            const here = await sessions.get(sessions.current.id)
+            const answered = await echo.echo('seen')
+            seen.push([here.id, answered])
+          } catch (error) {
+            seen.push(error instanceof Error ? error.message : String(error))
+          }
+          isSeen()
+        })
+      },
+    }),
+    { providers: [{ name: 'demo/Echo', mod: 'echo', methods: { echo: (text: string) => `heard ${text}` } }] },
+  )
+  await tested.start()
+  await tested.settle()
+
+  tested.providers[0].tell('Change', { text: 'eu-1' })
+  await heard
+
+  expect(seen).toEqual([['test-session', 'heard seen']])
+})
+
+test('sessions.current.process reads running inside beforeMail for the mail right behind a delivered Prompt', async () => {
+  const read: unknown[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail(() => {
+          read.push(sessions.current.process?.status)
+          return undefined
+        })
+      },
+    }),
+    { sessions: [{ id: 'test-session', process: { pid: 7, startedAt: processStart, status: 'running' } }] },
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  await tested.raise.beforeMail({ text: 'Rerun the deploy' })
+
+  expect(read).toEqual(['running'])
+})
+
+test('sessions.current.agentType reads the session agent type at the mod start, with no SessionStart', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  tested.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'reviewer' })
+
+  await tested.start()
+
+  expect(sessions.current.agentType).toBe('reviewer')
+})
+
+test('sessions.current.agentType keeps the agent type the mod read at its start through a resume whose SessionStart names none', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  tested.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'reviewer' })
+  await tested.start()
+
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'resume' })
+  await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Carry on.' })
+
+  expect(sessions.current.agentType).toBe('reviewer')
+})
+
+test("a beforeToolCall listener is still asked inside the cmod plugin's hook, where an awaited sessions call is skipped", async () => {
+  const outcomes: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeToolCall(async () => {
+          outcomes.push(await sessions.get(sessions.current.id).then(() => 'answered', (error: unknown) => (error instanceof Error ? error.message : String(error))))
+          return undefined
+        })
+      },
+    }),
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  await tested.raise.beforeToolCall({ name: 'Bash', input: { command: 'ls' }, callId: 'toolu_1' })
+
+  expect(outcomes).toEqual(['cmod did not answer in time, so Claude Code went on without it.'])
+})
+
+test("testMod's sessions option gives sessions.current its process", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'test-session', process: { pid: 7, startedAt: processStart, status: 'running' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  const here = await sessions.get(sessions.current.id)
+
+  expect([here.process?.status, sessions.current.process?.status]).toEqual(['running', 'running'])
 })

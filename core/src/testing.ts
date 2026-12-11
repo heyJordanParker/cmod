@@ -45,7 +45,7 @@ import { Prompt } from './session/context/turn/message/prompt.js'
 import { Mod, Person } from './session/context/turn/message/sender.js'
 import type { SessionChange } from './session/conversation.js'
 import { TurnEnd, type Turn } from './session/context/turn/turn.js'
-import { beforeEvents, processEvents, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
+import { beforeEvents, Mail, processEvents, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
 import { ContextEnd } from './session/context/context.js'
 import { SubagentStart } from './session/subagent.js'
 import { calledAnswer, fakeAgent, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
@@ -59,16 +59,24 @@ import { drawWith, elementOf, forClaudeCode } from './ui/elements.js'
 import { drawnParts, pagesOf, providedBy, serveParts, viewsOf } from './runtime/parts.js'
 import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
+import { callDeadline, longestMs } from './runtime/deadline.js'
+import { createReplies } from './runtime/conversations.js'
 import { createProviders, interfaceMethods, styleInterface, type Provided as ProvidedHandle, type Providers, type ServedProviders } from './runtime/interfaces.js'
 import { inheriting, openLink, partMethods, type DrawnPart, type PartPress, type PartRequest, type PartsUpdate } from './runtime/ui.js'
 import { bindPerChain } from './runtime/bound.js'
 import type { Imports } from './mod.js'
 
-type ChainStorage = { getStore(): Imports | undefined; enterWith(imports: Imports): void }
+type ChainStorage<Store> = { getStore(): Store | undefined; enterWith(store: Store): void; run<Result>(store: Store, run: () => Result): Result; exit<Result>(run: () => Result): Result }
 
-declare const process: { getBuiltinModule(name: 'node:async_hooks'): { readonly AsyncLocalStorage: new () => ChainStorage } }
+declare const process: { getBuiltinModule(name: 'node:async_hooks'): { readonly AsyncLocalStorage: new <Store>() => ChainStorage<Store> } }
 
-const chains = new (process.getBuiltinModule('node:async_hooks').AsyncLocalStorage)()
+const { AsyncLocalStorage } = process.getBuiltinModule('node:async_hooks')
+
+const chains = new AsyncLocalStorage<Imports>()
+
+type CmodCallMark = { isInside: boolean }
+
+const insideCmodCall = new AsyncLocalStorage<CmodCallMark>()
 
 bindPerChain({ get: () => chains.getStore(), enter: (imports) => chains.enterWith(imports) })
 
@@ -109,7 +117,7 @@ export type TestOptions<State extends object, Declared extends Options = Options
 
 type Placed<Payload> = Omit<Payload, keyof Placement> & Partial<Placement>
 
-type MessageBefore = Exclude<BeforeName, 'SubagentStart' | 'TurnEnd' | 'ContextEnd'>
+type MessageBefore = Exclude<BeforeName, 'SubagentStart' | 'TurnEnd' | 'ContextEnd' | 'Mail'>
 
 type DraftOf<Name extends MessageBefore> = Omit<Extract<MessageDraft, { readonly type: (typeof sessionEvents)[Name] }>, 'type'>
 
@@ -121,6 +129,7 @@ export type Raise = {
   beforeSubagentStart(subagent: { readonly title: string; readonly agentType?: string; readonly model?: string }): Promise<AnswerOf<'SubagentStart'> | undefined>
   beforeTurnEnd(ending?: Pick<Turn, 'answer' | 'failure'>): Promise<AnswerOf<'TurnEnd'> | undefined>
   beforeContextEnd(options?: { readonly task?: SubagentId }): Promise<AnswerOf<'ContextEnd'> | undefined>
+  beforeMail(mail?: Partial<Mail>): Promise<AnswerOf<'Mail'> | undefined>
 } & {
   readonly [Name in ProcessName as `on${Name}`]: (payload: Placed<ProcessPayload[Name]>) => Promise<void>
 } & {
@@ -196,9 +205,18 @@ export function testMod<State extends object, Declared extends Options = Options
   let toolUses = 0
   let slotDraws = 0
   fake.claude.session.id = async () => answeredId
-  fake.claude.session.info = async () => ({ transcriptPath: `/test/transcripts/${answeredId}.jsonl` })
+  const readInfo = fake.claude.session.info
+  fake.claude.session.info = async () => ({ ...(await readInfo()), transcriptPath: `/test/transcripts/${answeredId}.jsonl` })
   fake.claude.session.root = async () => projectRoot
   fake.claude.session.cwd = async () => cwd
+  const asCmodPlugin = <Result>(run: () => Result): Result => {
+    if (name === cmodPluginName) return run()
+    const mark = { isInside: true }
+    const result = insideCmodCall.run(mark, run)
+    const lift = () => void (mark.isInside = false)
+    void Promise.resolve(result).then(lift, lift)
+    return result
+  }
   const conversations = fakeSessions({
     callTool: (args) => fake.claude.agent.call(args),
     listAgents: () => fake.fakes.agent.list?.() ?? Promise.resolve([]),
@@ -206,6 +224,7 @@ export function testMod<State extends object, Declared extends Options = Options
     cwd: () => cwd,
     given: options.sessions ?? [],
     decide: (event, change) => decide()(event, change),
+    invalidateOffers: (agentIds, breakPromptCache) => offers.invalidateOffers(agentIds, breakPromptCache),
     changed: (session, part) => fake.serve.routing.changed({ session, part }),
     push: (mod, session, change) => {
       if (mod !== name) return
@@ -345,10 +364,11 @@ export function testMod<State extends object, Declared extends Options = Options
   const servedParts = serveParts({ claude: cmodClaude, router: cmodBeneath, report: reportPart, tellRefusedPress, widgets: { update: (mod, update) => void widgetsOf().then((served) => served.update(mod, update)) }, parts, tellStylers: () => undefined, tellUi: () => undefined, tellProviders: (names) => void Promise.all(names.map((named) => served.providersChanged(named))).catch(report) })
   servedParts.apply((_mod, requests) => applyRequests(requests))
   const after: Claude['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
+  const replies = createReplies(after)
   const report = (error: unknown) => reportPart('interfaces', 'A provider listener failed', error)
   const sessionMods = new Map<string, Providers>()
   const served = fake.serve.connect({
-    tell: (_caller, heard) => new Promise((resolve) => fake.claude.clock.after(0, () => resolve(callMod(interfaceMethods.heard, heard)))),
+    tell: (_caller, heard, signal) => replies.ask(name, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => fake.claude.clock.after(0, () => resolve(asCmodPlugin(() => callMod(interfaceMethods.heard, { ...heard, replyTo })))))),
     sessionCode: (named) => [...(provides.includes(named) ? [name] : []), ...[...sessionMods].filter(([, each]) => each.provided().includes(named)).map(([mod]) => mod)],
     device: async () => {
       const { id, name: deviceName } = await fake.claude.device.read()
@@ -417,6 +437,11 @@ export function testMod<State extends object, Declared extends Options = Options
   }
   const dependencies = fakeDependencies(name, options.dependencies ?? {}, conversations, served, sessionMods)
   fake.fakes.cmod.call = async (call) => {
+    if (insideCmodCall.getStore()?.isInside === true) throw new Error(didNotAnswer(call.to))
+    if (call.to === cmodPluginName && call.method === conversationMethods.reply) {
+      replies.take(name, call.input)
+      return null
+    }
     if (call.to !== cmodPluginName || call.method !== partMethods.changed) return dependencies(call)
     const { requests, isAsked, ...listing } = call.input as PartsUpdate
     const isHeld = isAsked === true && requests !== undefined && servedParts.update(name, { requests, isAsked })
@@ -526,8 +551,12 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const cmodPlugin = createRouter()
   const askMod = async (event: BeforeEvent, change: SessionChange, signal?: AbortSignal) => {
-    const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
-    return calledAnswer(cmodPluginName, await lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal))
+    const process = event === Mail ? conversations.process() : undefined
+    const ask = async (replyTo?: string) => {
+      const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), ...(replyTo === undefined ? {} : { replyTo }) }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
+      return calledAnswer(cmodPluginName, await asCmodPlugin(() => lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal)))
+    }
+    return event === Mail ? replies.ask(name, conversationMethods.before, longestMs + callDeadline.ms, signal, ask) : ask()
   }
   const decide =
     (cancel?: AbortSignal): Decide =>
@@ -535,7 +564,7 @@ export function testMod<State extends object, Declared extends Options = Options
       foldBefore(event, change, [(latest) => askMod(event, latest, cancel)], (error) => {
         if (cancel?.aborted !== true) fake.claude.ui.log(`cmod: passed the ${event} on without ${name}'s answer: ${messageOf(error)}`, { to: 'debug' })
       })
-  installBefore({
+  const offers = installBefore({
     claude: fake.claude,
     router: cmodPlugin,
     hooks: {
@@ -545,6 +574,8 @@ export function testMod<State extends object, Declared extends Options = Options
       failedBefore: () => undefined,
     },
   })
+
+  const fromCmodPlugin = <Result,>(event: RoutedEvent, input: unknown, run: () => Promise<Result>): Promise<Result> => (event === 'cmod.call' && (input as { readonly caller?: string }).caller === cmodPluginName && (input as { readonly method?: string }).method === conversationMethods.before ? asCmodPlugin(run) : run())
 
   const route = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventResult<N>> => {
     await start()
@@ -559,7 +590,7 @@ export function testMod<State extends object, Declared extends Options = Options
     const origin = (input as { readonly origin?: { readonly kind?: string; readonly name?: string } }).origin
     const isOwnRaise = event === 'prompt.submit' && origin?.kind === 'plugin' && origin.name === name
     if (event === 'cmod.call' && (input as Args<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventResult<N>
-    const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal)), signal)
+    const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal))), signal)
     await fake.settle()
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)
     return answer
@@ -781,7 +812,7 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const raise = Object.fromEntries([
     ...beforeEvents
-      .filter((named) => named !== 'SubagentStart' && named !== 'TurnEnd' && named !== 'ContextEnd')
+      .filter((named) => named !== 'SubagentStart' && named !== 'TurnEnd' && named !== 'ContextEnd' && named !== 'Mail')
       .map((named) => [`before${named}`, async (draft: { readonly output?: unknown }, placed?: { readonly task?: SubagentId }) => {
         await start()
         const isResult = named === 'ToolResult'
@@ -791,6 +822,10 @@ export function testMod<State extends object, Declared extends Options = Options
     ['beforeSubagentStart', async ({ title, agentType = 'general-purpose', model }: { readonly title: string; readonly agentType?: string; readonly model?: string }) => {
       await start()
       return asked(SubagentStart, { type: SubagentStart, task: { id: unsavedTask, title, agentType, openedBy: '', openedAt: new Date().toISOString(), context: conversations.place().context, ...(model === undefined ? {} : { model }) } })
+    }],
+    ['beforeMail', async (mail: Partial<Mail> = {}) => {
+      await start()
+      return asked(Mail, { type: Mail, mail: { id: 1, session: sessionId, type: 'prompt', text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...mail } as unknown as Mail })
     }],
     ['beforeTurnEnd', async (ending: Pick<Turn, 'answer' | 'failure'> = {}) => {
       await start()

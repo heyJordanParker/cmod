@@ -16,6 +16,7 @@ import { callSummary, firstLine, messageOf, questionOf } from '../utils/text.js'
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
 import type { Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
+import { callDeadline, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
@@ -53,6 +54,59 @@ const devCommands = { reloadPlugins: 'reload-plugins', reloadSkills: 'reload-ski
 type DevCommand = (typeof devCommands)[keyof typeof devCommands]
 
 const carriedOn = (command: string) => `cmod ran /${command}. Carry on with the work from before it.`
+
+type Reply = { readonly replyTo: string; readonly value?: unknown; readonly error?: string }
+
+type Expected = { readonly mod: string; reply?: Reply; settle?: (reply: Reply) => void }
+
+export type Replies = {
+  ask(mod: string, method: string, ms: number, cancel: AbortSignal | undefined, call: (replyTo: string) => Promise<unknown>): Promise<unknown>
+  take(caller: string | undefined, input: unknown): void
+}
+
+export const isReplying = (answer: unknown) => isObject(answer) && answer['isReplying'] === true
+
+export function createReplies(after: Claude['clock']['after']): Replies {
+  const expected = new Map<string, Expected>()
+  const waited = (slot: Expected, mod: string, method: string, ms: number, cancel: AbortSignal | undefined) => {
+    let timer: { cancel(): void } | undefined
+    let stop: () => void = () => undefined
+    return new Promise<Reply>((resolve, reject) => {
+      timer = after(ms, () => reject(new Error(`${mod} did not reply to ${method} within ${ms / 1000} s.`)))
+      stop = () => reject(cancel?.reason)
+      if (cancel?.aborted === true) stop()
+      else cancel?.addEventListener('abort', stop, { once: true })
+      slot.settle = resolve
+    }).finally(() => {
+      timer?.cancel()
+      cancel?.removeEventListener('abort', stop)
+    })
+  }
+  return {
+    async ask(mod, method, ms, cancel, call) {
+      const replyTo = globalThis.crypto.randomUUID()
+      const slot: Expected = { mod }
+      expected.set(replyTo, slot)
+      try {
+        const answered = await call(replyTo)
+        if (!isReplying(answered)) return answered
+        const reply = slot.reply ?? (await waited(slot, mod, method, ms, cancel))
+        if (reply.error !== undefined) throw new Error(reply.error)
+        return reply.value ?? null
+      } finally {
+        expected.delete(replyTo)
+      }
+    },
+    take(caller, input) {
+      if (!isObject(input) || typeof input['replyTo'] !== 'string') throw new Error('cmod:reply takes { replyTo, value } or { replyTo, error }.')
+      const slot = expected.get(input['replyTo'])
+      if (slot === undefined || slot.mod !== caller) return
+      const reply: Reply = { replyTo: input['replyTo'], ...(input['value'] === undefined ? {} : { value: input['value'] }), ...(typeof input['error'] === 'string' ? { error: input['error'] } : {}) }
+      if (slot.settle === undefined) slot.reply = reply
+      else slot.settle(reply)
+    },
+  }
+}
 
 export type Conversations = {
   answer(e: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): Promise<EventResult<'cmod.call'> | undefined>
@@ -96,7 +150,7 @@ export function serveConversations({
   keepsConnecting = true,
   sessionCode = () => [],
   provider,
-  tell = (caller, heard) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: heard })))),
+  tell: toldBy,
 }: {
   readonly claude: Claude
   readonly router: Router
@@ -112,6 +166,8 @@ export function serveConversations({
   const folder = dataFolder(store, cmodPluginName)
   const goals = `${folder}/goals`
   const listeners = `${folder}/listeners`
+  const replies = createReplies((ms, run) => claude.clock.after(ms, run))
+  const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } }))))))
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
   const watched = new Map<string, Watch>()
@@ -667,12 +723,17 @@ export function serveConversations({
     return [...new Map(own.map((each) => [each.mod, { mod: each.mod, list: each.list }])).values()]
   }
 
-  const askHere = async (mod: string, event: BeforeEvent, change: SessionChange) =>
-    claude.cmod.call({ to: mod, method: conversationMethods.before, input: { session, event, change, isInProject: true } }).catch((error: unknown) => {
+  const waitsFor = (list: readonly Listened[], event: BeforeEvent) => Math.max(...list.filter((listened) => listened.event === event).map(({ timeoutMs = listenerMs }) => timeoutMs)) + callDeadline.ms
+
+  const askHere = async ({ mod, list }: Decider, event: BeforeEvent, change: SessionChange, cancel: AbortSignal | undefined, process: SessionData['process']) => {
+    const input = { session, event, change, isInProject: true, ...(process === undefined ? {} : { process }) }
+    const asked = event === Mail ? replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } })) : claude.cmod.call({ to: mod, method: conversationMethods.before, input })
+    return asked.catch((error: unknown) => {
       if (!isNotInstalled(mod, error)) throw error
       forgetMod(mod)
       return undefined
     })
+  }
 
   const refuses = (decider: Decider, event: BeforeEvent, change: SessionChange | undefined) => {
     if (!beforeAnswerKeys[event].includes('refuse')) return false
@@ -691,12 +752,12 @@ export function serveConversations({
     return refusing === undefined ? undefined : { refuse: `${refusing.mod}: ${error.message}` }
   }
 
-  const decide = (cancel?: AbortSignal): Decide => {
+  const decide = (cancel?: AbortSignal, process?: SessionData['process']): Decide => {
     return (event, change) =>
       foldBefore(
         event,
         change,
-        deciders(event).map((decider) => async (latest: SessionChange) => (cancel?.aborted === true ? undefined : askHere(decider.mod, event, latest))),
+        deciders(event).map((decider) => async (latest: SessionChange) => (cancel?.aborted === true ? undefined : askHere(decider, event, latest, cancel, process))),
         (error) => {
           if (cancel?.aborted !== true) report(`before:${event}`, `Passed the ${event} on without a mod's answer`, error)
         },
@@ -713,7 +774,7 @@ export function serveConversations({
   }
   router.add('session.compact', recordCompaction, (e, _error, next) => recordCompaction(e, next))
 
-  installBefore({
+  const offers = installBefore({
     claude,
     router,
     hooks: {
@@ -1018,7 +1079,10 @@ export function serveConversations({
       else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : submitMail(text))
       return null
     }
-    if (action === 'askMail') return askMail((input as { readonly mail: Mail }).mail)
+    if (action === 'askMail') {
+      const { mail, process } = input as { readonly mail: Mail; readonly process?: SessionData['process'] }
+      return askMail(mail, process)
+    }
     if (action === 'tellMail') {
       dispatch([{ type: Mail, mail: (input as { readonly mail: Mail }).mail }])
       return null
@@ -1084,8 +1148,8 @@ export function serveConversations({
     return answer
   }
 
-  const askMail = async (mail: Mail) => {
-    const answer = (await wants(Mail)) ? await decide()(Mail, { type: Mail, mail }) : undefined
+  const askMail = async (mail: Mail, process: SessionData['process']) => {
+    const answer = (await wants(Mail)) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined
     return answer === undefined ? null : { ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.session === undefined ? {} : { session: answer.session }), ...(answer.refuse === undefined ? {} : { refuse: answer.refuse }) }
   }
 
@@ -1118,6 +1182,8 @@ export function serveConversations({
     const turn = typeof task === 'string' ? conversation.state.taskTurns[task] : conversation.state.turn
     return turn === undefined ? [] : [turn]
   }
+
+  const openSubagents = (): string[] => Object.values(conversation.state.tasks).filter((task) => task.closedAt === undefined).map((task) => task.id)
 
   const liveTasks = (): TaskData[] =>
     Object.values(conversation.state.tasks).map((task) => ({
@@ -1262,6 +1328,14 @@ export function serveConversations({
       const list = Array.isArray(request['subscriptions']) ? (request['subscriptions'] as readonly Listened[]) : []
       watch(caller, target, list)
       await saveListeners()
+      return null
+    },
+    async [conversationMethods.reply](request, caller) {
+      replies.take(caller, request)
+      return null
+    },
+    async [conversationMethods.invalidateOffers](request) {
+      offers.invalidateOffers(openSubagents(), request['breakPromptCache'] === true)
       return null
     },
     async [conversationMethods.act](request, caller) {

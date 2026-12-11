@@ -4,6 +4,27 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.2.0] - 2026-12-11
+
+### Added
+
+- A mod that provides `cmod/Board` takes posts and tasks on its own channels, such as `board.post('inbox:review', ...)`. Before, a channel with a `:` was refused. A channel no mod provides refuses the write with `No mod named <mod> provides cmod/Board, so nothing holds <channel>.`
+- A `beforeMail` listener and every `board` listener may await any cmod call, such as `sessions.get`, `sessions.start({ fork })`, or `board.post`. So a listener can fork a busy session and redirect its mail there with `{ session: fork.id }`. Before, every awaited call failed with `cmod did not answer in time`, because Claude Code skips cmod while cmod's own call to the mod runs. A listener of a before point Claude Code raises during a turn, such as `beforeToolCall`, still answers inside Claude Code's hook and cannot await a cmod call.
+- `tested.raise.beforeMail({ text, from })` asks a mod's `beforeMail` listeners in a test.
+- `sessions.current.invalidateOffers()` makes Claude Code ask `beforeOffer` again for the main agent and each running subagent. With `{ breakPromptCache: true }`, the new tool list reaches each agent at its next request, so a tool a mode switch refused leaves the list and ToolSearch at once. Without it, the change waits for the agent's next new thread or compaction.
+- `cmod board read`, `tasks`, `inbox`, and `schedules` take `--store <folder> --device <id>` to read another computer's Board from its files, such as a copy of an offline computer's cmod store. The read fires no schedule and writes nothing.
+- A program on this computer that answers `cmod/Sessions` `session(id)` decides which computer holds a session, so only that computer fires the session's Board schedules. A rejection other than `NotHeld` leaves the holder unknown, and the schedules wait. Before, a computer that woke with an old copy of a transcript fired the schedules too.
+
+### Fixed
+
+- `sessions.current.process` reads `running` inside `beforeMail` for the mail right behind a delivered prompt. Before, it read `null`.
+- `sessions.current.agentType` reads the agent the session runs as from the mod's start, after `/reload-plugins` too. Before, it stayed undefined until a SessionStart that a reload never raises.
+- A tool call `beforeOffer` refuses is refused with the mod's reason. Before, Claude Code 2.1.345 asked `beforeOffer` at the call too, so a refusal at the call read as a tool Claude Code could not find.
+- Ctrl+C while cmod waits for a lock always ends with `Cancelled`. Before, a Ctrl+C that landed just before cmod checked the lock's holder failed with `The operation was aborted`.
+- `cmod sessions read messages` reads mail Claude Code held until a turn ended. Claude Code 2.1.345 releases such a note as plain strings, which read as an empty message.
+- `cmod sessions list` lists a session that started with a typed command, such as `/prompt-audit rules/`, and titles it with the command. Before, it left the session out.
+- The Board deletes the `local.db` that cmod 19 left in `board/` in the cmod store.
+
 ## [20.1.0] - 2026-12-11
 
 ### Added

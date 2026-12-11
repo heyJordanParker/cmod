@@ -281,7 +281,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       titleOf,
       folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
       wake: ({ session, text }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text }),
-      holds: async (session) => runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || hasTranscript(SessionId.parse(session), ''),
+      holds: async (session) => runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), '')),
       forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(session))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
     },
     peers: () => boardPeers(),

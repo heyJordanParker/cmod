@@ -1079,7 +1079,7 @@ test("a cmod plugin that restarts mid-session keeps telling a mod what the provi
   await again.call(interfaceMethods.tell, { interface: 'other/Thing', event: 'Change', payload: { count: 2 } }, 'other')
   await again.fake.settle()
 
-  expect(after.heard).toEqual([{ to: 'demo', input: { id: 'other/Thing#1', payload: { count: 1 } } }])
+  expect(after.heard).toEqual([{ to: 'demo', input: { id: 'other/Thing#1', payload: { count: 1 }, replyTo: expect.any(String) } }])
   expect(again.heard).toEqual([])
 })
 
@@ -1684,7 +1684,7 @@ test("the cmod plugin tells a mod's cmod/Providers listener of its own session w
   plugin.served.tellProviders(['rulebook/Rules'])
   await settled(plugin)
 
-  expect(heard).toEqual([{ to: 'modes', input: { id: 'cmod/Providers#1', payload: { interface: 'rulebook/Rules', device: { id: testDevice.id, name: testDevice.name } } } }])
+  expect(heard).toEqual([{ to: 'modes', input: { id: 'cmod/Providers#1', payload: { interface: 'rulebook/Rules', device: { id: testDevice.id, name: testDevice.name } }, replyTo: expect.any(String) } }])
 })
 
 test("a mod's action on another running session reaches that session through cmod serve, and the session's answer resolves it", async () => {
@@ -2702,6 +2702,69 @@ test("the cmod plugin answers the askMail act with what a mod's beforeMail answe
 
   expect(await ask()).toEqual({ value: { session: 'fork', text: 'Rerun the deploy, please.' } })
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: arrivedMail } } }])
+})
+
+async function askingMailOf(listened: { readonly timeoutMs?: number }, answer: (call: { readonly input: unknown }, reply: (input: object) => Promise<unknown>) => unknown) {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const timers: { readonly ms: number; readonly fire: () => void }[] = []
+  tested.fakes.clock.after = (ms, fire) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  const asked: { readonly input: unknown }[] = []
+  let isAnswered: () => void = () => undefined
+  const answered = new Promise<void>((resolve) => void (isAnswered = resolve))
+  const reply = (input: object) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.reply, input, caller: 'demo' } as never)
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method !== conversationMethods.before) return null
+    asked.push(call)
+    const given = answer(call, reply)
+    isAnswered()
+    return given
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail', ...listened }] }, caller: 'demo' } as never)
+  const ask = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'askMail', input: { mail: arrivedMail, process: { status: 'running' } } }, caller: 'cmod' } as never)
+  const waiting = async () => {
+    await answered
+    await tested.settle()
+  }
+  return { ask, reply, asked, timers, waiting }
+}
+
+const replyToOf = (asked: readonly { readonly input: unknown }[]) => asked.map(({ input }) => (input as { readonly replyTo: string }).replyTo)[0] as string
+
+test('a mod on an older core answers cmod:before in the call, and the cmod plugin uses that answer', async () => {
+  const { ask, asked } = await askingMailOf({}, () => ({ session: 'fork' }))
+
+  expect(await ask()).toEqual({ value: { session: 'fork' } })
+  expect(asked).toMatchObject([{ input: { event: 'mail', process: { status: 'running' }, replyTo: expect.any(String) } }])
+})
+
+test('the cmod plugin waits for the reply of a mod that answers isReplying, and uses what it replies', async () => {
+  const { ask, reply, asked, waiting } = await askingMailOf({}, () => ({ isReplying: true }))
+
+  const answered = ask()
+  await waiting()
+  await reply({ replyTo: replyToOf(asked), value: { session: 'fork' } })
+
+  expect(await answered).toEqual({ value: { session: 'fork' } })
+})
+
+test('the cmod plugin uses a reply that arrives before the mod answered the call', async () => {
+  const { ask } = await askingMailOf({}, ({ input }, reply) => {
+    void reply({ replyTo: (input as { readonly replyTo: string }).replyTo, value: { text: 'Rerun it.' } })
+    return { isReplying: true }
+  })
+
+  expect(await ask()).toEqual({ value: { text: 'Rerun it.' } })
+})
+
+test('a mod that never replies leaves the mail delivered as it was once its listener timeout and the call deadline pass', async () => {
+  const { ask, timers, waiting } = await askingMailOf({ timeoutMs: 5000 }, () => ({ isReplying: true }))
+
+  const answered = ask()
+  await waiting()
+  timers.find(({ ms }) => ms === 35_000)?.fire()
+
+  expect(await answered).toEqual({ value: null })
 })
 
 test('the cmod plugin tells the mods that listen to mail each step of it a tellMail act carries', async () => {

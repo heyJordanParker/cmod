@@ -798,6 +798,17 @@ test('sessions leaves out a session no one prompted, and lists one whose first p
   expect(await json(home, 'list', '--project', project)).toEqual([late])
 })
 
+test('sessions lists a session the person started with a slash command, titled with the command', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const typed = { type: 'user', uuid: 'c1', timestamp: at(1), cwd: project, rowSource: 'local', message: { role: 'user', content: '<command-message>prompt-audit</command-message>\n<command-name>/prompt-audit</command-name>\n<command-args>rules/</command-args>' } }
+  const output = { type: 'user', uuid: 'c2', timestamp: at(2), cwd: project, message: { role: 'user', content: '<local-command-stdout>Audited 3 files</local-command-stdout>' } }
+  await writeFiles(home, { [`${projectFolder(project)}/audit.jsonl`]: lines([typed]), [`${projectFolder(project)}/printed.jsonl`]: lines([output]) })
+  await indexed(home)
+
+  expect(await json(home, 'list', '--project', project)).toMatchObject([{ id: 'audit', title: '/prompt-audit rules/' }])
+})
+
 test('the numbered index files of an older cmod are deleted, and the index is history.sqlite at its version', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
@@ -810,7 +821,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(23)
+  expect(version).toBe(24)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -826,12 +837,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 24')
+  newer.exec('pragma user_version = 25')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 24, and this cmod reads version 23. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 25, and this cmod reads version 24. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {

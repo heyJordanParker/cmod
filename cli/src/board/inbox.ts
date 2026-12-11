@@ -30,7 +30,7 @@ type Reader = {
 
 export type Inbox = ReturnType<typeof createInbox>
 
-export function createInbox({ store, now, logs, authorOf }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author }) {
+export function createInbox({ store, now, logs, authorOf, write = appendLines }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void> }) {
   const folder = join(store, 'inbox')
   const readers = new Map<string, Reader>()
 
@@ -99,7 +99,7 @@ export function createInbox({ store, now, logs, authorOf }: { readonly store: st
 
   const append = async (reader: Reader, entries: readonly ReaderEntry[]) => {
     for (const entry of entries) fold(reader, entry)
-    await appendLines(fileOf(reader.actor), entries)
+    await write(fileOf(reader.actor), entries)
   }
 
   const readerOf = (actor: string) => {

@@ -1,12 +1,14 @@
+import { rm } from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import type { BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite } from '@cmodjs/core/src/mod.js'
+import { join } from 'node:path'
+import type { BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listed } from '@cmodjs/core/src/utils/text.js'
 import { createLocalBoard, type LocalBoard } from './engine.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
-import { holderKey, holderOf, isId, type Holder } from './ids.js'
+import { holderKey, holderOf, isId, isModChannel, type Holder } from './ids.js'
 import type { BoardEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
@@ -46,19 +48,62 @@ type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>
 
 type Proof = { readonly epoch: number; readonly token: string }
 
+const olderBoardFiles = ['local.db', 'local.db-wal', 'local.db-shm']
+
 const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inboxItems', 'poll'])
 
 const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.min(value * 1000, waitMaxMs) : 0)
 
-export function openBoard(options: BoardOptions): ServedBoard {
-  const { store, now, after, sessions, report } = options
+const authorsOf = (titleOf: (session: string) => string | undefined) => {
   const owner = userInfo().username
-  const authorOf = (actor: string): Author => {
+  return (actor: string): Author => {
     const session = sessionOfActor(actor)
     if (session === undefined) return { kind: 'person', handle: owner, name: owner, avatar: null }
     const handle = session.slice(0, 8)
-    return { kind: 'agent', handle, name: sessions.titleOf(session) ?? handle, avatar: null }
+    return { kind: 'agent', handle, name: titleOf(session) ?? handle, avatar: null }
   }
+}
+
+export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
+
+export async function readBoard(options: { readonly store: string; readonly device: string; readonly now?: () => number }): Promise<ReadBoard> {
+  const { store, device } = options
+  const now = options.now ?? Date.now
+  const after = () => undefined
+  const authorOf = authorsOf(() => undefined)
+  const engine = createLocalBoard({ store, device, now, after, authorOf, onWrite: async () => undefined })
+  const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, write: async () => undefined })
+  const scheduler = createScheduler({
+    store,
+    board: engine,
+    now,
+    after,
+    authorOf,
+    holds: async () => false,
+    forbids: async () => null,
+    run: runInShell,
+    onFail: (_schedule, error) => {
+      throw error
+    },
+  })
+  await engine.open()
+  await inbox.open()
+  await scheduler.open()
+  return {
+    thread: async (as, id, range) => engine.thread(as, id, range),
+    threads: async (as, query) => engine.threads(as, query),
+    tasksList: async (as, query) => engine.tasksList(as, query),
+    inboxItems: async (as, query) => {
+      const page = await inbox.items(byOf(as).actor, query)
+      return { items: page.items, older: page.older, unread: page['unread'] ?? 0 }
+    },
+    schedules: async (_as, query) => scheduler.schedules(query),
+  }
+}
+
+export function openBoard(options: BoardOptions): ServedBoard {
+  const { store, now, after, sessions, report } = options
+  const authorOf = authorsOf(sessions.titleOf)
   const waiters = new Set<() => void>()
   const sessionsOpened = new Map<string, Promise<void>>()
   const openSession = (session: string): Promise<void> => {
@@ -107,6 +152,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, onWrite: heard })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
+    for (const left of olderBoardFiles) await rm(join(store, 'board', left), { force: true })
     await engine.open()
     await inbox.open()
     await scheduler.open()
@@ -375,6 +421,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const methods: Methods = {
     post: async (as, channel, given) => {
       const input = await writtenInput(as, 'post', channel as string, given)
+      if (isModChannel(channel as string)) return onHolder(channel as string, 'post', [as, channel, input])
       const wake = wakeOf(input)
       return wake === undefined ? local.post(as, channel, input) : onSessionHolder(wake, 'post', [as, channel, input], () => engine.post(as as string | null, channel as string, input))
     },
@@ -396,6 +443,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     threads: threadsMerged,
     tasksCreate: (as, target, input) => {
       if (typeof target === 'object' && target !== null) return onHolder((target as { readonly re: string }).re, 'tasksCreate', [as, target, input])
+      if (isModChannel(target as string)) return onHolder(target as string, 'tasksCreate', [as, target, input])
       const wake = wakeOf(input)
       return wake === undefined ? local.tasksCreate(as, target, input) : onSessionHolder(wake, 'tasksCreate', [as, target, input], () => engine.tasksCreate(as as string | null, target as string, input))
     },

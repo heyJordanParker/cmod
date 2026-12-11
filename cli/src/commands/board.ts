@@ -6,6 +6,7 @@ import type { BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfacePro
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
+import { readBoard } from '../board/route.js'
 import { ifMissing } from '../files.js'
 import { withScript } from '../script.js'
 
@@ -51,6 +52,9 @@ Inbox:
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
+
+read, tasks, inbox, and schedules take --store <folder> --device <id>: they read the Board files of another
+computer's cmod store, as that computer's cmod serve named them, and write nothing.
 
 It acts as the session CLAUDE_CODE_SESSION_ID names, so a post shows that session
 as its author, and as you when the variable is not set. A profile is a session id.
@@ -101,6 +105,8 @@ const options = {
   snoozed: { type: 'boolean', default: false },
   last: { type: 'string' },
   timeout: { type: 'string' },
+  store: { type: 'string' },
+  device: { type: 'string' },
 } as const
 
 type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof options }>>['values']
@@ -235,8 +241,17 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   const as = process.env['CLAUDE_CODE_SESSION_ID'] || null
-  return withScript('board', process.cwd(), async (script) => {
-    const board = script.serve(boardInterface) as Served
+  if (values.store !== undefined) {
+    const [verb] = rest
+    const named = command === 'tasks' || command === 'inbox' ? `${command} ${verb ?? ''}`.trim() : command
+    const isRead = command === 'read' || command === 'schedules' || (command === 'tasks' && (verb === undefined || verb === 'list')) || (command === 'inbox' && verb === undefined)
+    if (!isRead) throw new Error(`--store reads a Board's files, so ${named} takes no --store.`)
+    if (values.device === undefined) throw new Error("--store reads another computer's Board, so name that computer with --device <id>.")
+    return reading(await readBoard({ store: resolve(values.store), device: values.device }) as Served)
+  }
+  return withScript('board', process.cwd(), (script) => reading(script.serve(boardInterface) as Served))
+
+  async function reading(board: Served): Promise<number> {
     const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${text}\n`)
     const [first, second] = rest
     switch (command) {
@@ -335,7 +350,7 @@ export async function run(argv: string[]): Promise<number> {
       default:
         throw new Error(`cmod board has no command ${command}.\n\n${help}`)
     }
-  })
+  }
 }
 
 async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {

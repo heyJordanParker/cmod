@@ -51,7 +51,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
       warn: (_id, text) => $.ui.log(text, { to: 'debug' }),
       notice: (toolUseId, text) => $.ui.notice(toolUseId, text),
       toast: (text, options) => $.ui.toast(text, options),
-      invalidate: (event) => $.ui.invalidate(event),
+      invalidate: (event, loop) => (loop === undefined ? $.ui.invalidate(event) : $.ui.invalidate(event, loop)),
       ask: (question, options) => $.ui.ask(question, options),
       open: (pane) => $.ui.open(pane),
       close: (pane) => $.ui.close(pane),

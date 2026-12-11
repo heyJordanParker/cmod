@@ -963,3 +963,42 @@ test("raise.beforeContextEnd asks about the session's compaction, or a subagent'
   await expect(tested.raise.beforeContextEnd({ task: SessionId.parse('task-missing') })).rejects.toThrow('demo has no subagent task-missing. Start it with tested.startSubagent.')
   expect(ending).toEqual([{ number: 2 }, { number: 1, task }])
 })
+
+test("every call a mod awaits inside the cmod plugin's own call to it reaches the bottom call, and one it starts after that call returned is answered", async () => {
+  const outcomes: string[] = []
+  const detached = deferred<string>()
+  const answered = deferred<void>()
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        sessions.current.beforeMail(async () => {
+          const { cmod, clock } = engineOf(mod).claude
+          const ask = () => cmod.call({ to: 'cmod', method: 'cmod:harnesses', input: {} }).then(() => 'answered', (error: unknown) => (error instanceof Error ? error.message : String(error)))
+          outcomes.push(await ask())
+          await new Promise<void>((resolve) => clock.after(0, resolve))
+          outcomes.push(await ask())
+          void answered.promise.then(ask).then(detached.resolve)
+          return undefined
+        })
+      },
+    }),
+  )
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await tested.settle()
+
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'demo', caller: 'cmod', method: 'cmod:before', input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: { id: 1, session: 'test-session', from: 'x', type: 'prompt', text: 'hi', asUser: false, sentAt: '2026-12-11T10:00:00.000Z', via: [] } } } } as never)
+  answered.resolve()
+
+  expect([...outcomes, await detached.promise]).toEqual(['cmod did not answer in time, so Claude Code went on without it.', 'cmod did not answer in time, so Claude Code went on without it.', 'answered'])
+})
+
+function deferred<Value>() {
+  let resolve!: (value: Value) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<Value>((ok, fail) => {
+    resolve = ok
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}

@@ -26,7 +26,7 @@ import { createInstaller, type Installer } from './installer.js'
 import { createOptions, MissingOptions } from './options.js'
 import { createRouter, unaborted, type Router, type RouterNext } from './router.js'
 import { conversationMethods, createSessionsClient, type SessionColor, type SessionsClient, type ToldMetadata } from './sessions.js'
-import type { SessionChange, TurnData } from '../session/conversation.js'
+import type { SessionChange, SessionData, TurnData } from '../session/conversation.js'
 import type { BeforeEvent } from '../session/session.js'
 import { matches } from '../utils/matcher.js'
 import { createState } from './state.js'
@@ -1156,7 +1156,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     client.follow(followed)
   }
   router.add('classic.SessionStart', async (e, next) => {
-    agentType = e.agent_id === undefined ? e.agent_type : agentType
+    agentType = e.agent_id === undefined ? (e.agent_type ?? agentType) : agentType
     const previous = followed?.id
     if (e.source === 'fork' && previous !== undefined && previous !== e.session_id) forkedFrom = SessionId.parse(previous)
     else if (e.session_id !== previous) {
@@ -1236,6 +1236,17 @@ async function createMod<State extends object, Declared extends Options>(definit
     client.redescribe(told)
     for (const { mod: to } of servedParts?.declared() ?? []) tellMetadata(to, told)
   })
+  const replyToAsk = async (ask: BeforeAsk, replyTo: string) => {
+    await new Promise<void>((resolve) => claude.clock.after(0, resolve))
+    const reply = await client.answerBefore(ask.session, ask.event, ask.change, new AbortController().signal, ask.process).then(
+      (value) => ({ replyTo, value: value ?? null }),
+      (error: unknown) => {
+        const refusal = client.failedBefore(ask.session, ask.event, ask.change, error instanceof Error ? error : new Error(messageOf(error)))
+        return refusal === undefined ? { replyTo, error: messageOf(error) } : { replyTo, value: refusal }
+      },
+    )
+    await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.reply, input: reply }).catch((error: unknown) => report({ id: 'cmod:reply', message: 'Could not send the cmod plugin the answer of a listener', error }))
+  }
   router.add('cmod.call', async (e, next) => {
     if (e.to !== definition.name) return next(e)
     const call = e as typeof e & { readonly caller?: string }
@@ -1255,7 +1266,11 @@ async function createMod<State extends object, Declared extends Options>(definit
     const forProvider = call.caller === undefined ? undefined : provided.answer(e.method, e.input ?? {}, call.caller, next.signal)
     if (forProvider !== undefined) return { value: await forProvider }
     const ask = beforeAskOf(call)
-    if (ask !== undefined) return { value: (await client.answerBefore(ask.session, ask.event, ask.change, next.signal)) ?? null }
+    if (ask?.replyTo !== undefined) {
+      void replyToAsk(ask, ask.replyTo)
+      return { value: { isReplying: true } }
+    }
+    if (ask !== undefined) return { value: (await client.answerBefore(ask.session, ask.event, ask.change, next.signal, ask.process)) ?? null }
     if (e.method === partMethods.changed && call.caller !== undefined && servedParts !== undefined) {
       const update = e.input as PartsUpdate
       if (update.parts !== undefined && conversations !== undefined) {
@@ -1313,6 +1328,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   await failsAs('its options did not load', () => modOptions.load(root))
   const missing = modOptions.missing
   if (missing.length > 0) throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key))
+  agentType = await failsAs('its session info did not load', async () => (await claude.session.info()).agentType)
   await failsAs('the details of its session did not load', () => followCurrent(session, undefined))
   const returned = await failsAs('its setup function threw', () => definition.setup(mod))
   api = apiOf(definition.name, returned)
@@ -1335,7 +1351,7 @@ function checkedMs(name: string, subject: string, ms: number): number {
   return ms
 }
 
-type BeforeAsk = { readonly session: SessionId; readonly event: BeforeEvent; readonly change: SessionChange }
+type BeforeAsk = { readonly session: SessionId; readonly event: BeforeEvent; readonly change: SessionChange; readonly process?: SessionData['process']; readonly replyTo?: string }
 
 function beforeAskOf(call: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): BeforeAsk | undefined {
   return call.method === conversationMethods.before && call.caller === cmodPluginName ? (call.input as BeforeAsk) : undefined

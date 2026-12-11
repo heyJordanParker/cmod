@@ -9,6 +9,7 @@ import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { Message, messagesOf, rowOfLine, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import { Note } from '@cmodjs/core/src/session/context/turn/message/note.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
+import { Command } from '@cmodjs/core/src/session/context/turn/message/command.js'
 import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
@@ -60,7 +61,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 23
+const indexVersion = 24
 
 const parseVersion = 1
 
@@ -752,6 +753,10 @@ function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
   if (row?.model !== undefined && row.type === 'assistant') summary.model = row.model
   if (row?.type !== 'user') return
   for (const message of messagesOf(row, false)) {
+    if (message.type === Command && message.name !== '') {
+      summary.isPrompted = 1
+      if (summary.title === '') summary.title = `${message.name} ${message.args}`.trim()
+    }
     if (message.type !== Prompt) continue
     summary.isPrompted = 1
     if (summary.title === '' && message.from.type === Person) summary.title = firstLine(message.text)

@@ -16,8 +16,7 @@ export function formatId(holder: Holder, seq: number): string {
 }
 
 export function holderOf(id: string): Holder {
-  const colon = id.indexOf(':')
-  if (colon > 0) return { kind: 'provider', mod: id.slice(0, colon) }
+  if (isModChannel(id)) return { kind: 'provider', mod: id.slice(0, id.indexOf(':')) }
   const dash = id.lastIndexOf('-')
   const key = id.slice(0, dash)
   if (dash <= 0 || !/^[0-9a-z]+$/.test(id.slice(dash + 1))) throw new Error(`${id} is no Board id: an id is <holder>-<number>, or <mod>:<id> for a mod's channel.`)
@@ -27,3 +26,5 @@ export function holderOf(id: string): Holder {
 export const seqOf = (id: string): number => Number.parseInt(id.slice(id.lastIndexOf('-') + 1), 36)
 
 export const isId = (text: string): boolean => /^[0-9a-f]{8}-[0-9a-z]+$|^[0-9a-f-]{36}-[0-9a-z]+$|^[a-z0-9-]+:/.test(text)
+
+export const isModChannel = (channel: string): boolean => channel.indexOf(':') > 0

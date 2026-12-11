@@ -25,7 +25,7 @@ export type Fakes = {
   config: { list?: Claude['config']['list'] }
   command: { list?: Claude['command']['list']; run?: Claude['command']['run'] }
   ui: { ask?: Claude['ui']['ask']; open?: Claude['ui']['open']; scroll?: Claude['ui']['scroll']; copy?: Claude['ui']['copy']; focus?: Claude['ui']['focus'] }
-  session: { messages?: Claude['session']['messages']; append?: Claude['session']['append']; send?: Claude['session']['send']; surfaces?: Claude['session']['surfaces']; isInteractive?: Claude['session']['isInteractive']; usage?: Claude['session']['usage'] }
+  session: { messages?: Claude['session']['messages']; append?: Claude['session']['append']; send?: Claude['session']['send']; surfaces?: Claude['session']['surfaces']; isInteractive?: Claude['session']['isInteractive']; usage?: Claude['session']['usage']; info?: Claude['session']['info'] }
   prompt: { submit?: Claude['prompt']['submit'] }
   model: { complete?: Claude['model']['complete'] }
   agent: { list?: Claude['agent']['list']; spawn?: Claude['agent']['spawn'] }
@@ -163,7 +163,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       warn: (_id, text) => void shown.debug.push(text),
       notice: () => undefined,
       toast: (...args) => void calls.push({ call: 'ui.toast', args }),
-      invalidate: (event) => void calls.push({ call: 'ui.invalidate', args: [event] }),
+      invalidate: (event, loop) => void calls.push({ call: 'ui.invalidate', args: loop === undefined ? [event] : [event, loop] }),
       ask: rejected('ui.ask', () => fakes.ui.ask),
       open: async (pane) => {
         calls.push({ call: 'ui.open', args: [pane] })
@@ -249,7 +249,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       surfaces: () => fakes.session.surfaces?.() ?? Promise.resolve(['terminal']),
       isInteractive: () => fakes.session.isInteractive?.() ?? Promise.resolve(true),
       version: async () => '2.1.317',
-      info: async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl' }),
+      info: () => fakes.session.info?.() ?? Promise.resolve({ transcriptPath: '/test/transcripts/test-session.jsonl' }),
       messages: rejected('session.messages', () => fakes.session.messages as ((args?: unknown) => Promise<unknown>) | undefined) as Claude['session']['messages'],
       append: rejected('session.append', () => fakes.session.append ?? appendNote),
       send: rejected('session.send', () => fakes.session.send ?? (async () => ({ isDelivered: true as const }))),

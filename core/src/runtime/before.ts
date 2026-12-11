@@ -69,8 +69,11 @@ export function relayOf(e: Frozen<Args<'session.receive'>>): string | undefined 
   return isFromCmod ? relayTag.exec(e.text)?.[1] : undefined
 }
 
-export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): Subscription {
+export type InstalledBefore = Subscription & { invalidateOffers(agentIds: readonly string[], breakPromptCache: boolean): void }
+
+export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): InstalledBefore {
   const { place, wants, fold, failedBefore } = hooks
+  const unlisted = new Set<string>()
   const now = () => new Date().toISOString()
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
@@ -216,12 +219,22 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       }
       return next(texts.size === 0 ? e : { ...e, message: { ...e.message, content: withTexts(row, texts) as typeof e.message.content } })
     }),
-    router.add('tool.offer', async (e, next) => ((await refusedOffer('tool', e.tool, e.agentId, next.signal)) === undefined ? next(e) : { isOffered: false }), (e, _error, next) => next(e)),
+    router.add('tool.offer', async (e, next) => {
+      if (e.for === 'call') return next(e)
+      const answer = (await refusedOffer('tool', e.tool, e.agentId, next.signal)) === undefined ? await next(e) : { isOffered: false }
+      return unlisted.has(e.agentId ?? '') ? { ...answer, breakPromptCache: true } : answer
+    }, (e, _error, next) => next(e)),
+    router.add('turn.complete', async (e, next) => {
+      unlisted.delete(e.agentId ?? '')
+      return next(e)
+    }),
     router.add('agent.offer', async (e, next) => ((await refusedOffer('agentType', e.agent, undefined, next.signal)) === undefined ? next(e) : { isOffered: false }), (e, _error, next) => next(e)),
     router.add('tool.call', async (e, next) => {
       const skill = e.tool === 'Skill' ? toolInputOf(e)['skill'] : undefined
       const skillRefusal = typeof skill === 'string' ? await refusedOffer('skill', skill, e.agentId, next.signal) : undefined
       if (skillRefusal !== undefined) return { deny: skillRefusal }
+      const toolRefusal = await refusedOffer('tool', e.tool, e.agentId, next.signal)
+      if (toolRefusal !== undefined) return { deny: toolRefusal }
       if (!(await wants(ToolCall))) return next(e)
       const where = await place()
       const answer = await asked(ToolCall, toolCalled(e, await cwdOf(e.agentId))(where), fold(next.signal))
@@ -324,7 +337,14 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       return refusal === undefined ? undefined : { skip: refusal }
     }),
   ]
-  return { remove: () => added.forEach((each) => each.remove()) }
+  return {
+    remove: () => added.forEach((each) => each.remove()),
+    invalidateOffers: (agentIds, breakPromptCache) => {
+      if (breakPromptCache) for (const agentId of ['', ...agentIds]) unlisted.add(agentId)
+      claude.ui.invalidate('tool.offer')
+      for (const agentId of agentIds) claude.ui.invalidate('tool.offer', { agentId })
+    },
+  }
 }
 
 export function closingContext(where: Place, task: RunningTask | undefined, closedAt: string): ContextData {

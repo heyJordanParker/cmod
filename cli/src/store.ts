@@ -98,6 +98,7 @@ async function placeOnceFree(path: string, cancel: AbortSignal | undefined): Pro
     const live: string[] = []
     for (const holder of holders) {
       const started = await readText(join(path, holder))
+      if (waiting?.aborted) return false
       if (started === undefined) continue
       if (await isHolding(Number(holder), started, waiting)) live.push(holder)
       else await rm(join(path, holder), { force: true })

@@ -45,9 +45,11 @@ export const conversationMethods = {
   subscribe: 'cmod:subscribe',
   subscribeSession: 'cmod:subscribeSession',
   watchBefore: 'cmod:watchBefore',
+  invalidateOffers: 'cmod:invalidateOffers',
   act: 'cmod:act',
   changed: 'cmod:changed',
   before: 'cmod:before',
+  reply: 'cmod:reply',
   sessionColor: 'cmod:sessionColor',
   sessionMetadata: 'cmod:sessionMetadata',
   harnesses: 'cmod:harnesses',
@@ -78,7 +80,7 @@ export type Scope = { readonly session?: SessionId; readonly context?: number; r
 export type SessionsClient = {
   readonly sessions: Sessions
   changed(session: SessionId, change: SessionChange, cancel: AbortSignal): void
-  answerBefore(session: SessionId, event: BeforeEvent, change: SessionChange, cancel: AbortSignal): Promise<unknown>
+  answerBefore(session: SessionId, event: BeforeEvent, change: SessionChange, cancel: AbortSignal, process?: SessionData['process']): Promise<unknown>
   failedBefore(session: SessionId, event: BeforeEvent, change: SessionChange, error: Error): { readonly refuse: string } | undefined
   raise(method: string, payload: Readonly<Record<string, unknown>>, cancel: AbortSignal): Promise<unknown>
   listen(method: string, args: readonly unknown[]): Subscription
@@ -165,7 +167,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
 export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
-  const call = <Answer>(method: string, input: unknown) => claude.cmod.call({ to: cmodPluginName, method, input }) as Promise<Answer>
+  const call = async <Answer>(method: string, input: unknown): Promise<Answer> => (await claude.cmod.call({ to: cmodPluginName, method, input })) as Answer
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
   const queued = new Set<string>()
@@ -208,6 +210,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       const subscriptions = [...heard(listening), ...(tracksTasks ? [{ event: SubagentStart }] : [])]
       await call(conversationMethods.subscribe, { session: key, subscriptions }).catch((error: unknown) => report(`sessions:${key}`, `Hears nothing from session ${key}`, error))
       await call(conversationMethods.watchBefore, { session: key, subscriptions: heard(deciding) }).catch((error: unknown) => report(`before:${key}`, `Changes nothing in session ${key}`, error))
+      if (tracksTasks) await Promise.resolve(parentsOf(SessionId.parse(key))).catch((error: unknown) => report(`tasks:${key}`, 'Could not read the tasks it listens under', error))
     })
   }
 
@@ -742,6 +745,9 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       if (deny !== undefined) throw new Error(`${name}: Claude Code did not scroll to the message: ${deny}`)
     },
     caption: (toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined) => claude.ui.notice(toolCall.callId, text),
+    async invalidateOffers(options: { readonly breakPromptCache?: boolean } = {}) {
+      await call(conversationMethods.invalidateOffers, { breakPromptCache: options.breakPromptCache === true })
+    },
   })
   const failedBefore = (session: SessionId, event: BeforeEvent, change: SessionChange, error: Error) => {
     const asked = decidersOf(session, event).filter((entry) => isInScope(entry.scope, session, change, isUnderIn(parents.get(session))) && (entry.matcher === undefined || matches(payloadOf(change), entry.matcher)))
@@ -753,7 +759,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }) }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }), ...(data.process === undefined ? {} : { process: data.process }) }
     return currentSession
   }
 
@@ -765,7 +771,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       list: async (options: ListOptions = {}) => (await call<SessionData[]>(conversationMethods.sessions, options)).map(listed),
       harnesses: () => call<string[]>(conversationMethods.harnesses, {}),
       start: async (start) => listed(await call<SessionData>(conversationMethods.start, start.metadata === undefined ? start : { ...start, metadata: withMetadataEntry({}, name, start.metadata) }).catch((error: unknown) => Promise.reject(new Error(`${name}: ${messageOf(error)}`)))),
-      get: async (id: string) => (id === current.id ? currentSession : listed(await call<SessionData>(conversationMethods.session, { session: id }))),
+      get: async (id: string) => listed(await call<SessionData>(conversationMethods.session, { session: id })),
       search: (text, matcher, options = {}) => searched({ text, ...searchOptionsOf(options) }, matcher),
     },
     changed(session, change, cancel) {
@@ -784,7 +790,10 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         else if (isHeard !== false) void isHeard.then((isIn) => isIn && deliver())
       }
     },
-    answerBefore: combined,
+    answerBefore(session, event, change, cancel, process) {
+      if (process !== undefined && session === current.id) current = { ...current, process }
+      return combined(session, event, change, cancel)
+    },
     failedBefore,
     raise,
     listen,

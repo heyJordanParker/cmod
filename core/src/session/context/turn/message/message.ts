@@ -97,6 +97,7 @@ export function rowOfLine(row: Readonly<Record<string, unknown>>): Row | undefin
 function attachedContentOf(attachment: Readonly<Record<string, unknown>>): unknown {
   if (attachment['type'] === 'edited_text_file') return attachment['snippet']
   if (attachment['type'] === queuedCommand) return attachment['prompt']
+  if (attachment['type'] === pluginNote && Array.isArray(attachment['content'])) return attachment['content'].map((entry: unknown) => (typeof entry === 'string' ? { type: 'text', text: entry } : entry))
   const file = isObject(attachment['content']) ? attachment['content']['file'] : undefined
   return attachment['type'] === 'file' && isObject(file) ? file['content'] : attachment['content']
 }

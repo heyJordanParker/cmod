@@ -58,7 +58,7 @@ export type Claude = {
     warn(id: string, text: string): void
     notice(toolUseId: string, text: string | undefined): void
     toast(text: string, options?: ToastOptions): void
-    invalidate(event: InvalidatableEventName): void
+    invalidate(event: InvalidatableEventName, loop?: { readonly agentId?: string }): void
     ask(question: string, options?: readonly string[] | AskOptions): Promise<string>
     open(pane: PaneOpenArgs): Promise<UiOpenResult>
     close(pane: PaneCloseArgs): Promise<void>
@@ -103,7 +103,7 @@ export type Claude = {
     surfaces(): Promise<readonly RenderSurface[]>
     isInteractive(): Promise<boolean>
     version(): Promise<string>
-    info(): Promise<Pick<SessionInfo, 'transcriptPath'>>
+    info(): Promise<Pick<SessionInfo, 'transcriptPath' | 'agentType'>>
     messages: EngineInterface['session']['messages']
     append: EngineInterface['session']['append']
     send: EngineInterface['session']['send']

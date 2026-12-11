@@ -307,6 +307,17 @@ Reaches each running session's widgets, views, and pages from a script, as an ap
 - `show` tells which views and pages one place an app draws in shows, as `cmod/UI` `show` does ([ui.md](ui.md#every-app-reaches-them-through-cmod-ui)), so each one counts as `isShown` in its mod. `<client>` names that place, and each part is `<mod>/<id>`. It replaces that client's last list, a run with no parts clears it, and `cmod serve` forgets a list 16 seconds after its client's last `show`, so an app runs it again before then. `--host` says the place hosts the session's views, as `isHost` does, and a run with `--host` and no parts keeps the host. `--visible` says the place shows the session's screen with no view or page, as `isVisible` does, so cmod holds off releasing the session.
 - `follow` prints the next batch of `Change`, `Redraw`, `Open`, and `Close` events of the sessions named, or of every session, as `{ cursor, events, missed }`, and exits: at once when events came after the `--after` cursor, else on the next event, else after 8 seconds, the time `cmod serve` answers each poll within. Each event is `{ event: "Change", session, part }`, `{ event: "Redraw", session, mod, id }`, or `{ event: "Open" or "Close", session, mod, id }` for a view or page its mod opened or closed itself, and an `Open` the person asked for carries `isAsked: true`. Pass the `cursor` it printed to `--after` on the next run, so a loop that runs it again misses no event. `missed` is true when the events before the cursor are unknown: on a run without `--after`, once `cmod serve` started again, or once more events passed than `cmod serve` keeps, 500 of each. Then read every list and drawing again.
 
+### cmod board
+
+```text
+cmod board <command> [arguments] [--json]
+cmod board read|tasks|inbox|schedules --store <folder> --device <id> [--json]
+```
+
+`cmod board` posts to channels, hands tasks to sessions, reads an inbox, and schedules posts on this computer's Board through `cmod serve`, as the session `CLAUDE_CODE_SESSION_ID` names. `cmod board --help` lists every command, and [board.md](board.md#from-a-shell) shows them.
+
+`--store <folder>` reads another computer's Board from a folder laid out as the cmod store keeps it, as `git --git-dir` reads any repository, and `--device <id>` names that computer's cmod device id, so its own thread ids (`<8 hex>-<n>`) read as `cmod serve` on it named them. `--device` is required with `--store`. `read`, `tasks` (the list), `inbox` (the list), and `schedules` run in this process on the files of every session found under `sessions/`. They reach no `cmod serve`, start no scheduler, fire no schedule, wake no session, and write no file. Every other command, `tail`, and `wait` refuse `--store`.
+
 ### cmod run
 
 ```text

@@ -67,13 +67,14 @@ export type FakeSessions = {
   start(id: string): void
   color(): SessionColor
   metadata(): ToldMetadata
+  process(): SessionData['process']
   recolor(color: string | undefined): SessionColor
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: SessionId; readonly task?: SubagentId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
   readonly ended: { readonly session: SessionId; readonly message?: string }[]
 }
 
-export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide }): FakeSessions {
+export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
   const kept = new Map<string, Kept>()
   const ended: FakeSessions['ended'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
@@ -244,6 +245,11 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       watches.set(caller, targets)
       return null
     },
+    [conversationMethods.invalidateOffers](request) {
+      const open = Object.values(currentSession().conversation.state.tasks).filter((task) => task.closedAt === undefined)
+      invalidateOffers(open.map((task) => task.id), request['breakPromptCache'] === true)
+      return null
+    },
     async [conversationMethods.act](request, caller) {
       const session = sessionOf(String(request['session']))
       const action = String(request['action'])
@@ -369,6 +375,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     },
     color: () => colorOf(currentSession()),
     metadata: () => metadataOf(currentSession()),
+    process: () => currentSession().data.process,
     recolor(color) {
       const session = currentSession()
       const { color: _color, ...data } = session.data

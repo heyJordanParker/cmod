@@ -1614,7 +1614,7 @@ test('the cmod plugin keeps only the newest 200 messages of its session in memor
 test('the cmod plugin answers every method a mod built on @cmodjs/core 4.0.0 or later calls on it', async () => {
   const { tested } = cmodAnswering({})
   await tested.start()
-  const methods = ['cmod:sessions', 'cmod:search', 'cmod:messages', 'cmod:turns', 'cmod:contexts', 'cmod:tasks', 'cmod:goal', 'cmod:updateGoal', 'cmod:subscribe', 'cmod:watchBefore', 'cmod:act', 'cmod:partsChanged', 'forkParent', 'updateSettings', 'cmod:failed', 'cmod:isLoaded']
+  const methods = ['cmod:sessions', 'cmod:search', 'cmod:messages', 'cmod:turns', 'cmod:contexts', 'cmod:tasks', 'cmod:goal', 'cmod:updateGoal', 'cmod:subscribe', 'cmod:watchBefore', 'cmod:invalidateOffers', 'cmod:act', 'cmod:partsChanged', 'forkParent', 'updateSettings', 'cmod:failed', 'cmod:isLoaded']
   const refusal = async (method: string) => {
     const answer = await askCmod(tested, 'demo', method, {}).catch((error: unknown) => ({ deny: String(error) }))
     return (answer as { deny?: string }).deny ?? ''
@@ -1622,6 +1622,15 @@ test('the cmod plugin answers every method a mod built on @cmodjs/core 4.0.0 or 
 
   expect(await refusal('cmod:unheard')).toContain('has no method')
   for (const method of methods) expect(await refusal(method)).not.toContain('has no method')
+})
+
+test('the cmod plugin answers cmod:reply, which a mod sends once its listeners answered an ask that carried replyTo', async () => {
+  const { tested } = cmodAnswering({})
+  await tested.start()
+
+  const answer = await askCmod(tested, 'demo', 'cmod:reply', { replyTo: 'no-such-ask', value: null })
+
+  expect(answer).toEqual({ value: null })
 })
 
 test('the cmod plugin answers every method a mod built on @cmodjs/core 7.0.0 added', async () => {

@@ -497,6 +497,7 @@ export type CurrentSession = Session & OnMethods & BeforeMethods & ProcessOnMeth
   readonly agents: EveryAgent
   scrollTo(message: Message, options?: { readonly block?: 'start' | 'center' | 'end' | 'nearest' }): Promise<void>
   caption(toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined): void
+  invalidateOffers(options?: { readonly breakPromptCache?: boolean }): Promise<void>
 }
 
 export type ListOptions = {

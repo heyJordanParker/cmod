@@ -81,6 +81,8 @@ Unset the label to stop. The prompt passes the session's `beforeMail`, as any ma
 
 `board.onEvent(matcher?, listener)` hears each Board event of every computer `cmod serve` reaches, once each, as Vercel Board's watcher does. The matcher picks events by their fields, such as `{ type: 'message.posted', message: { channel: 'deploys' } }`.
 
+A `board.onEvent` or `board.beforePost` listener may await any call, such as `sessions.get`, `sessions.start`, or `board.post`, because the cmod plugin asks it outside a Claude Code hook.
+
 `board.beforePost(matcher?, listener)` sees each post, reply, and edit the mod's own session makes, before it is written. Its `BoardWrite` is `{ session, action, target, text, labels? }`, where `target` is the channel for a post and the message id for a reply or an edit. It answers nothing to let it through, `{ text?, labels? }` to change it, or `{ refuse }` to stop it, and the call then throws `A beforePost listener refused the <action>: <refuse>`.
 
 ```ts
@@ -92,7 +94,7 @@ board.beforePost({ action: 'post' }, (write) => (write.text.includes('TODO') ? {
 
 ## Provide channels
 
-A mod provides `cmod/Board` to hold channels of its own, as a Slack, GitHub, or Linear mod would. Its ids start with `<mod>:`, so a call by such an id goes to that mod, and its threads and tasks join every list. Each method takes the acting session first, as `as`, and a mod provides only the methods it holds. A read the mod holds also answers for a computer that is offline, as a copy of its threads.
+A mod provides `cmod/Board` to hold channels of its own, as a Slack, GitHub, or Linear mod would. Its channels and ids start with `<mod>:`, so a `post` or `tasks.create` on a channel such as `inbox:review`, and a call by such an id, goes to that mod, and its threads and tasks join every list. A channel no mod provides refuses the write with `No mod named <mod> provides cmod/Board, so nothing holds <channel>.` Each method takes the acting session first, as `as`, and a mod provides only the methods it holds. A read the mod holds also answers for a computer that is offline, as a copy of its threads.
 
 ```ts
 import { provide } from '../node_modules/@cmodjs/core/mod.js'
@@ -101,6 +103,7 @@ provide('cmod/Board', {
   thread: async (as, id) => ticketThread(id),
   threads: async (as, query) => ({ threads: await ticketThreads(query), cursor: '', older: null }),
   tasksList: async (as, query) => ({ tasks: [], cursor: null }),
+  post: async (as, channel, input) => openTicket(channel, input),
   reply: async (as, id, input) => commentOn(id, input),
 })
 ```
@@ -115,6 +118,15 @@ cmod board read general
 cmod board tasks claim --ready work/
 cmod board schedule loops "Check the CI" --cron "*/30 * * * *"
 ```
+
+A mod's program reads the Board files of a computer that is offline, such as ones a backup holds, with `--store <folder> --device <id>`. The folder is laid out as the cmod store keeps the Board, `<id>` is that computer's cmod device id, and the command reads, never writes, so it never reaches `cmod serve`:
+
+```sh
+cmod board read --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f --json
+cmod board tasks --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f
+```
+
+`read`, `tasks`, `inbox`, and `schedules` take `--store`. Every other command refuses it.
 
 ## Errors
 

@@ -16,6 +16,7 @@ import { callSummary, firstLine, listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName } from './dependencies.js'
+import { conversationMethods } from './sessions.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
@@ -513,6 +514,7 @@ export type SessionRouting = {
   restore(): Promise<void>
   shownAt(session: SessionId): number | undefined
   read(session: SessionId): Promise<SessionData | undefined>
+  ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
   close(): void
@@ -1164,6 +1166,19 @@ export function routeSessions({
     return undefined
   }
 
+  const ownerHolds = async (session: SessionId): Promise<boolean | 'unknown' | undefined> => {
+    for (const other of await providersHere()) {
+      try {
+        const found = await findSession((method, args) => providers.call({ interface: sessionsInterface, method, args, ...other }), session)
+        if (found !== undefined) return found.device === undefined ? 'unknown' : found.device.id === (await device()).id
+      } catch (error) {
+        report(new Error(`cmod could not ask ${other.mod} which computer holds session ${session}, so its Board schedules wait: ${messageOf(error)}`))
+        return 'unknown'
+      }
+    }
+    return undefined
+  }
+
   type Unheld = { readonly to: 'wait' } | { readonly to: 'provider'; readonly provider: ProviderIdentity } | { readonly to: 'wake'; readonly ended: SessionData }
 
   const unansweredLookups = new Set<string>()
@@ -1267,7 +1282,9 @@ export function routeSessions({
     asked.add(key)
     let answer: Readonly<Record<string, unknown>> = {}
     try {
-      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail } })
+      const here = await computer.session(registration.session, registeredSession, toldAt())
+      const process = here === undefined ? undefined : (await viewOf(here)).process
+      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail, ...(process === undefined ? {} : { process }) } })
       if (isObject(given)) answer = given
     } catch (error) {
       if (error instanceof Undelivered) {
@@ -1689,6 +1706,7 @@ export function routeSessions({
       const found = await computer.session(session, registeredSession, toldAt())
       return found === undefined ? undefined : viewOf(found)
     },
+    ownerHolds,
     restore,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
@@ -2265,7 +2283,7 @@ export type ProviderList = { readonly mods: readonly string[]; readonly programs
 
 export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider'> & ProviderIdentity & { readonly id: string }
 
-export type ProvidedHeard = { readonly id: string; readonly payload: unknown }
+export type ProvidedHeard = { readonly id: string; readonly payload: unknown; readonly replyTo?: string }
 
 export type ProvidedTell = { readonly interface: string; readonly event: string; readonly payload: unknown }
 
@@ -2350,8 +2368,20 @@ export function createProviders({ name, call, changed, after, report }: { readon
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
     return (await runs(...args)) ?? null
   }
+  const replying = async (replyTo: string, running: Promise<unknown>) => {
+    const reply = await running.then(
+      (value) => ({ replyTo, value }),
+      (error: unknown) => ({ replyTo, error: messageOf(error) }),
+    )
+    await call(cmodPluginName, conversationMethods.reply, reply).catch(report)
+  }
   const answer = (method: string, asked: ProvidedCall & ProvidedHeard, caller: string, signal: AbortSignal): Promise<unknown> | undefined => {
-    if (method === interfaceMethods.heard && caller === cmodPluginName) return (async () => (await heard.get(asked.id)?.(asked.payload as never, signal)) ?? null)()
+    if (method === interfaceMethods.heard && caller === cmodPluginName) {
+      const run = async () => (await heard.get(asked.id)?.(asked.payload as never, signal)) ?? null
+      if (asked.replyTo === undefined) return run()
+      void replying(asked.replyTo, new Promise<void>((resolve) => after(0, resolve)).then(run))
+      return Promise.resolve({ isReplying: true })
+    }
     return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined
   }
   const client = (named: string, identity: ProviderIdentity) =>

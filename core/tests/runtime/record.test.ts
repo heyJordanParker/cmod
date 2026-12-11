@@ -1055,6 +1055,7 @@ function waitedSession() {
   const listeners = new Set<(change: SequencedChange) => void>()
   const timers: { readonly ms: number; readonly run: () => void; isCancelled: boolean }[] = []
   fake.fakes.clock.after = (ms, run) => {
+    if (ms === 0) run()
     const timer = { ms, run, isCancelled: false }
     timers.push(timer)
     return { cancel: () => void (timer.isCancelled = true) }

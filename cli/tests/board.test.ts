@@ -1,11 +1,11 @@
 import { afterAll, expect, test } from 'bun:test'
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import { join, relative } from 'node:path'
+import type { BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
-import { openBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import { openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 
 const folders: string[] = []
@@ -50,6 +50,7 @@ type Board = {
   threads(as: string | null, query?: unknown): Promise<BoardThreads>
   poll(as: string | null, query?: unknown): Promise<BoardEvents>
   tasksCreate(as: string | null, target: unknown, input?: unknown): Promise<{ task: BoardMessage; claim?: BoardClaim }>
+  tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
@@ -138,6 +139,17 @@ test('the Board keeps every thread across a restart of cmod serve', async () => 
 
   expect(await repliesOf(again.board, root.id)).toEqual(['confirmed'])
   expect((await again.board.post(null, 'dev', 'next')).id).toBe('6649fe37-3')
+})
+
+test("the Board drops the local.db that cmod 19's Board left in its folder, and keeps every thread", async () => {
+  const first = await boardOn()
+  await first.board.post(worker, 'dev', 'kept')
+  await writeFile(join(first.store, 'board', 'local.db'), 'cmod 19')
+
+  const again = await boardOn({ store: first.store })
+
+  expect(await readdir(join(first.store, 'board'))).not.toContain('local.db')
+  expect((await again.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.text)).toEqual(['kept'])
 })
 
 test('a post with an idempotency key posts once, however often it is sent', async () => {
@@ -378,6 +390,24 @@ test('a device that does not answer leaves its threads out of lists, named as un
   expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
 })
 
+test("a post and a task on a mod's own channel go to the mod that provides it, and a channel no mod provides is refused by name", async () => {
+  const called: { readonly method: string; readonly args: readonly unknown[] }[] = []
+  const inbox: BoardPeer = { key: 'inbox:', name: 'inbox', isDevice: false, call: async (method, args) => (called.push({ method, args }), { id: 'inbox:7', channel: args[1] }) }
+  const { board } = await boardOn({ peers: async () => [inbox] })
+
+  const posted = await board.post(worker, 'inbox:review', { text: 'approve the plan' })
+  const created = await board.tasksCreate(worker, 'inbox:review', 'review the plan')
+  const refused = await board.post(worker, 'notes:today', 'hello').catch((error: unknown) => (error as Error).message)
+
+  expect(posted).toEqual({ id: 'inbox:7', channel: 'inbox:review' } as unknown as BoardMessage)
+  expect(created).toEqual({ id: 'inbox:7', channel: 'inbox:review' } as unknown as Awaited<ReturnType<Board['tasksCreate']>>)
+  expect(called).toEqual([
+    { method: 'post', args: [worker, 'inbox:review', { text: 'approve the plan' }] },
+    { method: 'tasksCreate', args: [worker, 'inbox:review', 'review the plan'] },
+  ])
+  expect(refused).toBe('No mod named notes provides cmod/Board, so nothing holds notes:today.')
+})
+
 test("a claim from this device takes a ready task another device holds, and the claim's proof completes it there", async () => {
   const { mac, devbox } = await linkedDevices()
   const { task } = await devbox.board.tasksCreate(lead, 'work', 'migrate the schema')
@@ -436,4 +466,53 @@ test("every Board event of this device and of each device it reaches is told on 
 
   expect(told.mac.map((event) => `${event.type} ${event.message?.text ?? ''}`)).toEqual(['message.posted on the mac', 'message.posted on the devbox', 'message.posted seen from the devbox', 'message.posted flush'])
   expect(told.devbox.map((event) => event.message?.id)).toContain(there.id)
+})
+
+async function filesOf(folder: string) {
+  const entries = (await readdir(folder, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile())
+  return Object.fromEntries(await Promise.all(entries.map(async (entry) => [relative(folder, join(entry.parentPath, entry.name)), await readFile(join(entry.parentPath, entry.name), 'utf8')] as const)))
+}
+
+test("a Board read from another computer's files lists its threads, tasks, inbox, and schedules as that computer's cmod serve did", async () => {
+  const { board, store, clock } = await boardOn({ sessions: { titleOf: () => undefined } })
+  const root = await board.post(worker, 'dev', { text: 'checkout times out', labels: { kind: 'bug' } })
+  await board.reply(lead, root.id, 'on it')
+  const woken = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  const { task } = await board.tasksCreate(lead, 'work', 'migrate the schema')
+  await board.post(worker, 'dev', 'ping @person')
+  await board.schedule(lead, { re: woken.id }, { text: 'tick', every: '30m' })
+  const copy = await mkdtemp(join(tmpdir(), 'cmod-board-copy-'))
+  folders.push(copy)
+  await cp(store, copy, { recursive: true })
+  const kept = await filesOf(copy)
+
+  const read = await readBoard({ store: copy, device, now: clock.now })
+
+  expect(await read.threads(null, {})).toEqual(await board.threads(null, {}))
+  expect(await read.thread(null, root.id, {})).toEqual(await board.thread(null, root.id))
+  expect(await read.thread(null, woken.id, {})).toEqual(await board.thread(null, woken.id))
+  expect(await read.tasksList(null, {})).toEqual(await board.tasksList(null, {}))
+  expect((await read.tasksList(null, {})).tasks.map((each) => each.id)).toEqual([task.id])
+  expect(await read.inboxItems(null, {})).toEqual(await board.inboxItems(null, {}))
+  expect((await read.inboxItems(null, {})).items).toHaveLength(1)
+  expect(await read.schedules(null, {})).toEqual(await board.schedules(null, {}))
+  expect(await read.schedules(null, {})).toHaveLength(1)
+  expect(await filesOf(copy)).toEqual(kept)
+})
+
+test('a Board read from files fires no schedule', async () => {
+  const { board, store, clock } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await board.schedule(lead, { re: root.id }, { text: 'tick', in: '5m' })
+  const copy = await mkdtemp(join(tmpdir(), 'cmod-board-copy-'))
+  folders.push(copy)
+  await cp(store, copy, { recursive: true })
+  const kept = await filesOf(copy)
+  const read = await readBoard({ store: copy, device, now: clock.now })
+
+  await clock.advance(10 * 60_000)
+
+  expect((await read.thread(null, root.id, {})).replies).toEqual([])
+  expect(await read.schedules(null, {})).toMatchObject([{ sent: 0, state: 'pending' }])
+  expect(await filesOf(copy)).toEqual(kept)
 })
