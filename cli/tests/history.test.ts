@@ -651,7 +651,7 @@ test('a running session whose process started at another time than Claude Code r
   expect(ids(await json(home, 'list', '--project', project, '--running'))).toEqual(['s0'])
 })
 
-test('a registry write that changes only a status starts no process, and only a new pid is checked, in one ps run', async () => {
+test('a registry write that changes only a status starts no process, and only a new pid is checked, in one ps run, or from /proc with no process on Linux', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
   const other = spawned(['/bin/sleep', '30'])
@@ -683,7 +683,7 @@ test('a registry write that changes only a status starts no process, and only a 
     other.kill()
   }
 
-  expect(psRuns).toEqual([String(process.pid), String(other.pid)])
+  expect(psRuns).toEqual(process.platform === 'linux' ? [] : [String(process.pid), String(other.pid)])
 })
 
 test('sessions carries the color each session last took with /color, and none after a reset to default', async () => {
