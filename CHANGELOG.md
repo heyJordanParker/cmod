@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.12.0] - 2026-12-12
+
+### Changed
+
+- Opening a compacted session no longer reads its whole history. cmod follows each transcript as it grows, and once the session's process ends it moves the summarized rows aside in about 10 ms on a 129 MB transcript, by linking the transcript into `<session>/summarized/` and writing a new one from what the last compaction kept. So a session is already small before it is opened, or exported for a move to another computer.
+- `cmod sessions open` looks for Claude Code's process every 100 ms until it starts, instead of waiting for the next change cmod hears, so it returns sooner after Claude Code records its process.
+
 ## [20.11.2] - 2026-12-12
 
 ### Fixed
