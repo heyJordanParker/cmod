@@ -19,6 +19,7 @@ import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
 import { routeAgents } from './agents.js'
+import { attachments, attachmentsMemory, type AttachmentsState } from './attachments.js'
 import { blocks, blocksSession, type BlocksState } from './blocks.js'
 import { code } from './code.js'
 import { emphasis, setCommands } from './emphasis.js'
@@ -30,7 +31,7 @@ import { webUi } from './web.js'
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[]; pluginsCheckedAt: readonly [number | null, number | null] | null }
   readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session'] & BlocksState['session']
-  readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory']
+  readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory'] & AttachmentsState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null }
@@ -117,7 +118,7 @@ type SendMessageResult = { readonly success: boolean; readonly message: string; 
 
 export const cmodPlugin = defineMod({
   name: 'cmod',
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory } },
   options: {
     releaseIdleAfter: option.text({
       title: 'Release idle sessions after',
@@ -206,6 +207,7 @@ export const cmodPlugin = defineMod({
     messageRows(mod)
     emphasis(mod)
     blocks(mod)
+    attachments(mod)
     code(mod)
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error: unknown) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: 'warning' }))
     readCommands()

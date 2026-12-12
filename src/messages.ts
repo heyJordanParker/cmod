@@ -1,4 +1,5 @@
 import { Prompt, fs, sessions, type Mod, type Session } from '../node_modules/@cmodjs/core/mod.js'
+import { cmodPluginName } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { configRootOf, readJson } from './settings.js'
@@ -16,6 +17,8 @@ const uncolored = 'inactive'
 const builtInAgent = 'general-purpose'
 
 const peerKinds: ReadonlySet<string> = new Set(['peer', 'peer-send-message'])
+
+const mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/
 
 const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/
 
@@ -83,13 +86,20 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
     return known ?? null
   }
 
+  const row = (name: string, snippet: string) => {
+    const sender = senderOf(name)
+    const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: 'inverseText', bold: true, children: ` ${sender.agent} ` }), Text({ children: ' ' })]
+    return Text({ wrap: 'truncate-end', children: [...badge, Text({ bold: true, children: name }), ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
+  }
+
   mod.styles.add({
     kind: Prompt,
     render: (_current, { text, origin, from, isExpanded, Default }) => {
-      if (from === undefined || !peerKinds.has(origin.kind) || isExpanded) return Default({})
-      const sender = senderOf(from.name)
-      const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: 'inverseText', bold: true, children: ` ${sender.agent} ` }), Text({ children: ' ' })]
-      return Text({ wrap: 'truncate-end', children: [...badge, Text({ bold: true, children: from.name }), Text({ dimColor: true, children: ` · ${snippetOf(text)}` })] })
+      if (isExpanded) return Default({})
+      const mail = origin.kind === 'plugin' && origin.name === cmodPluginName ? mailLine.exec(text) : null
+      if (mail !== null) return row(mail[2] ?? mail[3] ?? `Message ${mail[1] ?? ''}`, mail[4] ?? '')
+      if (from === undefined || !peerKinds.has(origin.kind)) return Default({})
+      return row(from.name, snippetOf(text))
     },
   })
 }

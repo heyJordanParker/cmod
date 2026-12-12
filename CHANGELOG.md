@@ -4,6 +4,28 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.10.0] - 2026-12-12
+
+### Added
+
+- A Board message carries files. `board.upload({ data, name })` stores a file of up to 4 MB and answers `{ id, name, type, size }`, a post, reply, task, or schedule carries up to 10 in `attachments`, and `board.download(id)` reads one back from whichever computer stored it. `cmod board post` and `reply` take `--attach <path>`, and `cmod board upload` and `cmod board download` do the same from a shell.
+- A file draws where a message names it. `![alt](attachment:<id>)` or `[name](attachment:<id>)` alone on its line is the new `Attachment` markdown block, and the cmod plugin draws it there: a PNG as the picture, a text, code, or JSON file as its text, Markdown as Markdown, and Mermaid as a `mermaid` block that a diagram style draws. A mod styles `Attachment` to draw other types.
+
+### Changed
+
+- A Board post, reply, edit, label, or reaction that a person's press or typed command runs acts as the person, so a person's answer in a session's `wake` thread wakes that session. It acted as the session, which wakes nothing.
+- `cmod harness claude-code` takes about a tenth of the CPU it took. It listed Claude Code's 8,000-entry session folder and stat'ed every finished subagent's transcript twice a second, and now lists the folder only when it changes and stats only transcripts written in the last minute.
+- A session cmod starts in a herdr-core terminal takes the terminal with it when it ends, as `docker run --rm` does, so finished terminals no longer pile up.
+
+### Fixed
+
+- A long reply no longer freezes the session while mods style it. Each mod that styles markdown parsed the whole reply again on every redraw, about 100 to 300 ms for a 20,000-character reply, once another styling mod split it into blocks. Each mod now keeps every parse by its text, and a block a style leaves wholly to Claude Code goes back as one run with the text around it, so a style that draws nothing of its own costs what no style costs.
+- A message another session sends reads as one row in the transcript: the sender's agent as a badge, its title, and the message's first line, as a peer message does. It drew as two lines, `Prompt from the cmod plugin` and `Message <id> from <sender>`.
+- cmod sees every Claude Code process on Linux. It compared Claude Code's start time of a process, which Linux records as clock ticks since boot, with the time `ps` prints, so on Linux no session had a process: none was released, stopped, or shown as running.
+- A session cmod starts that never registers, such as one stuck on a dialog, is stopped after 5 minutes, and the Log keeps its terminal's last screen. It ran until someone killed it.
+- cmod's own tests no longer leave herdr-core daemons and test programs running after they end.
+- A mod's `providers()` list, its provider listeners, its tells, and its read of the tasks it listens under wait while the cmod plugin is still starting, up to 30 seconds, instead of failing with `cmod is installing. Try again when it's ready.`, and a mod no longer logs a refused tell of its widgets, views, and pages, which the cmod plugin asks for at its start. A mod gets this once it builds on this core.
+
 ## [20.9.3] - 2026-12-11
 
 ### Fixed

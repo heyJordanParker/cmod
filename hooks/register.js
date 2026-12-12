@@ -528,7 +528,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.9.3";
+var coreVersion = "20.10.0";
 var oldestCmodVersion = "20.6.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -657,7 +657,7 @@ var metadataTag = "cmod_session_metadata";
 var modNamePattern = /^[a-z][a-z0-9-]*$/;
 var metadataLimit = 262144;
 var mailTag = "cmod-message";
-var mailLinePattern = /^Message \d+(?: from .+)?$/m;
+var mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m;
 var settingCommands = { title: "rename", color: "color" };
 var startSettings = ["model", "effort"];
 function updateOf(input) {
@@ -1117,6 +1117,18 @@ function stillInstalling(name) {
 function isStillInstalling(name, error) {
   return messageOf(error).endsWith(stillInstalling(name));
 }
+async function whileCmodInstalls(call, after, givesUpMs) {
+  for (let waited = 0;; waited += installRetryMs) {
+    try {
+      return await call();
+    } catch (error) {
+      if (!isStillInstalling(cmodPluginName, error) || waited >= givesUpMs)
+        throw error;
+      await new Promise((resolve) => after(installRetryMs, resolve));
+    }
+  }
+}
+var installRetryMs = 1000;
 function didNotAnswer(name) {
   return `${name} did not answer in time, so Claude Code went on without it.`;
 }
@@ -1161,6 +1173,43 @@ var fs = {
   list: (path) => bound().fs.list(path),
   stat: (path, options) => bound().fs.stat(path, options),
   onChange: (matcher, listener) => bound().fs.onChange(matcher, listener)
+};
+var board = {
+  upload: (file) => bound().board.upload(file),
+  download: (id) => bound().board.download(id),
+  post: (channel, input) => bound().board.post(channel, input),
+  reply: (id, input) => bound().board.reply(id, input),
+  edit: (id, text, options) => bound().board.edit(id, text, options),
+  label: (id, change) => bound().board.label(id, change),
+  react: (id, emoji, options) => bound().board.react(id, emoji, options),
+  schedule: (target, input) => bound().board.schedule(target, input),
+  schedules: (query) => bound().board.schedules(query),
+  cancelSchedule: (id) => bound().board.cancelSchedule(id),
+  pauseSchedule: (id) => bound().board.pauseSchedule(id),
+  resumeSchedule: (id) => bound().board.resumeSchedule(id),
+  thread: (id, range) => bound().board.thread(id, range),
+  threads: (query) => bound().board.threads(query),
+  tasks: {
+    create: (target, input) => bound().board.tasks.create(target, input),
+    list: (query) => bound().board.tasks.list(query),
+    claim: (target, options) => bound().board.tasks.claim(target, options),
+    renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
+    complete: (claim, result) => bound().board.tasks.complete(claim, result),
+    fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
+    block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
+    unblock: (id) => bound().board.tasks.unblock(id),
+    cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
+    assign: (id, actor) => bound().board.tasks.assign(id, actor)
+  },
+  inbox: {
+    items: (query) => bound().board.inbox.items(query),
+    mark: (id, options) => bound().board.inbox.mark(id, options),
+    snooze: (id, until) => bound().board.inbox.snooze(id, until),
+    follow: (target) => bound().board.inbox.follow(target)
+  },
+  poll: (query) => bound().board.poll(query),
+  onEvent: (...args) => bound().board.onEvent(...args),
+  beforePost: (...args) => bound().board.beforePost(...args)
 };
 var process = {
   run: (argv, options) => bound().process.run(argv, options),
@@ -3698,7 +3747,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     const reading = readingParents.get(session);
     if (reading !== undefined)
       return reading;
-    const read = call(conversationMethods.tasks, { session, all: true }).then((tasks) => {
+    const read = whileCmodInstalls(() => call(conversationMethods.tasks, { session, all: true }), claude.clock.after, callDeadline.ms).then((tasks) => {
       const tree = new Map(tasks.map((task) => [task.id, task.parent]));
       parents.set(session, tree);
       return tree;
@@ -5065,11 +5114,15 @@ function mailLineOf(text) {
   const id = attribute("id") ?? /--reply-to (\d+)$/.exec(attribute("reply") ?? "")?.[1];
   if (id === undefined)
     return;
-  if (from === undefined)
-    return `Message ${id}`;
+  const body = text.slice(text.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>\\s*$`), "");
+  const first = body.split(`
+`).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
+  const subject = first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
   const title = attribute("title");
-  return `Message ${id} from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
+  const sender = from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
+  return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
 }
+var mailSubjectMax = 120;
 function providerPeer(serve, identity) {
   return {
     request: (method, params, signal) => {
@@ -5134,6 +5187,7 @@ function createProviders({ name, call, changed, after, report }) {
   const provided = new Map;
   const heard = new Map;
   let nextListener = 0;
+  const toCmod = (method, input) => whileCmodInstalls(() => call(cmodPluginName, method, input), after, callDeadline.ms);
   const run = async ({ interface: named, method, args }) => {
     const runs = provided.get(named)?.[method];
     if (runs === undefined)
@@ -5148,7 +5202,7 @@ function createProviders({ name, call, changed, after, report }) {
     const reply = await run(cancel.signal).then((value) => ({ replyTo, value }), (error) => ({ replyTo, error: messageOf(error) }));
     replyingTo.delete(replyTo);
     if (!cancel.signal.aborted)
-      await call(cmodPluginName, conversationMethods.reply, reply).catch(report);
+      await toCmod(conversationMethods.reply, reply).catch(report);
   };
   const answer = (method, asked, caller, signal) => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
@@ -5166,7 +5220,7 @@ function createProviders({ name, call, changed, after, report }) {
   }, (kind, event, matcher, listener, options) => {
     const id = `${named}#${nextListener += 1}`;
     heard.set(id, listener);
-    const ready = call(cmodPluginName, interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...matcher === undefined ? {} : { matcher: sentMatcher(matcher) }, ...options }).then(() => {
+    const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...matcher === undefined ? {} : { matcher: sentMatcher(matcher) }, ...options }).then(() => {
       return;
     }, (error) => {
       heard.delete(id);
@@ -5176,7 +5230,7 @@ function createProviders({ name, call, changed, after, report }) {
       ready,
       remove() {
         if (heard.delete(id))
-          call(cmodPluginName, interfaceMethods.unlisten, { id }).catch(report);
+          toCmod(interfaceMethods.unlisten, { id }).catch(report);
       }
     };
   });
@@ -5187,7 +5241,7 @@ function createProviders({ name, call, changed, after, report }) {
       checkInterfaceName(named);
       provided.set(named, methods);
       changed();
-      const send = (method, event, payload) => call(cmodPluginName, method, { interface: named, event, payload });
+      const send = (method, event, payload) => toCmod(method, { interface: named, event, payload });
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named))
@@ -5198,7 +5252,7 @@ function createProviders({ name, call, changed, after, report }) {
       };
     },
     async providers(named) {
-      const listed = await call(cmodPluginName, interfaceMethods.providers, { name: named });
+      const listed = await toCmod(interfaceMethods.providers, { name: named });
       return [...listed.mods.map((mod) => client(named, { mod, device: listed.device })), ...listed.programs.map((identity) => client(named, identity))];
     },
     serveProvider: (named, at) => client(named, at ?? { mod: cmodPluginName, program: cmodPluginName }),
@@ -7230,14 +7284,20 @@ function createListing({ claude, files, places, watches, run, report }) {
 }
 
 // node_modules/@cmodjs/core/runtime/board.js
-function createModBoard({ served, session }) {
+function createModBoard({ served, session, isPersonActing }) {
+  const writer = async () => isPersonActing() ? null : await session();
   const proof = ({ epoch, token }) => ({ epoch, token });
   return {
-    post: async (channel, input) => served().post(await session(), channel, input),
-    reply: async (id, input) => served().reply(await session(), id, input),
-    edit: async (id, text, options) => served().edit(await session(), id, text, options),
-    label: async (id, change) => served().label(await session(), id, change),
-    react: async (id, emoji, options) => served().react(await session(), id, emoji, options),
+    upload: async ({ data, name, type }) => served().upload(await session(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
+    download: async (id) => {
+      const { data, ...file } = await served().download(await session(), id);
+      return { ...file, data: bytesOf2(data) };
+    },
+    post: async (channel, input) => served().post(await writer(), channel, input),
+    reply: async (id, input) => served().reply(await writer(), id, input),
+    edit: async (id, text, options) => served().edit(await writer(), id, text, options),
+    label: async (id, change) => served().label(await writer(), id, change),
+    react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
     schedule: async (target, input) => served().schedule(await session(), target, input),
     schedules: async (query) => served().schedules(await session(), query),
     cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
@@ -7272,6 +7332,16 @@ function createModBoard({ served, session }) {
       return served().beforePost(...hasMatcher ? [args[0], own, args[2]] : [own, args[1]]);
     }
   };
+}
+function base64Of(bytes) {
+  let text = "";
+  for (let at = 0;at < bytes.length; at += 32768)
+    text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  return btoa(text);
+}
+function bytesOf2(base64) {
+  const text = atob(base64);
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
 }
 
 // node_modules/@cmodjs/core/runtime/metadata.js
@@ -7601,7 +7671,7 @@ function inheriting(props, draw, laterKey = laterKeys(props.key)) {
 function threw(error) {
   return `threw, so Claude Code draws its own: ${messageOf(error)}`;
 }
-async function drawComponent(table, draw, drawDefault, markdown) {
+async function drawComponent(table, draw, drawDefault, markdown, source) {
   const calls = [];
   let first;
   try {
@@ -7615,6 +7685,9 @@ async function drawComponent(table, draw, drawDefault, markdown) {
   }
   if (calls.length === 0)
     return { drawing: first, isClaudesRow: false };
+  const [only] = calls;
+  if (source !== undefined && calls.length === 1 && only?.drawing === first && Object.entries(only.given).every(([key, value]) => key === "source" && value === source))
+    return;
   const whole = calls.findIndex((call) => call.drawing === first);
   const pieces = await Promise.all(calls.map(({ given }, index) => drawDefault(given, index === whole)));
   let used = 0;
@@ -7751,6 +7824,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       if (isObject(answer) && name !== cmodPluginName)
         hear(answer["stylers"], false);
     }, (error) => {
+      if (isStillInstalling(cmodPluginName, error))
+        return;
       claude.ui.warn("parts:tell", `${name}: the cmod plugin did not hear about its widgets, views, and pages: ${messageOf(error)}`);
     });
   };
@@ -7882,15 +7957,32 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       const drawClaudes = (text, isFirst) => next({ ...e, props: pieceProps(e.props, { text }, isFirst) });
       const drawn = await Promise.all(pieces.map(async (piece, index) => {
         if ("text" in piece)
-          return { drawing: await drawClaudes(piece.text, index === 0), isClaudesRow: true };
+          return;
         const { render, props: block } = piece;
-        const component = await drawComponent(table, (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })), ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow), nested);
+        const component = await drawComponent(table, (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })), ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow), nested, block.source);
+        if (component === undefined)
+          return;
         if (!("failure" in component))
           return component;
         render.log(component.failure);
-        return { drawing: await drawClaudes(block.source, index === 0), isClaudesRow: true };
+        return;
       }));
-      return drawWith(table, () => drawPieces(drawn, e.props.isFirstOfReply ? "opensReply" : "inReply"));
+      const runs = [];
+      const placed = [];
+      pieces.forEach((piece, index) => {
+        const own = drawn[index];
+        if (own !== undefined)
+          return void placed.push(own);
+        const last = runs.at(-1);
+        if (last !== undefined && placed.at(-1) === last)
+          return void (last.end = piece.end);
+        const run = { start: piece.start, end: piece.end, isFirst: index === 0 };
+        runs.push(run);
+        placed.push(run);
+      });
+      const claudes = await Promise.all(runs.map((run) => drawClaudes(e.props.text.slice(run.start, run.end), run.isFirst)));
+      const ordered = placed.map((each) => ("drawing" in each) ? each : { drawing: claudes[runs.indexOf(each)], isClaudesRow: true });
+      return drawWith(table, () => drawPieces(ordered, e.props.isFirstOfReply ? "opensReply" : "inReply"));
     });
   };
   const openAt = (pane, size, focus) => {
@@ -8122,6 +8214,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         return next(e);
       const table = claude.ui.resolve(e);
       const drawn = await drawComponent(table, (Default) => Component({ ...e.props, ...styledAt(e), id: e.requestId, Default }), (given, isClaudesRow) => next({ ...e, props: pieceProps(e.props, given, isClaudesRow) }), markdownIn(table, styledAt(e)));
+      if (drawn === undefined)
+        return next(e);
       if ("failure" in drawn) {
         log(drawn.failure);
         return next(e);
@@ -8224,6 +8318,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     widgets: { add: addWidget },
     styles: { add: addStyle },
     asked,
+    isPersonActing: () => askedDepth > 0 || collecting > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests;
       const answer = await asked(run);
@@ -10844,7 +10939,7 @@ async function createMod(definition, runtime) {
         await toaster.copy(text);
       }
     },
-    board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id() }),
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface), session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
       isLoaded: async (name) => await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } }) === true
     },
@@ -11766,7 +11861,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12206,7 +12301,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12251,7 +12346,9 @@ var Table = blockKind("Table", "table");
 var ThematicBreak = blockKind("ThematicBreak", "thematicBreak");
 var HtmlBlock = blockKind("HtmlBlock", "html");
 var Details = blockKind("Details", "details");
+var Attachment = blockKind("Attachment", "attachment");
 var keptReplies = 64;
+var keptChars = 2000000;
 var extensions = [gfm()];
 var mdastExtensions = [gfmFromMarkdown()];
 var lineByLine = new Set(["list", "listItem", "blockquote", "table", "tableRow"]);
@@ -12263,25 +12360,39 @@ var detailsTags = /<(\/?)details\b/gi;
 var detailsSummary = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
 var detailsEnd = /<\/details\s*>\s*$/i;
 function createReader() {
-  const replies = [];
-  const remember = (reply) => {
-    replies.push(reply);
-    if (replies.length > keptReplies)
-      replies.shift();
+  const byText = new Map;
+  const growing = new Map;
+  let chars = 0;
+  const remember = (text, blocks) => {
+    byText.set(text, blocks);
+    chars += text.length;
+    for (const [kept] of byText) {
+      if (chars <= keptChars)
+        break;
+      byText.delete(kept);
+      chars -= kept.length;
+    }
+  };
+  const grew = (replyId, reply) => {
+    growing.delete(replyId);
+    growing.set(replyId, reply);
+    if (growing.size > keptReplies)
+      growing.delete(growing.keys().next().value);
   };
   const blocksOf = (text, replyId) => {
-    if (replyId === undefined)
-      return { blocks: parsed(text, 0), isGrowing: false };
-    const earlier = replies.filter((reply) => reply.id === replyId && text.startsWith(reply.text)).sort((a, b) => b.text.length - a.text.length)[0];
-    if (earlier !== undefined)
-      replies.splice(replies.indexOf(earlier), 1);
-    if (earlier?.text === text) {
-      replies.push(earlier);
-      return { blocks: earlier.blocks, isGrowing: false };
+    const known = byText.get(text);
+    if (known !== undefined) {
+      byText.delete(text);
+      byText.set(text, known);
+      return { blocks: known, isGrowing: false };
     }
-    const blocks = earlier === undefined ? parsed(text, 0) : grown(earlier, text);
-    remember({ id: replyId, text, blocks });
-    return { blocks, isGrowing: earlier !== undefined };
+    const earlier = replyId === undefined ? undefined : growing.get(replyId);
+    const isGrowing = earlier !== undefined && text.startsWith(earlier.text);
+    const blocks = isGrowing ? grown(earlier, text) : parsed(text, 0);
+    remember(text, blocks);
+    if (replyId !== undefined && (earlier === undefined || isGrowing))
+      grew(replyId, { text, blocks });
+    return { blocks, isGrowing };
   };
   return (text, renderOf, replyId) => {
     const { blocks, isGrowing } = blocksOf(text, replyId);
@@ -12290,14 +12401,14 @@ function createReader() {
     let run;
     const endRun = () => {
       if (run !== undefined)
-        pieces.push({ text: text.slice(run.start, run.end) });
+        pieces.push({ text: text.slice(run.start, run.end), start: run.start, end: run.end });
       run = undefined;
     };
     blocks.forEach((block, index) => {
-      const render = renderOf(block.type);
-      if (render !== undefined && index < extendable) {
+      const render = index < extendable ? renderOf(block.type) : undefined;
+      if (render !== undefined) {
         endRun();
-        pieces.push({ render, props: block.props });
+        pieces.push({ render, props: block.props, start: block.start, end: block.end });
         return;
       }
       run = { start: run?.start ?? block.start, end: block.end };
@@ -12342,6 +12453,11 @@ function parsed(text, offset) {
     if (isDetails) {
       blocks.push({ type: "details", start: offset + start, end: offset + end, isClosed: closing !== undefined, canSpanBlankLines: false, hasDefinition: nodes.slice(index, (closing ?? nodes.length - 1) + 1).some(containsDefinition), props: detailsProps(source) });
       index = closing ?? nodes.length;
+      continue;
+    }
+    const attached = attachmentOf(node);
+    if (attached !== undefined) {
+      blocks.push({ type: "attachment", start: offset + start, end: offset + end, isClosed: false, canSpanBlankLines: false, hasDefinition: false, props: { text: plainText(node), source, ...attached } });
       continue;
     }
     const isFenced = node.type === "code" && fence.test(source);
@@ -12399,6 +12515,18 @@ function propsOf(node, source) {
     return { ...block, value: node.value };
   return block;
 }
+var attachmentLink = "attachment:";
+function attachmentOf(node) {
+  if (node.type !== "paragraph")
+    return;
+  const [only, ...more] = node.children.filter((child) => child.type !== "text" || child.value.trim() !== "");
+  if (only === undefined || more.length > 0 || only.type !== "image" && only.type !== "link" || !only.url.startsWith(attachmentLink))
+    return;
+  const attachment = only.url.slice(attachmentLink.length);
+  if (attachment === "")
+    return;
+  return { attachment, label: only.type === "image" ? only.alt ?? "" : toString(only), isImage: only.type === "image" };
+}
 function plainText(node) {
   if (!("children" in node) || !lineByLine.has(node.type))
     return toString(node);
@@ -12406,10 +12534,83 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/attachments.ts
+var attachmentsMemory = { attachments: {} };
+var shownTextMax = 200000;
+var imageBytesMax = 2 * 1024 * 1024;
+var imageColumnsMax = 80;
+var imageRowsMax = 40;
+var languages = { ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", json: "json", py: "python", rb: "ruby", rs: "rust", go: "go", php: "php", sh: "sh", zsh: "sh", yml: "yaml", yaml: "yaml", toml: "toml", sql: "sql", css: "css", html: "html", diff: "diff", patch: "diff", mmd: "mermaid", mermaid: "mermaid", csv: "csv", log: "text", txt: "text" };
+var isText2 = (type) => type.startsWith("text/") || type === "application/json" || type === "image/svg+xml";
+var sizeText = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+function pngSize(bytes) {
+  if (bytes.length < 24 || bytes[0] !== 137 || bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71)
+    return;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+function base64Of2(bytes) {
+  let text = "";
+  for (let at = 0;at < bytes.length; at += 32768)
+    text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  return btoa(text);
+}
+async function load(id) {
+  const { data, name, type, size } = await board.download(id);
+  const png = type === "image/png" && data.length <= imageBytesMax ? pngSize(data) : undefined;
+  if (png !== undefined)
+    return { name, type, size, png: { data: base64Of2(data), ...png } };
+  if (isText2(type) && data.length <= shownTextMax)
+    return { name, type, size, text: new TextDecoder().decode(data) };
+  return { name, type, size };
+}
+function languageOf(name, type) {
+  if (type === "text/vnd.mermaid")
+    return "mermaid";
+  if (type === "application/json")
+    return "json";
+  const dot = name.lastIndexOf(".");
+  return (dot > 0 ? languages[name.slice(dot + 1).toLowerCase()] : undefined) ?? "text";
+}
+var captionText = (label, file) => `${label !== "" && label !== file.name ? `${label} · ` : ""}${file.name} · ${file.type} · ${sizeText(file.size)}`;
+var caption = (label, file) => Text({ color: "inactive", wrap: "truncate-end", children: captionText(label, file) });
+function drawn(id, label, loaded, columns) {
+  if (loaded === undefined)
+    return Text({ color: "inactive", children: `◌ ${label === "" ? id : label}` });
+  if ("failure" in loaded)
+    return Text({ color: "warning", wrap: "wrap", children: `⚠ ${label === "" ? id : label}: ${loaded.failure}` });
+  if (loaded.png !== undefined) {
+    const width = Math.max(1, Math.min(imageColumnsMax, columns, loaded.png.width));
+    const rows = Math.max(1, Math.min(imageRowsMax, Math.round(width * loaded.png.height / loaded.png.width / 2)));
+    return Box({ flexDirection: "column", children: [Image({ key: "image", source: { png: loaded.png.data }, columns: width, rows, label: label === "" ? loaded.name : label }), caption(label, loaded)] });
+  }
+  if (loaded.text === undefined)
+    return Text({ wrap: "wrap", children: `▤ ${captionText(label, loaded)} · cmod board download ${id}` });
+  const language = languageOf(loaded.name, loaded.type);
+  const body = loaded.type === "text/markdown" ? loaded.text : `\`\`\`${language}
+${loaded.text.replace(/\n$/, "")}
+\`\`\``;
+  return Box({ flexDirection: "column", children: [caption(label, loaded), Markdown({ key: "file", text: body })] });
+}
+function attachments(mod) {
+  const loading = new Set;
+  mod.styles.add({
+    kind: Attachment,
+    render: (current, { attachment: id, label, columns }) => {
+      const loaded = current.state.memory.attachments[id];
+      if (loaded === undefined && !loading.has(id)) {
+        loading.add(id);
+        load(id).then((file) => void (current.state.memory.attachments = { ...current.state.memory.attachments, [id]: file }), (error) => void (current.state.memory.attachments = { ...current.state.memory.attachments, [id]: { failure: messageOf(error) } }));
+      }
+      return drawn(id, label, loaded, columns);
+    }
+  });
+}
+
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12462,7 +12663,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12742,7 +12943,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -12895,7 +13096,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13020,12 +13221,13 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
 var builtInAgent = "general-purpose";
 var peerKinds = new Set(["peer", "peer-send-message"]);
+var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
 var frontmatter2 = /^---\r?\n([\s\S]*?)\r?\n---/;
 function scalarOf(head, key) {
   return new RegExp(`^${key}:[ \\t]*["']?([^"'\\r\\n#]*?)["']?[ \\t]*(?:#.*)?$`, "m").exec(head)?.[1];
@@ -13085,19 +13287,27 @@ function messageRows(mod) {
       readSenders(title);
     return known ?? null;
   };
+  const row = (name, snippet) => {
+    const sender = senderOf(name);
+    const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: "inverseText", bold: true, children: ` ${sender.agent} ` }), Text({ children: " " })];
+    return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: name }), ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
+  };
   mod.styles.add({
     kind: Prompt,
     render: (_current, { text, origin, from, isExpanded, Default }) => {
-      if (from === undefined || !peerKinds.has(origin.kind) || isExpanded)
+      if (isExpanded)
         return Default({});
-      const sender = senderOf(from.name);
-      const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: "inverseText", bold: true, children: ` ${sender.agent} ` }), Text({ children: " " })];
-      return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: from.name }), Text({ dimColor: true, children: ` · ${snippetOf(text)}` })] });
+      const mail = origin.kind === "plugin" && origin.name === cmodPluginName ? mailLine.exec(text) : null;
+      if (mail !== null)
+        return row(mail[2] ?? mail[3] ?? `Message ${mail[1] ?? ""}`, mail[4] ?? "");
+      if (from === undefined || !peerKinds.has(origin.kind))
+        return Default({});
+      return row(from.name, snippetOf(text));
     }
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13287,7 +13497,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13573,7 +13783,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13603,7 +13813,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -13651,7 +13861,7 @@ async function tipOf(mod) {
 }
 var cmodPlugin = defineMod({
   name: "cmod",
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory } },
   options: {
     releaseIdleAfter: option.text({
       title: "Release idle sessions after",
@@ -13743,6 +13953,7 @@ var cmodPlugin = defineMod({
     messageRows(mod);
     emphasis(mod);
     blocks(mod);
+    attachments(mod);
     code(mod);
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: "warning" }));
     readCommands();
@@ -14260,7 +14471,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-KDIdyI/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-36QYFo/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
