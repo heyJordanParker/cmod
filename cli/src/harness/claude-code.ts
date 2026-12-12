@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync, writeSync, type FSWatcher } from 'node:fs'
 import { open, readFile, rm, writeFile, type FileHandle } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
@@ -9,7 +9,7 @@ import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runti
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { backgroundAgents, claudeCode, pluginDirArguments } from '../claude.js'
-import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths } from '../history.js'
+import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readFileLines, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, summarizedPaths, taskOf, text, transcriptPaths, transcriptText, type SummarizedMark } from '../history.js'
 import { exportFormat, exportVersion } from '../launch.js'
 import { observe, quietAfterMs, quietScanMs } from '../observer.js'
 import { writeAtomically } from '../files.js'
@@ -252,10 +252,103 @@ function indexedAs(native: NativeId): SessionId {
   return sessionOfNative({ harness: claudeCodeHarness, id: native })
 }
 
+type Range = { readonly offset: number; readonly length: number }
+
+type Boundary = Range & { readonly uuid: string; readonly preserved: readonly string[] }
+
+const boundaryMarker = Buffer.from('"compact_boundary"')
+
+const uuidKey = Buffer.from('"uuid":"')
+
+const metadataRowBytes = 4096
+
+export async function openFromLastCompaction(native: NativeId): Promise<void> {
+  if (list().some((running) => running.native.id === native)) return
+  const [path] = transcriptPaths(indexedAs(native), '')
+  const read = path === undefined ? undefined : statSync(path, { throwIfNoEntry: false })
+  if (path === undefined || read === undefined) return
+  const boundaries: Boundary[] = []
+  readFileLines(path, 0, read.size, 0, (line) => {
+    const row = line.bytes.includes(boundaryMarker) ? leadingJson(line.bytes.toString('utf8')) : undefined
+    if (isObject(row) && row['subtype'] === 'compact_boundary' && typeof row['uuid'] === 'string') boundaries.push({ offset: line.offset, length: line.length, uuid: row['uuid'], preserved: preservedOf(row) })
+    return true
+  })
+  const [first] = boundaries
+  const last = boundaries.at(-1)
+  if (first === undefined || last === undefined) return
+  const summarized = summarizedPaths(path)
+  const marked = existsSync(summarized.mark) ? (leadingJson(readFileSync(summarized.mark, 'utf8')) as SummarizedMark | undefined) : undefined
+  const isDone = marked === undefined || marked.boundary === first.uuid
+  if (isDone && marked !== undefined && first.uuid === last.uuid) return
+  const from = marked === undefined ? 0 : isDone ? (statSync(summarized.rows, { throwIfNoEntry: false })?.size ?? 0) : marked.from
+  const start = from === 0 ? 0 : first.offset
+  if (start >= last.offset) return
+  const previous = boundaries.at(-2)?.offset ?? 0
+  const kept: Range[] = []
+  const metadata = new Map<string, Range>()
+  const typesAfter = new Set<string>()
+  readFileLines(path, 0, read.size, 0, (line) => {
+    const isMetadata = line.length <= metadataRowBytes && !line.bytes.includes(uuidKey)
+    const row = isMetadata || (line.offset >= previous && line.offset < last.offset && last.preserved.some((uuid) => line.bytes.includes(uuid))) ? leadingJson(line.bytes.toString('utf8')) : undefined
+    if (!isObject(row)) return true
+    const type = typeof row['type'] === 'string' ? row['type'] : ''
+    if (line.offset >= last.offset) {
+      if (isMetadata) typesAfter.add(type)
+      return true
+    }
+    if (isMetadata) metadata.set(type, { offset: line.offset, length: line.length })
+    else if (typeof row['uuid'] === 'string' && last.preserved.includes(row['uuid']) && row['subtype'] !== 'compact_boundary') kept.push({ offset: line.offset, length: line.length })
+    return true
+  })
+  const prefix = [...kept, ...[...metadata].flatMap(([type, range]) => (typesAfter.has(type) ? [] : [range]))].sort((a, b) => a.offset - b.offset)
+  await writeAtomically(summarized.mark, `${JSON.stringify({ boundary: last.uuid, from } satisfies SummarizedMark)}\n`)
+  copyRanges(path, summarized.rows, from, [{ offset: start, length: last.offset - start }])
+  const next = `${path}.${process.pid}.tmp`
+  copyRanges(path, next, 0, [...prefix.map(({ offset, length }) => ({ offset, length: length + 1 })), { offset: last.offset, length: read.size - last.offset }])
+  const now = statSync(path, { throwIfNoEntry: false })
+  if (now?.size !== read.size || now.mtimeMs !== read.mtimeMs || now.ino !== read.ino || list().some((running) => running.native.id === native)) {
+    rmSync(next, { force: true })
+    return
+  }
+  renameSync(next, path)
+}
+
+function preservedOf(boundary: Readonly<Record<string, unknown>>): readonly string[] {
+  const metadata = boundary['compactMetadata']
+  const preserved = isObject(metadata) ? metadata['preservedMessages'] : undefined
+  const uuids = isObject(preserved) ? (preserved['allUuids'] ?? preserved['uuids']) : undefined
+  return Array.isArray(uuids) ? uuids.filter((uuid): uuid is string => typeof uuid === 'string') : []
+}
+
+function copyRanges(source: string, target: string, at: number, ranges: readonly Range[]): void {
+  mkdirSync(dirname(target), { recursive: true })
+  const input = openSync(source, 'r')
+  const output = openSync(target, existsSync(target) ? 'r+' : 'w')
+  try {
+    ftruncateSync(output, at)
+    const chunk = Buffer.alloc(copyChunkBytes)
+    let written = at
+    for (const { offset, length } of ranges) {
+      for (let done = 0; done < length; ) {
+        const count = readSync(input, chunk, 0, Math.min(copyChunkBytes, length - done), offset + done)
+        if (count === 0) break
+        written += writeSync(output, chunk, 0, count, written)
+        done += count
+      }
+    }
+    fsyncSync(output)
+  } finally {
+    closeSync(input)
+    closeSync(output)
+  }
+}
+
+const copyChunkBytes = 8 * 1024 * 1024
+
 export async function fork(source: NativeId, { at }: { readonly at?: string } = {}): Promise<NativeId> {
   const [main] = sessionTranscripts(indexedAs(source), '')
   if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
-  const rows = (await readFile(main.path, 'utf8')).split('\n').flatMap((line): Row[] => {
+  const rows = transcriptText(main.path).split('\n').flatMap((line): Row[] => {
     const row = leadingJson(line)
     return isObject(row) ? [row] : []
   })

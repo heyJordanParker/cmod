@@ -6,7 +6,7 @@ import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, 
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { whenParentEnds } from '../process.js'
-import { capabilities, detach, exportSession, followClaudeCode, fork, importSession, launch, list, readExports, stop, trustFolder } from './claude-code.js'
+import { capabilities, detach, exportSession, followClaudeCode, fork, importSession, launch, list, openFromLastCompaction, readExports, stop, trustFolder } from './claude-code.js'
 import * as fake from './fake.js'
 
 export const summary = "Run a harness adapter, which provides cmod/Harness for cmod serve."
@@ -49,6 +49,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     launch: async (intent) => {
       const spec = launch(intent)
       await trustFolder(spec.cwd)
+      if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native))
       return spec
     },
     fork: (source, options) => fork(NativeId.parse(source), options ?? {}),

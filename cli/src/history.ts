@@ -433,7 +433,65 @@ function offsetsOf(db: Database): Map<string, number> {
 }
 
 function sizeOf(path: string): number {
-  return existsSync(path) ? statSync(path).size : 0
+  return piecesOf(path).reduce((total, piece) => total + piece.to - piece.from, 0)
+}
+
+export function summarizedPaths(transcript: string): { readonly rows: string; readonly mark: string } {
+  const folder = join(dirname(transcript), basename(transcript, '.jsonl'))
+  return { rows: join(folder, 'summarized.jsonl'), mark: join(folder, 'summarized.json') }
+}
+
+export type SummarizedMark = { readonly boundary: string; readonly from: number }
+
+type Piece = { readonly path: string; readonly from: number; readonly to: number }
+
+const firstBoundaries = new Map<string, { readonly key: string; readonly boundary: { readonly offset: number; readonly uuid: string } | undefined }>()
+
+export function firstBoundaryOf(path: string): { readonly offset: number; readonly uuid: string } | undefined {
+  const stat = statSync(path, { throwIfNoEntry: false })
+  if (stat === undefined) return undefined
+  const key = `${stat.ino}:${stat.birthtimeMs}`
+  const known = firstBoundaries.get(path)
+  if (known?.key === key && known.boundary !== undefined) return known.boundary
+  let boundary: { readonly offset: number; readonly uuid: string } | undefined
+  readFileLines(path, 0, stat.size, 0, (line) => {
+    const row = line.bytes.includes(boundaryMarker) ? parsedRow(line.bytes.toString('utf8')) : undefined
+    if (row?.['subtype'] !== 'compact_boundary' || typeof row['uuid'] !== 'string') return true
+    boundary = { offset: line.offset, uuid: row['uuid'] }
+    return false
+  })
+  firstBoundaries.set(path, { key, boundary })
+  return boundary
+}
+
+const boundaryMarker = Buffer.from('"compact_boundary"')
+
+function piecesOf(path: string): Piece[] {
+  const size = existsSync(path) ? statSync(path).size : 0
+  const summarized = summarizedPaths(path)
+  const held = statSync(summarized.rows, { throwIfNoEntry: false })?.size
+  if (held === undefined) return [{ path, from: 0, to: size }]
+  const first = firstBoundaryOf(path)
+  const mark = existsSync(summarized.mark) ? (leadingJson(readFileSync(summarized.mark, 'utf8')) as Partial<SummarizedMark> | undefined) : undefined
+  const isDone = mark?.boundary === undefined || mark.boundary === first?.uuid
+  const rows = isDone ? held : Math.min(held, mark.from ?? held)
+  if (rows === 0 || first === undefined) return [{ path, from: 0, to: size }]
+  return [{ path: summarized.rows, from: 0, to: rows }, { path, from: first.offset, to: Math.max(size, first.offset) }]
+}
+
+export function transcriptText(path: string): string {
+  return piecesOf(path)
+    .map((piece) => {
+      const descriptor = openSync(piece.path, 'r')
+      try {
+        const buffer = Buffer.alloc(piece.to - piece.from)
+        readSync(descriptor, buffer, 0, buffer.length, piece.from)
+        return buffer.toString('utf8')
+      } finally {
+        closeSync(descriptor)
+      }
+    })
+    .join('')
 }
 
 type Rebuild = { readonly indexed_by: number; readonly is_rebuilding: number }
@@ -690,6 +748,28 @@ function textColumnOf(type: SessionMessage['type']): string {
 
 function readLines(path: string, from: number, to: number, onLine: (line: Line) => boolean): number {
   if (from >= to) return from
+  let base = 0
+  let reached = from
+  for (const piece of piecesOf(path)) {
+    const length = piece.to - piece.from
+    const start = Math.max(from, base)
+    const end = Math.min(to, base + length)
+    if (start < end) {
+      const reading = { isStopped: false }
+      const ended = readFileLines(piece.path, piece.from + start - base, piece.from + end - base, base - piece.from, (line) => {
+        reading.isStopped = !onLine(line)
+        return !reading.isStopped
+      })
+      reached = ended + base - piece.from
+      if (reading.isStopped) return reached
+    }
+    base += length
+  }
+  return reached
+}
+
+export function readFileLines(path: string, from: number, to: number, shift: number, onLine: (line: Line) => boolean): number {
+  if (from >= to) return from
   const descriptor = openSync(path, 'r')
   const chunk = Buffer.alloc(chunkBytes)
   let carry = Buffer.alloc(0)
@@ -715,7 +795,7 @@ function readLines(path: string, from: number, to: number, onLine: (line: Line) 
         if (carried > 0) keep(bytes.subarray(start, stop))
         const line = carried > 0 ? carry.subarray(0, carried) : bytes.subarray(start, stop)
         carried = 0
-        const offset = lineStart
+        const offset = lineStart + shift
         lineStart += line.length + 1
         start = stop + 1
         if (line.length > 1 && !onLine({ bytes: line, offset, length: line.length })) return lineStart
@@ -1407,18 +1487,31 @@ function callOf(history: History, lines: ReturnType<typeof lineReader>, place: P
 const callSearchRows = 64
 
 function lineReader(db: Database): { messages(place: Pick<Place, 'file' | 'offset' | 'length' | 'task'>): readonly Unplaced[] | undefined; close(): void } {
-  const descriptors = new Map<number, number | undefined>()
+  const descriptors = new Map<string, number>()
   const parsed = new Map<string, readonly Unplaced[] | undefined>()
   const pathOf = db.query<{ path: string }, [number]>('select path from files where id = ?')
+  const pieces = new Map<number, readonly (Piece & { readonly base: number })[]>()
   const read = (file: number, offset: number, length: number) => {
-    if (!descriptors.has(file)) {
+    if (!pieces.has(file)) {
       const path = pathOf.get(file)?.path
-      descriptors.set(file, path !== undefined && existsSync(path) ? openSync(path, 'r') : undefined)
+      let base = 0
+      pieces.set(
+        file,
+        path === undefined
+          ? []
+          : piecesOf(path).map((piece) => {
+              const placed = { ...piece, base }
+              base += piece.to - piece.from
+              return placed
+            }),
+      )
     }
-    const descriptor = descriptors.get(file)
-    if (descriptor === undefined) return undefined
+    const piece = pieces.get(file)?.find((each) => offset >= each.base && offset < each.base + each.to - each.from)
+    if (piece === undefined || !existsSync(piece.path)) return undefined
+    if (!descriptors.has(piece.path)) descriptors.set(piece.path, openSync(piece.path, 'r'))
+    const descriptor = descriptors.get(piece.path) as number
     const buffer = Buffer.allocUnsafe(length)
-    const count = readSync(descriptor, buffer, 0, length, offset)
+    const count = readSync(descriptor, buffer, 0, length, piece.from + offset - piece.base)
     return buffer.toString('utf8', 0, count)
   }
   return {
@@ -1432,7 +1525,7 @@ function lineReader(db: Database): { messages(place: Pick<Place, 'file' | 'offse
       return parsed.get(key)
     },
     close() {
-      for (const descriptor of descriptors.values()) if (descriptor !== undefined) closeSync(descriptor)
+      for (const descriptor of descriptors.values()) closeSync(descriptor)
     },
   }
 }

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.11.0] - 2026-12-12
+
+### Changed
+
+- A compacted session that cmod resumes opens from its last compaction. Before Claude Code opens it, cmod moves the rows that compaction summarized into `summarized.jsonl` beside the transcript, so Claude Code reads only what that compaction kept, and `cmod sessions read`, `search`, `export`, and `start --fork` still hold the whole conversation.
+
 ## [20.10.0] - 2026-12-12
 
 ### Added
