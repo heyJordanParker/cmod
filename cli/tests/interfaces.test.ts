@@ -678,7 +678,7 @@ test("a background task that names another device starts there, from that device
   const args = readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n')
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
-  expect(args.slice(0, 4)).toEqual(['run', '--bg', '--json', '--no-parent'])
+  expect(args.slice(0, 5)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent'])
   expect(args[args.indexOf('--session-id') + 1]).toBe(task.id)
   expect(args.at(-1)).toBe('Upgrade every dependency.')
   expect(existsSync(join(devbox.home, 'bg-args'))).toBe(false)

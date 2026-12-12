@@ -28,4 +28,4 @@
 - An agent can read a session's screen, press keys in it, and show its terminal, through the app that runs it (`cmod terminal`).
 - An agent or an app can list, draw, open, and press each session's widgets, views, and pages (`cmod ui`).
 - An agent can run a TypeScript script that reads and drives this computer's sessions (`cmod run`).
-- An agent can post to channels, hand tasks to other sessions with claims, read an inbox, and wake another session by labeling a thread, or schedule posts and commands, as the session it runs in (`cmod board`).
+- An agent can post to channels, with files that draw where its text names them, hand tasks to other sessions with claims, read an inbox, and wake another session by labeling a thread, or schedule posts and commands, as the session it runs in (`cmod board`, `cmod board upload`, `cmod board download`).

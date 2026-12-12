@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { board, defineMod, type BoardEvent, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
+import { board, defineMod, type BoardEvent, type View, type BoardWrite, type InterfaceProvider } from '../../src/mod.js'
 import { createModBoard } from '../../src/runtime/board.js'
 import { testMod } from '../../src/testing.js'
+import { Button } from '../../src/ui/elements.js'
 
 test("a mod's beforePost hears only the writes of the session it runs in, with the matcher it gave", async () => {
   const registered: { matcher?: unknown; listener: (write: BoardWrite, signal: AbortSignal) => unknown }[] = []
@@ -12,7 +13,7 @@ test("a mod's beforePost hears only the writes of the session it runs in, with t
       return { remove: () => undefined }
     },
   } as unknown as InterfaceProvider<'cmod/Board'>
-  const board = createModBoard({ served: () => served, session: async () => 'worker' })
+  const board = createModBoard({ served: () => served, session: async () => 'worker', isPersonActing: () => false })
 
   board.beforePost({ action: 'post' }, (write) => ({ text: `${write.text} [checked]` }))
   const signal = new AbortController().signal
@@ -53,4 +54,29 @@ test("a test fakes cmod serve's Board, and every board.onEvent of the mod hears 
   await board.post('inbox:items', { text: 'hi' })
 
   expect([heard, every, posted]).toEqual([['message.posted'], ['other', 'inbox:items'], [['test-session', 'inbox:items', { text: 'hi' }]]])
+})
+
+test("a Board write a person's press runs is the person's, so it wakes the session whose thread it answers, and the same write from the session's own code is the session's", async () => {
+  const written: unknown[] = []
+  const reply = (as: string | null, id: string, input: unknown) => (written.push([as, id, input]), { id: 'm2' }) as never
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      hotkeys: { open: { title: 'Show the question', default: 'ctrl+i' } },
+      setup(mod) {
+        const view: View = mod.views.add({ id: 'question', title: 'Question', render: () => Button({ key: 'yes', label: 'Yes', onPress: () => void board.reply('m1', 'yes') }) })
+        mod.hotkeys.open.onPress(() => view.toggle())
+      },
+    }),
+    { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { reply } }] },
+  )
+  await tested.hotkey('open')
+
+  await tested.shown.view.press('Yes')
+  await board.reply('m1', 'checked')
+
+  expect(written).toEqual([
+    [null, 'm1', 'yes'],
+    ['test-session', 'm1', 'checked'],
+  ])
 })

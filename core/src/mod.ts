@@ -128,6 +128,8 @@ type SessionWire = { id: string; title: string; color?: string; project: string;
 
 export type BoardActor = { actor: string; principal: string; profile: string | null }
 
+export type BoardAttachment = { id: string; name: string; type: string; size: number }
+
 export type BoardMessage = {
   id: string
   channel: string
@@ -142,7 +144,7 @@ export type BoardMessage = {
   createdAt: string
   editedAt: string | null
   deleted: boolean
-  attachments: JsonValue[]
+  attachments: BoardAttachment[]
   links: JsonValue[]
   version: number
   revision: number
@@ -150,9 +152,9 @@ export type BoardMessage = {
   task?: Record<string, JsonValue>
 }
 
-export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[] }
+export type BoardPost = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] }
 
-export type BoardReply = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[]; after?: string }
+export type BoardReply = string | { text: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[]; after?: string }
 
 export type BoardFilters = { channel?: string; label?: Record<string, string> | string[]; [filter: string]: JsonValue | undefined }
 
@@ -182,7 +184,7 @@ export type BoardInboxItem = { id: string; [field: string]: JsonValue }
 
 export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
 
-export type BoardSchedule = { text?: string; run?: string; folder?: string; in?: string; at?: string; every?: string; cron?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean }
+export type BoardSchedule = { text?: string; run?: string; folder?: string; in?: string; at?: string; every?: string; cron?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean; attachments?: (string | BoardAttachment)[] }
 
 export type BoardScheduleView = {
   id: string
@@ -193,6 +195,7 @@ export type BoardScheduleView = {
   folder: string | null
   labels: Record<string, string>
   noSync: boolean
+  attachments: BoardAttachment[]
   first: string
   every: number | null
   cron: string | null
@@ -213,7 +216,7 @@ export type BoardSchedulesQuery = { re?: string; channel?: string; all?: boolean
 
 export type BoardThreadsQuery = BoardFilters & { limit?: number; before?: string }
 
-export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: string[] } & BoardTaskOptions)
+export type BoardTaskInput = string | ({ text?: string; labels?: Record<string, string>; noSync?: boolean; id?: string; attachments?: (string | BoardAttachment)[] } & BoardTaskOptions)
 
 export type BoardTasksQuery = { channel?: string; state?: string; owner?: string; for?: string; needs?: string; label?: Record<string, string> | string[]; limit?: number; cursor?: string; latest?: boolean }
 
@@ -229,6 +232,8 @@ declare module 'claude-code' {
   interface CmodInterfaces {
     'cmod/Board': {
       methods: {
+        upload(as: string | null, file: { data: string; name: string; type?: string }): BoardAttachment
+        download(as: string | null, id: string): BoardAttachment & { data: string }
         post(as: string | null, channel: string, input: BoardPost): BoardMessage
         reply(as: string | null, id: string, input: BoardReply): BoardMessage
         edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
@@ -429,6 +434,8 @@ export type Imports = {
   readonly clipboard: { write(text: string): Promise<void> }
   readonly mods: { isLoaded(name: string): Promise<boolean> }
   readonly board: {
+    upload(file: { data: Uint8Array; name: string; type?: string }): Promise<BoardAttachment>
+    download(id: string): Promise<BoardAttachment & { data: Uint8Array }>
     post(channel: string, input: BoardPost): Promise<BoardMessage>
     reply(id: string, input: BoardReply): Promise<BoardMessage>
     edit(id: string, text: string, options?: { revision?: number }): Promise<{ ok: true }>
@@ -530,6 +537,8 @@ export const fs: Imports['fs'] = {
 }
 
 export const board: Imports['board'] = {
+  upload: (file) => bound().board.upload(file),
+  download: (id) => bound().board.download(id),
   post: (channel, input) => bound().board.post(channel, input),
   reply: (id, input) => bound().board.reply(id, input),
   edit: (id, text, options) => bound().board.edit(id, text, options),

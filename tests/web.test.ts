@@ -5,11 +5,12 @@ import { calledAnswer } from '../node_modules/@cmodjs/core/testing/fake-claude.j
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { Box, Button, Input, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { cmodBinary } from '../cli/tests/cmod-binary.js'
+import { fakePrograms } from '../cli/tests/fake-programs.js'
 import { cmodPlugin } from '../src/mod.js'
 
 const allHotkeys = Object.keys(cmodPlugin.hotkeys ?? {})
 
-type Spawned = { readonly stdout: AsyncIterable<Uint8Array>; kill(): void }
+type Spawned = { readonly stdout: AsyncIterable<Uint8Array>; readonly exited: Promise<number>; kill(): void }
 
 type Fetched = { readonly ok: boolean; readonly status: number; readonly body: AsyncIterable<Uint8Array> | null; text(): Promise<string> }
 
@@ -19,7 +20,7 @@ declare const Bun: {
   sleep(ms: number): Promise<void>
   spawn(argv: readonly string[], options: { readonly env: Record<string, string>; readonly stdout: 'pipe'; readonly stderr: 'inherit' }): Spawned
   write(path: string, text: string): Promise<number>
-  file(path: string): { text(): Promise<string> }
+  file(path: string): { readonly size: number; text(): Promise<string>; exists(): Promise<boolean> }
   readonly env: Record<string, string | undefined>
 }
 
@@ -140,13 +141,15 @@ const demo = defineMod({
 async function browsed() {
   const home = `/tmp/cmod-web-test-${Date.now()}-${Math.floor(Math.random() * 1e9)}`
   homes.push(home)
+  for (const [name, text] of Object.entries(fakePrograms)) await Bun.write(`${home}/bin/${name}`, text)
+  await Bun.spawn(['/bin/chmod', '+x', ...Object.keys(fakePrograms).map((name) => `${home}/bin/${name}`)], { env: {}, stdout: 'pipe', stderr: 'inherit' }).exited
   await Bun.write(`${home}/.local/share/cmod/preferences.json`, JSON.stringify({ servesWebUi: true, servesTailnet: false }))
   const cwd = `${home}/work/app`
   await Bun.write(`${home}/.claude/sessions/1.json`, JSON.stringify({ pid: process.pid, sessionId: 'test-session', cwd, kind: 'interactive', entrypoint: 'cli', name: 'counting' }))
   const transcript = `${home}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/test-session.jsonl`
   const firstPrompt = promptRow(cwd, 'u1', 'Count the presses', '2026-11-20T10:00:00.000Z')
   await Bun.write(transcript, firstPrompt)
-  const server = Bun.spawn([cmodBinary, 'serve'], { env: { HOME: home, PATH: Bun.env['PATH'] ?? '' }, stdout: 'pipe', stderr: 'inherit' })
+  const server = Bun.spawn([cmodBinary, 'serve'], { env: { HOME: home, PATH: `${home}/bin:${Bun.env['PATH'] ?? ''}` }, stdout: 'pipe', stderr: 'inherit' })
   servers.push(server)
   const socket = (await firstLine(server.stdout)).replace(/^unix:/, '')
   let opened = ''
@@ -209,8 +212,18 @@ async function browsed() {
     server.kill()
   }
   const prompted = (uuid: string, text: string, timestamp: string) => Bun.write(transcript, `${firstPrompt}${promptRow(cwd, uuid, text, timestamp)}`)
-  return { tested, counted, showing, press, tab, sidebar, shownToDemo, prompted, leave, close }
+  return { home, tested, counted, showing, press, tab, sidebar, shownToDemo, prompted, leave, close }
 }
+
+test("cmod serve behind the browser app reaches only the test's fake herdr-core, so no herdr-core daemon outlives the test", async () => {
+  const { home, showing, close } = await browsed()
+  await showing('counting')
+  await until(() => (Bun.file(`${home}/hc-calls`).size > 0 ? true : undefined), () => 'cmod serve never asked the fake herdr-core for its terminals.')
+  close()
+
+  expect((await Bun.file(`${home}/hc-calls`).text()).split('\n')).toContain('connect')
+  expect(await Bun.file(`${home}/.local/state/herdr-core/default/core.log`).exists()).toBe(false)
+}, 30_000)
 
 test('the browser app lists the session with the status its cmod plugin tells cmod serve, and a turn the person stopped with Esc as stopped before it answered', async () => {
   const { tested, showing, close } = await browsed()

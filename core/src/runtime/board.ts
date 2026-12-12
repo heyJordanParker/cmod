@@ -2,14 +2,20 @@ import type { BoardClaim, BoardWrite, BoardWriteListener, Imports, InterfaceProv
 
 type Served = InterfaceProvider<'cmod/Board'>
 
-export function createModBoard({ served, session }: { readonly served: () => Served; readonly session: () => Promise<string> }): Imports['board'] {
+export function createModBoard({ served, session, isPersonActing }: { readonly served: () => Served; readonly session: () => Promise<string>; readonly isPersonActing: () => boolean }): Imports['board'] {
+  const writer = async () => (isPersonActing() ? null : await session())
   const proof = ({ epoch, token }: BoardClaim) => ({ epoch, token })
   return {
-    post: async (channel, input) => served().post(await session(), channel, input),
-    reply: async (id, input) => served().reply(await session(), id, input),
-    edit: async (id, text, options) => served().edit(await session(), id, text, options),
-    label: async (id, change) => served().label(await session(), id, change),
-    react: async (id, emoji, options) => served().react(await session(), id, emoji, options),
+    upload: async ({ data, name, type }) => served().upload(await session(), { data: base64Of(data), name, ...(type === undefined ? {} : { type }) }),
+    download: async (id) => {
+      const { data, ...file } = await served().download(await session(), id)
+      return { ...file, data: bytesOf(data) }
+    },
+    post: async (channel, input) => served().post(await writer(), channel, input),
+    reply: async (id, input) => served().reply(await writer(), id, input),
+    edit: async (id, text, options) => served().edit(await writer(), id, text, options),
+    label: async (id, change) => served().label(await writer(), id, change),
+    react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
     schedule: async (target, input) => served().schedule(await session(), target, input),
     schedules: async (query) => served().schedules(await session(), query),
     cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
@@ -44,4 +50,15 @@ export function createModBoard({ served, session }: { readonly served: () => Ser
       return (served().beforePost as (...given: unknown[]) => unknown)(...(hasMatcher ? [args[0], own, args[2]] : [own, args[1]]))
     }) as Imports['board']['beforePost'],
   }
+}
+
+function base64Of(bytes: Uint8Array): string {
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
+  return btoa(text)
+}
+
+function bytesOf(base64: string): Uint8Array {
+  const text = atob(base64)
+  return Uint8Array.from(text, (character) => character.charCodeAt(0))
 }

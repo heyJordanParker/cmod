@@ -5,7 +5,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeRunning, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeRunning, recordedRunning, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -309,7 +309,7 @@ test.concurrent('cmod sessions takes any unique start of a session id, refuses a
 test.concurrent('a session Claude Code records as running before cmod indexed any transcript of it is listed with every project, and its id start reaches it', async () => {
   const started = 'b2349836-f62a-4c0c-9168-42dfcd23b400'
   const { home, acted, actedTimes, stop } = await servedSessions({ [started]: {} })
-  await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: started, cwd: home, procStart: await startOf(process.pid), name: 'Upgrade', status: 'busy', startedAt: Date.parse('2026-11-25T10:00:00.000Z') }) }, 1)
+  await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: started, cwd: home, procStart: await procStartOf(process.pid), name: 'Upgrade', status: 'busy', startedAt: Date.parse('2026-11-25T10:00:00.000Z') }) }, 1)
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
   const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--json')
@@ -357,7 +357,7 @@ test.concurrent('a send names the title, project, and device of the session it r
 
 test.concurrent("a Claude Code record that goes away with its process while cmod reads the records fails nothing, and the other sessions still list", async () => {
   const { home, stop } = await servedSessions({})
-  const procStart = await startOf(process.pid)
+  const procStart = await procStartOf(process.pid)
   await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'staying', cwd: home, procStart, startedAt: Date.now() }) }, 1)
   await symlink(join(home, '.claude/sessions/gone.json'), join(home, '.claude/sessions/55681.json'))
 
@@ -369,7 +369,7 @@ test.concurrent("a Claude Code record that goes away with its process while cmod
 
 test.concurrent('a running session lists its process and when its status last changed, from Claude Code\'s record or from what its cmod plugin told', async () => {
   const { home, plugins, stop } = await servedSessions({ told: {} })
-  const procStart = await startOf(process.pid)
+  const procStart = await procStartOf(process.pid)
   const record = (session: string, extra: Readonly<Record<string, unknown>>) => JSON.stringify({ pid: process.pid, sessionId: session, cwd: home, procStart, startedAt: Date.parse('2026-12-07T09:00:00.000Z'), ...extra })
   await recordedRunning(home, {
     '.claude/sessions/1.json': record('recorded', { status: 'busy', statusUpdatedAt: Date.parse('2026-12-07T09:30:00.000Z') }),
@@ -396,8 +396,8 @@ test.concurrent("cmod serve stops the background session whose cmod plugin asks 
   const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
     'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\necho "stopped $2"\n',
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '515854d9' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '515854d9' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
   })
 
   const stopped = await stopping?.request('$/stop', {})
@@ -420,8 +420,8 @@ test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a b
   const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
     'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '515854d9' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '515854d9' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
   })
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', background)
@@ -441,7 +441,7 @@ test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a b
 test.concurrent('cmod sessions end stops every copy of a session Claude Code runs in two processes with SIGTERM, never only the first', async () => {
   const { home, stop } = await servedSessions({})
   const copies = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
-  await writeFiles(home, Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: home, procStart: await startOf(copy.pid), kind: 'interactive' })]))))
+  await writeFiles(home, Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: home, procStart: await procStartOf(copy.pid), kind: 'interactive' })]))))
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', 'twin')
   await Promise.all(copies.map((copy) => copy.exited))
@@ -498,7 +498,7 @@ test.concurrent('cmod sessions end --message records the message in the end of t
   const { home, stop } = await servedSessions({})
   const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
-    '.claude/sessions/1.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await startOf(worker.pid), kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
     [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/worker.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'worker-u1', sessionId: 'worker', timestamp: '2026-12-03T00:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Serve the docs' } })}\n`,
   })
 
@@ -529,7 +529,7 @@ test.concurrent("cmod sessions end --message writes the message to the terminal 
   const pid = Number(screen.trim())
   screen = ''
   expect(Number.isInteger(pid)).toBe(true)
-  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid, sessionId: 'worker', cwd: home, procStart: await startOf(pid), kind: 'interactive' }) })
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(pid), kind: 'interactive' }) })
 
   const ended = await cmodWith(home, outside, 'sessions', 'end', 'worker', '--message', 'Moved to devbox')
   await readUntil(() => screen.includes('Moved to devbox'))
@@ -556,7 +556,7 @@ test.concurrent("cmod sessions end stops a session in a herdr-core terminal with
     },
   })
   asked.stop = () => plugins[0]?.request('$/stop', {}) ?? Promise.resolve()
-  const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
+  const started = { [process.pid]: await procStartOf(process.pid), [servePid]: await procStartOf(servePid) }
   const record = (session: string, pid: number, status: string, extra: Readonly<Record<string, unknown>> = {}) => JSON.stringify({ pid, sessionId: session, cwd: home, procStart: started[pid], kind: 'interactive', status, statusUpdatedAt: Date.parse('2026-12-03T00:00:00.000Z'), ...extra })
   await writeFiles(home, {
     'bin/hc': `#!/bin/sh
@@ -592,7 +592,7 @@ esac
 test.concurrent('cmod serve tells a cmod plugin whose Claude Code process started after another live process of its session which process runs it, and tells the older process nothing, whichever record Claude Code wrote first', async () => {
   const { home, plugins: [plugin], servePid, stop } = await servedSessions({ planner: {} })
   const record = (pid: number, startedAt: number, name: string) => JSON.stringify({ pid, sessionId: 'twice', cwd: home, procStart: started[pid], kind: 'interactive', startedAt, name })
-  const started = { [process.pid]: await startOf(process.pid), [servePid]: await startOf(servePid) }
+  const started = { [process.pid]: await procStartOf(process.pid), [servePid]: await procStartOf(servePid) }
   await recordedRunning(home, { '.claude/sessions/2.json': record(process.pid, Date.parse('2026-12-07T09:00:00.000Z'), 'Twice') }, 1)
   await recordedRunning(home, { '.claude/sessions/1.json': record(servePid, Date.parse('2026-12-07T10:00:00.000Z'), 'Twice again') }, 1, 'title')
 
@@ -682,7 +682,7 @@ test.concurrent('while a large export waits for its reader, the harness process 
   const exporting = startCmodWith(home, outside, 'sessions', 'export', large, '--output', pipe)
 
   const exported = await cmodWith(home, outside, 'sessions', 'export', small, '--output', join(home, 'small'))
-  const drain = Bun.spawn(['sh', '-c', `cat ${pipe} > /dev/null`])
+  const drain = spawned(['sh', '-c', `cat ${pipe} > /dev/null`])
   const finished = await exporting.done
   await drain.exited
   serving.child.kill()

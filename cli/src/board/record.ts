@@ -6,6 +6,8 @@ export type By = { readonly actor: string; readonly principal: string; readonly 
 
 export type Labels = Record<string, string>
 
+export type Attachment = { id: string; name: string; type: string; size: number }
+
 export type Task = {
   state: TaskState
   owner: string
@@ -30,6 +32,7 @@ export type Message = {
   reactions: Record<string, string[]>
   by: By
   noSync: boolean
+  attachments: readonly Attachment[]
   createdAt: string
   editedAt: string | null
   schedule?: { id: string; n: number }
@@ -45,7 +48,7 @@ type OnTask = OnMessage
 type ByWhom = { readonly by: By }
 
 export type BoardEntry =
-  | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
+  | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
   | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
@@ -98,6 +101,7 @@ function foldMessage(log: Log, entry: BoardEntry): Message | undefined {
       reactions: {},
       by: payload.by,
       noSync: payload.noSync,
+      attachments: payload.attachments ?? [],
       createdAt: entry.at,
       editedAt: null,
       ...(payload.schedule === undefined ? {} : { schedule: { ...payload.schedule } }),

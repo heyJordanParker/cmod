@@ -11,11 +11,12 @@ type BlockFields = {
   table: { readonly align: readonly ('left' | 'right' | 'center' | null)[] }
   html: { readonly value: string }
   details: { readonly summary: string; readonly body: string; readonly isOpen: boolean }
+  attachment: { readonly attachment: string; readonly label: string; readonly isImage: boolean }
 }
 
 export type BlockProps<Type extends string> = Type extends keyof BlockFields ? BlockText & BlockFields[Type] : BlockText
 
-export type MarkdownPiece<Render> = { readonly text: string } | { readonly render: Render; readonly props: BlockText }
+export type MarkdownPiece<Render> = ({ readonly text: string } | { readonly render: Render; readonly props: BlockText }) & { readonly start: number; readonly end: number }
 
 export type MarkdownReader = <Render>(text: string, renderOf: (type: string) => Render | undefined, replyId?: string) => readonly MarkdownPiece<Render>[]
 
@@ -38,6 +39,7 @@ export const Table = blockKind('Table', 'table')
 export const ThematicBreak = blockKind('ThematicBreak', 'thematicBreak')
 export const HtmlBlock = blockKind('HtmlBlock', 'html')
 export const Details = blockKind('Details', 'details')
+export const Attachment = blockKind('Attachment', 'attachment')
 
 type Parsed = {
   readonly type: string
@@ -49,9 +51,11 @@ type Parsed = {
   readonly props: BlockText
 }
 
-type Reply = { readonly id: string; readonly text: string; readonly blocks: readonly Parsed[] }
+type Reply = { readonly text: string; readonly blocks: readonly Parsed[] }
 
 const keptReplies = 64
+
+const keptChars = 2_000_000
 
 const extensions = [gfm()]
 
@@ -74,24 +78,39 @@ const detailsSummary = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i
 const detailsEnd = /<\/details\s*>\s*$/i
 
 export function createReader(): MarkdownReader {
-  const replies: Reply[] = []
+  const byText = new Map<string, readonly Parsed[]>()
+  const growing = new Map<string, Reply>()
+  let chars = 0
 
-  const remember = (reply: Reply) => {
-    replies.push(reply)
-    if (replies.length > keptReplies) replies.shift()
+  const remember = (text: string, blocks: readonly Parsed[]) => {
+    byText.set(text, blocks)
+    chars += text.length
+    for (const [kept] of byText) {
+      if (chars <= keptChars) break
+      byText.delete(kept)
+      chars -= kept.length
+    }
+  }
+
+  const grew = (replyId: string, reply: Reply) => {
+    growing.delete(replyId)
+    growing.set(replyId, reply)
+    if (growing.size > keptReplies) growing.delete(growing.keys().next().value as string)
   }
 
   const blocksOf = (text: string, replyId: string | undefined) => {
-    if (replyId === undefined) return { blocks: parsed(text, 0), isGrowing: false }
-    const earlier = replies.filter((reply) => reply.id === replyId && text.startsWith(reply.text)).sort((a, b) => b.text.length - a.text.length)[0]
-    if (earlier !== undefined) replies.splice(replies.indexOf(earlier), 1)
-    if (earlier?.text === text) {
-      replies.push(earlier)
-      return { blocks: earlier.blocks, isGrowing: false }
+    const known = byText.get(text)
+    if (known !== undefined) {
+      byText.delete(text)
+      byText.set(text, known)
+      return { blocks: known, isGrowing: false }
     }
-    const blocks = earlier === undefined ? parsed(text, 0) : grown(earlier, text)
-    remember({ id: replyId, text, blocks })
-    return { blocks, isGrowing: earlier !== undefined }
+    const earlier = replyId === undefined ? undefined : growing.get(replyId)
+    const isGrowing = earlier !== undefined && text.startsWith(earlier.text)
+    const blocks = isGrowing ? grown(earlier, text) : parsed(text, 0)
+    remember(text, blocks)
+    if (replyId !== undefined && (earlier === undefined || isGrowing)) grew(replyId, { text, blocks })
+    return { blocks, isGrowing }
   }
 
   return <Render>(text: string, renderOf: (type: string) => Render | undefined, replyId?: string) => {
@@ -100,14 +119,14 @@ export function createReader(): MarkdownReader {
     const pieces: MarkdownPiece<Render>[] = []
     let run: { start: number; end: number } | undefined
     const endRun = () => {
-      if (run !== undefined) pieces.push({ text: text.slice(run.start, run.end) })
+      if (run !== undefined) pieces.push({ text: text.slice(run.start, run.end), start: run.start, end: run.end })
       run = undefined
     }
     blocks.forEach((block, index) => {
-      const render = renderOf(block.type)
-      if (render !== undefined && index < extendable) {
+      const render = index < extendable ? renderOf(block.type) : undefined
+      if (render !== undefined) {
         endRun()
-        pieces.push({ render, props: block.props })
+        pieces.push({ render, props: block.props, start: block.start, end: block.end })
         return
       }
       run = { start: run?.start ?? block.start, end: block.end }
@@ -150,6 +169,11 @@ function parsed(text: string, offset: number): Parsed[] {
     if (isDetails) {
       blocks.push({ type: 'details', start: offset + start, end: offset + end, isClosed: closing !== undefined, canSpanBlankLines: false, hasDefinition: nodes.slice(index, (closing ?? nodes.length - 1) + 1).some(containsDefinition), props: detailsProps(source) })
       index = closing ?? nodes.length
+      continue
+    }
+    const attached = attachmentOf(node)
+    if (attached !== undefined) {
+      blocks.push({ type: 'attachment', start: offset + start, end: offset + end, isClosed: false, canSpanBlankLines: false, hasDefinition: false, props: { text: plainText(node), source, ...attached } })
       continue
     }
     const isFenced = node.type === 'code' && fence.test(source)
@@ -202,6 +226,17 @@ function propsOf(node: RootContent, source: string): BlockProps<RootContent['typ
   if (node.type === 'table') return { ...block, align: node.align ?? [] }
   if (node.type === 'html') return { ...block, value: node.value }
   return block
+}
+
+const attachmentLink = 'attachment:'
+
+function attachmentOf(node: RootContent): BlockFields['attachment'] | undefined {
+  if (node.type !== 'paragraph') return undefined
+  const [only, ...more] = node.children.filter((child) => child.type !== 'text' || child.value.trim() !== '')
+  if (only === undefined || more.length > 0 || (only.type !== 'image' && only.type !== 'link') || !only.url.startsWith(attachmentLink)) return undefined
+  const attachment = only.url.slice(attachmentLink.length)
+  if (attachment === '') return undefined
+  return { attachment, label: only.type === 'image' ? (only.alt ?? '') : toString(only), isImage: only.type === 'image' }
 }
 
 function plainText(node: Nodes): string {

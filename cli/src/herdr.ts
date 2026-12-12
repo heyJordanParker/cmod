@@ -116,8 +116,16 @@ export async function terminalsOfPids(pids: readonly number[]): Promise<Readonly
 export async function stopTerminal(pid: number): Promise<boolean> {
   const terminal = (await terminalsOfPids([pid])).get(pid)
   if (terminal === undefined) return false
-  await herdrCore('terminal.kill', { terminal })
+  await killTerminal(terminal)
   return true
+}
+
+export async function killTerminal(terminal: string): Promise<void> {
+  await herdrCore('terminal.kill', { terminal })
+}
+
+export async function screenOfTerminal(terminal: string): Promise<string> {
+  return (await herdrCore<{ readonly text: string }>('terminal.read', { terminal })).text
 }
 
 async function terminalOf(session: string, pidOf: (session: string) => number | undefined): Promise<string> {
@@ -130,7 +138,7 @@ export async function runInTerminal(argv: readonly string[], cwd: string, parent
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
   const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
-  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', ...placed, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
+  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']
@@ -176,7 +184,7 @@ async function herdrApp(...args: string[]): Promise<string> {
 }
 
 export const herdrTerminals = (pidOf: (session: string) => number | undefined): SessionTerminals => ({
-  screen: async (session) => (await herdrCore<{ readonly text: string }>('terminal.read', { terminal: await terminalOf(session, pidOf) })).text,
+  screen: async (session) => screenOfTerminal(await terminalOf(session, pidOf)),
   press: async (session, keys) => void (await herdrCore('terminal.keys', { terminal: await terminalOf(session, pidOf), keys: keyNamesOf(keys) })),
   async show(session, place) {
     const terminal = await terminalOf(session, pidOf)

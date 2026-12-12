@@ -49,7 +49,7 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     createdAt: message.createdAt,
     editedAt: message.editedAt,
     deleted: false,
-    attachments: [],
+    attachments: message.attachments.map((file) => ({ ...file })),
     links: [],
     version: message.version,
     revision: message.revision,

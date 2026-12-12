@@ -208,7 +208,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
 
 const settled = () => Bun.sleep(0)
 
-const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of Details, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
+const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of Details, the style of Attachment, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
 
 const uninstalled = { type: 'success', message: 'four-step is uninstalled' } as const
 
@@ -3092,6 +3092,17 @@ test("another session's message draws as one line: its agent as a badge, its tit
   expect(await tested.lines(Prompt, message as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
 })
 
+test("a message cmod delivers draws as the same one line: the sender's agent as a badge, its title, and the message's first line", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.serve.sessions = () => [auditor]
+  const mail = { text: 'Message 17880 from Independent orchestration audit (8e6bec5f): The audit is written to 2026-11-29T2250Z.md.', origin: { kind: 'plugin', name: 'cmod' }, isExpanded: false } as const
+  await tested.lines(Prompt, mail as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, mail as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
+  expect(await tested.lines(Prompt, { ...mail, text: 'Message 17881: the deploy bounced' } as never)).toEqual(['Message 17881 · the deploy bounced'])
+})
+
 test("a sender cmod finds no agent for draws with no badge, and the person's own prompt draws as Claude Code draws it", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const { agentType: _agentType, ...plain } = auditor
@@ -3251,6 +3262,42 @@ test('a code block draws its title and language over its code, and a diff fence 
     '',
   ])
   expect(await tested.lines(Reply, { text: '```ts\nconst a = 1\n```' } as never)).toEqual(['', `${' '.repeat(72)}ts Copy`, '', ' const a = 1', ''])
+})
+
+test('a file a reply names alone on its line draws there: an image as the picture, a text file as its text, and a file cmod cannot show as its name with the command that downloads it', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwyBDAAZ7AT8f0/MewAAAABJRU5ErkJggg=='
+  const files: Readonly<Record<string, { name: string; type: string; data: string; size: number }>> = {
+    '6649fe37-f01': { name: 'after.png', type: 'image/png', data: png, size: atob(png).length },
+    '6649fe37-f02': { name: 'run.log', type: 'text/plain', data: btoa('ran 12 tests\n'), size: 13 },
+    '6649fe37-f03': { name: 'build.zip', type: 'application/zip', data: btoa('\0'.repeat(2048)), size: 2048 },
+  }
+  const download = (_as: string | null, id: string) => {
+    const file = files[id]
+    if (file === undefined) throw new Error(`attachment not found: ${id}`)
+    return { id, name: file.name, type: file.type, size: file.size, data: file.data }
+  }
+  const tested = testMod(cmodPlugin, { state: bound, providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { download } }] })
+  const text = '![the fix](attachment:6649fe37-f01)\n\n[run.log](attachment:6649fe37-f02)\n\n[build.zip](attachment:6649fe37-f03)\n\n[gone](attachment:6649fe37-f04)'
+
+  await tested.lines(Reply, { text } as never)
+  await tested.settle()
+  const drawn = await tested.lines(Reply, { text } as never)
+
+  expect(drawn).toEqual([
+    '',
+    'the fix',
+    'the fix · after.png · image/png · 73 B',
+    '',
+    'run.log · text/plain · 13 B',
+    `${' '.repeat(70)}text Copy`,
+    '',
+    ' ran 12 tests',
+    '',
+    '',
+    '▤ build.zip · application/zip · 2 KB · cmod board download 6649fe37-f03',
+    '',
+    '⚠ gone: attachment not found: 6649fe37-f04',
+  ])
 })
 
 test("a callout draws its type's icon and title in a box of its color, and a type cmod does not know draws as a note with its own name", async () => {

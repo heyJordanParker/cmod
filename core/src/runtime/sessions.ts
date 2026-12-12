@@ -18,9 +18,9 @@ import type { Claude } from './claude.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy, withRelease } from './release-policy.js'
 import type { SessionEndRequest, SessionProcess, WaitOptions } from '../session/session.js'
-import { cmodPluginName } from './dependencies.js'
+import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
-import { listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
+import { callDeadline, listenerOf, PassedTimeout, withinTime, type ListenOptions, type ListenTime } from './deadline.js'
 import { callFiles, type HomeFolders, type HookFields } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
 import type { ProviderIdentity, Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
@@ -229,7 +229,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     if (known !== undefined) return known
     const reading = readingParents.get(session)
     if (reading !== undefined) return reading
-    const read = call<TaskData[]>(conversationMethods.tasks, { session, all: true })
+    const read = whileCmodInstalls(() => call<TaskData[]>(conversationMethods.tasks, { session, all: true }), claude.clock.after, callDeadline.ms)
       .then((tasks) => {
         const tree = new Map(tasks.map((task) => [task.id, task.parent]))
         parents.set(session, tree)

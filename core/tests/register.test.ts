@@ -731,7 +731,7 @@ test("a mod that styles reply blocks bundles the markdown reader the build ships
   const minifiedBytes = 156_853
 
   expect(code).toContain('.bundle-vendor-markdown.js')
-  expect(code.length).toBeLessThan(minifiedBytes + 3_000)
+  expect(code.length).toBeLessThan(minifiedBytes + 4_000)
 })
 
 test('the markdown reader the build ships minified parses a GFM reply to the same tree as its source', async () => {

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
@@ -19,20 +19,22 @@ ${summary}
 Messages:
   read [<channel>|<id>]             the latest threads, a channel's, or one thread whole
                                     [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
-  post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--no-sync] [--idempotency-key <key>]
-  reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--after <id>] [--idempotency-key <key>]
+  post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--no-sync] [--idempotency-key <key>]
+  reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--after <id>] [--idempotency-key <key>]
   edit <id> [<text>]                change a message's text [--file <path>|-] [--if-revision n]
   react <id> <emoji> [--remove]     react to a message
   label <id> [k=v]...               set labels [--unset k]... [--if k=v]... [--if-unset k]...
   schedule <channel|id> [<text>]    post later, as you: --in 5m, --at <time>, --every 30m, or --cron "0 9 * * 1-5",
                                     stopped by --until <time>, --for <duration>, or --times n; --run <command> posts
-                                    what the command prints at each send, run in --folder (default: here)
+                                    what the command prints at each send, run in --folder (default: here); --attach <path>... sends files with it
   schedule cancel|pause|resume <schedule>
   schedules [<id>] [--channel <channel>] [--all]
+  upload <path>                     store a file to attach by its id, at most 4 MB
+  download <attachment> [<path>|-]  save a message's file by its own name here, to <path>, or to stdout
 
 Tasks:
   tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <profile>] [--after <page>] [--limit n]
-  tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--claim [--lease 15m]]
+  tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
   tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]
   tasks complete <id> [<result>]
@@ -67,6 +69,7 @@ const options = {
   json: { type: 'boolean', default: false },
   label: { type: 'string', multiple: true },
   file: { type: 'string' },
+  attach: { type: 'string', multiple: true },
   'no-sync': { type: 'boolean', default: false },
   'idempotency-key': { type: 'string' },
   after: { type: 'string' },
@@ -176,12 +179,38 @@ const taskLine = (message: BoardMessage) => {
   return [`      task  ${parts.join(' · ')}`]
 }
 
+const sizeText = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`)
+
+const attachmentText = (file: BoardAttachment) => `file ${file.name} · ${file.type} · ${sizeText(file.size)} · ${file.id}`
+
+const attachmentMax = 4 * 1024 * 1024
+
+async function uploaded(board: Served, as: string | null, paths: readonly string[] | undefined): Promise<{ readonly attachments?: BoardAttachment[] }> {
+  if (paths === undefined || paths.length === 0) return {}
+  if (paths.length > 10) throw new Error('A message carries at most 10 files.')
+  const files = await Promise.all(paths.map(async (path) => ({ path, data: await readFile(path) })))
+  const large = files.find((file) => file.data.length > attachmentMax)
+  if (large !== undefined) throw new Error(`${large.path} is ${sizeText(large.data.length)}, and a file is at most 4 MB.`)
+  return { attachments: await Promise.all(files.map(({ path, data }) => board.upload(as, { data: data.toString('base64'), name: basename(path) }))) }
+}
+
+async function saved(file: BoardAttachment & { readonly data: string }, target: string | undefined): Promise<string> {
+  const bytes = Buffer.from(file.data, 'base64')
+  if (target === '-') {
+    process.stdout.write(bytes)
+    return '-'
+  }
+  const path = target ?? join(process.cwd(), file.name.replace(/^\.+/, '') || 'file')
+  await writeFile(path, bytes, { flag: target === undefined ? 'wx' : 'w' })
+  return path
+}
+
 const messageText = (message: BoardMessage, isReply = false) => {
   const pad = isReply ? '    ' : '      '
   const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
   const head = `${isReply ? '  ↳ ' : ''}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}`
   const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
-  return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
+  return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
 }
 
 const eventText = (event: BoardEvent) => (event.message === undefined ? `${event.type}  ${JSON.stringify(event.payload)}` : `${event.type}  #${event.message.id}  ${event.message.channel}  ${event.actor.name}: ${firstLine(event.message)}`)
@@ -287,9 +316,23 @@ export async function run(argv: string[]): Promise<number> {
       case 'reply': {
         if (first === undefined) throw new Error(`cmod board ${command} takes ${command === 'post' ? 'a channel' : 'the id of a message in the thread'}.`)
         const text = (await textOf(second, values.file, true)) as string
-        const input = { text, ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }), ...(values.after === undefined ? {} : { after: values.after }) }
+        const input = { text, ...(await uploaded(board, as, values.attach)), ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }), ...(values.after === undefined ? {} : { after: values.after }) }
         const message = command === 'post' ? await board.post(as, first, input) : await board.reply(as, first, input)
         out(message, `#${message.id}`)
+        return 0
+      }
+      case 'upload': {
+        if (first === undefined) throw new Error('cmod board upload takes the path of a file.')
+        const { attachments = [] } = await uploaded(board, as, [first])
+        const [file] = attachments as [BoardAttachment]
+        out(file, attachmentText(file))
+        return 0
+      }
+      case 'download': {
+        if (first === undefined) throw new Error("cmod board download takes an attachment's id, as cmod board read shows it after file.")
+        const file = await board.download(as, first)
+        const path = await saved(file, second)
+        if (path !== '-') out({ ...file, data: undefined, path }, `${file.name}  ${path}`)
         return 0
       }
       case 'edit': {
@@ -326,6 +369,7 @@ export async function run(argv: string[]): Promise<number> {
           ...(values.times === undefined ? {} : { times: count(values.times, 'times') as number }),
           ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
           ...(values['no-sync'] ? { noSync: true } : {}),
+          ...(await uploaded(board, as, values.attach)),
         }
         const made = await board.schedule(as, isId(first) ? { re: first } : first, input)
         out(made, scheduleText(made))
@@ -392,6 +436,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
         ...(values.for === undefined ? {} : { for: values.for }),
         ...(values.claim ? { claim: true, ...(values.lease === undefined ? {} : { lease: seconds(values.lease, 'lease') as number }) } : {}),
         ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }),
+        ...(await uploaded(board, as, values.attach)),
       })
       if (made.claim !== undefined) await keepClaim(made.claim, as)
       out(made, `#${made.task.id}${made.claim === undefined ? '' : `  yours until ${made.claim.until}`}`)

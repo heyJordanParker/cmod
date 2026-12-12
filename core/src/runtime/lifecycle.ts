@@ -1046,7 +1046,7 @@ async function createMod<State extends object, Declared extends Options>(definit
         await toaster.copy(text)
       },
     },
-    board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id() }),
+    board: createModBoard({ served: () => provided.serveProvider(boardInterface) as InterfaceProvider<typeof boardInterface>, session: () => claude.session.id(), isPersonActing: () => area.isPersonActing() }),
     mods: {
       isLoaded: async (name) => (await claude.cmod.call({ to: cmodPluginName, method: loadedMethod, input: { name } })) === true,
     },

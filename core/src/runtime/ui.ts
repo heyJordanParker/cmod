@@ -10,7 +10,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { styleInterface } from './interfaces.js'
-import { cmodPluginName } from './dependencies.js'
+import { cmodPluginName, isStillInstalling } from './dependencies.js'
 import type { Router } from './router.js'
 import type { Failure } from './toaster.js'
 
@@ -143,7 +143,8 @@ async function drawComponent<Given extends object>(
   draw: (Default: (props: Given & { readonly children?: unknown }) => RenderElement) => RenderElement,
   drawDefault: (given: Given, isClaudesRow: boolean) => Promise<RenderElement>,
   markdown: ((props: MarkdownProps) => RenderElement) | undefined,
-): Promise<DrawnPiece | { readonly failure: string }> {
+  source?: string,
+): Promise<DrawnPiece | { readonly failure: string } | undefined> {
   const calls: { readonly given: Given; readonly drawing: RenderElement }[] = []
   let first: RenderElement
   try {
@@ -161,6 +162,8 @@ async function drawComponent<Given extends object>(
     return { failure: threw(error) }
   }
   if (calls.length === 0) return { drawing: first, isClaudesRow: false }
+  const [only] = calls
+  if (source !== undefined && calls.length === 1 && only?.drawing === first && Object.entries(only.given).every(([key, value]) => key === 'source' && value === source)) return undefined
   const whole = calls.findIndex((call) => call.drawing === first)
   const pieces = await Promise.all(calls.map(({ given }, index) => drawDefault(given, index === whole)))
   let used = 0
@@ -221,6 +224,7 @@ export type UiArea<State extends object> = {
   readonly widgets: Mod<State>['widgets']
   readonly styles: Mod<State>['styles']
   asked<Value>(run: () => Value | Promise<Value>): Promise<Value>
+  isPersonActing(): boolean
   answerInput<Answer>(run: () => Promise<Answer>, passInput: () => Promise<unknown>): Promise<Answer>
   answer(method: string, input: unknown, caller: string): Promise<{ readonly value: unknown }> | undefined
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
@@ -334,6 +338,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
         if (isObject(answer) && name !== cmodPluginName) hear(answer['stylers'], false)
       },
       (error: unknown) => {
+        if (isStillInstalling(cmodPluginName, error)) return
         claude.ui.warn('parts:tell', `${name}: the cmod plugin did not hear about its widgets, views, and pages: ${messageOf(error)}`)
       },
     )
@@ -462,21 +467,36 @@ export function createUi<State extends object>({ name, claude, router, report, a
       const nested = markdownIn(table, styledAt(e))
       const drawClaudes = (text: string, isFirst: boolean) => next({ ...e, props: pieceProps(e.props, { text }, isFirst) } as typeof e)
       const drawn = await Promise.all(
-        pieces.map(async (piece, index): Promise<DrawnPiece> => {
-          if ('text' in piece) return { drawing: await drawClaudes(piece.text, index === 0), isClaudesRow: true }
+        pieces.map(async (piece, index): Promise<DrawnPiece | undefined> => {
+          if ('text' in piece) return undefined
           const { render, props: block } = piece
           const component = await drawComponent<{ readonly source?: string }>(
             table,
             (Default) => drawKeyed(`${index}:`, () => render.Component({ ...block, ...styledAt(e), id: e.requestId, Default })),
             ({ source = block.source }, isClaudesRow) => drawClaudes(source, index === 0 && isClaudesRow),
             nested,
+            block.source,
           )
+          if (component === undefined) return undefined
           if (!('failure' in component)) return component
           render.log(component.failure)
-          return { drawing: await drawClaudes(block.source, index === 0), isClaudesRow: true }
+          return undefined
         }),
       )
-      return drawWith(table, () => drawPieces(drawn, e.props.isFirstOfReply ? 'opensReply' : 'inReply'))
+      const runs: { readonly start: number; end: number; readonly isFirst: boolean }[] = []
+      const placed: (DrawnPiece | (typeof runs)[number])[] = []
+      pieces.forEach((piece, index) => {
+        const own = drawn[index]
+        if (own !== undefined) return void placed.push(own)
+        const last = runs.at(-1)
+        if (last !== undefined && placed.at(-1) === last) return void (last.end = piece.end)
+        const run = { start: piece.start, end: piece.end, isFirst: index === 0 }
+        runs.push(run)
+        placed.push(run)
+      })
+      const claudes = await Promise.all(runs.map((run) => drawClaudes(e.props.text.slice(run.start, run.end), run.isFirst)))
+      const ordered = placed.map((each): DrawnPiece => ('drawing' in each ? each : { drawing: claudes[runs.indexOf(each)] as RenderElement, isClaudesRow: true }))
+      return drawWith(table, () => drawPieces(ordered, e.props.isFirstOfReply ? 'opensReply' : 'inReply'))
     })
   }
 
@@ -705,6 +725,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
         (given, isClaudesRow) => next({ ...e, props: pieceProps(e.props, given, isClaudesRow) } as typeof e),
         markdownIn(table, styledAt(e)),
       )
+      if (drawn === undefined) return next(e)
       if ('failure' in drawn) {
         log(drawn.failure)
         return next(e)
@@ -797,6 +818,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
     widgets: { add: addWidget },
     styles: { add: addStyle },
     asked,
+    isPersonActing: () => askedDepth > 0 || collecting > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests
       const answer = await asked(run)

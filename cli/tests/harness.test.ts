@@ -8,7 +8,7 @@ import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
 import * as fake from '../src/harness/fake.js'
 import { cmodBinary } from './cmod-binary.js'
-import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -183,7 +183,7 @@ test('an export that is aborted between chunks stops, deletes its partial file, 
     () => undefined,
     (error: unknown) => error,
   )
-  const reader = Bun.spawn(['cat', pipe], { stdout: 'pipe' }).stdout.getReader()
+  const reader = spawned(['cat', pipe], { stdout: 'pipe' }).stdout.getReader()
   await reader.read()
   cancel.abort()
   while (!(await reader.read()).done);
@@ -248,7 +248,7 @@ test('the claude-code adapter tells when a session starts, when its status chang
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const cwd = join(home, 'work')
   const record = (status: string) => JSON.stringify({ pid: process.pid, sessionId: session, cwd, procStart, kind: 'interactive', status })
-  const procStart = await startOf(process.pid)
+  const procStart = await procStartOf(process.pid)
   const told: HarnessChange[] = []
   const waiting: { part: HarnessChange['part']; heard: () => void }[] = []
   const following = followClaudeCode(

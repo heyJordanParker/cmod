@@ -89,7 +89,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
   }
 }
 
-export type OwnedClaim = { readonly openedAt: string; readonly pid?: number; readonly startedAt?: string }
+export type OwnedClaim = { readonly openedAt: string; readonly pid?: number; readonly startedAt?: string; readonly terminal?: string }
 
 export type Processes = Readonly<Record<string, OwnedClaim>>
 
@@ -113,8 +113,8 @@ export async function changeProcesses(change: (processes: Record<string, OwnedCl
   }
 }
 
-export async function claimProcess(session: SessionId): Promise<void> {
-  await changeProcesses((processes) => void (processes[session] = { openedAt: new Date().toISOString() }))
+export async function claimProcess(session: SessionId, terminal: string | undefined): Promise<void> {
+  await changeProcesses((processes) => void (processes[session] = { openedAt: new Date().toISOString(), ...(terminal === undefined ? {} : { terminal }) }))
 }
 
 export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf): Promise<TaskData> {
@@ -142,8 +142,9 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(await run(start.harness, await harness.launch(intent), intent, parentTerminal)) })
-  await claimProcess(id)
+  const ran = await run(start.harness, await harness.launch(intent), intent, parentTerminal)
+  const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
+  await claimProcess(id, ran.terminal)
   return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
@@ -154,8 +155,8 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
-  await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
-  await claimProcess(session)
+  const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
+  await claimProcess(session, ran.terminal)
 }
 
 export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {
@@ -165,17 +166,17 @@ export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>,
   return found.harness
 }
 
-async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<string> {
+async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<{ readonly native: string; readonly terminal?: string }> {
   if (spec.isDetached === true) {
     const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...sessionEnvironment(), ...spec.env } })
     const id = stdout.trim().split('\n').at(-1)?.trim()
     if (exitCode !== 0 || id === undefined || id === '') throw new Error(`${spec.program} exited ${exitCode} and printed no session id: ${(stderr || stdout).trim().split('\n').slice(-5).join('\n')}`)
-    return id
+    return { native: id }
   }
   if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
-  await runInTerminal(await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args]), spec.cwd, parentTerminal)
-  return intent.native
+  const terminal = await runInTerminal(await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args]), spec.cwd, parentTerminal)
+  return { native: intent.native, terminal }
 }
 
 export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {

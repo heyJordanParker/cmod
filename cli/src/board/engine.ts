@@ -1,6 +1,8 @@
+import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { deviceKeyOf, formatId, holderKey, holderOf, type Holder } from './ids.js'
@@ -35,6 +37,32 @@ const channelOrSubtree = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/
 const labelKeyShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const holdKindShape = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 const emojiShape = /^[a-z0-9_+-]{1,64}$/
+const attachmentBytesMax = 4 * 1024 * 1024
+const attachmentsPerMessageMax = 10
+export const attachmentShape = /^[0-9a-z]+-f[0-9a-f]{32}$/
+const invisible = /[\p{Cf}\u2028\u2029]/u
+const mediaShape = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/
+const typesByExtension: Readonly<Record<string, string>> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.log': 'text/plain',
+  '.md': 'text/markdown',
+  '.mmd': 'text/vnd.mermaid',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.html': 'text/html',
+  '.zip': 'application/zip',
+}
 
 const finished = (state: Task['state']) => state === 'completed' || state === 'failed' || state === 'canceled'
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -54,6 +82,32 @@ function textOf(value: unknown, field = 'text'): string {
 function noteOf(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim() === '' || value.length > noteMax) return refuse('invalid_request', 400, `${field}: a task's ${field} is at most 1,000 characters, and not empty`)
   return value
+}
+
+function fileNameOf(value: unknown): string {
+  const base = (typeof value === 'string' ? value : '').split(/[\\/]/).pop()?.replace(/\p{Cc}/gu, '').trim().slice(0, 255) ?? ''
+  if (base === '') return 'file'
+  if (base.startsWith('.')) return refuse('invalid_request', 400, `name: attachment names can't start with a dot: ${JSON.stringify(base)}`)
+  if (invisible.test(base)) return refuse('invalid_request', 400, `name: attachment names can't hold invisible formatting characters: ${JSON.stringify(base)}`)
+  return base
+}
+
+function mediaTypeOf(given: unknown, name: string): string {
+  const value = typeof given === 'string' ? (given.split(';')[0] ?? '').trim().toLowerCase() : ''
+  if (mediaShape.test(value) && value.length <= 255) return value
+  const dot = name.lastIndexOf('.')
+  return (dot > 0 ? typesByExtension[name.slice(dot).toLowerCase()] : undefined) ?? 'application/octet-stream'
+}
+
+export function attachmentsOf(value: unknown): BoardAttachment[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > attachmentsPerMessageMax) return refuse('invalid_request', 400, `attachments: a message carries at most ${attachmentsPerMessageMax} files`)
+  return value.map((each: unknown) => {
+    const file = each as Partial<BoardAttachment> | null
+    if (typeof file !== 'object' || file === null || typeof file.id !== 'string' || !attachmentShape.test(file.id) || typeof file.name !== 'string' || typeof file.type !== 'string' || typeof file.size !== 'number')
+      return refuse('invalid_request', 400, 'attachments: each is a file cmod board upload stored')
+    return { id: file.id, name: file.name, type: file.type, size: file.size }
+  })
 }
 
 function labelKeyOf(key: string): string {
@@ -83,14 +137,14 @@ const notHeld = (id: string): never => {
   throw new RpcError(rpcCodes.notHeld, `this cmod serve holds no thread ${id}.`)
 }
 
-export type PostInput = { readonly text: string; readonly labels: Labels; readonly noSync: boolean; readonly key: string | null; readonly after?: string }
+export type PostInput = { readonly text: string; readonly labels: Labels; readonly noSync: boolean; readonly key: string | null; readonly attachments: readonly BoardAttachment[]; readonly after?: string }
 
 function postInputOf(input: unknown, isReply: boolean): PostInput {
   const given = typeof input === 'string' ? { text: input } : typeof input === 'object' && input !== null ? (input as Record<string, unknown>) : refuse('invalid_request', 400, 'a post is its text, or { text, labels?, noSync?, id? }')
   if (!isReply && given['after'] !== undefined) return refuse('invalid_request', 400, 'after: `after` is for replies: a new thread has nothing before it')
   const key = given['id']
   if (key !== undefined && (typeof key !== 'string' || key.length === 0 || key.length > 200)) return refuse('invalid_request', 400, 'id: an id is 1 to 200 characters')
-  return { text: textOf(given['text']), labels: labelsOf(given['labels']), noSync: given['noSync'] === true, key: key ?? null, ...(typeof given['after'] === 'string' ? { after: given['after'] } : {}) }
+  return { text: textOf(given['text']), labels: labelsOf(given['labels']), noSync: given['noSync'] === true, key: key ?? null, attachments: attachmentsOf(given['attachments']), ...(typeof given['after'] === 'string' ? { after: given['after'] } : {}) }
 }
 
 export type LocalBoard = ReturnType<typeof createLocalBoard>
@@ -190,6 +244,7 @@ export function createLocalBoard(options: BoardOptions) {
       replyTo: payload.replyTo,
       labels: payload.input.labels,
       noSync: payload.input.noSync,
+      ...(payload.input.attachments.length === 0 ? {} : { attachments: payload.input.attachments }),
       by: acting.by,
       ...(payload.schedule === undefined ? {} : { schedule: payload.schedule }),
     },
@@ -303,8 +358,36 @@ export function createLocalBoard(options: BoardOptions) {
 
   const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, by: acting.by } }])
 
+  const filesFolder = join(store, 'attachments')
+  const storedOf = async (id: string): Promise<BoardAttachment> => {
+    const text = attachmentShape.test(id) ? await readFile(join(filesFolder, `${id}.json`), 'utf8').catch(ifMissing(undefined)) : undefined
+    return text === undefined ? refuse('attachment_not_found', 404, `attachment not found: ${id}`) : (JSON.parse(text) as BoardAttachment)
+  }
+
   return {
     deviceKey: device.device,
+    async upload(as: string | null, file: unknown): Promise<BoardAttachment> {
+      actorOf(as)
+      const given = typeof file === 'object' && file !== null ? (file as Record<string, unknown>) : refuse('invalid_request', 400, 'an upload is { data, name, type? }, with data in base64')
+      if (typeof given['data'] !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(given['data'])) return refuse('invalid_request', 400, 'data: a file is its bytes in base64')
+      const bytes = Buffer.from(given['data'], 'base64')
+      if (bytes.length > attachmentBytesMax) return refuse('file_too_large', 413, `data: a file is at most ${attachmentBytesMax / 1024 / 1024} MB`)
+      const name = fileNameOf(given['name'])
+      const stored: BoardAttachment = { id: `${device.device}-f${randomBytes(16).toString('hex')}`, name, type: mediaTypeOf(given['type'], name), size: bytes.length }
+      await mkdir(filesFolder, { recursive: true })
+      await writeFile(join(filesFolder, stored.id), bytes, { flag: 'wx' })
+      await writeFile(join(filesFolder, `${stored.id}.json`), `${JSON.stringify(stored)}\n`, { flag: 'wx' })
+      return stored
+    },
+    async attachment(as: string | null, id: string): Promise<BoardAttachment> {
+      actorOf(as)
+      return storedOf(id)
+    },
+    async download(as: string | null, id: string): Promise<BoardAttachment & { data: string }> {
+      actorOf(as)
+      const stored = await storedOf(id)
+      return { ...stored, data: (await readFile(join(filesFolder, id))).toString('base64') }
+    },
 
     holders: () => [...held.values()].map((place) => place.holder),
 
@@ -500,7 +583,7 @@ export function createLocalBoard(options: BoardOptions) {
         await write(place, made.entries)
         return { task: view(message), ...(made.claim === undefined ? {} : { claim: claimed(place, message.id, made.claim.epoch, token, made.claim.until) }) }
       }
-      const post = postInputOf({ text: given['text'], labels: given['labels'], noSync: given['noSync'], id: given['id'] }, false)
+      const post = postInputOf({ text: given['text'], labels: given['labels'], noSync: given['noSync'], id: given['id'], attachments: given['attachments'] }, false)
       const place = heldOf(holderForPost(post.labels))
       const channel = channelOf(target)
       const again = replayed(place.log, post, { channel, re: null, replyTo: null }, acting.by)

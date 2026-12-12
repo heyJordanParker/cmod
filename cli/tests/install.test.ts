@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
-import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, environment, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, environment, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)

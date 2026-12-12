@@ -15,7 +15,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { callSummary, firstLine, listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
-import { cmodPluginName } from './dependencies.js'
+import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
@@ -1867,10 +1867,15 @@ export function mailLineOf(text: string): string | undefined {
   const from = attribute('from')
   const id = attribute('id') ?? /--reply-to (\d+)$/.exec(attribute('reply') ?? '')?.[1]
   if (id === undefined) return undefined
-  if (from === undefined) return `Message ${id}`
+  const body = text.slice(text.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>\\s*$`), '')
+  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
+  const subject = first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
   const title = attribute('title')
-  return `Message ${id} from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
+  const sender = from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
+  return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
 }
+
+const mailSubjectMax = 120
 
 export type ProgramReach = { readonly store: string; readonly files: InstanceFiles; readonly fetch: HttpFetch; readonly clock: RpcClock; hasExited(mod: string, program: string, session?: string): Promise<boolean> }
 
@@ -2427,6 +2432,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
   let nextListener = 0
+  const toCmod = (method: string, input: unknown): Promise<unknown> => whileCmodInstalls(() => call(cmodPluginName, method, input), after, callDeadline.ms)
   const run = async ({ interface: named, method, args }: ProvidedCall) => {
     const runs = provided.get(named)?.[method] as ((...each: readonly unknown[]) => unknown) | undefined
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
@@ -2442,7 +2448,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
       (error: unknown) => ({ replyTo, error: messageOf(error) }),
     )
     replyingTo.delete(replyTo)
-    if (!cancel.signal.aborted) await call(cmodPluginName, conversationMethods.reply, reply).catch(report)
+    if (!cancel.signal.aborted) await toCmod(conversationMethods.reply, reply).catch(report)
   }
   const answer = (method: string, asked: ProvidedCall & ProvidedHeard, caller: string, signal: AbortSignal): Promise<unknown> | undefined => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
@@ -2464,7 +2470,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
       (kind, event, matcher, listener, options) => {
         const id = `${named}#${(nextListener += 1)}`
         heard.set(id, listener)
-        const ready = call(cmodPluginName, interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
+        const ready = toCmod(interfaceMethods.listen, { id, interface: named, kind, event, ...identity, ...(matcher === undefined ? {} : { matcher: sentMatcher(matcher) }), ...options } satisfies ProvidedListen).then(
           () => undefined,
           (error: unknown) => {
             heard.delete(id)
@@ -2474,7 +2480,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
         return {
           ready,
           remove() {
-            if (heard.delete(id)) void call(cmodPluginName, interfaceMethods.unlisten, { id }).catch(report)
+            if (heard.delete(id)) void toCmod(interfaceMethods.unlisten, { id }).catch(report)
           },
         }
       },
@@ -2486,7 +2492,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
       checkInterfaceName(named)
       provided.set(named, methods)
       changed()
-      const send = (method: string, event: string, payload: unknown) => call(cmodPluginName, method, { interface: named, event, payload } satisfies ProvidedTell)
+      const send = (method: string, event: string, payload: unknown) => toCmod(method, { interface: named, event, payload } satisfies ProvidedTell)
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named)) changed()
@@ -2496,7 +2502,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
       }
     },
     async providers(named) {
-      const listed = (await call(cmodPluginName, interfaceMethods.providers, { name: named })) as ProviderList
+      const listed = (await toCmod(interfaceMethods.providers, { name: named })) as ProviderList
       return [...listed.mods.map((mod) => client(named, { mod, device: listed.device })), ...listed.programs.map((identity) => client(named, identity))]
     },
     serveProvider: (named, at) => client(named, at ?? { mod: cmodPluginName, program: cmodPluginName }),

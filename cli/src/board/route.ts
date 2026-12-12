@@ -5,7 +5,7 @@ import type { BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads,
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listed } from '@cmodjs/core/src/utils/text.js'
-import { createLocalBoard, type LocalBoard } from './engine.js'
+import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, type Holder } from './ids.js'
@@ -185,6 +185,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
     throw new RpcError(rpcCodes.notHeld, `this cmod serve holds no session ${session}.`)
   }
   const local = {
+    upload: (as, file) => engine.upload(as as string | null, file),
+    attachment: (as, id) => engine.attachment(as as string | null, id as string),
+    download: (as, id) => engine.download(as as string | null, id as string),
     post: async (as, channel, input) => (await heldHere(wakeOf(input)), engine.post(as as string | null, channel as string, input)),
     reply: (as, id, input) => engine.reply(as as string | null, id as string, input),
     edit: (as, id, text, given) => engine.edit(as as string | null, id as string, text as string, given as { readonly revision?: number }),
@@ -395,7 +398,17 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
     return kept
   }
-  const writtenInput = async (as: unknown, action: 'post' | 'reply', target: string, input: unknown) => {
+  const filed = async (as: unknown, input: unknown): Promise<unknown> => {
+    const given = typeof input === 'object' && input !== null ? (input as Readonly<Record<string, unknown>>) : undefined
+    const files = given?.['attachments']
+    if (!Array.isArray(files)) return input
+    const ids = files.map((file: unknown) => (typeof file === 'string' ? file : typeof file === 'object' && file !== null ? (file as { readonly id?: unknown }).id : undefined))
+    if (ids.some((id) => typeof id !== 'string')) return refuse('invalid_request', 400, 'attachments: each is the id of a file cmod board upload stored, or the file it answered')
+    for (const id of ids as string[]) if (!attachmentShape.test(id)) return refuse('attachment_not_found', 404, `attachment not found: ${id}`)
+    return { ...given, attachments: await Promise.all((ids as string[]).map((id) => onHolder(id, 'attachment', [as, id]))) }
+  }
+  const writtenInput = async (as: unknown, action: 'post' | 'reply', target: string, given: unknown) => {
+    const input = await filed(as, given)
     const fields = typeof input === 'string' ? { text: input } : ((input ?? {}) as { readonly text?: unknown; readonly labels?: Record<string, string> })
     const text = typeof fields.text === 'string' ? fields.text : ''
     const kept = await written(as, action, target, text, fields.labels)
@@ -419,6 +432,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
   }
 
   const methods: Methods = {
+    upload: (as, file) => local.upload(as, file),
+    download: (as, id) => onHolder(id as string, 'download', [as, id]),
     post: async (as, channel, given) => {
       const input = await writtenInput(as, 'post', channel as string, given)
       if (isModChannel(channel as string)) return onHolder(channel as string, 'post', [as, channel, input])
@@ -430,7 +445,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     label: (as, id, change) => onHolder(id as string, 'label', [as, id, change]),
     react: (as, id, emoji, given) => onHolder(id as string, 'react', [as, id, emoji, given]),
     schedule: async (as, target, input) => {
-      const given = input as Readonly<Record<string, unknown>>
+      const given = (await filed(as, input)) as Readonly<Record<string, unknown>>
       const folder = typeof given['folder'] === 'string' ? given['folder'] : as === null ? undefined : await sessions.folderOf(as as string)
       const sent = folder === undefined ? given : { ...given, folder }
       return typeof target === 'object' && target !== null ? onHolder((target as { readonly re: string }).re, 'schedule', [as, target, sent]) : local.schedule(as, target, sent)
@@ -441,7 +456,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     resumeSchedule: (as, id) => onHolder(id as string, 'resumeSchedule', [as, id]),
     thread: (as, id, range) => onHolder(id as string, 'thread', [as, id, range]),
     threads: threadsMerged,
-    tasksCreate: (as, target, input) => {
+    tasksCreate: async (as, target, given) => {
+      const input = await filed(as, given)
       if (typeof target === 'object' && target !== null) return onHolder((target as { readonly re: string }).re, 'tasksCreate', [as, target, input])
       if (isModChannel(target as string)) return onHolder(target as string, 'tasksCreate', [as, target, input])
       const wake = wakeOf(input)

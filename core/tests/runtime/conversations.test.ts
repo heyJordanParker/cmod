@@ -380,7 +380,7 @@ test("mail cmod serve delivers before the cmod plugin's setup holds it waits for
 })
 
 const mail = `<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker, cmod successor" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts second line.\nIts third line.\n</cmod-message>`
-const mailLine = 'Message 8068 from Site worker, cmod successor (52e137af)'
+const mailLine = 'Message 8068 from Site worker, cmod successor (52e137af): The report.'
 const mailSent = { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: mail } }, caller: 'demo' }
 const fromCmod = { kind: 'plugin', name: 'cmod' }
 
@@ -414,7 +414,7 @@ test("an update during a turn changes the session's title and color once the tur
   ])
 })
 
-test('mail that reaches an idle session enters as one visible line naming its sender and id, beside the whole message Claude reads, and the turn it starts holds the whole message', async () => {
+test('mail that reaches an idle session enters as one visible line naming its sender, id, and first line, beside the whole message Claude reads, and the turn it starts holds the whole message', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const prompts = mailRecorded(tested)
   const code = claudeCodeOf(tested)
@@ -454,7 +454,7 @@ test('mail that waits for the turn to end enters the same way: one visible line,
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: mailLine }])
 })
 
-test('mail a script sent from outside any session enters as one visible line naming its id, beside the whole message', async () => {
+test('mail a script sent from outside any session enters as one visible line naming its id and first line, beside the whole message', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const code = claudeCodeOf(tested)
   await code.fire('SessionStart', { source: 'startup' })
@@ -464,7 +464,7 @@ test('mail a script sent from outside any session enters as one visible line nam
   await tested.settle()
 
   expect(appendedTexts(tested)).toContain(scripted)
-  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Message 8070' }])
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Message 8070: The report.' }])
 })
 
 test("mail sent as the person enters whole as the person's own words, with no context", async () => {
@@ -1750,7 +1750,7 @@ test("a mod's prompt to another running session reaches it through that session'
   await settled(here, other)
 
   expect(sent).toEqual([])
-  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here)'])
+  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here): Rerun the deploy'])
   expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
 })
 

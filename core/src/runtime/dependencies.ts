@@ -1,5 +1,5 @@
 import type { Args, CmodDependencies, EventResult, Frozen } from 'claude-code'
-import { installFix } from '../records.js'
+import { cmodPluginName, installFix } from '../records.js'
 import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { hookMs } from './deadline.js'
@@ -72,6 +72,19 @@ export function stillInstalling(name: string): string {
 export function isStillInstalling(name: string, error: unknown): boolean {
   return messageOf(error).endsWith(stillInstalling(name))
 }
+
+export async function whileCmodInstalls<Answer>(call: () => Promise<Answer>, after: (ms: number, fire: () => void) => unknown, givesUpMs: number): Promise<Answer> {
+  for (let waited = 0; ; waited += installRetryMs) {
+    try {
+      return await call()
+    } catch (error) {
+      if (!isStillInstalling(cmodPluginName, error) || waited >= givesUpMs) throw error
+      await new Promise<void>((resolve) => after(installRetryMs, resolve))
+    }
+  }
+}
+
+const installRetryMs = 1000
 
 export function didNotAnswer(name: string): string {
   return `${name} did not answer in time, so Claude Code went on without it.`

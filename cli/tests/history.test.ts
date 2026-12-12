@@ -9,7 +9,7 @@ import { folderOf, followSessions, getSession, indexSessions, listSessions, open
 import { list } from '../src/harness/claude-code.js'
 import { runningOf, type Running } from '../src/running.js'
 import { openShards, weekOf } from '../src/shards.js'
-import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmodExecutable, cmodWith as cmodWithHere, deleteTemporaryHomes, environment, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -644,7 +644,7 @@ test("list lists the project's conversations newest first, and --every-project, 
 test('a running session whose process started at another time than Claude Code recorded is a reused pid, so it does not count as running', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
-  const started = await startOf(process.pid)
+  const started = await procStartOf(process.pid)
   await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 's1', cwd: project, procStart: 'Mon Jan  1 00:00:00 2001' }), '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 's0', cwd: project, procStart: started }) })
   await indexed(home)
 
@@ -656,8 +656,8 @@ test('a registry write that changes only a status starts no process, and only a 
   const project = join(home, 'work/app')
   const other = spawned(['/bin/sleep', '30'])
   const record = (session: string, pid: number, procStart: string, status: string) => JSON.stringify({ pid, sessionId: session, cwd: project, procStart, status })
-  const ownStart = await startOf(process.pid)
-  const otherStart = await startOf(other.pid)
+  const ownStart = await procStartOf(process.pid)
+  const otherStart = await procStartOf(other.pid)
   const listed = () => {
     const configRoot = process.env['CLAUDE_CONFIG_DIR']
     process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')

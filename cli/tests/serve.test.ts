@@ -7,7 +7,7 @@ import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.j
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -251,7 +251,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   stop()
 
   expect(resumed).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--no-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
   expect(visited).toEqual({ ended: '2026-11-19T11:00:00.000Z' })
   expect([existsSync(join(home, folder, 'ended.jsonl')), existsSync(join(home, '.local/share/cmod/data/cmod/goals/ended.txt'))]).toEqual([false, false])
@@ -261,7 +261,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
 test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
-    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'owner', cwd: project(home), procStart: await startOf(process.pid), kind: 'interactive' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'owner', cwd: project(home), procStart: await procStartOf(process.pid), kind: 'interactive' }),
     '.local/share/cmod/data/cmod/tasks/owner/ended.json': JSON.stringify({ id: 'ended', title: 'Fix', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', isBackground: true }),
     'bin/hc': `#!/bin/sh
 case "$1" in
@@ -279,7 +279,7 @@ esac
   await nextMailChange()
   stop()
 
-  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
+  expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {

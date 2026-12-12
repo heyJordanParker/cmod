@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
+import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
@@ -4244,3 +4245,31 @@ test('a cmod/Sessions.export a caller cancels, and one whose caller leaves, abor
 test("NotHeld names what the provider does not hold, so a Board provider's refusal of a thread reads as a thread", () => {
   expect([new NotHeld('s1').message, new NotHeld('inbox:9', 'thread').message]).toEqual(['This provider holds no session s1.', 'This provider holds no thread inbox:9.'])
 })
+
+const firesAtOnce = (_ms: number, run: () => void) => {
+  void Promise.resolve().then(run)
+  return { isRunning: false, stop: () => undefined } as never
+}
+
+test("a mod's provider list and listener wait while the cmod plugin installs, and fail only for another refusal", async () => {
+  const refusals = { providers: 2, listen: 1 }
+  const asked: string[] = []
+  const call = async (_to: string, method: string) => {
+    asked.push(method)
+    const left = method === interfaceMethods.providers ? refusals.providers-- : method === interfaceMethods.listen ? refusals.listen-- : 0
+    if (left > 0) throw new Error(`modes: $.cmod.call: ${stillInstalling('cmod')}`)
+    if (method === interfaceMethods.providers) return { device: 'mac-id', mods: ['rulebook'], programs: [] }
+    return null
+  }
+  const reported: unknown[] = []
+  const made = createProviders({ name: 'modes', call, changed: () => undefined, after: firesAtOnce, report: (error) => void reported.push(error) })
+
+  const [rulebook] = await made.providers('rulebook/Rules')
+  const listen = rulebook?.['onChange'] as ((listener: () => void) => { readonly ready: Promise<void> }) | undefined
+  await listen?.(() => undefined).ready
+
+  expect(asked).toEqual([interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.listen, interfaceMethods.listen])
+  expect(reported).toEqual([])
+  await expect(createProviders({ name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
+})
+

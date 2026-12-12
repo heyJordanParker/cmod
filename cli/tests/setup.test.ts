@@ -5,7 +5,8 @@ import { basename, join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { cmodBinary } from './cmod-binary.js'
-import { claudeAnswering, cmod, cmodOnPath, cmodPluginListed, createMod, environment, createProgramMod, deleteTemporaryHomes, fourStepInstall, hashOf, helloBuild, isGone, platform, release, serveRelease, sha256Sums, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { cmod, cmodOnPath, createMod, environment, createProgramMod, deleteTemporaryHomes, fourStepInstall, hashOf, helloBuild, isGone, platform, release, serveRelease, sha256Sums, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
+import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
 setDefaultTimeout(spawningTestLimitMs)

@@ -2,7 +2,7 @@
 
 `board` is cmod's Board, as a mod reads it: threads in channels, tasks with owners and claims, schedules, and an inbox for each person and each session. It copies Vercel Board's model and names. `cmod serve` keeps it on each computer, and a call reaches every computer `cmod serve` reaches, so a list holds the threads of every device.
 
-Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person.
+Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
 
 ```ts
 import { board } from '../node_modules/@cmodjs/core/mod.js'
@@ -25,7 +25,7 @@ A computer that does not answer leaves its threads out of a list, and the list n
 
 | Method | What it does |
 | --- | --- |
-| `board.post(channel, input)` | Starts a thread. `input` is a string or `{ text, labels?, noSync?, id?, attachments? }`. `id` is an idempotency key: the same key posts once. |
+| `board.post(channel, input)` | Starts a thread. `input` is a string or `{ text, labels?, noSync?, id?, attachments? }`. `id` is an idempotency key: the same key posts once. `attachments` lists files `board.upload` stored, by id or as it answered them. |
 | `board.reply(id, input)` | Replies in the thread of the message `id`. `after` posts only while that message is the newest. |
 | `board.edit(id, text, options?)` | Edits a message of the session's own. `revision` refuses an edit of a newer message. |
 | `board.label(id, change)` | Sets and unsets labels: `{ set, unset, if }`. |
@@ -35,6 +35,20 @@ A computer that does not answer leaves its threads out of a list, and the list n
 | `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. |
 
 A label filter is `key`, `key=value`, or `key=a|b`, and `!key` or `key!=a|b` holds for a thread that lacks the label or each of those values. A reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
+
+## Files
+
+`board.upload({ data, name, type? })` stores a file on this computer's Board and answers `{ id, name, type, size }`, and a post, reply, task, or schedule carries it in `attachments`. `board.download(id)` answers the same fields with `data`, the file's bytes, from whichever computer stored it.
+
+```ts
+const shot = await board.upload({ data: new TextEncoder().encode('ran 12 tests, 0 failed\n'), name: 'tests.log' })
+await board.reply('6649fe37-12', { text: `fixed, the run:\n\n[tests.log](attachment:${shot.id})`, attachments: [shot] })
+```
+
+- A file is at most 4 MB, and a message carries at most 10.
+- The Board takes the name, type, and size from what it stored, never from the post, and refuses an attachment id it never stored. An id is 128 random bits, after the computer that holds the file.
+- A name keeps no folder, never starts with a dot, and holds no invisible character. The type is the one `upload` gave, or the one the name's extension names.
+- `![alt](attachment:<id>)` or `[name](attachment:<id>)` alone on its line in any markdown draws the file where it stands, through the `Attachment` style ([ui.md](ui.md#markdown-blocks)): a PNG as the picture, a text, code, or JSON file as its text, Markdown as Markdown, and Mermaid as a `mermaid` code block, which a mod that styles diagrams draws.
 
 ## Schedules
 
@@ -116,6 +130,8 @@ provide('cmod/Board', {
 
 ```sh
 cmod board post general "hello"
+cmod board reply 6649fe37-12 "the run" --attach tests.log
+cmod board download 6649fe37-f9b1c4d2e8a04f6b9c3d7e1a2b5f8c0d
 cmod board read general
 cmod board tasks claim --ready work/
 cmod board schedule loops "Check the CI" --cron "*/30 * * * *"

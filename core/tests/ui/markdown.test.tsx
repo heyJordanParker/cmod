@@ -8,7 +8,7 @@ import { calledAnswer, fakeClaude } from '../../src/testing/fake-claude.js'
 import { checkKeys, elements, findElement, textOf } from '../../src/testing/fake-elements.js'
 import * as vendorMarkdown from '../../src/vendor-markdown.js'
 import { Box, Button, Input, Markdown, Text } from '../../src/ui/elements.js'
-import { BlockQuote, CodeBlock, Details, Heading, HtmlBlock, List, markdownBlocks, Paragraph, Table, ThematicBreak } from '../../src/ui/markdown.js'
+import { Attachment, BlockQuote, CodeBlock, Details, Heading, HtmlBlock, List, markdownBlocks, Paragraph, Table, ThematicBreak } from '../../src/ui/markdown.js'
 
 const markdownPlaces = { Heading, Paragraph, CodeBlock, BlockQuote, List, Table, ThematicBreak, HtmlBlock } as const
 
@@ -51,7 +51,7 @@ async function streamedAgainstWhole(reply: string) {
   return differences
 }
 
-test('a markdown place draws its blocks and leaves the rest to Default', async () => {
+test('a markdown place draws its blocks, and Claude Code draws every block a style leaves to Default together with the text around it, in one run', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
@@ -66,13 +66,7 @@ test('a markdown place draws its blocks and leaves the rest to Default', async (
   expect(lines).toEqual([
     '⏺ PLAN',
     '  AssistantMessage',
-    '    text: "First we **read**."',
-    '    isFirstOfReply: false',
-    '  AssistantMessage',
-    '    text: "## Steps"',
-    '    isFirstOfReply: false',
-    '  AssistantMessage',
-    '    text: "- one\\n- two"',
+    '    text: "First we **read**.\\n\\n## Steps\\n\\n- one\\n- two"',
     '    isFirstOfReply: false',
   ])
 })
@@ -293,7 +287,7 @@ test("a markdown component that throws keeps Claude's drawing of its block", asy
     }),
   )
 
-  expect(await tested.lines(Reply, { text: '# Plan\n\nBody', isFirstOfReply: true })).toEqual(['AssistantMessage', '  text: "# Plan"', '  isFirstOfReply: true', '  AssistantMessage', '    text: "Body"', '    isFirstOfReply: false'])
+  expect(await tested.lines(Reply, { text: '# Plan\n\nBody', isFirstOfReply: true })).toEqual(['AssistantMessage', '  text: "# Plan\\n\\nBody"', '  isFirstOfReply: true'])
   expect(tested.shown.toasts.find(({ message }) => message === 'Installed')?.description).toContain('Adds the style of Heading.')
   expect(tested.shown.toasts).toContainEqual({ type: 'error', message: 'The Heading style failed', description: 'threw, so Claude Code draws its own: no font' })
 })
@@ -990,3 +984,14 @@ test('a details block still streaming is drawn by Default until its closing tag 
   const closed = await tested.lines(Reply, closing, 'msg_1')
   expect(closed.join('\n')).toContain('Evidence: - a')
 })
+
+test('an attachment that stands alone in its paragraph is an Attachment block where it stands, and one inside a sentence stays a link of its paragraph', () => {
+  const reply = 'Before the fix:\n\n![the failing run](attachment:6649fe37-f0a1)\n\nThe log is [build.log](attachment:6649fe37-f0b2).\n\n[diagram.mmd](attachment:6649fe37-f0c3)\n\n![a remote one](https://example.com/a.png)'
+
+  expect(markdownBlocks(reply, Attachment)).toEqual([
+    { text: 'the failing run', source: '![the failing run](attachment:6649fe37-f0a1)', attachment: '6649fe37-f0a1', label: 'the failing run', isImage: true },
+    { text: 'diagram.mmd', source: '[diagram.mmd](attachment:6649fe37-f0c3)', attachment: '6649fe37-f0c3', label: 'diagram.mmd', isImage: false },
+  ])
+  expect(markdownBlocks(reply, Paragraph).map((block) => block.source)).toEqual(['Before the fix:', 'The log is [build.log](attachment:6649fe37-f0b2).', '![a remote one](https://example.com/a.png)'])
+})
+

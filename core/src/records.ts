@@ -553,7 +553,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.9.3'
+export const coreVersion = '20.10.0'
 
 export const oldestCmodVersion = '20.6.0'
 
@@ -733,7 +733,7 @@ export const metadataLimit = 262_144
 
 export const mailTag = 'cmod-message'
 
-export const mailLinePattern = /^Message \d+(?: from .+)?$/m
+export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
 export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null }
 

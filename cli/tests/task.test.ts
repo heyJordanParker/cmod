@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, realpath, rm, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmodWith, deleteTemporaryHomes, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -114,7 +114,7 @@ test('cmod task start --harness of another provider launches the task as that ha
 test("cmod task start runs the task as a sub-agent of the starting session's herdr-core terminal, so Herdr lists, peeks, and keeps it under that session, and gives it its session id", async () => {
   const home = await backgroundHome()
   await writeFiles(home, {
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home, procStart: await startOf(process.pid), kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'starter', cwd: home, procStart: await procStartOf(process.pid), kind: 'interactive' }),
     'bin/hc': `#!/bin/sh
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t2","pid":1},{"address":"t7","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
@@ -131,7 +131,7 @@ esac
 
   expect(started.stderr).toBe('')
   expect(task).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', join(home, 'work'), '--'])
   expect(await lines(home, 'hc-variables')).toEqual(['unset unset unset'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 6)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
   expect(args.slice(-2)).toEqual(['--', 'Upgrade every dependency.'])
@@ -154,7 +154,7 @@ esac
   const claudeAt = args.indexOf('--') + 1
 
   expect(started.stderr).toBe('')
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--cwd', join(home, 'work'), '--'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 4)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -233,7 +233,7 @@ esac
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
   expect([started.exitCode, started.stderr, inside.exitCode, inside.stderr]).toEqual([0, '', 0, ''])
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--no-parent', '--cwd', work, '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--cwd', work, '--'])
   expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku'])
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: '', title: 'Upgrade', model: 'haiku' })
   expect(trusted).toEqual({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'], hasTrustDialogAccepted: true } } })
@@ -705,8 +705,8 @@ test("cmod task stop on a computer without herdr-core stops a session Claude Cod
   const home = await backgroundHome()
   const starter = spawned(['sleep', '60'])
   await writeFiles(home, {
-    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: await startOf(process.pid), kind: 'bg', jobId: '1a2b3c4d' }),
-    '.claude/sessions/2.json': JSON.stringify({ pid: starter.pid, sessionId: 'starter', cwd: home, procStart: await startOf(starter.pid), kind: 'interactive' }),
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '1a2b3c4d' }),
+    '.claude/sessions/2.json': JSON.stringify({ pid: starter.pid, sessionId: 'starter', cwd: home, procStart: await procStartOf(starter.pid), kind: 'interactive' }),
   })
 
   const background = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', sessionId, '--json')

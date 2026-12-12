@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import type { BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
@@ -44,6 +44,8 @@ function fakeClock(start = Date.parse('2026-12-11T09:00:00Z')) {
 }
 
 type Board = {
+  upload(as: string | null, file: { data: string; name: string; type?: string }): Promise<BoardAttachment>
+  download(as: string | null, id: string): Promise<BoardAttachment & { data: string }>
   post(as: string | null, channel: string, input: unknown): Promise<BoardMessage>
   edit(as: string | null, id: string, text: string): Promise<{ ok: true }>
   reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
@@ -130,6 +132,37 @@ test('a post and its replies read back as one thread, each by the session that w
   expect(root.id).toBe('6649fe37-1')
   expect(thread.message).toMatchObject({ id: root.id, channel: 'dev', text: 'checkout times out', labels: { kind: 'bug' }, author: { kind: 'agent', handle: '11111111', name: 'Fix the login bug' } })
   expect(thread.replies).toMatchObject([{ id: reply.id, re: root.id, text: 'on it', author: { name: 'Lead' } }])
+})
+
+test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
+  const { board } = await boardOn()
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])
+  const shot = await board.upload(worker, { data: Buffer.from(png).toString('base64'), name: '../shots/after.png' })
+  const log = await board.upload(worker, { data: Buffer.from('ran 12 tests\n').toString('base64'), name: 'playwright.log', type: 'text/plain; charset=utf-8' })
+
+  const root = await board.post(worker, 'dev', { text: 'fixed, see after', attachments: [shot.id] })
+  const reply = await board.reply(lead, root.id, { text: 'and the log', attachments: [log] })
+  const thread = await board.thread(null, root.id)
+  const downloaded = await board.download(lead, shot.id)
+
+  expect(shot).toEqual({ id: expect.stringMatching(/^6649fe37-f[0-9a-f]{32}$/), name: 'after.png', type: 'image/png', size: 12 })
+  expect(log).toMatchObject({ name: 'playwright.log', type: 'text/plain', size: 13 })
+  expect(thread.message.attachments).toEqual([shot])
+  expect(thread.replies.map((each) => each.attachments)).toEqual([[log]])
+  expect(reply.attachments).toEqual([log])
+  expect({ ...downloaded, data: [...Buffer.from(downloaded.data, 'base64')] }).toEqual({ ...shot, data: [...png] })
+})
+
+test('the Board refuses a post that names a file it never stored, more than 10 files, a file over 4 MB, and a name that starts with a dot', async () => {
+  const { board } = await boardOn()
+  const file = await board.upload(worker, { data: 'aGk=', name: 'hi.txt' })
+
+  await expect(board.post(worker, 'dev', { text: 'see', attachments: ['6649fe37-f00000000000000000000000000000000'] })).rejects.toThrow('attachment not found: 6649fe37-f00000000000000000000000000000000')
+  await expect(board.post(worker, 'dev', { text: 'see', attachments: ['not-an-attachment'] })).rejects.toThrow('attachment not found: not-an-attachment')
+  await expect(board.post(worker, 'dev', { text: 'see', attachments: Array.from({ length: 11 }, () => file.id) })).rejects.toThrow('a message carries at most 10 files')
+  await expect(board.upload(worker, { data: Buffer.alloc(4 * 1024 * 1024 + 1).toString('base64'), name: 'big.bin' })).rejects.toThrow('a file is at most 4 MB')
+  await expect(board.upload(worker, { data: 'aGk=', name: '.npmrc' })).rejects.toThrow("attachment names can't start with a dot")
+  expect((await board.threads(null, { channel: 'dev' })).threads).toEqual([])
 })
 
 test('the Board keeps every thread across a restart of cmod serve', async () => {
@@ -371,6 +404,18 @@ test("a thread another device holds reads, takes replies, and lists from this de
   expect((await devbox.board.thread(null, there.id)).message.labels).toEqual({ status: 'triaged' })
   expect((await mac.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
   expect((await devbox.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
+})
+
+test("a reply on another device's thread carries a file this device stored, and that device downloads it from here", async () => {
+  const { mac, devbox } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
+  const log = await mac.board.upload(lead, { data: Buffer.from('red on step 3').toString('base64'), name: 'build.log' })
+
+  await mac.board.reply(lead, there.id, { text: 'here is my log', attachments: [log.id] })
+  const [reply] = (await devbox.board.thread(null, there.id)).replies
+
+  expect(reply?.attachments).toEqual([log])
+  expect(Buffer.from((await devbox.board.download(worker, log.id)).data, 'base64').toString()).toBe('red on step 3')
 })
 
 test('a thread for a session lives on the device that holds the session, and its posts wake the session there', async () => {

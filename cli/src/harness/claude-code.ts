@@ -11,7 +11,7 @@ import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, 
 import { backgroundAgents, claudeCode, pluginDirArguments } from '../claude.js'
 import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths } from '../history.js'
 import { exportFormat, exportVersion } from '../launch.js'
-import { observe } from '../observer.js'
+import { observe, quietAfterMs, quietScanMs } from '../observer.js'
 import { writeAtomically } from '../files.js'
 import { capture, cmodArgv, isAlive, sessionEnvironment } from '../process.js'
 import { configRoot } from '../settings.js'
@@ -39,10 +39,19 @@ type RegistryRecord = { readonly changedAt: bigint; readonly size: bigint; reado
 const registryRecords = new Map<string, RegistryRecord>()
 let startedAsRecorded = new Map<string, boolean>()
 
+let recordNames: { readonly folder: string; readonly changedAt: bigint; readonly names: readonly string[] } | undefined
+
+function recordFiles(): readonly string[] {
+  const folder = runningFolder()
+  const changedAt = statSync(folder, { bigint: true, throwIfNoEntry: false })?.mtimeNs
+  if (changedAt === undefined) return []
+  if (recordNames?.folder !== folder || recordNames.changedAt !== changedAt) recordNames = { folder, changedAt, names: readdirSync(folder).filter((name) => name.endsWith('.json')) }
+  return recordNames.names
+}
+
 function runningEntries(): RunningEntry[] {
   const folder = runningFolder()
-  if (!existsSync(folder)) return []
-  const files = readdirSync(folder).filter((name) => name.endsWith('.json'))
+  const files = recordFiles()
   for (const name of registryRecords.keys()) if (!files.includes(name)) registryRecords.delete(name)
   const alive = files.flatMap((name) => {
     const record = registryRecordOf(join(folder, name), registryRecords.get(name))
@@ -90,6 +99,11 @@ function registryRecordOf(path: string, known: RegistryRecord | undefined): Regi
   }
 }
 
+function linuxStartOf(pid: number): string | undefined {
+  const stat = readIfPresent(`/proc/${pid}/stat`)
+  return stat?.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+}
+
 function readIfPresent(path: string): string | undefined {
   try {
     return readFileSync(path, 'utf8')
@@ -100,6 +114,10 @@ function readIfPresent(path: string): string | undefined {
 }
 
 function startTimes(pids: readonly number[]): Map<number, string> {
+  if (process.platform === 'linux') return new Map(pids.flatMap((pid) => {
+    const started = linuxStartOf(pid)
+    return started === undefined ? [] : [[pid, started] as const]
+  }))
   if (pids.length === 0 || !existsSync('/bin/ps')) return new Map()
   const listed = Bun.spawnSync(['/bin/ps', '-o', 'pid=,lstart=', '-p', [...new Set(pids)].join(',')], { cwd: '/', env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } })
   return new Map(
@@ -721,7 +739,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
   const records = observe({
     folders: () => [runningFolder()],
     isRecursive: false,
-    list: async () => (existsSync(runningFolder()) ? readdirSync(runningFolder()).filter((name) => name.endsWith('.json')).map((name) => join(runningFolder(), name)) : []),
+    list: async () => recordFiles().map((name) => join(runningFolder(), name)),
     onChange: () => {
       const read = recordsOf()
       for (const session of new Set([...known.keys(), ...read.keys()])) {
@@ -731,18 +749,27 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
         else if (before.status !== after.status) told(session, 'status')
       }
       known = read
+      listedAt = 0
       void transcripts.look()
     },
     report,
   })
   const watched = new Map<string, string>()
+  let listedAt = 0
+  let active: string[] = []
+  let transcriptFolders: string[] = []
   const transcripts = observe({
-    folders: () => [...new Set([...watched.keys()].map(dirname))],
+    folders: () => transcriptFolders,
     isRecursive: false,
     list: async () => {
+      if (Date.now() - listedAt < quietScanMs) return active
+      listedAt = Date.now()
       watched.clear()
       for (const [session, { cwd }] of known) for (const path of transcriptPaths(session, cwd)) watched.set(path, session)
-      return [...watched.keys()]
+      transcriptFolders = [...new Set([...watched.keys()].map(dirname))]
+      const recent = Date.now() - quietAfterMs
+      active = [...watched].flatMap(([path, session]) => (path.endsWith(`${sep}${session}.jsonl`) || (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= recent ? [path] : []))
+      return active
     },
     onChange: (changed) => {
       for (const path of changed.keys()) {
@@ -780,7 +807,10 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
   const watcher = watchedFolder(
     projects,
     (name) => {
-      void folders.look()
+      if (name === null || !watched.has(join(projects, name))) {
+        listedAt = 0
+        void folders.look()
+      }
       const [, file] = name === null ? [] : name.split(sep)
       const session = file?.endsWith('.jsonl') === true ? file.slice(0, -'.jsonl'.length) : file
       if (session !== undefined && session !== '') told(session, 'messages')

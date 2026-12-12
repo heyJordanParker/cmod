@@ -23,7 +23,7 @@ import { deviceKeyOf } from './board/ids.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, stopTerminal, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, screenOfTerminal, stopTerminal, terminalsOfPids } from './herdr.js'
 import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
@@ -705,6 +705,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
       stop: stopped,
+      abandon: async (session, terminal, end) => {
+        const screen = await screenOfTerminal(terminal).catch((error: unknown) => `its screen did not read: ${error instanceof Error ? error.message : String(error)}`)
+        await killTerminal(terminal)
+        await mail.computer.endSession(session, end)
+        report(`stopped session ${session}, whose Claude Code never registered within ${claimGraceMs / 60_000} minutes`, new Error(`Its terminal ${terminal} showed:\n${screen.split('\n').filter((line) => line.trim() !== '').slice(-12).join('\n')}`), 'warning')
+      },
     }).then(
       (released) => {
         for (const session of released) routing.changed({ session, part: 'running' })
@@ -768,6 +774,7 @@ export type ReleaseWatch = {
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
+  abandon(session: SessionId, terminal: string, end: SessionEnd): Promise<unknown>
 }
 
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
@@ -785,7 +792,9 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     const held = entry === undefined ? undefined : boundClaim(claim, entry)
     if (held === undefined) {
       const isKept = claim.pid === undefined ? now - Date.parse(claim.openedAt) < claimGraceMs : entry === undefined && watch.isAlive(claim.pid)
-      if (!isKept) gone.push(id)
+      if (isKept) continue
+      if (claim.pid === undefined && claim.terminal !== undefined) await watch.abandon(SessionId.parse(id), claim.terminal, sessionEnd('lost', now))
+      gone.push(id)
       continue
     }
     if (held !== claim) bound[id] = held

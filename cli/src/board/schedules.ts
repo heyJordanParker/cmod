@@ -2,11 +2,11 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BoardMessage } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron, type Cron } from './cron.js'
-import type { LocalBoard } from './engine.js'
+import { attachmentsOf, type LocalBoard } from './engine.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { byOf } from './identity.js'
 import { holderKey, holderOf, type Holder } from './ids.js'
-import type { By, Labels } from './record.js'
+import type { Attachment, By, Labels } from './record.js'
 import { refuse, type Author } from './views.js'
 
 const minEveryMs = 60_000
@@ -27,6 +27,7 @@ export type Schedule = {
   readonly folder: string | null
   readonly labels: Labels
   readonly noSync: boolean
+  readonly attachments?: readonly Attachment[]
   readonly first: string
   readonly every: number | null
   readonly cron: string | null
@@ -54,7 +55,7 @@ type Line =
 
 type Stored = Line & { readonly schedule: number; readonly at: string }
 
-export type ScheduleView = Omit<Schedule, 'holder' | 'skipped'> & { readonly state: 'pending' | 'paused' | 'done' | 'canceled'; readonly author: Author }
+export type ScheduleView = Omit<Schedule, 'holder' | 'skipped' | 'attachments'> & { readonly attachments: Attachment[]; readonly state: 'pending' | 'paused' | 'done' | 'canceled'; readonly author: Author }
 
 export type Ran = { readonly exit: number; readonly output: string }
 
@@ -110,6 +111,7 @@ export function createScheduler(options: SchedulerOptions) {
     folder: schedule.folder,
     labels: schedule.labels,
     noSync: schedule.noSync,
+    attachments: (schedule.attachments ?? []).map((file) => ({ ...file })),
     first: schedule.first,
     every: schedule.every,
     cron: schedule.cron,
@@ -228,7 +230,7 @@ export function createScheduler(options: SchedulerOptions) {
       const output = schedule.run === null ? { text: schedule.text as string, exit: null, log: null } : await ran(schedule, n)
       const acting = { by: schedule.by, author: authorOf(schedule.by.actor) }
       const target = schedule.re === null ? { channel: schedule.channel } : { re: schedule.re }
-      const posted: BoardMessage = await board.send(acting, target, { text: output.text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}` }, { id: schedule.id, n })
+      const posted: BoardMessage = await board.send(acting, target, { text: output.text, labels: schedule.labels, noSync: schedule.noSync, key: `${schedule.id}:${n}`, attachments: schedule.attachments ?? [] }, { id: schedule.id, n })
       await record(schedule, { type: 'schedule.fired', payload: { n, message: posted.id, next: nextAfter(schedule, n, Date.parse(schedule.next as string)), exit: output.exit, log: output.log } })
       arm(schedule)
     } finally {
@@ -332,7 +334,7 @@ export function createScheduler(options: SchedulerOptions) {
         if (folder === null) return refuse('invalid_request', 400, 'run: a command runs in a folder: give `folder`')
         if (holder.kind === 'session' && (await options.holds(holder.session)) !== true) return refuse('not_held', 409, `a run schedule is made on the device where session ${holder.session} runs`)
       }
-      const created: Created = { channel: root?.channel ?? (hasChannel ? target : ''), re: thread, text: text === null ? null : board.settle(holder, text), run, folder: run === null ? null : folder, labels, noSync: input['noSync'] === true, first: iso(first), every: every ?? null, cron: cronText ?? null, until: stop === null ? null : iso(stop), times: times ?? null, by }
+      const created: Created = { channel: root?.channel ?? (hasChannel ? target : ''), re: thread, text: text === null ? null : board.settle(holder, text), run, folder: run === null ? null : folder, labels, noSync: input['noSync'] === true, ...(attachmentsOf(input['attachments']).length === 0 ? {} : { attachments: attachmentsOf(input['attachments']) }), first: iso(first), every: every ?? null, cron: cronText ?? null, until: stop === null ? null : iso(stop), times: times ?? null, by }
       const index = counts.get(holderKey(holder)) ?? 0
       counts.set(holderKey(holder), index + 1)
       const id = scheduleIdOf(holder, index)

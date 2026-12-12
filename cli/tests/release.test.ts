@@ -12,7 +12,8 @@ import type { Running } from '../src/running.js'
 import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { claudeAnswering, cmod, cmodPluginListed, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, startOf, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -40,6 +41,7 @@ const dataOf = (session: SessionId): SessionData => ({
 
 function watching(options: Record<string, unknown>, claims: Processes) {
   const stopped: string[] = []
+  const abandoned: string[] = []
   const ends: SessionEnd[] = []
   let kept = claims
   let now = readyAt
@@ -59,8 +61,9 @@ function watching(options: Record<string, unknown>, claims: Processes) {
     shownAt: () => undefined,
     touchedAt: () => undefined,
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
+    abandon: async (session, terminal, end) => void (abandoned.push(`${session} ${terminal}`), ends.push(end)),
   }
-  return { watch, stopped, ends, claims: () => kept, claim: (id: string, claim: OwnedClaim) => void (kept = { ...kept, [id]: claim }), advance: (ms: number) => void (now += ms) }
+  return { watch, stopped, abandoned, ends, claims: () => kept, claim: (id: string, claim: OwnedClaim) => void (kept = { ...kept, [id]: claim }), advance: (ms: number) => void (now += ms) }
 }
 
 const opened = { owned: { openedAt: new Date(startedAt).toISOString() } }
@@ -75,6 +78,22 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
 
   expect(stopped).toEqual([owned])
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
+  expect(claims()).toEqual({})
+})
+
+test('releaseIdle stops the terminal of a session cmod started that registered no Claude Code process within 5 minutes, and drops its claim, ending it lost', async () => {
+  const stuck = { stuck: { openedAt: new Date(readyAt).toISOString(), terminal: 't2sw' } }
+  const { watch, abandoned, ends, claims, advance } = watching({}, stuck)
+
+  advance(299_000)
+  await releaseIdle(watch)
+  const early = [...abandoned]
+  advance(1_000)
+  await releaseIdle(watch)
+
+  expect(early).toEqual([])
+  expect(abandoned).toEqual(['stuck t2sw'])
+  expect(ends).toEqual([{ reason: 'lost', at: new Date(readyAt + 300_000).toISOString(), exitCode: null, signal: null }])
   expect(claims()).toEqual({})
 })
 
@@ -130,7 +149,7 @@ test('sessions cmod opens at once each keep their claim', async () => {
   process.env['XDG_DATA_HOME'] = join(home, 'data')
   try {
     const sessions = Array.from({ length: 8 }, (_, index) => SessionId.parse(`opened-${index}`))
-    await Promise.all(sessions.map((session) => claimProcess(session)))
+    await Promise.all(sessions.map((session) => claimProcess(session, undefined)))
     expect(Object.keys(await readProcesses()).toSorted()).toEqual(sessions.toSorted())
   } finally {
     if (before === undefined) delete process.env['XDG_DATA_HOME']
@@ -234,7 +253,7 @@ test('cmod sessions release stops every copy of a session Claude Code runs in tw
   await writeFiles(home, {
     'work/.keep': '',
     '.local/share/cmod/processes.json': JSON.stringify({ twin: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
-    ...Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: join(home, 'work'), procStart: await startOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })]))),
+    ...Object.fromEntries(await Promise.all(copies.map(async (copy, index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: 'twin', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })]))),
   })
   await startCmod(home, 'serve').waitForOutput('unix:')
   await cmod(home, 'sessions', 'list', '--running', '--json')
