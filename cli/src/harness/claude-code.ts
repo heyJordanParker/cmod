@@ -262,9 +262,9 @@ const uuidKey = Buffer.from('"uuid":"')
 
 const metadataRowBytes = 4096
 
-export async function openFromLastCompaction(native: NativeId): Promise<void> {
+export async function openFromLastCompaction(native: NativeId, cwd: string): Promise<void> {
   if (list().some((running) => running.native.id === native)) return
-  const [path] = transcriptPaths(indexedAs(native), '')
+  const [path] = transcriptPaths(indexedAs(native), existsSync(cwd) ? realpathSync(cwd) : cwd)
   const read = path === undefined ? undefined : statSync(path, { throwIfNoEntry: false })
   if (path === undefined || read === undefined) return
   const boundaries: Boundary[] = []

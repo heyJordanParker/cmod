@@ -49,7 +49,7 @@ const adapters: Readonly<Record<string, Adapter>> = {
     launch: async (intent) => {
       const spec = launch(intent)
       await trustFolder(spec.cwd)
-      if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native))
+      if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native), intent.cwd)
       return spec
     },
     fork: (source, options) => fork(NativeId.parse(source), options ?? {}),

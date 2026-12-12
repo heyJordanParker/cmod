@@ -1403,7 +1403,7 @@ test('a resume moves the rows its last compaction summarized out of the transcri
     const configRoot = process.env['CLAUDE_CONFIG_DIR']
     process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
     try {
-      await openFromLastCompaction(NativeId.parse('s1'))
+      await openFromLastCompaction(NativeId.parse('s1'), project)
     } finally {
       if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
       else process.env['CLAUDE_CONFIG_DIR'] = configRoot
@@ -1431,5 +1431,27 @@ test('a resume moves the rows its last compaction summarized out of the transcri
   expect(await readFile(summarized, 'utf8')).toBe(lines([...firstPart, secondPart[0] as object]))
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(longer)
   expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(longer)
+})
+
+test('a resume moves the transcript in the folder Claude Code resumes it from, though another project folder holds an older copy of the session', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const older = join(home, 'work/aa')
+  const prompt = (uuid: string, text: string) => ({ type: 'user', uuid, timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })
+  const rows = [prompt('u1', 'Remember BLUE-HERON'), prompt('u2', 'Write about kingfishers'), { type: 'system', subtype: 'compact_boundary', uuid: 'b1', parentUuid: null, timestamp: at(1), compactMetadata: { preservedMessages: { uuids: ['u2'] } } }, prompt('u3', 'Remember GREEN-FINCH')]
+  const copy = lines([prompt('o1', 'An older copy')])
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows), [`${projectFolder(older)}/s1.jsonl`]: copy })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    await openFromLastCompaction(NativeId.parse('s1'), project)
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+
+  expect(await readFile(join(home, projectFolder(project), 's1.jsonl'), 'utf8')).toBe(lines(rows.slice(1)))
+  expect(await readFile(join(home, projectFolder(project), 's1/summarized.jsonl'), 'utf8')).toBe(lines(rows.slice(0, 2)))
+  expect(await readFile(join(home, projectFolder(older), 's1.jsonl'), 'utf8')).toBe(copy)
 })
 
