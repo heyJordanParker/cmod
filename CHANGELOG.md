@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.11.1] - 2026-12-12
+
+### Fixed
+
+- A resume moves the summarized rows of the transcript Claude Code opens, in the folder of the session's working directory. A session whose id also had an older transcript in another project folder kept its whole transcript, so `cmod sessions open`, `attach`, and `restart` read it all again.
+
 ## [20.11.0] - 2026-12-12
 
 ### Changed
