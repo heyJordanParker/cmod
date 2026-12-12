@@ -660,19 +660,19 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     pendingRelease.delete(session)
   }
   let releasings = Promise.resolve()
-  const releasePending = () =>
-    (releasings = releasings.then(async () => {
-      for (const [session, end] of pendingRelease) {
-        const data = await routing.read(session)
-        if (pendingRelease.get(session) !== end) continue
-        const process = data === undefined ? undefined : processOf(data)
-        if (process === undefined) pendingRelease.delete(session)
-        if (process?.status !== 'ready') continue
-        pendingRelease.delete(session)
-        await stopped(session, end)
-        routing.changed({ session, part: 'running' })
-      }
-    }))
+  const releasePass = async () => {
+    for (const [session, end] of pendingRelease) {
+      const data = await routing.read(session)
+      if (pendingRelease.get(session) !== end) continue
+      const process = data === undefined ? undefined : processOf(data)
+      if (process === undefined) pendingRelease.delete(session)
+      if (process?.status !== 'ready') continue
+      pendingRelease.delete(session)
+      await stopped(session, end)
+      routing.changed({ session, part: 'running' })
+    }
+  }
+  const releasePending = () => (releasings = releasings.then(releasePass, releasePass))
   const recorded = async (session: SessionId) => {
     for (let waited = 0; waited < openWaitMs; waited += openPollMs) {
       if (runs(session)) return

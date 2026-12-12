@@ -78,6 +78,15 @@ function installed(program: string): string | undefined {
   return Bun.which(program, { PATH: `${process.env['PATH'] ?? ''}:${join(home(), '.local', 'bin')}` }) ?? undefined
 }
 
+class HerdrCoreError extends Error {
+  readonly kind: string | undefined
+
+  constructor(message: string, kind: string | undefined) {
+    super(message)
+    this.kind = kind
+  }
+}
+
 async function herdrCore<Result>(method: string, params: Readonly<Record<string, unknown>>): Promise<Result> {
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer.')
@@ -87,8 +96,8 @@ async function herdrCore<Result>(method: string, params: Readonly<Record<string,
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
     const line = stdout.split('\n').find((each) => each.includes('"id":1'))
     if (line === undefined) throw new Error(`herdr-core did not answer ${method}${child.signalCode === null ? `: ${(stderr || stdout).trim()}` : ` within ${herdrCallMs / 1000} s`}.`)
-    const answer = JSON.parse(line) as { readonly result?: Result; readonly error?: { readonly message: string } }
-    if (answer.error !== undefined) throw new Error(`herdr-core's ${method}: ${answer.error.message}`)
+    const answer = JSON.parse(line) as { readonly result?: Result; readonly error?: { readonly message: string; readonly data?: { readonly kind?: string } } }
+    if (answer.error !== undefined) throw new HerdrCoreError(`herdr-core's ${method}: ${answer.error.message}`, answer.error.data?.kind)
     return answer.result as Result
   } finally {
     clearTimeout(timer)
@@ -121,7 +130,9 @@ export async function stopTerminal(pid: number): Promise<boolean> {
 }
 
 export async function killTerminal(terminal: string): Promise<void> {
-  await herdrCore('terminal.kill', { terminal })
+  await herdrCore('terminal.kill', { terminal }).catch((error: unknown) => {
+    if (!(error instanceof HerdrCoreError && error.kind === 'not_found')) throw error
+  })
 }
 
 export async function screenOfTerminal(terminal: string): Promise<string> {

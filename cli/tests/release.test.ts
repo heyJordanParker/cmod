@@ -264,6 +264,31 @@ test('cmod sessions release stops every copy of a session Claude Code runs in tw
   expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
+test("cmod sessions release stops a session whose herdr-core terminal removes itself as its program ends, and a release that fails leaves the next one working", async () => {
+  const home = await temporaryHome()
+  const [removed, stuck, plain] = [spawned(['sleep', '60']), spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  const sessions = { removed, stuck, plain }
+  const openedAt = new Date(Date.now() - 10_000).toISOString()
+  await writeFiles(home, {
+    'work/.keep': '',
+    '.local/share/cmod/processes.json': JSON.stringify(Object.fromEntries(Object.keys(sessions).map((session) => [session, { openedAt }]))),
+    'hc-terminals.json': JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [{ address: 't1', pid: removed.pid }, { address: 't2', pid: stuck.pid }] } }),
+    'hc-kill-answer': `case "$1" in *'"t1"'*) kill ${removed.pid}; echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"t1 was removed","data":{"kind":"not_found"}}}' ;; *) echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"t2 is busy","data":{"kind":"internal"}}}' ;; esac`,
+    ...Object.fromEntries(await Promise.all(Object.entries(sessions).map(async ([session, copy], index) => [`.claude/sessions/${index + 1}.json`, JSON.stringify({ pid: copy.pid, sessionId: session, cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })]))),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+
+  const releasedRemoved = await cmod(home, 'sessions', 'release', 'removed')
+  const releasedStuck = await cmod(home, 'sessions', 'release', 'stuck')
+  const releasedPlain = await cmod(home, 'sessions', 'release', 'plain')
+  await Promise.all([removed.exited, plain.exited])
+
+  expect([releasedRemoved.exitCode, releasedStuck.exitCode, releasedPlain.exitCode]).toEqual([0, 1, 0])
+  expect(releasedStuck.stderr).toBe("cmod sessions: herdr-core's terminal.kill: t2 is busy\n")
+  expect([removed.signalCode, plain.signalCode]).toEqual(['SIGTERM', 'SIGTERM'])
+})
+
 test('a prompt sent to a session after release asked for it keeps the process, and a later release ends it once', async () => {
   const { home, statuses, endings } = await ownedHome()
 

@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.11.2] - 2026-12-12
+
+### Fixed
+
+- `cmod sessions release`, and the Restart of an app that runs it, stops a session that runs in a herdr-core terminal again. herdr-core removes such a terminal as its program ends and answers the kill with `was removed`, which cmod read as a failure.
+- One release that fails no longer fails every later release until `cmod serve` restarts.
+
 ## [20.11.1] - 2026-12-12
 
 ### Fixed
