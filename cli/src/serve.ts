@@ -675,6 +675,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const releasePending = () => (releasings = releasings.then(releasePass, releasePass))
   const recorded = async (session: SessionId) => {
     for (let waited = 0; waited < openWaitMs; waited += openPollMs) {
+      await refreshRunning()
       if (runs(session)) return
       await Bun.sleep(openPollMs)
     }
@@ -750,7 +751,7 @@ const runningBatchMs = 25
 
 const openWaitMs = 30_000
 
-const openPollMs = 200
+const openPollMs = 100
 
 const claimGraceMs = 300_000
 

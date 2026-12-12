@@ -436,47 +436,104 @@ function sizeOf(path: string): number {
   return piecesOf(path).reduce((total, piece) => total + piece.to - piece.from, 0)
 }
 
-export function summarizedPaths(transcript: string): { readonly rows: string; readonly mark: string } {
-  const folder = join(dirname(transcript), basename(transcript, '.jsonl'))
-  return { rows: join(folder, 'summarized.jsonl'), mark: join(folder, 'summarized.json') }
+export type SummarizedBoundary = { readonly uuid: string; readonly offset: number }
+
+export type SummarizedSegment = { readonly file: string; readonly from?: SummarizedBoundary; readonly to?: SummarizedBoundary }
+
+export type Summarized = { readonly boundary: string; readonly segments?: readonly SummarizedSegment[] }
+
+export function summarizedFolder(transcript: string): string {
+  return join(dirname(transcript), basename(transcript, '.jsonl'))
 }
 
-export type SummarizedMark = { readonly boundary: string; readonly from: number }
+export function readSummarized(transcript: string): Summarized | undefined {
+  const path = join(summarizedFolder(transcript), 'summarized.json')
+  const read = existsSync(path) ? leadingJson(readFileSync(path, 'utf8')) : undefined
+  return isObject(read) && typeof read['boundary'] === 'string' ? (read as Summarized) : undefined
+}
+
+export function segmentsOf(summarized: Summarized): readonly SummarizedSegment[] {
+  return summarized.segments ?? [{ file: 'summarized.jsonl' }]
+}
 
 type Piece = { readonly path: string; readonly from: number; readonly to: number }
 
-const firstBoundaries = new Map<string, { readonly key: string; readonly boundary: { readonly offset: number; readonly uuid: string } | undefined }>()
+const firstBoundaries = new Map<string, { readonly key: string; readonly boundary: SummarizedBoundary | undefined }>()
 
-export function firstBoundaryOf(path: string): { readonly offset: number; readonly uuid: string } | undefined {
+export function firstBoundaryOf(path: string): SummarizedBoundary | undefined {
   const stat = statSync(path, { throwIfNoEntry: false })
   if (stat === undefined) return undefined
   const key = `${stat.ino}:${stat.birthtimeMs}`
   const known = firstBoundaries.get(path)
   if (known?.key === key && known.boundary !== undefined) return known.boundary
-  let boundary: { readonly offset: number; readonly uuid: string } | undefined
-  readFileLines(path, 0, stat.size, 0, (line) => {
+  const boundary = boundaryIn(path, stat.size, () => true)
+  firstBoundaries.set(path, { key, boundary })
+  return boundary
+}
+
+function boundaryIn(path: string, size: number, isWanted: (uuid: string) => boolean): SummarizedBoundary | undefined {
+  let boundary: SummarizedBoundary | undefined
+  readFileLines(path, 0, size, 0, (line) => {
     const row = line.bytes.includes(boundaryMarker) ? parsedRow(line.bytes.toString('utf8')) : undefined
-    if (row?.['subtype'] !== 'compact_boundary' || typeof row['uuid'] !== 'string') return true
+    if (row?.['subtype'] !== 'compact_boundary' || typeof row['uuid'] !== 'string' || !isWanted(row['uuid'])) return true
     boundary = { offset: line.offset, uuid: row['uuid'] }
     return false
   })
-  firstBoundaries.set(path, { key, boundary })
   return boundary
 }
 
 const boundaryMarker = Buffer.from('"compact_boundary"')
 
+const placedBoundaries = new Map<string, number | undefined>()
+
+function offsetOf(path: string, boundary: SummarizedBoundary): number | undefined {
+  const stat = statSync(path, { throwIfNoEntry: false })
+  if (stat === undefined) return undefined
+  const key = `${path}:${stat.ino}:${stat.size}:${boundary.uuid}`
+  if (placedBoundaries.has(key)) return placedBoundaries.get(key)
+  const offset = isBoundaryAt(path, boundary) ? boundary.offset : boundaryIn(path, stat.size, (uuid) => uuid === boundary.uuid)?.offset
+  placedBoundaries.set(key, offset)
+  return offset
+}
+
+function isBoundaryAt(path: string, boundary: SummarizedBoundary): boolean {
+  const descriptor = openSync(path, 'r')
+  try {
+    const before = Buffer.alloc(1)
+    if (boundary.offset > 0 && (readSync(descriptor, before, 0, 1, boundary.offset - 1) !== 1 || before[0] !== 10)) return false
+    const bytes = Buffer.alloc(boundaryProbeBytes)
+    const count = readSync(descriptor, bytes, 0, bytes.length, boundary.offset)
+    const end = bytes.subarray(0, count).indexOf(10)
+    const line = bytes.subarray(0, end < 0 ? count : end)
+    return line.includes(boundaryMarker) && line.includes(`"uuid":"${boundary.uuid}"`)
+  } finally {
+    closeSync(descriptor)
+  }
+}
+
+const boundaryProbeBytes = 262_144
+
 function piecesOf(path: string): Piece[] {
   const size = existsSync(path) ? statSync(path).size : 0
-  const summarized = summarizedPaths(path)
-  const held = statSync(summarized.rows, { throwIfNoEntry: false })?.size
-  if (held === undefined) return [{ path, from: 0, to: size }]
+  const whole = [{ path, from: 0, to: size }]
+  const summarized = readSummarized(path)
+  if (summarized === undefined) return whole
+  const segments = segmentsOf(summarized)
   const first = firstBoundaryOf(path)
-  const mark = existsSync(summarized.mark) ? (leadingJson(readFileSync(summarized.mark, 'utf8')) as Partial<SummarizedMark> | undefined) : undefined
-  const isDone = mark?.boundary === undefined || mark.boundary === first?.uuid
-  const rows = isDone ? held : Math.min(held, mark.from ?? held)
-  if (rows === 0 || first === undefined) return [{ path, from: 0, to: size }]
-  return [{ path: summarized.rows, from: 0, to: rows }, { path, from: first.offset, to: Math.max(size, first.offset) }]
+  const isLanded = first?.uuid === summarized.boundary
+  const settled = isLanded ? segments : segments.slice(0, -1)
+  const pending = segments.at(-1)?.from
+  const start = isLanded ? first.offset : pending === undefined ? 0 : offsetOf(path, pending)
+  if (settled.length === 0 || start === undefined) return whole
+  const folder = summarizedFolder(path)
+  const pieces = settled.map((segment): Piece | undefined => {
+    const file = join(folder, segment.file)
+    const held = statSync(file, { throwIfNoEntry: false })?.size
+    const from = segment.from === undefined ? 0 : offsetOf(file, segment.from)
+    const to = segment.to === undefined ? held : offsetOf(file, segment.to)
+    return held === undefined || from === undefined || to === undefined ? undefined : { path: file, from, to }
+  })
+  return pieces.every((piece) => piece !== undefined) ? [...pieces, { path, from: start, to: Math.max(size, start) }] : []
 }
 
 export function transcriptText(path: string): string {

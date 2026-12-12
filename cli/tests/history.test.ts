@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
-import { appendFile, chmod, readFile, rm } from 'node:fs/promises'
+import { appendFile, chmod, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
@@ -1374,22 +1374,37 @@ test("findSession answers only what the index already holds, so cmod serve accep
   }
 })
 
-test('a resume moves the rows its last compaction summarized out of the transcript Claude Code opens, every read and fresh index still holds the whole conversation, and a move cut short reads whole and completes at the next resume', async () => {
+async function asResumedOn(home: string, project: string): Promise<void> {
+  const before = { CLAUDE_CONFIG_DIR: process.env['CLAUDE_CONFIG_DIR'], XDG_DATA_HOME: process.env['XDG_DATA_HOME'] }
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  try {
+    await openFromLastCompaction(NativeId.parse('s1'), project)
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+test('a resume links the transcript in as a summarized segment and opens only what the last compaction kept, every read and fresh index holds the whole conversation, a segment not yet in place reads nothing, and a move cut short reads whole and completes at the next resume', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
-  const transcript = join(home, projectFolder(project), 's1.jsonl')
-  const summarized = join(home, projectFolder(project), 's1/summarized.jsonl')
+  const folder = join(home, projectFolder(project))
+  const transcript = join(folder, 's1.jsonl')
   const prompt = (uuid: string, second: number, text: string) => ({ type: 'user', uuid, timestamp: at(second), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })
   const answer = (uuid: string, second: number, text: string) => ({ type: 'assistant', uuid, timestamp: at(second), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }] } })
   const boundary = (uuid: string, second: number, kept: readonly string[]) => ({ type: 'system', subtype: 'compact_boundary', uuid, parentUuid: null, timestamp: at(second), compactMetadata: { trigger: 'manual', preservedMessages: { anchorUuid: `${uuid}-summary`, uuids: kept } } })
   const summary = (uuid: string, second: number) => ({ type: 'user', uuid: `${uuid}-summary`, parentUuid: uuid, isCompactSummary: true, timestamp: at(second), message: { role: 'user', content: 'Summary: the code word is BLUE-HERON.' } })
+  const mode = { type: 'mode', mode: 'normal', sessionId: 's1' }
   const firstPart = [
     { type: 'custom-title', customTitle: 'Herons', sessionId: 's1' },
     prompt('u1', 0, 'Remember BLUE-HERON'),
     answer('a1', 1, 'Noted.'),
     prompt('u2', 2, 'Write about kingfishers'),
     answer('a2', 3, 'Kingfishers dive.'),
-    { type: 'mode', mode: 'normal', sessionId: 's1' },
+    mode,
     boundary('b1', 4, ['u2', 'a2']),
     summary('b1', 5),
     prompt('u3', 6, 'Remember GREEN-FINCH'),
@@ -1397,38 +1412,35 @@ test('a resume moves the rows its last compaction summarized out of the transcri
   ]
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(firstPart) })
   const whole = await json(home, 'read', 'messages', 's1', '--project', project)
-  await writeFiles(home, { [`${projectFolder(project)}/s1/summarized.json`]: JSON.stringify({ boundary: 'b0', from: 0 }), [`${projectFolder(project)}/s1/summarized.jsonl`]: lines(firstPart.slice(0, 3)) })
-  expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(whole)
-  const resumed = async () => {
-    const configRoot = process.env['CLAUDE_CONFIG_DIR']
-    process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
-    try {
-      await openFromLastCompaction(NativeId.parse('s1'), project)
-    } finally {
-      if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
-      else process.env['CLAUDE_CONFIG_DIR'] = configRoot
-    }
-  }
+  const firstSegment = { file: 'summarized/1.jsonl', to: { uuid: 'b1', offset: lines(firstPart.slice(0, 6)).length } }
 
-  await resumed()
+  await asResumedOn(home, project)
 
-  expect(await readFile(transcript, 'utf8')).toBe(lines([prompt('u2', 2, 'Write about kingfishers'), answer('a2', 3, 'Kingfishers dive.'), { type: 'mode', mode: 'normal', sessionId: 's1' }, ...firstPart.slice(6)]))
-  expect(await readFile(summarized, 'utf8')).toBe(lines(firstPart.slice(0, 6)))
+  const opened = [prompt('u2', 2, 'Write about kingfishers'), answer('a2', 3, 'Kingfishers dive.'), mode, ...firstPart.slice(6)]
+  expect(await readFile(transcript, 'utf8')).toBe(lines(opened))
+  expect(await readFile(join(folder, 's1/summarized/1.jsonl'), 'utf8')).toBe(lines(firstPart))
+  expect(JSON.parse(await readFile(join(folder, 's1/summarized.json'), 'utf8'))).toEqual({ boundary: 'b1', segments: [firstSegment] })
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(whole)
   expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(whole)
+
+  await rename(join(folder, 's1/summarized/1.jsonl'), join(home, 'segment.jsonl'))
+  expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual([])
+  await rename(join(home, 'segment.jsonl'), join(folder, 's1/summarized/1.jsonl'))
+  expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(whole)
 
   const secondPart = [prompt('u4', 7, 'Write about finches'), boundary('b2', 8, ['u4']), summary('b2', 9), prompt('u5', 10, 'List both code words')]
   await appendFile(transcript, lines(secondPart))
   const longer = await json(home, 'read', 'messages', 's1', '--project', project)
-  const held = (await readFile(summarized)).length
-  await writeFiles(home, { [`${projectFolder(project)}/s1/summarized.json`]: JSON.stringify({ boundary: 'b2', from: held }) })
-  await appendFile(summarized, lines([...firstPart.slice(6), secondPart[0] as object]))
+  const beforeSecond = [...opened, ...secondPart]
+  const marked = { boundary: 'b2', segments: [firstSegment, { file: 'summarized/2.jsonl', from: { uuid: 'b1', offset: lines(opened.slice(0, 3)).length }, to: { uuid: 'b2', offset: lines([...opened, prompt('u4', 7, 'Write about finches')]).length } }] }
+  await writeFiles(home, { [`${projectFolder(project)}/s1/summarized/2.jsonl`]: lines(beforeSecond), [`${projectFolder(project)}/s1/summarized.json`]: JSON.stringify(marked) })
   expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(longer)
-  await resumed()
-  await resumed()
+  await asResumedOn(home, project)
+  await asResumedOn(home, project)
 
-  expect(await readFile(transcript, 'utf8')).toBe(lines([{ type: 'mode', mode: 'normal', sessionId: 's1' }, firstPart[9] as object, ...secondPart]))
-  expect(await readFile(summarized, 'utf8')).toBe(lines([...firstPart, secondPart[0] as object]))
+  expect(await readFile(transcript, 'utf8')).toBe(lines([mode, firstPart[9] as object, ...secondPart]))
+  expect(await readFile(join(folder, 's1/summarized/2.jsonl'), 'utf8')).toBe(lines(beforeSecond))
+  expect(JSON.parse(await readFile(join(folder, 's1/summarized.json'), 'utf8'))).toEqual(marked)
   expect(await json(home, 'read', 'messages', 's1', '--project', project)).toEqual(longer)
   expect(await json(home, 'read', 'messages', 's1', '--project', project, '--transcripts', join(home, '.claude'))).toEqual(longer)
 })
@@ -1441,17 +1453,10 @@ test('a resume moves the transcript in the folder Claude Code resumes it from, t
   const rows = [prompt('u1', 'Remember BLUE-HERON'), prompt('u2', 'Write about kingfishers'), { type: 'system', subtype: 'compact_boundary', uuid: 'b1', parentUuid: null, timestamp: at(1), compactMetadata: { preservedMessages: { uuids: ['u2'] } } }, prompt('u3', 'Remember GREEN-FINCH')]
   const copy = lines([prompt('o1', 'An older copy')])
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines(rows), [`${projectFolder(older)}/s1.jsonl`]: copy })
-  const configRoot = process.env['CLAUDE_CONFIG_DIR']
-  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
-  try {
-    await openFromLastCompaction(NativeId.parse('s1'), project)
-  } finally {
-    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
-    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
-  }
+
+  await asResumedOn(home, project)
 
   expect(await readFile(join(home, projectFolder(project), 's1.jsonl'), 'utf8')).toBe(lines(rows.slice(1)))
-  expect(await readFile(join(home, projectFolder(project), 's1/summarized.jsonl'), 'utf8')).toBe(lines(rows.slice(0, 2)))
+  expect(await readFile(join(home, projectFolder(project), 's1/summarized/1.jsonl'), 'utf8')).toBe(lines(rows))
   expect(await readFile(join(home, projectFolder(older), 's1.jsonl'), 'utf8')).toBe(copy)
 })
-

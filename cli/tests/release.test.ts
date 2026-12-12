@@ -289,6 +289,26 @@ test("cmod sessions release stops a session whose herdr-core terminal removes it
   expect([removed.signalCode, plain.signalCode]).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
+test('cmod sessions wait --condition ended returns as soon as a release stopped the process, though no file Claude Code keeps changed', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'work/.keep': '',
+    '.local/share/cmod/processes.json': JSON.stringify({ lone: { openedAt: new Date(Date.now() - 10_000).toISOString() } }),
+    [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/lone.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), cwd: join(home, 'work'), message: { role: 'user', content: 'Wait for me' } })}\n`,
+    '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'lone', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() }),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+
+  const waiting = cmod(home, 'sessions', 'wait', 'lone', '--condition', 'ended', '--timeout', '5s')
+  await cmod(home, 'sessions', 'wait', 'lone', '--condition', 'ready', '--timeout', '5s')
+  await cmod(home, 'sessions', 'release', 'lone')
+  const waited = await waiting
+
+  expect(waited).toEqual({ exitCode: 0, stdout: 'Session lone reached ended.\n', stderr: '' })
+})
+
 test('a prompt sent to a session after release asked for it keeps the process, and a later release ends it once', async () => {
   const { home, statuses, endings } = await ownedHome()
 
