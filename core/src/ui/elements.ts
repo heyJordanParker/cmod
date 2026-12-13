@@ -128,6 +128,21 @@ const handlerKey = '$cmodHandler'
 
 export type Handler = (...args: unknown[]) => unknown
 
+export async function withMarkdownDrawn(value: unknown, draw: (props: MarkdownProps) => Promise<unknown>): Promise<unknown> {
+  if (Array.isArray(value)) return Promise.all(value.map((each: unknown) => withMarkdownDrawn(each, draw)))
+  if (typeof value !== 'object' || value === null || !(unbuilt in value)) return value
+  const { name, props } = (value as Unbuilt)[unbuilt]
+  if (name === 'Markdown') return draw(props as MarkdownProps)
+  if (!('children' in props)) return value
+  return { [unbuilt]: { name, props: { ...props, children: await withMarkdownDrawn(props.children, draw) } } } satisfies Unbuilt
+}
+
+export function markdownText(value: unknown): string | undefined {
+  if (typeof value !== 'object' || value === null || !(unbuilt in value)) return undefined
+  const { name, props } = (value as Unbuilt)[unbuilt]
+  return name === 'Markdown' && 'text' in props && typeof props.text === 'string' ? props.text : undefined
+}
+
 export function elementData(value: unknown, numberOf: (run: Handler) => number): unknown {
   if (typeof value === 'function') return { [handlerKey]: numberOf(value as Handler) }
   if (Array.isArray(value)) return value.map((each: unknown) => elementData(each, numberOf))

@@ -81,6 +81,7 @@ export type ServeCmodPlugin = (served: {
   readonly tellRefusedPress: (mod: string, error: unknown) => void
   readonly parts: DrawnParts
   readonly markdownIn: UiArea<object>['markdownIn']
+  readonly markdownDrawing?: UiArea<object>['markdownDrawing']
   readonly tellStylers: UiArea<object>['restyled']
   readonly replies?: Replies
 }) => CmodPlugin
@@ -1221,7 +1222,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       tellRefusedPress(to, error)
     })
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => (servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input)) })
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, tellStylers: area.restyled })
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, tellStylers: area.restyled })
   const conversations = served?.conversations
   const widgets = served?.widgets
   servedParts = served?.parts

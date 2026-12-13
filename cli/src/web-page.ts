@@ -19,7 +19,7 @@ export type UiUnit = { readonly mod: string; readonly id: string; readonly title
 
 export type UnitTab = { readonly key: string; readonly label: string; readonly isClosable: boolean }
 
-export type FeedItem = { readonly id: string; readonly kind: 'prompt' | 'reply' | 'tool'; readonly text: string }
+export type FeedItem = { readonly id: string; readonly kind: 'prompt' | 'reply' | 'tool'; readonly text: string; readonly drawing?: ElementData }
 
 export type OpenAgent = {
   readonly row: AgentRow
@@ -216,7 +216,7 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
             item.kind === 'prompt'
               ? Box({ key: `message:${item.id}`, paddingX: 1, backgroundColor: 'userMessageBackground', children: Text({ children: `› ${item.text}` }) })
               : item.kind === 'reply'
-                ? Markdown({ key: `message:${item.id}`, text: item.text })
+                ? (item.drawing ?? Markdown({ key: `message:${item.id}`, text: item.text }))
                 : Text({ dimColor: true, wrap: 'truncate-end', children: `⏺ ${item.text}` }),
           ),
   })

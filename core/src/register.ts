@@ -155,10 +155,10 @@ function routeCallFailure(_$: EngineInterface, eventInput: Frozen<Args<'cmod.cal
   return lifecycle.caught('cmod.call', withCaller(eventInput, passOn), withoutCaller(passOn), passOn)
 }
 
-export const serveCmodPlugin: ServeCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, tellStylers, replies }) => {
+export const serveCmodPlugin: ServeCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...(replies === undefined ? {} : { replies }) })
   const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part) })
-  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) })
+  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...(markdownDrawing === undefined ? {} : { markdownDrawing }), tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) })
   conversations.serveUi(served.ui)
   conversations.onTurnClosed((turn) => served.turnClosed(turn))
   return { conversations, widgets, parts: served }

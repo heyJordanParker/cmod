@@ -294,10 +294,26 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       .map(rowOf)
       .sort((first, second) => groupOrder.indexOf(first.group) - groupOrder.indexOf(second.group) || second.at.localeCompare(first.at))
 
-  const feedOf = (agent: Agent): FeedItem[] =>
+  const styledReply = (stream: Stream, agent: Agent, id: string, text: string, on: On): ElementData | undefined => {
+    if (agent.store !== undefined) return undefined
+    const { session } = agent.entry
+    const columns = columnsOf(stream)
+    const key = `${session}\nmarkdown\n${id}\n${columns}`
+    if (!fetched.has(key)) {
+      const shownSessions = new Set([...streams.values()].flatMap((each) => (each.cursor === undefined ? [] : [`${each.cursor}\nmarkdown\n`])))
+      for (const each of fetched.keys()) if (each.includes('\nmarkdown\n') && ![...shownSessions].some((prefix) => each.startsWith(prefix))) fetched.delete(each)
+    }
+    const drawn = fetchedOf(key, () => callUi('markdown', [session, text, { columns, surface: browserSurface, key: `message:${id}` }]))
+    return drawn.failure !== undefined || drawn.value === undefined || drawn.value === null ? undefined : (forwarded(stream, drawn.value, session, on) as ElementData)
+  }
+
+  const feedOf = (stream: Stream, agent: Agent, on: On): FeedItem[] =>
     agent.messages.slice(-feedMessages).flatMap((message): FeedItem[] => {
       if (message.type === Prompt) return [{ id: message.id, kind: 'prompt', text: message.text }]
-      if (message.type === Reply) return [{ id: message.id, kind: 'reply', text: message.text }]
+      if (message.type === Reply) {
+        const drawing = stream.tab === conversationTab ? styledReply(stream, agent, message.id, message.text, on) : undefined
+        return [{ id: message.id, kind: 'reply', text: message.text, ...(drawing === undefined ? {} : { drawing }) }]
+      }
       if (message.type === ToolCall) return [{ id: message.id, kind: 'tool', text: `${message.name}  ${callSummary(message.input)}` }]
       return []
     })
@@ -464,7 +480,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
         isWorking: isWorking(agent),
         ...(wait === undefined || row.group !== 'needs' ? {} : { waiting: row.reason }),
         ...(row.reason === stoppedRunning ? { state: stoppedRunning } : {}),
-        feed: feedOf(agent),
+        feed: feedOf(stream, agent, on),
         tabs: tabs.map(({ key, label, isClosable }) => ({ key, label, isClosable })),
         pages: units?.pages.filter((each) => openPages.get(agent.entry.session)?.has(unitKey(each)) !== true) ?? [],
         ...(drawing === undefined ? {} : { page: drawing }),

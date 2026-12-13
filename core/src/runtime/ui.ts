@@ -228,6 +228,7 @@ export type UiArea<State extends object> = {
   answerInput<Answer>(run: () => Promise<Answer>, passInput: () => Promise<unknown>): Promise<Answer>
   answer(method: string, input: unknown, caller: string): Promise<{ readonly value: unknown }> | undefined
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
+  markdownDrawing(text: string, at: StyledAt): RenderElement
   restyled(stylers: readonly string[]): void
   relisted(): void
   started(): void
@@ -842,6 +843,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
       return undefined
     },
     markdownIn,
+    markdownDrawing,
     restyled: (stylers) => hear(stylers, true),
     relisted() {
     void send({ parts: partList() })

@@ -20,7 +20,8 @@ import { createConversation, emptyConversation, type ConversationState, type Ses
 import { rowOfLine } from '../../src/session/context/turn/message/message.js'
 import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
-import { Box, Button, Text } from '../../src/ui/elements.js'
+import { Box, Button, Markdown, Text } from '../../src/ui/elements.js'
+import { Heading } from '../../src/ui/markdown.js'
 import { fakeFiles } from '../../src/testing/fake-files.js'
 import { fakeServe, memoryMail, retriesAtOnce, type FakeServe } from '../../src/testing/fake-serve.js'
 import { ifMissing } from '../../src/utils/paths.js'
@@ -2157,6 +2158,7 @@ type UiOnServe = {
   press(session: string, handler: number, input: { readonly surface: string; readonly key?: string }): Promise<unknown>
   open(session: string, part: UiPart): Promise<unknown>
   onChange(listener: (change: unknown) => void): Subscription
+  markdown(session: string, text: string, at: { readonly columns: number; readonly surface: string; readonly key: string }): Promise<unknown>
   onRedraw(listener: (redraw: unknown) => void): Subscription
   onOpen(listener: (opened: unknown) => void): Subscription
   onClose(listener: (closed: unknown) => void): Subscription
@@ -2164,11 +2166,11 @@ type UiOnServe = {
 
 const startedAs = (name: string) => async () => ({ name, root: `/plugins/${name}`, version: coreVersion, store: '/test/home/.local/share/cmod', isInstalled: true, shouldRecord: false, steps: {} })
 
-async function uiOnServe<State extends object>(definition: ModDefinition<State>) {
+async function uiOnServe<State extends object>(definition: ModDefinition<State>, cmodDefinition: ModDefinition<object> = defineMod({ name: 'cmod', setup() {} })) {
   const cmod = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const demo = fakeClaude({ name: definition.name, root: `/plugins/${definition.name}` })
   Object.assign(cmod.fakes.fs, fakeFiles({}))
-  const plugin = createLifecycle(defineMod({ name: 'cmod', setup() {} }), undefined, {}, true, serveCmodPlugin)
+  const plugin = createLifecycle(cmodDefinition, undefined, {}, true, serveCmodPlugin)
   const mod = createLifecycle(definition)
   const askedBy =
     (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
@@ -2197,7 +2199,7 @@ async function uiOnServe<State extends object>(definition: ModDefinition<State>)
     (...args: unknown[]) =>
       client.request(methodName(uiInterface, method), args)
   const on = (event: string) => (listener: (payload: unknown) => void) => listeners.listen(client, listeningOf(uiInterface, 'on', event, [], undefined), listener)
-  const ui: UiOnServe = { views: call('views'), pages: call('pages'), draw: call('draw'), press: call('press'), open: call('open'), onChange: on('Change'), onRedraw: on('Redraw'), onOpen: on('Open'), onClose: on('Close') }
+  const ui: UiOnServe = { views: call('views'), pages: call('pages'), draw: call('draw'), markdown: call('markdown'), press: call('press'), open: call('open'), onChange: on('Change'), onRedraw: on('Redraw'), onOpen: on('Open'), onClose: on('Close') }
   return { ui, plugin, mod, settle, close: () => client.close() }
 }
 
@@ -2223,6 +2225,20 @@ test("cmod/UI on cmod serve lists a mod's views and pages, and draws a page with
   expect(await ui.views('test-session')).toEqual([{ mod: 'demo', id: 'runs', title: 'Runs' }])
   expect(await ui.pages('test-session')).toEqual([{ mod: 'demo', id: 'log', title: 'Log' }])
   expect(await ui.draw('test-session', { mod: 'demo', id: 'log' }, { columns: 72, surface: 'browser' })).toEqual({ $cmodElement: 'Text', props: { children: 'run 7 at 72 columns in the browser' } })
+  await close()
+})
+
+test("an app's draw of a part, and of a reply's markdown, comes back with the session's markdown styles applied, as the terminal draws them", async () => {
+  const styling = defineMod({ name: 'cmod', setup(mod) { mod.styles.add({ kind: Heading, render: (_mod, { text }) => Text({ bold: true, children: text.toUpperCase() }) }) } })
+  const notes = defineMod({ name: 'demo', setup(mod) { mod.pages.add({ id: 'notes', title: 'Notes', render: () => Box({ children: [Markdown({ text: '# ship it' })] }) }) } })
+  const { ui, close } = await uiOnServe(notes, styling)
+
+  const page = await ui.draw('test-session', { mod: 'demo', id: 'notes' }, { columns: 40, surface: 'browser' })
+  const reply = await ui.markdown('test-session', '# ship it', { columns: 40, surface: 'browser', key: 'reply-1' })
+
+  expect(JSON.stringify(page)).toContain('{"$cmodElement":"Text","props":{"bold":true,"children":"SHIP IT"}}')
+  expect(JSON.stringify(reply)).toContain('{"$cmodElement":"Text","props":{"bold":true,"children":"SHIP IT"}}')
+  expect(JSON.stringify([page, reply])).not.toContain('"Markdown"')
   await close()
 })
 

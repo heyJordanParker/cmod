@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.14.0] - 2026-12-13
+
+### Fixed
+
+- The browser app draws a reply as the terminal does: callouts, inline tags such as `<del>` and `<ins>`, and every mod's markdown style. It drew every reply as plain markdown, so a callout showed `[!IMPORTANT]` and its tags as text.
+- A view, page, or widget an app draws through `cmod/UI` draws its `Markdown` elements through the session's styles too, in the browser app, Herdr, and `cmod ui draw`.
+
+### Added
+
+- `cmod/UI` `markdown(session, text, { columns, surface, key })` draws a text through the session's markdown styles, for an app that shows replies.
+
 ## [20.13.0] - 2026-12-13
 
 ### Fixed

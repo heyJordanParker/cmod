@@ -3,7 +3,8 @@ import type { Surface } from '../mod.js'
 import { isObject } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
 import { Dashboard, TurnEnd, type Area } from '../ui/areas.js'
-import { Box, elementData, elementOf, Text, type Handler } from '../ui/elements.js'
+import { Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
+import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { cmodPluginName, isNotInstalled, isStillInstalling } from './dependencies.js'
@@ -189,6 +190,7 @@ export function serveParts({
   tellStylers,
   tellUi,
   tellProviders = () => undefined,
+  markdownDrawing,
 }: {
   readonly claude: Claude
   readonly router: Router
@@ -199,6 +201,7 @@ export function serveParts({
   readonly tellStylers: (stylers: readonly string[]) => void
   readonly tellUi: UiTell
   readonly tellProviders?: (names: readonly string[]) => void
+  readonly markdownDrawing?: (text: string, at: StyledAt) => RenderElement
 }): Parts {
   const declared = new Map<string, ModParts>()
   const provided = new Map<string, Set<string>>()
@@ -417,7 +420,30 @@ export function serveParts({
     return { cached, name, keyPrefix: `${key}:`, component: areaComponents[area] }
   }
 
+  const drawnByOthers = async (props: MarkdownProps, at: StyledAt, from: number, scope: string): Promise<unknown> => {
+    const others = providersOf(styleInterface).filter((each) => each !== cmodPluginName)
+    for (const [index, styler] of others.entries()) {
+      if (index < from) continue
+      const name = `The markdown style of ${styler}`
+      const cached = `${others.join(',')}\u0000${at.surface}\u0000${at.columns}\u0000${props.text}`
+      await parts.fill(styler, cached, { markdown: props.text, ...at }, name)
+      const drawn = parts.element(styler, cached, `${styler}/markdown:${scope}:`, name, `markdown:${styler}`)
+      if (drawn !== undefined && drawn !== null) return withMarkdownDrawn(drawn, (inner) => drawnByOthers(inner, at, index + 1, scope))
+    }
+    return Markdown(props)
+  }
+
+  const styled = async (props: MarkdownProps, at: StyledAt, scope: string): Promise<unknown> => {
+    const own = markdownDrawing?.(props.text, at)
+    if (own === undefined || markdownText(own) === props.text) return drawnByOthers(props, at, 0, scope)
+    return withMarkdownDrawn(own, (inner) => (inner.text.length < props.text.length ? styled(inner, at, scope) : drawnByOthers(inner, at, 0, scope)))
+  }
+
   const ui: Implementation = {
+    async markdown(_session: string, text: string, { columns, surface, key }: { readonly columns: number; readonly surface: Surface; readonly key: string }) {
+      const drawn = (await styled({ text }, { columns, surface }, key)) as RenderElement
+      return numbered({ mod: cmodPluginName, id: `markdown:${key}` }, 'Pane', drawn)
+    },
     widgets: () => [...declared.values()].flatMap(({ mod, widgets: listed }) => listed.map(({ id, areas }) => ({ mod, id, areas }))),
     views: () => [...declared.values()].flatMap(({ mod, views }) => views.flatMap(({ id, title, place }) => (place === 'sidebar' ? [{ mod, id, title }] : []))),
     pages: () => [...declared.values()].flatMap(({ mod, pages }) => pages.map(({ id, title }) => ({ mod, id, title }))),
@@ -428,7 +454,10 @@ export function serveParts({
       const failure = parts.failure(part.mod, cached)
       if (failure !== undefined) throw new Error(`${name} could not draw: ${failure}`)
       const drawn = parts.element(part.mod, cached, keyPrefix, name, `ui:${part.mod}/${part.id}`)
-      return drawn === undefined ? null : numbered(part, component, drawn ?? Box({}))
+      if (drawn === undefined) return null
+      let scopes = 0
+      const markdowned = (await withMarkdownDrawn(drawn ?? Box({}), (props) => styled(props, { columns, surface }, props.key ?? String(scopes++)))) as RenderElement
+      return numbered(part, component, markdowned)
     },
     async press(_session: string, handler: number, { surface, key, value, kind, link }: UiPress) {
       const known = pressable.get(handler)

@@ -42,7 +42,7 @@ export const styleInterface = 'cmod/Style'
 
 export const uiInterface = 'cmod/UI'
 
-export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'press', 'open', 'close'] as const
+export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'markdown', 'press', 'open', 'close'] as const
 
 export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close']
 
