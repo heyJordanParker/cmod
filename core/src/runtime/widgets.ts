@@ -245,13 +245,12 @@ export function serveWidgets({
   const emptySentence = (reason: EmptyReason | { readonly kind: 'unlisted' }) => {
     if (reason.kind === 'unlisted') return 'its mod did not list its widgets: not installed, or still installing'
     if (reason.kind === 'installing') return 'its mod was still installing when cmod asked it to draw'
-    if (reason.kind === 'null') return 'its render returned nothing'
     if (reason.kind === 'refused') return `it drew what Claude Code refuses: ${reason.rule}`
     return 'cmod has not yet got its drawing'
   }
 
   const warnEmpty = (key: string, area: Area, reason: EmptyReason | { readonly kind: 'unlisted' }) => {
-    if (reason.kind === 'failed' || warnedEmpty.get(key) === reason.kind) return
+    if (reason.kind === 'failed' || reason.kind === 'null' || warnedEmpty.get(key) === reason.kind) return
     warnedEmpty.set(key, reason.kind)
     claude.ui.warn(`widget-empty:${key}:${reason.kind}`, `${names.get(key) ?? `The widget ${key}`} drew nothing in ${area}: ${emptySentence(reason)}`)
   }

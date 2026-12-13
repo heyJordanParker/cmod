@@ -776,7 +776,7 @@ const atBelow = { columns: 80, surface: 'terminal' as const }
 
 const drawnText = (draw: number, children: string) => ({ draw, tree: { $cmodElement: 'Text', props: { children } } })
 
-test('a BelowPrompt widget that drew, then whose render returns nothing, leaves one warning naming the widget, the reason, and the area', async () => {
+test("a widget whose render returns nothing leaves no warning, because an empty render is its mod's own answer", async () => {
   const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }))
   let answer: unknown = drawnText(1, 'main')
   fake.fakes.cmod.call = async ({ method }) => (method === partMethods.draw ? answer : null)
@@ -789,7 +789,7 @@ test('a BelowPrompt widget that drew, then whose render returns nothing, leaves 
   await fake.settle()
   await widgets.draw(BelowPrompt, elements, atBelow)
 
-  expect(fake.shown.debug).toEqual(['The Branch widget of demo drew nothing in belowPrompt: its render returned nothing'])
+  expect(fake.shown.debug).toEqual([])
 })
 
 test('a widget whose mod stops listing its widgets after it drew leaves one unlisted warning', async () => {
@@ -810,14 +810,14 @@ test('a widget whose mod stops listing its widgets after it drew leaves one unli
 
 test('a widget that draws nothing on 60 frames leaves one warning', async () => {
   const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }))
-  let answer: unknown = drawnText(1, 'main')
-  fake.fakes.cmod.call = async ({ method }) => (method === partMethods.draw ? answer : null)
+  fake.fakes.cmod.call = async ({ method }) => (method === partMethods.draw ? drawnText(1, 'main') : null)
   tell('demo', [{ id: 'branch', title: 'Branch', areas: [BelowPrompt] }])
   await fake.settle()
   await widgets.draw(BelowPrompt, elements, atBelow)
-  answer = { draw: 2, tree: null }
-  widgets.update('demo', { changed: ['branch'] })
-  await fake.settle()
+  fake.fakes.cmod.call = async () => {
+    throw new Error('demo is not installed. Install it in Plugins.')
+  }
+  await widgets.recheck()
 
   for (let frame = 0; frame < 60; frame += 1) await widgets.draw(BelowPrompt, elements, atBelow)
 
@@ -831,7 +831,10 @@ test('a widget that has never drawn leaves no warning before neverDrawnMs after 
     if (ms === neverDrawnMs) later.push(run)
     return { cancel: () => undefined }
   }
-  fake.fakes.cmod.call = async ({ method }) => (method === partMethods.draw ? { draw: 1, tree: null } : null)
+  fake.fakes.cmod.call = async ({ method }) => {
+    if (method === partMethods.draw) throw new Error("demo is installing. Try again when it's ready.")
+    return null
+  }
   tell('demo', [{ id: 'branch', title: 'Branch', areas: [BelowPrompt] }])
   await fake.settle()
   await widgets.draw(BelowPrompt, elements, atBelow)
@@ -840,7 +843,7 @@ test('a widget that has never drawn leaves no warning before neverDrawnMs after 
 
   for (const run of later.splice(0)) run()
 
-  expect([before, fake.shown.debug]).toEqual([[], ['The Branch widget of demo drew nothing in belowPrompt: its render returned nothing']])
+  expect([before, fake.shown.debug]).toEqual([[], ['The Branch widget of demo drew nothing in belowPrompt: its mod was still installing when cmod asked it to draw']])
 })
 
 test("a BelowPrompt draw whose signal aborts while it waits for a mod's drawing leaves one widget-skipped warning naming that widget", async () => {

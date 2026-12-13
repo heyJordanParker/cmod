@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.17] - 2026-12-13
+
+### Fixed
+
+- A widget whose render returns nothing no longer leaves a warning in the Log. An empty render is the mod's own answer, such as a count with nothing to count, so 20.17.16 logged a warning for every such widget in every session.
+
 ## [20.17.16] - 2026-12-13
 
 ### Fixed
