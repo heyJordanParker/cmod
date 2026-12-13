@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
-import type { Args, ElementTable, Frozen, RenderElement } from 'claude-code'
+import type { Args, Elements, ElementTable, Frozen, RenderElement, RenderSurface } from 'claude-code'
 import { defineMod } from '../../src/mod.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { testMod } from '../../src/testing.js'
 import { fakeClaude } from '../../src/testing/fake-claude.js'
-import { Box, Button, drawWith, elementData, elementOf, forClaudeCode, Image, Svg, Text } from '../../src/ui/elements.js'
+import { Box, Button, claudeCodeKinds, drawWith, elementData, elementOf, forClaudeCode, Image, Svg, Text } from '../../src/ui/elements.js'
 
 function Count({ count }: { readonly count: number }): JSX.Element {
   return <Text bold>Count: {count}</Text>
@@ -138,12 +138,10 @@ test("an Svg drawn for Claude Code's terminal, whose table has no Svg, reaches C
   expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'a chart' } }] } })
 })
 
-test("an Svg with no fallback falls back to the nearest element around it that gives one, as an Adaptive Card's parent does", () => {
-  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () =>
-    Box({ children: [Text({ children: 'Usage' }), Box({ fallback: Text({ children: 'open it in the browser' }), children: [Svg({ label: 'chart', source: '<svg/>' })] })] }),
-  )
+test('an Svg with no fallback draws nothing in the terminal, and the rest of the view still draws, as it did before fallback existed', () => {
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => Box({ children: [Text({ children: 'Usage' }), Box({ children: [Svg({ label: 'chart', source: '<svg/>' })] })] }))
 
-  expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'Usage' } }, { type: 'Text', props: { children: 'open it in the browser' } }] } })
+  expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'Usage' } }, { type: 'Box', props: { children: [] } }] } })
 })
 
 test("an Svg whose fallback is 'drop' leaves its place empty, and the elements beside it still draw", () => {
@@ -164,4 +162,26 @@ test('an element Claude Code draws reaches it without the fallback prop', () => 
   const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => Text({ fallback: 'drop', children: 'shown' }))
 
   expect(drawn as unknown).toEqual({ type: 'Text', props: { children: 'shown' } })
+})
+
+test("an Svg drawn in Claude Code's terminal draws its fallback even though Claude Code 2.1.346 hands the terminal a table holding Svg, because the terminal draws an Svg as nothing", () => {
+  const liveTerminal = { ...(terminalWithoutSvg as unknown as Record<string, unknown>), Svg: (props: object) => ({ type: 'Svg', props }) } as unknown as ElementTable
+
+  const drawn = drawWith(forClaudeCode(liveTerminal, 'terminal', () => undefined), () => Svg({ label: 'chart', source: '<svg/>', fallback: Text({ children: 'a chart' }) }))
+
+  expect(drawn as unknown).toEqual({ type: 'Text', props: { children: 'a chart' } })
+})
+
+test('an Svg drawn in the desktop app, which draws it, reaches Claude Code as the Svg with its label as alt', () => {
+  const desktop = { ...(terminalWithoutSvg as unknown as Record<string, unknown>), Svg: (props: object) => ({ type: 'Svg', props }) } as unknown as ElementTable
+
+  const drawn = drawWith(forClaudeCode(desktop, 'desktop', () => undefined), () => Svg({ label: 'chart', source: '<svg/>', fallback: Text({ children: 'a chart' }) }))
+
+  expect(drawn as unknown).toEqual({ type: 'Svg', props: { alt: 'chart', source: '<svg/>' } })
+})
+
+test("cmod draws in each Claude Code surface every element Claude Code's types declare for it", () => {
+  const declaresEvery: { readonly [Surface in RenderSurface]: [Exclude<keyof Elements[Surface], (typeof claudeCodeKinds)[Surface][number]>] extends [never] ? true : false } = { terminal: true, desktop: true, mobile: true, vscode: true }
+
+  expect(Object.values(declaresEvery)).toEqual([true, true, true, true])
 })

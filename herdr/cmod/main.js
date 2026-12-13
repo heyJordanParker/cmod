@@ -72,23 +72,16 @@ const textOf = (children) => {
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
 };
 
-const MISSING = Symbol("kinds Herdr does not draw");
-const DROPPED = Symbol("an element its fallback dropped");
+const DROPPED = Symbol("an element Herdr does not draw");
 const resolvedTrees = new WeakMap();
 
 function withFallbacks(value, draws) {
-  if (Array.isArray(value)) {
-    const each = value.map((child) => withFallbacks(child, draws));
-    const missing = each.flatMap((child) => child?.[MISSING] ?? []);
-    return missing.length > 0 ? { [MISSING]: missing } : each.filter((child) => child !== DROPPED);
-  }
+  if (Array.isArray(value)) return value.map((child) => withFallbacks(child, draws)).filter((child) => child !== DROPPED);
   if (value === null || typeof value !== "object" || typeof value.$cmodElement !== "string") return value;
   const { fallback, ...props } = value.props ?? {};
-  const instead = (missing) => (fallback === "drop" ? DROPPED : fallback === undefined ? { [MISSING]: missing } : withFallbacks(fallback, draws));
-  if (!draws(value.$cmodElement)) return instead([value.$cmodElement]);
+  if (!draws(value.$cmodElement)) return fallback === undefined || fallback === "drop" ? DROPPED : withFallbacks(fallback, draws);
   if (!("children" in props)) return { $cmodElement: value.$cmodElement, props };
   const children = withFallbacks(props.children, draws);
-  if (children?.[MISSING] !== undefined) return instead(children[MISSING]);
   return { $cmodElement: value.$cmodElement, props: { ...props, children: children === DROPPED ? [] : children } };
 }
 
@@ -555,7 +548,7 @@ export default class Cmod extends View {
     if (tree === null || typeof tree !== "object") return tree;
     if (!resolvedTrees.has(tree)) {
       const resolved = withFallbacks(tree, (name) => Object.hasOwn(this.elements, name));
-      resolvedTrees.set(tree, resolved === DROPPED || resolved?.[MISSING] !== undefined ? null : resolved);
+      resolvedTrees.set(tree, resolved === DROPPED ? null : resolved);
     }
     return resolvedTrees.get(tree);
   }

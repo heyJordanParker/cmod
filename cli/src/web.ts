@@ -5,7 +5,7 @@ import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
 import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { highlighted } from './highlight.js'
-import { drawsInBrowser, htmlOf, withFallbacks, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
+import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
 import type { Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
@@ -101,7 +101,6 @@ const unitKey = ({ mod, id }: Pick<UiUnit, 'mod' | 'id'>) => `${mod}/${id}`
 
 export function webApp({ sessions, report }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): WebApp {
   const agents = new Map<SessionId, Agent>()
-  const warnedMissing = new Set<string>()
   const streams = new Map<string, Stream>()
   const fetched = new Map<string, Fetched>()
   const heardBy = new Map<string, (payload: unknown) => void>()
@@ -232,15 +231,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       const viewed = viewedDrawings()
       for (const each of fetched.keys()) if (each.includes('\ndraw\n') && !viewed.has(each)) fetched.delete(each)
     }
-    return fetchedOf(key, async () => {
-      const { tree, missing } = withFallbacks(await callUi('draw', [session, { mod: unit.mod, id: unit.id }, { columns, surface: browserSurface }]), drawsInBrowser)
-      const warning = `drawing ${unitKey(unit)} in the browser`
-      if (missing.length > 0 && !warnedMissing.has(`${warning}:${missing.join(',')}`)) {
-        warnedMissing.add(`${warning}:${missing.join(',')}`)
-        report(warning, new Error(`The browser draws no ${missing.join(', ')}, and no element around it gives a fallback, so it drew nothing.`), 'warning')
-      }
-      return tree
-    })
+    return fetchedOf(key, () => callUi('draw', [session, { mod: unit.mod, id: unit.id }, { columns, surface: browserSurface }]))
   }
   const viewedDrawings = () =>
     new Set(

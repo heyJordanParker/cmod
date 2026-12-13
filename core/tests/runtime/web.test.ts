@@ -154,16 +154,12 @@ test('an element the browser does not draw draws its fallback, so a newer cmod p
   expect(htmlOf({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Hologram', props: { fallback: { $cmodElement: 'Text', props: { children: 'a hologram' } } } }] } }, unhighlighted)).toBe(htmlOf({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Text', props: { children: 'a hologram' } }] } }, unhighlighted))
 })
 
-test("an element the browser does not draw, with no fallback, falls back to the nearest element around it that gives one, and 'drop' leaves its place empty", () => {
+test("an element the browser does not draw, with no fallback or with 'drop', draws nothing in its place, and the rest still draws", () => {
   const hologram = { $cmodElement: 'Hologram', props: {} }
-  const around = { $cmodElement: 'Box', props: { fallback: { $cmodElement: 'Text', props: { children: 'open it in Herdr' } }, children: [hologram] } }
-  const dropped = { $cmodElement: 'Box', props: { children: ['before', { $cmodElement: 'Hologram', props: { fallback: 'drop' } }, 'after'] } }
+  const around = { $cmodElement: 'Box', props: { children: ['before', hologram, { $cmodElement: 'Hologram', props: { fallback: 'drop' } }, 'after'] } }
 
-  expect([htmlOf(around, unhighlighted), htmlOf(dropped, unhighlighted), htmlOf(hologram, unhighlighted)]).toEqual([htmlOf({ $cmodElement: 'Text', props: { children: 'open it in Herdr' } }, unhighlighted), htmlOf({ $cmodElement: 'Box', props: { children: ['before', 'after'] } }, unhighlighted), ''])
-})
-
-test('a part the browser cannot draw at all answers which kinds it lacks, so the browser app can say so in the Log', () => {
-  expect(withFallbacks({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Hologram', props: {} }] } }, drawsInBrowser)).toEqual({ tree: null, missing: ['Hologram'] })
+  expect([htmlOf(around, unhighlighted), htmlOf(hologram, unhighlighted)]).toEqual([htmlOf({ $cmodElement: 'Box', props: { children: ['before', 'after'] } }, unhighlighted), ''])
+  expect(withFallbacks({ $cmodElement: 'Box', props: { children: hologram } }, drawsInBrowser)).toEqual({ $cmodElement: 'Box', props: { children: [] } })
 })
 
 test('every component of ui/components.js draws in the browser as its own HTML control, each with the handler it runs', () => {

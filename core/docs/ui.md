@@ -44,7 +44,7 @@ An element with no text needs a `label`, because each app's renderer owns access
 
 ### Give an element a fallback for an app that does not draw it
 
-Every element takes `fallback`, the element an app draws in its place when it does not draw that kind, or `'drop'` to draw nothing there, as an Adaptive Card's `fallback` does. Each app's renderer knows what it draws: Claude Code's from the table the session hands it, so an app that starts drawing `Svg` draws it with no new cmod. An element with no `fallback` that its app does not draw falls back to the nearest element around it that has one. When none has, the widget, view, or page draws nothing in that app, and cmod writes a warning to the Log naming the kinds it lacked, once per part.
+Every element takes `fallback`, the element an app draws in its place when it does not draw that kind, as an Adaptive Card's `fallback` does. Each app's renderer knows what it draws: Claude Code's from the elements Claude Code declares for each surface, so the terminal draws no `Svg` and the desktop app no `Raster`. An element with no `fallback`, or with `'drop'`, draws nothing in an app that does not draw it, and the rest of the part still draws.
 
 ```tsx
 <Svg label="Usage this week" source={chart} fallback={<Text>Usage: {percent}%</Text>} />

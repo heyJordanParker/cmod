@@ -981,14 +981,14 @@ test("a widget that draws nothing takes no room in a widgets block of cmod's Her
   expect(drawingStatus(herdr.render())).toEqual([])
 })
 
-test("cmod's Herdr mod draws an element it does not know as its fallback, or the fallback of the nearest element around it, and never a note that it cannot", async () => {
+test("cmod's Herdr mod draws an element it does not know as its fallback, or as nothing when it has none, and never a note that it cannot", async () => {
   const hologram = (props: object) => ({ $cmodElement: 'Hologram', props })
   const tree = {
     $cmodElement: 'Box',
     props: {
       children: [
         hologram({ fallback: { $cmodElement: 'Text', props: { children: 'a hologram' } } }),
-        { $cmodElement: 'Box', props: { fallback: { $cmodElement: 'Text', props: { children: 'open it in the browser' } }, children: [hologram({})] } },
+        { $cmodElement: 'Box', props: { children: [hologram({}), { $cmodElement: 'Text', props: { children: 'still drawn' } }] } },
         hologram({ fallback: 'drop' }),
       ],
     },
@@ -996,5 +996,5 @@ test("cmod's Herdr mod draws an element it does not know as its fallback, or the
   const herdr = await herdrWith({}, listing(() => tree, { views: [{ mod: 'demo', id: 'deck', title: 'Deck' }], pages: [] }))
   const root = herdr.render()
 
-  expect([found(root, (each) => each.nodes.includes('a hologram')).length, found(root, (each) => each.nodes.includes('open it in the browser')).length, found(root, (each) => each.nodes.some((node) => typeof node === 'string' && node.startsWith('Herdr draws no'))).length]).toEqual([1, 1, 0])
+  expect([found(root, (each) => each.nodes.includes('a hologram')).length, found(root, (each) => each.nodes.includes('still drawn')).length, found(root, (each) => each.nodes.some((node) => typeof node === 'string' && node.startsWith('Herdr draws no'))).length]).toEqual([1, 1, 0])
 })

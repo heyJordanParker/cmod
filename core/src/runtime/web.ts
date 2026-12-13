@@ -51,45 +51,28 @@ export type ElementData = { readonly $cmodElement: string; readonly props: Reado
 
 export type HandlerData = { readonly $cmodHandler: number }
 
-const missing = Symbol('kinds the browser does not draw')
-
-const dropped = Symbol('an element its fallback dropped')
-
-type Missing = { readonly [missing]: readonly string[] }
-
-const isMissing = (value: unknown): value is Missing => typeof value === 'object' && value !== null && missing in value
+const dropped = Symbol('an element the browser does not draw')
 
 export function drawsInBrowser(name: string): boolean {
   return Object.hasOwn(elements, name)
 }
 
-export function withFallbacks(tree: unknown, draws: (name: string) => boolean): { readonly tree: unknown; readonly missing: readonly string[] } {
-  const resolved = resolve(tree, draws)
-  if (resolved === dropped) return { tree: null, missing: [] }
-  return isMissing(resolved) ? { tree: null, missing: [...new Set(resolved[missing])] } : { tree: resolved, missing: [] }
-}
-
-function resolve(value: unknown, draws: (name: string) => boolean): unknown {
-  if (Array.isArray(value)) {
-    const each = value.map((child: unknown) => resolve(child, draws))
-    const kinds = each.flatMap((child) => (isMissing(child) ? child[missing] : []))
-    return kinds.length > 0 ? ({ [missing]: kinds } satisfies Missing) : each.filter((child) => child !== dropped)
-  }
+export function withFallbacks(value: unknown, draws: (name: string) => boolean): unknown {
+  if (Array.isArray(value)) return value.map((child: unknown) => withFallbacks(child, draws)).filter((child) => child !== dropped)
   if (typeof value !== 'object' || value === null) return value
   const name = (value as Props)[elementKey]
   if (typeof name !== 'string') return value
   const { fallback, ...props } = (typeof (value as Props)['props'] === 'object' && (value as Props)['props'] !== null ? (value as Props)['props'] : {}) as Props
-  const instead = (kinds: readonly string[]) => (fallback === 'drop' ? dropped : fallback === undefined ? ({ [missing]: kinds } satisfies Missing) : resolve(fallback, draws))
-  if (!draws(name)) return instead([name])
+  if (!draws(name)) return fallback === undefined || fallback === 'drop' ? dropped : withFallbacks(fallback, draws)
   if (!('children' in props)) return { [elementKey]: name, props }
-  const children = resolve(props['children'], draws)
-  if (isMissing(children)) return instead(children[missing])
+  const children = withFallbacks(props['children'], draws)
   return { [elementKey]: name, props: { ...props, children: children === dropped ? [] : children } }
 }
 
 export function htmlOf(tree: unknown, highlight: Highlight): string {
   const drawing: Drawing = { rules: [], groups: new Map(), scopes: 0, scope: undefined, highlight }
-  const body = nodeHtml(withFallbacks(tree, drawsInBrowser).tree, drawing)
+  const drawn = withFallbacks(tree, drawsInBrowser)
+  const body = nodeHtml(drawn === dropped ? null : drawn, drawing)
   return drawing.rules.length === 0 ? body : `<style>${drawing.rules.join('')}</style>${body}`
 }
 

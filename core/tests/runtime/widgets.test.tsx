@@ -917,22 +917,3 @@ test('a widget sends the cmod plugin only text, numbers, plain objects, and the 
   expect(() => elementData(new Map(), numberOf)).toThrow('a widget draws only the elements of ui/elements.js and ui/components.js, text, numbers, and plain objects.')
   expect(() => elementOf({ $cmodElement: 'Script', props: {} }, 'demo/branch:', () => {})).toThrow('a widget drew Script, which is not an element of ui/elements.js or ui/components.js.')
 })
-
-test("a widget that draws an Svg with no fallback on Claude Code's terminal draws nothing, leaves one warning naming the kind, and the widget beside it still draws", async () => {
-  const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/chart', 'demo/branch'], right: [] }] }))
-  const chart = { draw: 1, tree: { $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Svg', props: { label: 'usage', source: '<svg/>' } }] } } }
-  fake.fakes.cmod.call = async ({ method, input }) => (method === partMethods.draw ? ((input as { readonly widget?: string }).widget === 'chart' ? chart : drawnText(1, 'main')) : null)
-  tell('demo', [
-    { id: 'chart', title: 'Usage chart', areas: [BelowPrompt] },
-    { id: 'branch', title: 'Branch', areas: [BelowPrompt] },
-  ])
-  const terminal = Object.fromEntries(Object.entries(elements).filter(([kind]) => kind !== 'Svg')) as unknown as typeof elements
-  await fake.settle()
-  await widgets.draw(BelowPrompt, terminal, atBelow)
-  await fake.settle()
-
-  const rows = rowsOf(elements.Box({ flexDirection: 'column', children: await widgets.draw(BelowPrompt, terminal, atBelow) }), 40).map((row) => row.trim())
-  await widgets.draw(BelowPrompt, terminal, atBelow)
-
-  expect([rows.filter((row) => row !== ''), fake.shown.debug]).toEqual([['main'], ['The Usage chart widget of demo drew nothing: Claude Code draws no Svg here, and no element around it gives a fallback']])
-})
