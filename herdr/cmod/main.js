@@ -72,6 +72,26 @@ const textOf = (children) => {
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
 };
 
+const MISSING = Symbol("kinds Herdr does not draw");
+const DROPPED = Symbol("an element its fallback dropped");
+const resolvedTrees = new WeakMap();
+
+function withFallbacks(value, draws) {
+  if (Array.isArray(value)) {
+    const each = value.map((child) => withFallbacks(child, draws));
+    const missing = each.flatMap((child) => child?.[MISSING] ?? []);
+    return missing.length > 0 ? { [MISSING]: missing } : each.filter((child) => child !== DROPPED);
+  }
+  if (value === null || typeof value !== "object" || typeof value.$cmodElement !== "string") return value;
+  const { fallback, ...props } = value.props ?? {};
+  const instead = (missing) => (fallback === "drop" ? DROPPED : fallback === undefined ? { [MISSING]: missing } : withFallbacks(fallback, draws));
+  if (!draws(value.$cmodElement)) return instead([value.$cmodElement]);
+  if (!("children" in props)) return { $cmodElement: value.$cmodElement, props };
+  const children = withFallbacks(props.children, draws);
+  if (children?.[MISSING] !== undefined) return instead(children[MISSING]);
+  return { $cmodElement: value.$cmodElement, props: { ...props, children: children === DROPPED ? [] : children } };
+}
+
 const wordsIn = (children) => [children].flat(Infinity).map((each) => (typeof each === "string" || typeof each === "number" ? String(each) : each?.$cmodElement === "Text" ? wordsIn(each.props?.children) : "\u2060")).join("");
 
 const across = (value) => (typeof value === "string" && value.endsWith("%") ? value : typeof value === "number" ? value * UI.cell : undefined);
@@ -367,7 +387,7 @@ export default class Cmod extends View {
     const kept = new Set();
     const files = [];
     const uses = new Set();
-    walk(drawn.tree, drawn.key, (name, given, path) => {
+    walk(this.drawable(drawn.tree), drawn.key, (name, given, path) => {
       if (name === "Input") kept.add(this.prepareField(drawn, given));
       if (name === "Code") kept.add(this.prepareCode(drawn, given, path));
       if (name === "Raster") drawn.prepared.set(path, rasterRows(typeof given.cells === "string" ? given.cells : "", typeof given.columns === "number" ? given.columns : 1));
@@ -531,6 +551,15 @@ export default class Cmod extends View {
     return v_flex().id("cmod-body").flex_1().min_h(0).min_w(0).p(UI.space.md).gap(UI.space.lg).overflow_y_scrollbar().children(now.parts.map((part) => this.part(part, t)));
   }
 
+  drawable(tree) {
+    if (tree === null || typeof tree !== "object") return tree;
+    if (!resolvedTrees.has(tree)) {
+      const resolved = withFallbacks(tree, (name) => Object.hasOwn(this.elements, name));
+      resolvedTrees.set(tree, resolved === DROPPED || resolved?.[MISSING] !== undefined ? null : resolved);
+    }
+    return resolvedTrees.get(tree);
+  }
+
   isLoneNote(part) {
     const tree = part.drawn?.tree;
     return tree?.$cmodElement === "Text" && textOf(tree.props?.children) !== undefined;
@@ -609,7 +638,7 @@ export default class Cmod extends View {
     if (drawn === undefined) return div().id(`part-${part.key}`);
     if (this.isLoneNote(part)) return div().text_color(t.muted).role("label").accessibility_label(textOf(tree.props?.children)).child(textOf(tree.props?.children));
     return v_flex().id(`part-${part.key}`).min_w(0).gap(UI.space.sm)
-      .children(this.nodes(tree, drawn, drawn.key, t))
+      .children(this.nodes(this.drawable(tree), drawn, drawn.key, t))
       .when(error !== null, (el) => el.child(this.alert(error ?? "", t)));
   }
 
@@ -618,7 +647,7 @@ export default class Cmod extends View {
     if (value === null || value === undefined || typeof value === "boolean") return [];
     if (typeof value === "string" || typeof value === "number") return [div().child(String(value))];
     const draw = this.elements[value.$cmodElement];
-    if (draw === undefined) return [div().text_color(t.muted).child(`Herdr draws no ${value.$cmodElement}.`)];
+    if (draw === undefined) return [];
     const element = draw.call(this, value.props ?? {}, drawn, path, t, inColumn);
     return element === null ? [] : [element];
   }

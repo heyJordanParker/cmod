@@ -21,24 +21,25 @@ import type {
 } from 'claude-code'
 import type { Surface } from '../mod.js'
 
-export type BoxProps = ClaudeBoxProps
-export type TextProps = ClaudeTextProps
-export type CodeProps = ClaudeCodeProps
-export type MarkdownProps = ClaudeMarkdownProps
-export type InputProps = ClaudeInputProps
-export type SelectProps = ClaudeSelectProps
-export type ImageProps = Omit<ClaudeImageProps, 'alt'> & { readonly label: string }
-export type SvgProps = Omit<ClaudeSvgProps, 'alt'> & { readonly label: string }
-export type RasterProps = ClaudeRasterProps & { readonly label: string }
+export type Fallback = { readonly fallback?: RenderElement | 'drop' }
+export type BoxProps = ClaudeBoxProps & Fallback
+export type TextProps = ClaudeTextProps & Fallback
+export type CodeProps = ClaudeCodeProps & Fallback
+export type MarkdownProps = ClaudeMarkdownProps & Fallback
+export type InputProps = ClaudeInputProps & Fallback
+export type SelectProps = ClaudeSelectProps & Fallback
+export type ImageProps = Omit<ClaudeImageProps, 'alt'> & { readonly label: string } & Fallback
+export type SvgProps = Omit<ClaudeSvgProps, 'alt'> & { readonly label: string } & Fallback
+export type RasterProps = ClaudeRasterProps & { readonly label: string } & Fallback
 export type ClientProps = ClaudeClientProps
 export type Color = ClaudeColor
 export type Press = Omit<UiPressArgument, 'surface'> & { readonly surface: Surface }
 
-export type ButtonProps = Omit<ClaudeButtonProps, 'onPress'> & ({ readonly onPress: (press: Press) => void; readonly href?: never } | { readonly href: string; readonly onPress?: never })
+export type ButtonProps = Omit<ClaudeButtonProps, 'onPress'> & Fallback & ({ readonly onPress: (press: Press) => void; readonly href?: never } | { readonly href: string; readonly onPress?: never })
 
 type Terminal = Elements['terminal'] & Elements['desktop']
 
-type CompletedTable = Record<ElementName, (props: object) => RenderElement>
+type CompletedTable = Partial<Record<ElementName, (props: object) => RenderElement>>
 
 export type DrawnIn = { readonly hasNerdFont: boolean; readonly theme: string }
 
@@ -76,7 +77,7 @@ export function drawWith<Drawn>(table: ElementTable, draw: () => Drawn, markdown
   const current = { table: table as CompletedTable, markdown, drawnIn: tableFacts.get(table) ?? plainTerminal }
   drawing = current
   try {
-    return built(current, draw()) as Drawn
+    return bounded(current, built(current, draw()), () => undefined) as Drawn
   } finally {
     drawing = outer
   }
@@ -86,16 +87,56 @@ function element<Name extends keyof Terminal & ElementName>(name: Name): Termina
   return (props: object) => elementNamed(name, props)
 }
 
+const missing = Symbol('kinds the renderer does not draw')
+
+const dropped = Symbol('an element its fallback dropped')
+
+type Missing = { readonly [missing]: readonly string[] }
+
+const isMissing = (value: unknown): value is Missing => typeof value === 'object' && value !== null && missing in value
+
+function missingIn(value: unknown): readonly string[] {
+  if (Array.isArray(value)) return value.flatMap(missingIn)
+  return isMissing(value) ? value[missing] : []
+}
+
+function instead(current: Drawing, kinds: readonly string[], fallback: unknown): RenderElement {
+  if (fallback === 'drop') return dropped as unknown as RenderElement
+  if (fallback === undefined) return { [missing]: kinds } satisfies Missing as unknown as RenderElement
+  return built(current, fallback) as RenderElement
+}
+
+const boundary = 'part boundary'
+
+type Boundary = { readonly children: unknown; readonly onMissing: (kinds: readonly string[]) => void }
+
+function bounded(current: Drawing, drawn: unknown, onMissing: Boundary['onMissing']): RenderElement {
+  const kinds = missingIn(drawn)
+  if (kinds.length === 0 && drawn !== dropped) return drawn as RenderElement
+  if (kinds.length > 0) onMissing([...new Set(kinds)])
+  return build(current, 'Box', {})
+}
+
+export function withinPart(element: RenderElement, onMissing: Boundary['onMissing']): RenderElement {
+  return drawing === undefined ? ({ [unbuilt]: { name: boundary, props: { children: element, onMissing } satisfies Boundary } } satisfies Unbuilt as unknown as RenderElement) : bounded(drawing, element, onMissing)
+}
+
 function build(current: Drawing, name: string, props: object): RenderElement {
+  if (name === boundary) return bounded(current, built(current, (props as Boundary).children), (props as Boundary).onMissing)
   const lower = lowerings.get(name)
   if (lower !== undefined) return lower(props)
-  const ready = 'children' in props ? { ...props, children: built(current, props.children) } : props
+  const { fallback, ...rest } = props as { readonly fallback?: unknown }
+  const draw = current.table[name as ElementName]
+  if (draw === undefined && !(name === 'Markdown' && current.markdown !== undefined)) return instead(current, [name], fallback)
+  const ready = 'children' in rest ? { ...rest, children: built(current, rest.children) } : rest
+  const kinds = 'children' in ready ? missingIn(ready.children) : []
+  if (kinds.length > 0) return instead(current, kinds, fallback)
   if (name === 'Markdown' && current.markdown !== undefined) return current.markdown(ready as MarkdownProps)
-  return current.table[name as ElementName](ready)
+  return (draw as (props: object) => RenderElement)(ready)
 }
 
 function built(current: Drawing, value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((child: unknown) => built(current, child))
+  if (Array.isArray(value)) return value.map((child: unknown) => built(current, child)).filter((child) => child !== dropped)
   if (typeof value !== 'object' || value === null || !(unbuilt in value)) return value
   const { name, props } = (value as Unbuilt)[unbuilt]
   return build(current, name, props)
@@ -149,6 +190,7 @@ export function elementData(value: unknown, numberOf: (run: Handler) => number):
   if (typeof value !== 'object' || value === null) return value
   if (unbuilt in value) {
     const { name, props } = (value as Unbuilt)[unbuilt]
+    if (name === boundary) return elementData((props as Boundary).children, numberOf)
     if (name === 'Client') throw new Error('Client draws only in panes and styles.')
     return { [elementKey]: name, props: elementData(props, numberOf) }
   }
@@ -185,31 +227,37 @@ export function drawsFocusable(data: unknown, key: string): boolean {
 
 export function forClaudeCode(table: ElementTable, surface: RenderSurface, open: (href: string, press: UiPressArgument) => void, facts: Partial<DrawnIn> = {}): ElementTable {
   const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table as CompletedTable
-  const opening = (props: Readonly<Record<string, unknown>>) => {
+  const opening = (draw: (props: object) => RenderElement) => (props: Readonly<Record<string, unknown>>) => {
     const { href, ...rest } = props
-    if (typeof href !== 'string') return button(props)
+    if (typeof href !== 'string') return draw(props)
     const { label, children } = rest
     const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0)
-    if (surface !== 'terminal' && href.startsWith('https:')) return link({ href, ...(typeof label === 'string' ? { label } : {}), ...(hasChildren ? { children } : {}) })
-    return button({ ...rest, onPress: (press: UiPressArgument) => open(href, press) })
+    if (surface !== 'terminal' && href.startsWith('https:') && link !== undefined) return link({ href, ...(typeof label === 'string' ? { label } : {}), ...(hasChildren ? { children } : {}) })
+    return draw({ ...rest, onPress: (press: UiPressArgument) => open(href, press) })
   }
   const named =
     (draw: (props: object) => RenderElement) =>
     ({ label, ...rest }: Readonly<Record<string, unknown>>) =>
       draw({ alt: label, ...rest })
-  const resolved = { ...table, Button: opening, Image: named(image), Svg: named(svg), Raster: ({ label, ...rest }: Readonly<Record<string, unknown>>) => raster(rest) }
+  const resolved = {
+    ...table,
+    ...(button === undefined ? {} : { Button: opening(button) }),
+    ...(image === undefined ? {} : { Image: named(image) }),
+    ...(svg === undefined ? {} : { Svg: named(svg) }),
+    ...(raster === undefined ? {} : { Raster: ({ label, ...rest }: Readonly<Record<string, unknown>>) => raster(rest) }),
+  }
   tableFacts.set(resolved, surface === 'terminal' ? { ...plainTerminal, ...facts } : plainTerminal)
   return resolved
 }
 
-export const Box = element('Box')
-export const Text = element('Text')
+export const Box = element('Box') as unknown as ElementConstructor<BoxProps>
+export const Text = element('Text') as unknown as ElementConstructor<TextProps>
 export const Button = element('Button') as unknown as ElementConstructor<ButtonProps>
 export const Link = element('Link')
-export const Code = element('Code')
-export const Markdown = element('Markdown')
-export const Input = element('Input')
-export const Select = element('Select')
+export const Code = element('Code') as unknown as ElementConstructor<CodeProps>
+export const Markdown = element('Markdown') as unknown as ElementConstructor<MarkdownProps>
+export const Input = element('Input') as unknown as ElementConstructor<InputProps>
+export const Select = element('Select') as unknown as ElementConstructor<SelectProps>
 export const Image = element('Image') as unknown as ElementConstructor<ImageProps>
 export const Svg = element('Svg') as unknown as ElementConstructor<SvgProps>
 export const Raster = element('Raster') as unknown as ElementConstructor<RasterProps>

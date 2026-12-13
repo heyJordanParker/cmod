@@ -805,7 +805,7 @@ test('a sessions provider whose first listener failed is followed again at the n
     visits: () => Promise.resolve({}),
     running: () => [],
   } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>
-  const web = webApp({ sessions })
+  const web = webApp({ sessions, report: () => undefined })
   try {
     const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
     await browser.showing('build-box-1')

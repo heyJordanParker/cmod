@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
-import { isObject } from '@cmodjs/core/src/records.js'
+import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
 import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
-import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
+import { highlighted } from './highlight.js'
+import { drawsInBrowser, htmlOf, withFallbacks, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
 import type { Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
@@ -98,8 +99,9 @@ const feedChanges = { part: 'messages' }
 
 const unitKey = ({ mod, id }: Pick<UiUnit, 'mod' | 'id'>) => `${mod}/${id}`
 
-export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'> }): WebApp {
+export function webApp({ sessions, report }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): WebApp {
   const agents = new Map<SessionId, Agent>()
+  const warnedMissing = new Set<string>()
   const streams = new Map<string, Stream>()
   const fetched = new Map<string, Fetched>()
   const heardBy = new Map<string, (payload: unknown) => void>()
@@ -114,8 +116,6 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
   let watched: readonly Subscription[] | undefined
   let isHearingUi = false
   const following = new AbortController()
-
-  const report = (doing: string, error: unknown) => process.stderr.write(`cmod web serve: ${doing}: ${messageOf(error)}\n`)
 
   const oneAtATime = (doing: string, run: () => Promise<void>) => {
     let isRunning = false
@@ -160,7 +160,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
     heardBy.set(id, (payload) => heard(payload as Payload))
     const ready = Promise.resolve(serve(listenMethod, { id, ...listeningOf(name, 'on', event, args, matcher) } satisfies Listening, following.signal)).then(
       () => undefined,
-      (error: unknown) => void report(`hears no ${event} of ${name}`, error),
+      (error: unknown) => report(`hears no ${event} of ${name}`, error),
     )
     return {
       ready,
@@ -232,7 +232,15 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       const viewed = viewedDrawings()
       for (const each of fetched.keys()) if (each.includes('\ndraw\n') && !viewed.has(each)) fetched.delete(each)
     }
-    return fetchedOf(key, () => callUi('draw', [session, { mod: unit.mod, id: unit.id }, { columns, surface: browserSurface }]))
+    return fetchedOf(key, async () => {
+      const { tree, missing } = withFallbacks(await callUi('draw', [session, { mod: unit.mod, id: unit.id }, { columns, surface: browserSurface }]), drawsInBrowser)
+      const warning = `drawing ${unitKey(unit)} in the browser`
+      if (missing.length > 0 && !warnedMissing.has(`${warning}:${missing.join(',')}`)) {
+        warnedMissing.add(`${warning}:${missing.join(',')}`)
+        report(warning, new Error(`The browser draws no ${missing.join(', ')}, and no element around it gives a fallback, so it drew nothing.`), 'warning')
+      }
+      return tree
+    })
   }
   const viewedDrawings = () =>
     new Set(
@@ -357,7 +365,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
   let visitWrites = Promise.resolve()
   const visit = (session: SessionId, at: string) => {
     visits.set(session, at)
-    visitWrites = visitWrites.then(async () => void (await sessions.call(session, 'visit', at))).catch((error: unknown) => void report(`kept the visit of ${session} only in memory`, error))
+    visitWrites = visitWrites.then(async () => void (await sessions.call(session, 'visit', at))).catch((error: unknown) => report(`kept the visit of ${session} only in memory`, error))
   }
 
   const act = (stream: Stream, agent: Agent, action: 'send' | 'abort', input: object) =>
@@ -500,7 +508,7 @@ export function webApp({ sessions }: { readonly sessions: Pick<SessionServer, 'i
       controls.set(number, run)
       return { $cmodHandler: number }
     }
-    const html = htmlOf(appScreen(screenOf(stream, on), actionsOf(stream), on))
+    const html = htmlOf(appScreen(screenOf(stream, on), actionsOf(stream), on), highlighted)
     stream.controls = controls
     for (const token of stream.numbers.keys()) if (!used.has(token)) stream.numbers.delete(token)
     watchFeeds()

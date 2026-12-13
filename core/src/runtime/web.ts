@@ -10,7 +10,9 @@ type Props = Readonly<Record<string, unknown>>
 
 type Declarations = readonly (readonly [string, string | undefined])[]
 
-type Drawing = { readonly rules: string[]; readonly groups: Map<string, string>; scopes: number; scope: string | undefined }
+export type Highlight = (source: string, language: string) => string | undefined
+
+type Drawing = { readonly rules: string[]; readonly groups: Map<string, string>; scopes: number; scope: string | undefined; readonly highlight: Highlight }
 
 const agentColorKey = /^([a-z]+)_FOR_SUBAGENTS_ONLY$/
 
@@ -43,15 +45,51 @@ const base64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const markdownOptions = { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }
 
-type Markdown = { readonly link: number | undefined; readonly pressable: readonly string[] | undefined }
+type Markdown = { readonly link: number | undefined; readonly pressable: readonly string[] | undefined; readonly highlight: Highlight }
 
 export type ElementData = { readonly $cmodElement: string; readonly props: Readonly<Record<string, unknown>> }
 
 export type HandlerData = { readonly $cmodHandler: number }
 
-export function htmlOf(tree: unknown): string {
-  const drawing: Drawing = { rules: [], groups: new Map(), scopes: 0, scope: undefined }
-  const body = nodeHtml(tree, drawing)
+const missing = Symbol('kinds the browser does not draw')
+
+const dropped = Symbol('an element its fallback dropped')
+
+type Missing = { readonly [missing]: readonly string[] }
+
+const isMissing = (value: unknown): value is Missing => typeof value === 'object' && value !== null && missing in value
+
+export function drawsInBrowser(name: string): boolean {
+  return Object.hasOwn(elements, name)
+}
+
+export function withFallbacks(tree: unknown, draws: (name: string) => boolean): { readonly tree: unknown; readonly missing: readonly string[] } {
+  const resolved = resolve(tree, draws)
+  if (resolved === dropped) return { tree: null, missing: [] }
+  return isMissing(resolved) ? { tree: null, missing: [...new Set(resolved[missing])] } : { tree: resolved, missing: [] }
+}
+
+function resolve(value: unknown, draws: (name: string) => boolean): unknown {
+  if (Array.isArray(value)) {
+    const each = value.map((child: unknown) => resolve(child, draws))
+    const kinds = each.flatMap((child) => (isMissing(child) ? child[missing] : []))
+    return kinds.length > 0 ? ({ [missing]: kinds } satisfies Missing) : each.filter((child) => child !== dropped)
+  }
+  if (typeof value !== 'object' || value === null) return value
+  const name = (value as Props)[elementKey]
+  if (typeof name !== 'string') return value
+  const { fallback, ...props } = (typeof (value as Props)['props'] === 'object' && (value as Props)['props'] !== null ? (value as Props)['props'] : {}) as Props
+  const instead = (kinds: readonly string[]) => (fallback === 'drop' ? dropped : fallback === undefined ? ({ [missing]: kinds } satisfies Missing) : resolve(fallback, draws))
+  if (!draws(name)) return instead([name])
+  if (!('children' in props)) return { [elementKey]: name, props }
+  const children = resolve(props['children'], draws)
+  if (isMissing(children)) return instead(children[missing])
+  return { [elementKey]: name, props: { ...props, children: children === dropped ? [] : children } }
+}
+
+export function htmlOf(tree: unknown, highlight: Highlight): string {
+  const drawing: Drawing = { rules: [], groups: new Map(), scopes: 0, scope: undefined, highlight }
+  const body = nodeHtml(withFallbacks(tree, drawsInBrowser).tree, drawing)
   return drawing.rules.length === 0 ? body : `<style>${drawing.rules.join('')}</style>${body}`
 }
 
@@ -66,7 +104,7 @@ function nodeHtml(tree: unknown, drawing: Drawing): string {
   if (typeof name !== 'string') return ''
   const props = (typeof fields['props'] === 'object' && fields['props'] !== null ? fields['props'] : {}) as Props
   const draw = elements[name]
-  return draw === undefined ? `<span class="gap">${escaped(`The browser draws no ${name}.`)}</span>` : draw(props, drawing)
+  return draw === undefined ? '' : draw(props, drawing)
 }
 
 const elements: Readonly<Record<string, (props: Props, drawing: Drawing) => string>> = {
@@ -104,11 +142,15 @@ const elements: Readonly<Record<string, (props: Props, drawing: Drawing) => stri
     const text = drawn === '' ? escaped(typeof props['label'] === 'string' ? props['label'] : href) : drawn
     return linkSchemes.test(href) ? `<a class="link" href="${escaped(href)}" target="_blank" rel="noopener noreferrer">${text}</a>` : `<span class="t">${text}</span>`
   },
-  Code: (props) => codeHtml(typeof props['source'] === 'string' ? props['source'] : '', typeof props['startLine'] === 'number' ? props['startLine'] : undefined, props['format'] === 'diff', props['wrap'] === 'truncate-end'),
-  Markdown: (props) => {
+  Code: (props, drawing) => {
+    const source = typeof props['source'] === 'string' ? props['source'] : ''
+    const language = typeof props['language'] === 'string' ? props['language'] : typeof props['path'] === 'string' && props['path'].includes('.') ? props['path'].split('.').pop() : undefined
+    return codeHtml(source, typeof props['startLine'] === 'number' ? props['startLine'] : undefined, props['format'] === 'diff', props['wrap'] === 'truncate-end', language === undefined ? undefined : drawing.highlight(source, language))
+  },
+  Markdown: (props, drawing) => {
     const text = typeof props['text'] === 'string' ? props['text'] : ''
     const pressable = Array.isArray(props['pressableLinks']) ? props['pressableLinks'].filter((href): href is string => typeof href === 'string') : undefined
-    const blocks = markdownHtml(text, { link: handlerOf(props['onLinkPress']), pressable })
+    const blocks = markdownHtml(text, { link: handlerOf(props['onLinkPress']), pressable, highlight: drawing.highlight })
     return `<div class="${props['dimColor'] === true ? 'markdown dim' : 'markdown'}"${attribute('data-key', keyOf(props))}>${blocks}</div>`
   },
   Input: (props) => {
@@ -408,13 +450,40 @@ function labelHtml(label: unknown): string {
   return typeof label === 'string' ? `<span class="label">${escaped(label)}</span>` : ''
 }
 
-function codeHtml(source: string, startLine: number | undefined, isDiff: boolean, isCut: boolean): string {
+const highlightTag = /<span class="[^"]*">|<\/span>/g
+
+function highlightedLines(html: string): string[] {
+  const lines: string[] = []
+  const open: string[] = []
+  let line = ''
+  let at = 0
+  const text = (part: string) => {
+    const [first = '', ...rest] = part.split('\n')
+    line += first
+    for (const each of rest) {
+      lines.push(line + '</span>'.repeat(open.length))
+      line = open.join('') + each
+    }
+  }
+  for (const tag of html.matchAll(highlightTag)) {
+    text(html.slice(at, tag.index))
+    line += tag[0]
+    if (tag[0] === '</span>') open.pop()
+    else open.push(tag[0])
+    at = tag.index + tag[0].length
+  }
+  text(html.slice(at))
+  return [...lines, line]
+}
+
+function codeHtml(source: string, startLine: number | undefined, isDiff: boolean, isCut: boolean, highlighted: string | undefined): string {
   const lines = source.split('\n')
+  const colored = isDiff || highlighted === undefined ? lines.map(escaped) : highlightedLines(highlighted)
   const width = String((startLine ?? 1) + lines.length - 1).length
   const rows = lines.map((line, index) => {
     const kind = !isDiff ? '' : line.startsWith('+') ? ' added' : line.startsWith('-') ? ' removed' : line.startsWith('@@') ? ' hunk' : ''
     const gutter = startLine === undefined || isDiff ? '' : `<span class="gutter">${String(startLine + index).padStart(width)} </span>`
-    return `<span class="line${kind}">${gutter}${escaped(line)}</span>`
+    return `<span class="line${kind}">${gutter}${colored[index] ?? ''}</span>`
   })
   return `<pre class="${isCut ? 'code cut' : 'code'}">${rows.join('\n')}</pre>`
 }
@@ -499,7 +568,7 @@ function blockHtml(node: RootContent, markdown: Markdown): string {
     case 'paragraph':
       return `<p>${node.children.map((child) => inlineHtml(child, markdown)).join('')}</p>`
     case 'code':
-      return codeHtml(node.value, undefined, node.lang === 'diff', false)
+      return codeHtml(node.value, undefined, node.lang === 'diff', false, node.lang === null || node.lang === undefined ? undefined : markdown.highlight(node.value, node.lang))
     case 'blockquote':
       return `<blockquote>${node.children.map((child) => blockHtml(child, markdown)).join('')}</blockquote>`
     case 'list': {

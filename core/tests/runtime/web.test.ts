@@ -1,13 +1,28 @@
 import { expect, test } from 'bun:test'
 import { browserCommand, parsePreferences, parseWebUi } from '../../src/records.js'
-import { htmlOf } from '../../src/runtime/web.js'
+import { drawsInBrowser, htmlOf, withFallbacks } from '../../src/runtime/web.js'
 import { Badge, Banner, Dialog, Help, List, ListItem, Pagination, Panel, Progress, Split, Tabs, Toggle, Tooltip } from '../../src/ui/components.js'
 import { Box, Button, Code, elementData, Image, Input, Markdown, Raster, Select, Svg, Text, type Handler } from '../../src/ui/elements.js'
 
+const unhighlighted = () => undefined
+
 const drawn = (element: unknown) => {
   const handlers: Handler[] = []
-  return { html: htmlOf(elementData(element, (run) => handlers.push(run) - 1)), handlers }
+  return { html: htmlOf(elementData(element, (run) => handlers.push(run) - 1), unhighlighted), handlers }
 }
+
+const highlighter = (source: string, language: string) => (language === 'ts' && source === '/* a\nb */ const' ? '<span class="hljs-comment">/* a\nb */</span> <span class="hljs-keyword">const</span>' : undefined)
+
+test("a Code with a language draws the highlighter's colors on each line, closing a color that crosses a line and opening it again on the next", () => {
+  expect(htmlOf(elementData(Code({ source: '/* a\nb */ const', language: 'ts' }), () => 0), highlighter)).toBe('<pre class="code"><span class="line"><span class="hljs-comment">/* a</span></span>\n<span class="line"><span class="hljs-comment">b */</span> <span class="hljs-keyword">const</span></span></pre>')
+})
+
+test("a Code with no language takes the language of its path's extension, and a markdown code block the language of its fence", () => {
+  const fromPath = htmlOf(elementData(Code({ source: '/* a\nb */ const', path: 'src/mod.ts' }), () => 0), highlighter)
+  const fromFence = htmlOf(elementData(Markdown({ text: '```ts\n/* a\nb */ const\n```' }), () => 0), highlighter)
+
+  expect([fromPath.includes('hljs-keyword'), fromFence.includes('hljs-keyword')]).toEqual([true, true])
+})
 
 test('a Box draws as a flex box in cells, its Text in the theme colors, and a key the browser keeps across redraws', () => {
   const { html } = drawn(Box({ key: 'row', flexDirection: 'column', gap: 1, paddingX: 2, width: 30, children: [Text({ bold: true, color: 'claude', children: 'CI' }), Text({ dimColor: true, wrap: 'truncate-end', children: 'main' })] }))
@@ -27,7 +42,7 @@ test("a Button carries the number of the handler elementData kept for its onPres
 })
 
 test('a Button that JSX draws with no children, as children: [], draws its label', () => {
-  const html = htmlOf({ $cmodElement: 'Button', props: { variant: 'primary', key: 'ci/runs:open', label: 'Open', onPress: { $cmodHandler: 4 }, children: [] } })
+  const html = htmlOf({ $cmodElement: 'Button', props: { variant: 'primary', key: 'ci/runs:open', label: 'Open', onPress: { $cmodHandler: 4 }, children: [] } }, unhighlighted)
 
   expect(html).toBe('<button type="button" class="button primary" data-key="ci/runs:open" data-press="4">Open</button>')
 })
@@ -85,7 +100,7 @@ test('a Button with an href opens only an http, https, mailto, or file link, in 
 })
 
 test('a Link from a mod on an older @cmodjs/core still opens in a new tab', () => {
-  expect(htmlOf({ $cmodElement: 'Link', props: { href: 'https://example.com', label: 'docs' } })).toBe('<a class="link" href="https://example.com" target="_blank" rel="noopener noreferrer">docs</a>')
+  expect(htmlOf({ $cmodElement: 'Link', props: { href: 'https://example.com', label: 'docs' } }, unhighlighted)).toBe('<a class="link" href="https://example.com" target="_blank" rel="noopener noreferrer">docs</a>')
 })
 
 test('an Input keeps its value, its handlers, and its submit label, and rows above 1 draw a textarea', () => {
@@ -120,8 +135,8 @@ test('an Svg, a PNG Image, and an Image of raw pixels draw as images named by th
 })
 
 test("a released core's Image and Svg, which name their picture with alt, keep that name in the browser", () => {
-  expect(htmlOf({ $cmodElement: 'Image', props: { source: { png: 'iVBORw0KGgo=' }, columns: 4, rows: 2, alt: 'logo' } })).toBe('<img class="image" alt="logo" src="data:image/png;base64,iVBORw0KGgo=" style="width:4ch;height:calc(2 * var(--row))">')
-  expect(htmlOf({ $cmodElement: 'Svg', props: { source: '<svg/>', alt: 'a dot' } })).toBe('<img class="svg" alt="a dot" src="data:image/svg+xml,%3Csvg%2F%3E">')
+  expect(htmlOf({ $cmodElement: 'Image', props: { source: { png: 'iVBORw0KGgo=' }, columns: 4, rows: 2, alt: 'logo' } }, unhighlighted)).toBe('<img class="image" alt="logo" src="data:image/png;base64,iVBORw0KGgo=" style="width:4ch;height:calc(2 * var(--row))">')
+  expect(htmlOf({ $cmodElement: 'Svg', props: { source: '<svg/>', alt: 'a dot' } }, unhighlighted)).toBe('<img class="svg" alt="a dot" src="data:image/svg+xml,%3Csvg%2F%3E">')
 })
 
 test('a Button that shows only an icon takes its label as its accessible name', () => {
@@ -135,8 +150,20 @@ test('a Raster draws each cell as its glyph in its colors, one row per line, as 
   expect(drawn(Raster({ key: 'grid', columns: 1, rows: 2, cells, label: 'the build grid' })).html).toBe('<pre class="raster" role="img" aria-label="the build grid"><span style="color:#ff8800">█</span>\n<span style="background:#000000">A</span></pre>')
 })
 
-test('an element this cmod web does not know draws a note naming it, so a newer cmod plugin never breaks an older server', () => {
-  expect(htmlOf({ $cmodElement: 'Hologram', props: {} })).toBe('<span class="gap">The browser draws no Hologram.</span>')
+test('an element the browser does not draw draws its fallback, so a newer cmod plugin never breaks an older server', () => {
+  expect(htmlOf({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Hologram', props: { fallback: { $cmodElement: 'Text', props: { children: 'a hologram' } } } }] } }, unhighlighted)).toBe(htmlOf({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Text', props: { children: 'a hologram' } }] } }, unhighlighted))
+})
+
+test("an element the browser does not draw, with no fallback, falls back to the nearest element around it that gives one, and 'drop' leaves its place empty", () => {
+  const hologram = { $cmodElement: 'Hologram', props: {} }
+  const around = { $cmodElement: 'Box', props: { fallback: { $cmodElement: 'Text', props: { children: 'open it in Herdr' } }, children: [hologram] } }
+  const dropped = { $cmodElement: 'Box', props: { children: ['before', { $cmodElement: 'Hologram', props: { fallback: 'drop' } }, 'after'] } }
+
+  expect([htmlOf(around, unhighlighted), htmlOf(dropped, unhighlighted), htmlOf(hologram, unhighlighted)]).toEqual([htmlOf({ $cmodElement: 'Text', props: { children: 'open it in Herdr' } }, unhighlighted), htmlOf({ $cmodElement: 'Box', props: { children: ['before', 'after'] } }, unhighlighted), ''])
+})
+
+test('a part the browser cannot draw at all answers which kinds it lacks, so the browser app can say so in the Log', () => {
+  expect(withFallbacks({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Hologram', props: {} }] } }, drawsInBrowser)).toEqual({ tree: null, missing: ['Hologram'] })
 })
 
 test('every component of ui/components.js draws in the browser as its own HTML control, each with the handler it runs', () => {
@@ -200,7 +227,7 @@ test('a Progress with a buffer draws the part between its fill and its buffer as
 })
 
 test('a tone a mod names that is not one of the tones draws as neutral, so no text reaches a class', () => {
-  expect(htmlOf({ $cmodElement: 'Badge', props: { tone: '"><script>', children: 'x' } })).toBe('<span class="badge tone-neutral">x</span>')
+  expect(htmlOf({ $cmodElement: 'Badge', props: { tone: '"><script>', children: 'x' } }, unhighlighted)).toBe('<span class="badge tone-neutral">x</span>')
 })
 
 test("web.json holds the web UI's port, and preferences.json says whether the person wants it", () => {

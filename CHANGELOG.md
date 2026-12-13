@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.0] - 2026-12-14
+
+### Added
+
+- Every element takes `fallback`: the element an app draws in its place when it does not draw that kind, or `'drop'` to draw nothing there, as an Adaptive Card's `fallback` does. An element with no `fallback` falls back to the nearest element around it that has one. Claude Code reads what it draws from the table the session hands cmod, so an `Svg` draws its fallback in the terminal and itself in the desktop app.
+- The browser app colors code by its language, or by its file's extension, with highlight.js, the highlighter Claude Code uses, in `Code` elements and in Markdown code blocks.
+
+### Fixed
+
+- An `Svg` drawn in Claude Code's terminal, or a `Raster` in the desktop app, no longer fails the whole view with `draw is not a function`.
+- A widget, view, or page holding a kind its app does not draw, with no fallback around it, draws nothing in that app instead of failing, and the parts beside it still draw. cmod writes one warning to the Log naming the kinds it lacked. The browser app and Herdr no longer print "The browser draws no …" or "Herdr draws no …".
+
 ## [20.17.17] - 2026-12-13
 
 ### Fixed

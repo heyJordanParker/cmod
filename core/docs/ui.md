@@ -31,7 +31,7 @@ A mod never asks the person to type a command. When a toast, a view, a page, or 
 - `Box`, with `BoxProps`, draws a flex container: `flexDirection`, `gap`, `padding`, `margin`, `minWidth`, and the rest.
 - `Text`, with `TextProps`, draws text: `bold`, `dimColor`, `color`, `wrap`, and the rest.
 - `Button`, with `ButtonProps`, draws a button: `label` or one string child, `hotkey`, `key`, `variant`, and either `onPress` or `href`. `onPress` gets a `Press`, which names the `surface` the press came from: `'terminal'`, `'desktop'`, `'mobile'`, `'vscode'`, `'browser'`, or `'herdr'`. A `Button` that shows only an icon as its children takes a `label` too, its accessible name, which a screen reader says in place of the icon.
-- `Code`, with `CodeProps`, draws highlighted code.
+- `Code`, with `CodeProps`, draws code colored by its `language`, or by the extension of its `path`. Claude Code and the browser app both color it with highlight.js, so a block looks the same in each.
 - `Markdown`, with `MarkdownProps`, draws markdown text, as Claude Code draws a reply.
 - `Input`, with `InputProps`, draws a text input. It is one line tall unless `rows` says more: `rows: 4` draws four lines that wrap, as a `<textarea>`, for a note or a comment.
 - `Select`, with `SelectProps`, draws a choice of options.
@@ -42,7 +42,15 @@ A mod never asks the person to type a command. When a toast, a view, a page, or 
 
 An element with no text needs a `label`, because each app's renderer owns accessibility and says the label where a sighted person sees the picture. Claude Code takes an `Image`'s or an `Svg`'s `label` as its `alt`, and the browser app writes each `label` as the element's accessible name.
 
-Claude Code refuses a whole drawing that holds an element its app does not draw, and draws its own instead. A style reads `surface` to pick what to draw, and a pane reads it from its props.
+### Give an element a fallback for an app that does not draw it
+
+Every element takes `fallback`, the element an app draws in its place when it does not draw that kind, or `'drop'` to draw nothing there, as an Adaptive Card's `fallback` does. Each app's renderer knows what it draws: Claude Code's from the table the session hands it, so an app that starts drawing `Svg` draws it with no new cmod. An element with no `fallback` that its app does not draw falls back to the nearest element around it that has one. When none has, the widget, view, or page draws nothing in that app, and cmod writes a warning to the Log naming the kinds it lacked, once per part.
+
+```tsx
+<Svg label="Usage this week" source={chart} fallback={<Text>Usage: {percent}%</Text>} />
+```
+
+A style reads `surface` to pick what to draw, and a pane reads it from its props.
 
 ### A Button opens a web page with href
 

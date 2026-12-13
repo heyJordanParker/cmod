@@ -3,7 +3,7 @@ import type { Surface } from '../mod.js'
 import { isObject } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
 import { Dashboard, TurnEnd, type Area } from '../ui/areas.js'
-import { Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
+import { Box, elementData, elementOf, Markdown, markdownText, Text, withinPart, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
@@ -108,6 +108,15 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
 
   const fill: DrawnParts['fill'] = (mod, cached, input, name) => draw(mod, cached, input, name, false)
 
+  const warnedMissing = new Set<string>()
+
+  const warnMissing = (reportId: string, name: string, kinds: readonly string[]) => {
+    const id = `missing:${reportId}:${kinds.join(',')}`
+    if (warnedMissing.has(id)) return
+    warnedMissing.add(id)
+    claude.ui.warn(id, `${name} drew nothing: Claude Code draws no ${kinds.join(', ')} here, and no element around it gives a fallback`)
+  }
+
   return {
     fill,
     element(mod, cached, keyPrefix, name, reportId) {
@@ -120,7 +129,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       remember(lastGood, shown, data)
       if (data.tree === null) return null
       try {
-        return elementOf(data.tree, keyPrefix, (handler, args) => press(mod, { draw: data.draw, handler, args })) as RenderElement
+        return withinPart(elementOf(data.tree, keyPrefix, (handler, args) => press(mod, { draw: data.draw, handler, args })) as RenderElement, (kinds) => warnMissing(reportId, name, kinds))
       } catch (error) {
         report(reportId, `${name} could not draw`, error)
         return undefined

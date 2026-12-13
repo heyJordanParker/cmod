@@ -295,6 +295,7 @@ textarea.input{resize:vertical}
 .code.cut{white-space:pre;overflow:hidden}
 .code .gutter{color:var(--inactive)}
 .code .added{background:var(--diffAdded)}.code .removed{background:var(--diffRemoved)}.code .hunk{color:var(--inactive)}
+.hljs-keyword,.hljs-selector-tag,.hljs-meta .hljs-keyword{color:var(--merged)}.hljs-string,.hljs-regexp,.hljs-addition{color:var(--success)}.hljs-comment,.hljs-quote,.hljs-meta{color:var(--inactive)}.hljs-number,.hljs-literal,.hljs-symbol{color:var(--warning)}.hljs-title,.hljs-section{color:var(--suggestion)}.hljs-type,.hljs-built_in,.hljs-class .hljs-title{color:var(--claude)}.hljs-attr,.hljs-attribute,.hljs-variable,.hljs-template-variable,.hljs-property{color:var(--ide)}.hljs-deletion{color:var(--error)}.hljs-emphasis{font-style:italic}.hljs-strong{font-weight:700}
 .markdown{min-width:0}
 .markdown.dim{color:color-mix(in srgb,var(--text) 55%,transparent)}
 .markdown>:first-child{margin-top:0}.markdown>:last-child{margin-bottom:0}

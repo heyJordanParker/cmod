@@ -4,7 +4,7 @@ import { defineMod } from '../../src/mod.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { testMod } from '../../src/testing.js'
 import { fakeClaude } from '../../src/testing/fake-claude.js'
-import { Box, Button, Image, Svg, Text } from '../../src/ui/elements.js'
+import { Box, Button, drawWith, elementData, elementOf, forClaudeCode, Image, Svg, Text } from '../../src/ui/elements.js'
 
 function Count({ count }: { readonly count: number }): JSX.Element {
   return <Text bold>Count: {count}</Text>
@@ -128,4 +128,40 @@ test("a Button with an https href draws as the desktop app's own link, and one w
   expect(link).toEqual({ type: 'Link', props: { href: 'https://example.com/docs', label: 'Open the docs' } })
   expect(button?.type).toBe('Button')
   expect(fake.calls.filter((call) => call.call === 'ui.copy').map((call) => call.args)).toEqual([[{ text: 'http://127.0.0.1:4567/', surface: 'desktop' }]])
+})
+
+const terminalWithoutSvg = { Box: (props: object) => ({ type: 'Box', props }), Text: (props: object) => ({ type: 'Text', props }), Button: (props: object) => ({ type: 'Button', props }) } as unknown as ElementTable
+
+test("an Svg drawn for Claude Code's terminal, whose table has no Svg, reaches Claude Code as its fallback", () => {
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => Box({ children: [Svg({ label: 'chart', source: '<svg/>', fallback: Text({ children: 'a chart' }) })] }))
+
+  expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'a chart' } }] } })
+})
+
+test("an Svg with no fallback falls back to the nearest element around it that gives one, as an Adaptive Card's parent does", () => {
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () =>
+    Box({ children: [Text({ children: 'Usage' }), Box({ fallback: Text({ children: 'open it in the browser' }), children: [Svg({ label: 'chart', source: '<svg/>' })] })] }),
+  )
+
+  expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'Usage' } }, { type: 'Text', props: { children: 'open it in the browser' } }] } })
+})
+
+test("an Svg whose fallback is 'drop' leaves its place empty, and the elements beside it still draw", () => {
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => Box({ children: [Text({ children: 'before' }), Svg({ label: 'chart', source: '<svg/>', fallback: 'drop' }), Text({ children: 'after' })] }))
+
+  expect(drawn as unknown).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'before' } }, { type: 'Text', props: { children: 'after' } }] } })
+})
+
+test("a fallback crosses from a mod to the cmod plugin as element data, so a widget's Svg reaches the terminal as its fallback", () => {
+  const data = elementData(Box({ children: [Svg({ label: 'chart', source: '<svg/>', fallback: Text({ children: 'a chart' }) })] }), () => 0)
+
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => elementOf(data, 'demo/usage:', () => undefined))
+
+  expect(drawn).toEqual({ type: 'Box', props: { children: [{ type: 'Text', props: { children: 'a chart' } }] } })
+})
+
+test('an element Claude Code draws reaches it without the fallback prop', () => {
+  const drawn = drawWith(forClaudeCode(terminalWithoutSvg, 'terminal', () => undefined), () => Text({ fallback: 'drop', children: 'shown' }))
+
+  expect(drawn as unknown).toEqual({ type: 'Text', props: { children: 'shown' } })
 })

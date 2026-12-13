@@ -162,7 +162,7 @@ export async function serve(): Promise<number> {
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
-  const web = webApp({ sessions })
+  const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
   const bound = `${socket}.${process.pid}`
   await rm(bound, { force: true })
