@@ -219,11 +219,9 @@ export function serveConversations({
   const openCalls = new Map<string, ToolCallArgs>()
   type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
   const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
-  let isMailRowUnstyled = false
   const submitMail = async (text: string): Promise<Entered> => {
     const line = mailLineOf(text)
     if (line === undefined) return claude.prompt.submit({ text })
-    isMailRowUnstyled = true
     const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
     if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
     void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
@@ -303,10 +301,6 @@ export function serveConversations({
     const agent = (e as typeof e & { readonly agentId?: string }).agentId ?? ''
     engineTurns.set(agent, e.turnId)
     if (agent === '') turnMoved(true)
-    if (agent === '' && isMailRowUnstyled) {
-      isMailRowUnstyled = false
-      claude.clock.after(0, () => claude.ui.invalidate('ui.render'))
-    }
     return next(e)
   })
   router.add('session.end', async (e, next) => {
@@ -466,6 +460,13 @@ export function serveConversations({
     if (method === sessionActs.tasks) {
       const { saved, options } = (isObject(params) ? params : {}) as { readonly saved?: unknown; readonly options?: unknown }
       return liveTasksOver(Array.isArray(saved) ? (saved as TaskData[]) : [], isObject(options) ? options : {})
+    }
+    if (method === sessionActs.message) {
+      const { to, text } = (isObject(params) ? params : {}) as { readonly to?: unknown; readonly text?: unknown }
+      if (typeof to !== 'string' || typeof text !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionActs.message} takes the session to message and the text.`)
+      const sent = await claude.session.send({ to: { sessionId: to }, text }).catch((error: unknown) => ({ isDelivered: false, reason: messageOf(error) }))
+      if (sent.isDelivered !== true) throw new RpcError(rpcCodes.notHeld, `Claude Code delivered nothing to session ${to}: ${sent.reason}`)
+      return null
     }
     if (method === sessionActs.act) {
       const { action, input, caller, task } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string }

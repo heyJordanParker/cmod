@@ -1766,7 +1766,7 @@ test("a mod's action on another running session reaches that session through cmo
   expect(await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'surfaces', input: null }, caller: 'demo' })).toEqual({ value: ['mobile'] })
 })
 
-test("a mod's prompt to another running session reaches it through that session's own cmod plugin, and never through this session's Claude Code", async () => {
+test("a mod's prompt to another running session reaches it as Claude Code's own message from this session, through session.send, and never as a prompt there", async () => {
   const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
   const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
   const sent: unknown[] = []
@@ -1776,28 +1776,22 @@ test("a mod's prompt to another running session reaches it through that session'
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
   await settled(here, other)
 
-  expect(sent).toEqual([])
-  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here): Rerun the deploy'])
-  expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
+  expect(sent).toEqual([{ to: { sessionId: 'other' }, text: 'Rerun the deploy' }])
+  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
 })
 
-test("a delivered mail's row draws again once its turn starts, because Claude Code skips the cmod plugin's own render of a row its own prompt made, so cmod's style draws it as one line", async () => {
+test("a prompt to a running session that Claude Code's session.send refuses reaches it through that session's own cmod plugin as one line, and cmod logs nothing, because Claude Code reaches only some running sessions", async () => {
   const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
   const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
-  const here = await connected(serve, 'here')
+  const here = await connected(serve, 'here', { configure: (fake) => void (fake.fakes.session.send = async () => Promise.reject(new Error('cmod: $.session.send: session other has ended'))) })
   const other = await connected(serve, 'other')
-  const redraws = () => other.fake.calls.filter((call) => call.call === 'ui.invalidate').length
+
   await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
   await settled(here, other)
-  const beforeTurn = redraws()
 
-  await other.router.dispatch('turn.start', { text: 'Message 1 from here (here): Rerun the deploy', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
-  await settled(other)
-  const afterMailTurn = redraws()
-  await other.router.dispatch('turn.start', { text: 'Ship it', turnId: 'turn-2' }, async () => ({ turnId: 'turn-2' }))
-  await settled(other)
-
-  expect([afterMailTurn - beforeTurn, redraws() - afterMailTurn]).toEqual([1, 0])
+  expect(other.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => (call.args[0] as { text: string }).text)).toEqual(['Message 1 from here (here): Rerun the deploy'])
+  expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
+  expect([...here.reported, ...other.reported]).toEqual([])
 })
 
 test("a mod hears only the session it runs in: its listener on another session hears nothing, and a released mod's listener on every session hears its own", async () => {

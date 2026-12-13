@@ -1849,13 +1849,22 @@ function sessionNamed(id: string, isRunning: boolean) {
   return { id: SessionId.parse(id), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-11-20T10:00:00.000Z', lastAt: '2026-11-20T10:00:02.000Z', isRunning, ...(isRunning ? { process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z' } } : {}) }
 }
 
-function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action: string) => unknown = () => null) {
+const answersNoMessage = () => {
+  throw new RpcError(rpcCodes.methodNotFound, 'This cmod plugin answers no $/message.')
+}
+
+function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action: string) => unknown = () => null, message: (params: unknown) => unknown = answersNoMessage) {
   const acted: unknown[] = []
+  const messaged: unknown[] = []
   const callers: unknown[] = []
   let heard: { readonly count: number; readonly resolve: () => void } | undefined
   const plugin = connectRpc({
     call: addressCall(fetch, 'unix:/store/serve.sock'),
     handle: async (method, params) => {
+      if (method === '$/message') {
+        messaged.push(params)
+        return message(params)
+      }
       if (method !== '$/act') return null
       const { action, input, caller } = params as { readonly action: string; readonly input: unknown; readonly caller?: unknown }
       acted.push([action, input])
@@ -1867,6 +1876,7 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action:
   })
   return {
     acted,
+    messaged,
     callers,
     plugin,
     hold: (acceptsMail = false, pid?: number) => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}), ...(pid === undefined ? {} : { pid }) }),
@@ -1965,7 +1975,53 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   serve.close()
 })
 
-test("a prompt from one held session to another turns delivered only once the receiver's own cmod plugin took it, labelled with its sender", async () => {
+test("a prompt from a held session to another goes through the sender's cmod plugin as Claude Code's own message between sessions, unlabelled, and turns delivered, while a note still reaches the receiver's own cmod plugin", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(2)
+
+  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false, false])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a prompt from a held session whose Claude Code has no route to the receiver, as one whose agent type has no SendMessage tool, reaches the receiver's own cmod plugin labelled with its sender, and logs nothing", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => {
+    throw new RpcError(rpcCodes.notHeld, 'Claude Code delivered nothing to session worker: this session has no SendMessage tool')
+  })
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }]])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a prompt from one held session to another whose cmod plugin answers no $/message, as one before 20.17.3, turns delivered only once the receiver's own cmod plugin took it, labelled with its sender", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   let taking = () => undefined as void

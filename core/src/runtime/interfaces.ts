@@ -58,6 +58,7 @@ export const sessionActs = {
   ui: '$/ui',
   uiEvent: '$/uiEvent',
   tasks: '$/tasks',
+  message: '$/message',
 } as const
 
 export const terminalInterface = 'cmod/Terminal'
@@ -954,6 +955,19 @@ export function routeSessions({
     }
   }
 
+  const senderOf = (mail: Mail) => (mail.from === undefined || mail.from === mail.session || mail.type !== Prompt || mail.asUser ? undefined : registrationOf(mail.from))
+
+  const messagedBySender = async (sender: Registration, mail: Mail): Promise<boolean> => {
+    try {
+      await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
+      return true
+    } catch (error) {
+      if (error instanceof Undelivered) throw error
+      if (!(error instanceof RpcError && (error.code === rpcCodes.methodNotFound || error.code === rpcCodes.notHeld))) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
+      return false
+    }
+  }
+
   const heardMail = (mail: Mail, also: readonly SessionId[] = []) => {
     for (const session of new Set([mail.session, ...(mail.from === undefined ? [] : [mail.from]), ...(mail.sender === undefined ? [] : [mail.sender]), ...also])) {
       const registration = registrationOf(session)
@@ -1386,7 +1400,10 @@ export function routeSessions({
             waking.delete(session)
           }
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
-          else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
+          else {
+            const sender = senderOf(mail)
+            if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
+          }
         } catch (error) {
           if (error instanceof Undelivered) {
             await bounce(mail, error.message)
