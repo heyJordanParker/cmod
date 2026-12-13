@@ -12,7 +12,7 @@ import { SubagentEnd, SubagentStart } from '../session/subagent.js'
 import { receivedMatcher } from '../utils/matcher.js'
 import { resolve } from '../vendor.js'
 import { ifMissing } from '../utils/paths.js'
-import { callSummary, firstLine, messageOf, questionOf } from '../utils/text.js'
+import { callSummary, messageOf, questionOf, replyPreview } from '../utils/text.js'
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
 import type { Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
@@ -429,7 +429,7 @@ export function serveConversations({
   router.add('classic.Stop', async (e, next) => {
     const below = await next(e)
     if (below.block === undefined && !next.signal.aborted) {
-      repliedWith = firstLine(e.last_assistant_message ?? '') || undefined
+      repliedWith = replyPreview(e.last_assistant_message ?? '') || undefined
     }
     return below
   })

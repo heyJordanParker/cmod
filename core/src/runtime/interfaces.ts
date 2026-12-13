@@ -12,7 +12,7 @@ import type { SubagentStatus } from '../session/subagent.js'
 import { waitConditions, type EndReason, type ListOptions, type ProcessStatus, type ReleasePolicy, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStart, type WaitCondition } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
-import { callSummary, firstLine, listed, messageOf } from '../utils/text.js'
+import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
@@ -1860,7 +1860,7 @@ function lastReplyOf(read: unknown): string | undefined {
 
 function wholeAnswerOf(read: unknown, preview: string): string | undefined {
   const last = lastReplyOf(read)
-  return last !== undefined && firstLine(last) === preview ? last : undefined
+  return last !== undefined && replyPreview(last) === preview ? last : undefined
 }
 
 function settledTurnOf(turn: NonNullable<SessionData['lastTurn']>, answer: string | undefined): SettledTurn {

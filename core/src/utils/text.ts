@@ -7,6 +7,13 @@ export function firstLine(text: string): string {
   return text.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 }
 
+export function replyPreview(text: string): string {
+  return firstLine(text.replace(/<\/?[A-Za-z][^<>]*>/g, ''))
+    .replace(/^(?:>\s*)+/, '')
+    .replace(/^\[![A-Za-z]+\]\s*/, '')
+    .replace(/^#{1,6}\s+/, '')
+}
+
 const summaryChars = 200
 
 export function questionOf(input: Readonly<Record<string, unknown>>): string | undefined {

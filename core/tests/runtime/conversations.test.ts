@@ -972,6 +972,20 @@ test('a session lists the tool call its main agent runs, as its tool and the fir
   expect(answered).toEqual([{ status: 'ready', openCall: undefined, lastTurn: { reason: 'answered', at: 'string', reply: 'All 42 tests pass.' } }])
 })
 
+test("a session's last reply lists as plain text, without the tags, quote marks, callout type, or heading marks the reply draws with", async () => {
+  const replies = ['<header style="background: maroon">Release 8.14.0</header>', '> [!IMPORTANT] Ready at <del>11:00</del> <ins>12:00</ins>.', '<details><summary>Evidence</summary>\n\n## Tests <mark>Passed</mark>\n</details>']
+  const previews: unknown[] = []
+  for (const [index, reply] of replies.entries()) {
+    const { router, row } = await servedHere()
+    await router.dispatch('turn.start', { text: 'Go', turnId: `turn-${index}` }, async () => ({}) as never)
+    await router.dispatch('classic.Stop', { last_assistant_message: reply } as never, async () => ({}))
+    await router.dispatch('turn.complete', { turnId: `turn-${index}`, reason: 'answer', isAborted: false } as never, async () => ({}) as never)
+    previews.push(((await row())[0] as { readonly lastTurn?: { readonly reply?: string } } | undefined)?.lastTurn?.reply)
+  }
+
+  expect(previews).toEqual(['Release 8.14.0', 'Ready at 11:00 12:00.', 'Evidence'])
+})
+
 test('a tool call whose 10,000-character input names no summary key lists a summary of its first 200 characters', async () => {
   const { router, row } = await servedHere()
   let finish: (answer: never) => void = () => undefined
