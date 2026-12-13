@@ -9,6 +9,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A session keeps its last reply through a `/reload-plugins` too. 20.15.4 kept it only when the cmod plugin reloaded between statuses, and the reload's own turn cleared it first.
+- cmod serve hears a change to `plugins-changed` through `cmod/Store`, which every writer of it tells, instead of watching the whole cmod store folder, which cost each cmod serve one more file watch.
 
 ## [20.15.4] - 2026-12-13
 

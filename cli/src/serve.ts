@@ -3,7 +3,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, pluginsChangedPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -36,7 +36,7 @@ import { observe } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void }
+export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -719,14 +719,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const observers = [
     indexing,
     observe({
-      folders: () => [dirname(pluginsFile), storeFolder(process.env)],
+      folders: () => [dirname(pluginsFile)],
       isRecursive: false,
-      list: async () => [pluginsFile, pluginsChangedPath(storeFolder(process.env))],
-      onChange: (changed) => {
-        if (changed.has(pluginsFile)) {
-          cmodCopy = undefined
-          routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
-        }
+      list: async () => [pluginsFile],
+      onChange: () => {
+        cmodCopy = undefined
+        routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
         checkPlugins()
       },
       report: (error) => report("missed a change of Claude Code's installed plugins", error),
@@ -807,6 +805,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     visits: readVisits,
     harnessesStarted,
     running: () => running,
+    pluginsChanged: checkPlugins,
     onRunning: (listener) => {
       runningListeners.add(listener)
       return () => void runningListeners.delete(listener)
