@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.0] - 2026-12-13
+
+### Added
+
+- The Agent widget shows the agent a session runs as, such as `agent: cto`, as a badge in the agent's color, below the prompt. Move or hide it in cmod's Widgets in Settings.
+- An agent's badge, in the Agent widget and on another session's message, shows the icon its definition names in `icon:`, as Cursor's agents and skills do, such as `icon: crown`.
+- `Badge` takes `color`, any Claude Code color, for a label that names a kind rather than a status.
+
+### Changed
+
+- `Badge` draws as a pill filled with its color, with round caps where the terminal has a Nerd Font, as Herdr and GitHub draw labels.
+
+### Fixed
+
+- A widget that changes, such as a usage bar that polls, no longer repaints every message of the conversation in every session. cmod redraws only its widget rows, the Sidebar, and the turn rows that show a changed widget.
+
 ## [20.16.3] - 2026-12-13
 
 ### Fixed

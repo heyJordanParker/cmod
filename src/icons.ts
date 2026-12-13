@@ -48,6 +48,11 @@ export const icons: Readonly<Record<string, Icon>> = {
   forward: { nerd: '', plain: '»' },
   'pencil-square-o': { nerd: '', plain: '✐' },
   tasks: { nerd: '', plain: '☷' },
+  crown: { nerd: '', plain: '♛' },
+  verified: { nerd: '', plain: '✓' },
+  paintbrush: { nerd: '', plain: '✎' },
+  robot: { nerd: '', plain: '⚙' },
+  sparkle: { nerd: '', plain: '✦' },
 }
 
 export function iconNamed(name: string | undefined): string | undefined {

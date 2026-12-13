@@ -7,4 +7,7 @@ declare module 'claude-code' {
     cmod: Cmod
   }
   interface CmodDependencies {}
+  interface PluginState {
+    cmod: { partsDrawn: number; turnsDrawn: number }
+  }
 }

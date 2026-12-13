@@ -18,7 +18,7 @@ import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { configRootOf, failureLog, readJson, refreshPreferences, setUpMods, settings as settingsView, settingsMemory, settingsSession, storeOf, type SettingsState } from './settings.js'
-import { routeAgents } from './agents.js'
+import { agentMemory, agentWidget, routeAgents, type AgentState } from './agents.js'
 import { attachments, attachmentsMemory, type AttachmentsState } from './attachments.js'
 import { blocks, blocksSession, type BlocksState } from './blocks.js'
 import { code } from './code.js'
@@ -31,7 +31,7 @@ import { webUi } from './web.js'
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
   readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session'] & BlocksState['session']
-  readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory'] & AttachmentsState['memory']
+  readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory'] & AttachmentsState['memory'] & AgentState['memory']
 }
 
 const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [] }
@@ -117,7 +117,7 @@ type SendMessageResult = { readonly success: boolean; readonly message: string; 
 
 export const cmodPlugin = defineMod({
   name: 'cmod',
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory, ...agentMemory } },
   options: {
     releaseIdleAfter: option.text({
       title: 'Release idle sessions after',
@@ -203,6 +203,7 @@ export const cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())
     routeAgents(mod)
+    agentWidget(mod)
     messageRows(mod)
     emphasis(mod)
     blocks(mod)

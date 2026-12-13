@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.16.3";
+var coreVersion = "20.17.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -9278,7 +9278,7 @@ function widgetsOf(input) {
 }
 function serveWidgets({ claude, router, store, report, turnClosedBy, parts, markdownIn, tellStore = () => {
   return;
-} }) {
+}, redrawParts: redrawSubscribed }) {
   const path = widgetsPath(store);
   const declared = new Map;
   let stored = layoutOf({});
@@ -9292,6 +9292,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
   };
   const read = async () => layoutOf(await readFile());
   const redraw = () => claude.ui.invalidate("ui.render");
+  const redrawParts = (redrawn) => void (redrawSubscribed?.(redrawn) ?? Promise.reject(new Error("no subscription"))).catch(redraw);
   const placed = () => [...builtInWidgets, ...[...declared].flatMap(([mod, list]) => list.map(({ id, title, areas: listed, place }) => ({ key: `${mod}/${id}`, mod, title, areas: listed, ...place === undefined ? {} : { place } })))];
   const change = (edit) => {
     saving = saving.then(async () => {
@@ -9388,7 +9389,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
   const rows = (area, at) => {
     const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? []);
     if (started.length > 0)
-      Promise.all(started).then((changes) => changes.includes(true) && redraw());
+      Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ isTurns: false }));
     return rowsNow(area, at, undefined);
   };
   const column = (table, children) => drawWith(table, () => Box({ flexDirection: "column", children }));
@@ -9424,7 +9425,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
         if (isNewList)
           return place();
       }
-      parts.refill(mod).then((isChanged) => isChanged && redraw(), (error) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()));
+      parts.refill(mod).then((drawn) => drawn === "everything" ? redraw() : drawn === "none" ? undefined : redrawParts({ isTurns: drawn === "turns" }), (error) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()));
     },
     widgets: placed,
     layout: () => layout,
@@ -9536,11 +9537,15 @@ function drawnParts({ claude, report, press }) {
     async refill(mod) {
       const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf2(each.input))).map(([, each]) => each);
       if (stale.length === 0)
-        return false;
-      if (stale.length > refilledParts || stale.some(({ input }) => ("markdown" in input) || input["turn"] !== undefined))
-        return true;
+        return "none";
+      if (stale.some(({ input }) => ("markdown" in input)))
+        return "everything";
+      if (stale.some(({ input }) => input["turn"] !== undefined))
+        return "turns";
+      if (stale.length > refilledParts)
+        return "parts";
       await new Promise((resolve) => claude.clock.after(0, resolve));
-      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true);
+      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true) ? "parts" : "none";
     }
   };
 }
@@ -10080,7 +10085,15 @@ var ListItem = hostComponent("ListItem", ({ onOpenChange, ...props }) => ({ ...p
     return Box({ ...isSelected === true ? { backgroundColor: palette().accent } : {}, paddingX: 1, children: Text({ wrap: "truncate-end", ...isSelected === true ? { bold: true } : {}, children: shown }) });
   return Box({ paddingX: 1, children: Button({ plain: true, dimColor: true, key, onPress, children: shown }) });
 });
-var Badge = hostComponent("Badge", ({ tone = "neutral", children }) => ({ tone, children }), ({ tone, children }) => Text({ ...textOf2(tone), children }));
+var pillCaps = { start: "", end: "" };
+var fillOf = ({ tone, color }) => color ?? (tone === undefined || tone === "neutral" ? palette().mutedForeground : palette()[toneTokens[tone]]);
+var Badge = hostComponent("Badge", (given) => ("color" in given) ? { color: given.color, children: given.children } : { tone: given.tone ?? "neutral", children: given.children }, (badge) => {
+  const fill = fillOf(badge);
+  const body = { backgroundColor: fill, color: palette().background, bold: true };
+  if (!drawnIn().hasNerdFont)
+    return Text({ ...body, children: [" ", badge.children, " "] });
+  return Text({ children: [Text({ color: fill, children: pillCaps.start }), Text({ ...body, children: badge.children }), Text({ color: fill, children: pillCaps.end })] });
+});
 var wordsOf = (children) => {
   const all = [children].flat(Infinity).filter((each) => each !== null && each !== undefined && typeof each !== "boolean");
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
@@ -11490,16 +11503,16 @@ function routeCallToMod(_$, eventInput, passOn) {
 function routeCallFailure(_$, eventInput, passOn) {
   return lifecycle.caught("cmod.call", withCaller(eventInput, passOn), withoutCaller(passOn), passOn);
 }
-var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies }) => {
+var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies, redrawParts }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...replies === undefined ? {} : { replies } });
-  const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part) });
+  const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part), ...redrawParts === undefined ? {} : { redrawParts } });
   const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
   conversations.serveUi(served.ui);
   conversations.onTurnClosed((turn) => served.turnClosed(turn));
   return { conversations, widgets, parts: served };
 };
-function registerCmodPlugin(addHook, definition, options) {
-  registerHooks(addHook, definition, options, serveCmodPlugin);
+function registerCmodPlugin(addHook, definition, options, drawing = {}) {
+  registerHooks(addHook, definition, options, (served) => serveCmodPlugin({ ...served, ...drawing }));
   addHook("ui.render", { component: ["AbovePrompt", "PromptHint", "SessionMode", "Spinner", "TurnDuration", "Pane", "UserMessage", "AssistantMessage"] }, routeToMod).catch(routeFailure);
   addHook("session.append", routeToMod).catch(routeFailure);
   addHook("session.receive", routeToMod).catch(routeFailure);
@@ -11925,7 +11938,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12365,9 +12378,146 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/icons.ts
+var icons2 = {
+  check: { nerd: "", plain: "✓" },
+  x: { nerd: "", plain: "✗" },
+  clock: { nerd: "", plain: "◷" },
+  eye: { nerd: "", plain: "◉" },
+  star: { nerd: "", plain: "★" },
+  wrench: { nerd: "", plain: "⚒" },
+  rocket: { nerd: "", plain: "➚" },
+  ban: { nerd: "", plain: "⊘" },
+  shield: { nerd: "", plain: "⛨" },
+  user: { nerd: "", plain: "☻" },
+  branch: { nerd: "", plain: "⑂" },
+  question: { nerd: "", plain: "?" },
+  warning: { nerd: "", plain: "⚠" },
+  spinner: { nerd: "", plain: "◌" },
+  lightbulb: { nerd: "", plain: "✦" },
+  plus: { nerd: "", plain: "+" },
+  pencil: { nerd: "", plain: "✎" },
+  trash: { nerd: "", plain: "⌫" },
+  lock: { nerd: "", plain: "⚿" },
+  search: { nerd: "", plain: "⌕" },
+  terminal: { nerd: "", plain: "›" },
+  folder: { nerd: "", plain: "▤" },
+  file: { nerd: "", plain: "▯" },
+  bolt: { nerd: "", plain: "↯" },
+  "arrow-right": { nerd: "", plain: "→" },
+  undo: { nerd: "", plain: "↺" },
+  list: { nerd: "", plain: "☰" },
+  info: { nerd: "", plain: "ℹ" },
+  gear: { nerd: "", plain: "⚙" },
+  tag: { nerd: "", plain: "⌑" },
+  link: { nerd: "", plain: "↗" },
+  bug: { nerd: "", plain: "✱" },
+  flag: { nerd: "", plain: "⚑" },
+  heart: { nerd: "", plain: "♥" },
+  play: { nerd: "", plain: "▶" },
+  stop: { nerd: "", plain: "■" },
+  history: { nerd: "", plain: "↻" },
+  dollar: { nerd: "", plain: "$" },
+  "thumbs-up": { nerd: "", plain: "✔" },
+  "chain-broken": { nerd: "", plain: "⌿" },
+  "arrow-down": { nerd: "", plain: "↓" },
+  adjust: { nerd: "", plain: "◑" },
+  forward: { nerd: "", plain: "»" },
+  "pencil-square-o": { nerd: "", plain: "✐" },
+  tasks: { nerd: "", plain: "☷" },
+  crown: { nerd: "", plain: "♛" },
+  verified: { nerd: "", plain: "✓" },
+  paintbrush: { nerd: "", plain: "✎" },
+  robot: { nerd: "", plain: "⚙" },
+  sparkle: { nerd: "", plain: "✦" }
+};
+function iconNamed(name) {
+  const icon = name === undefined || !Object.hasOwn(icons2, name) ? undefined : icons2[name];
+  return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
+}
+
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
+var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
+var uncolored = "inactive";
+var frontmatter2 = /^---\r?\n([\s\S]*?)\r?\n---/;
+var iconName = /^[a-z0-9-]+$/;
+var agentMemory = { agent: null };
+function scalarOf(head, key) {
+  return new RegExp(`^${key}:[ \\t]*["']?([^"'\\r\\n#]*?)["']?[ \\t]*(?:#.*)?$`, "m").exec(head)?.[1];
+}
+async function markdownFiles(folder) {
+  const entries = await fs.list(folder).catch(ifMissing([]));
+  const nested = await Promise.all(entries.map((entry) => entry.isFolder ? markdownFiles(`${folder}/${entry.name}`) : Promise.resolve(entry.name.endsWith(".md") ? [`${folder}/${entry.name}`] : [])));
+  return nested.flat();
+}
+async function definitionOf(folders, name) {
+  for (const folder of folders) {
+    for (const path of await markdownFiles(folder)) {
+      const head = frontmatter2.exec(await fs.read(path))?.[1] ?? "";
+      if ((scalarOf(head, "name") ?? path.slice(path.lastIndexOf("/") + 1, -".md".length)) !== name)
+        continue;
+      const color = scalarOf(head, "color");
+      const icon = scalarOf(head, "icon");
+      return { ...color === undefined ? {} : { color }, ...icon === undefined || icon === "" ? {} : { icon } };
+    }
+  }
+  return {};
+}
+async function agentFolders(configRoot, agent, project) {
+  const colon = agent.indexOf(":");
+  if (colon === -1)
+    return { folders: [`${project}/.claude/agents`, ...configRoot === undefined ? [] : [`${configRoot}/agents`]], name: agent };
+  const plugin = agent.slice(0, colon);
+  const installed = configRoot === undefined ? undefined : await readJson2(`${configRoot}/plugins/installed_plugins.json`);
+  const copy = Object.entries(installed?.plugins ?? {}).find(([id]) => id.replace(/@[^@]*$/, "") === plugin)?.[1][0];
+  return { folders: copy === undefined ? [] : [`${copy.installPath}/agents`], name: agent.slice(colon + 1) };
+}
+async function agentLook(configRoot, session) {
+  const { agentType } = session;
+  if (agentType === undefined)
+    return;
+  if (agentType === builtInType)
+    return { name: agentType, color: uncolored };
+  const { folders, name } = await agentFolders(configRoot, agentType, session.project);
+  const defined = await definitionOf(folders, name);
+  const color = session.color ?? defined.color;
+  return { name: agentType, color: color !== undefined && agentColors.has(color) ? `${color}_FOR_SUBAGENTS_ONLY` : uncolored, ...defined.icon === undefined ? {} : { icon: defined.icon } };
+}
+function glyphOf(icon) {
+  if (icon === undefined)
+    return;
+  return iconName.test(icon) ? iconNamed(icon) : icon;
+}
+function agentBadge(look) {
+  const glyph = glyphOf(look.icon);
+  return Badge({ color: look.color, children: glyph === undefined ? look.name : `${glyph} ${look.name}` });
+}
+function agentWidget(mod) {
+  let reading;
+  const readAgent = () => {
+    reading ??= (async () => {
+      const { agentType } = await engineOf(mod).claude.session.info();
+      if (agentType === mod.state.memory.agent?.name)
+        return;
+      const look = agentType === undefined ? undefined : await agentLook(await configRootOf(mod), { agentType, project: await engineOf(mod).claude.session.root() });
+      mod.state.memory.agent = look ?? null;
+    })().catch((error) => mod.log(`cmod read no agent of this session, so its agent widget is empty: ${String(error)}`)).finally(() => reading = undefined);
+  };
+  mod.widgets.add({
+    id: "agent",
+    title: "Agent",
+    areas: [BelowPrompt, AbovePrompt],
+    render: () => {
+      const { agent } = mod.state.memory;
+      return agent === null ? undefined : Text({ wrap: "truncate-end", children: ["agent: ", agentBadge(agent)] });
+    }
+  });
+  sessions.current.onSessionStart(readAgent);
+  sessions.current.onPrompt(readAgent);
+  readAgent();
+}
 function routeAgents(mod) {
   sessions.current.beforeToolCall({ name: "Agent" }, async (call) => {
     const { input } = call;
@@ -12598,7 +12748,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12671,67 +12821,12 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
-
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/icons.ts
-var icons2 = {
-  check: { nerd: "", plain: "✓" },
-  x: { nerd: "", plain: "✗" },
-  clock: { nerd: "", plain: "◷" },
-  eye: { nerd: "", plain: "◉" },
-  star: { nerd: "", plain: "★" },
-  wrench: { nerd: "", plain: "⚒" },
-  rocket: { nerd: "", plain: "➚" },
-  ban: { nerd: "", plain: "⊘" },
-  shield: { nerd: "", plain: "⛨" },
-  user: { nerd: "", plain: "☻" },
-  branch: { nerd: "", plain: "⑂" },
-  question: { nerd: "", plain: "?" },
-  warning: { nerd: "", plain: "⚠" },
-  spinner: { nerd: "", plain: "◌" },
-  lightbulb: { nerd: "", plain: "✦" },
-  plus: { nerd: "", plain: "+" },
-  pencil: { nerd: "", plain: "✎" },
-  trash: { nerd: "", plain: "⌫" },
-  lock: { nerd: "", plain: "⚿" },
-  search: { nerd: "", plain: "⌕" },
-  terminal: { nerd: "", plain: "›" },
-  folder: { nerd: "", plain: "▤" },
-  file: { nerd: "", plain: "▯" },
-  bolt: { nerd: "", plain: "↯" },
-  "arrow-right": { nerd: "", plain: "→" },
-  undo: { nerd: "", plain: "↺" },
-  list: { nerd: "", plain: "☰" },
-  info: { nerd: "", plain: "ℹ" },
-  gear: { nerd: "", plain: "⚙" },
-  tag: { nerd: "", plain: "⌑" },
-  link: { nerd: "", plain: "↗" },
-  bug: { nerd: "", plain: "✱" },
-  flag: { nerd: "", plain: "⚑" },
-  heart: { nerd: "", plain: "♥" },
-  play: { nerd: "", plain: "▶" },
-  stop: { nerd: "", plain: "■" },
-  history: { nerd: "", plain: "↻" },
-  dollar: { nerd: "", plain: "$" },
-  "thumbs-up": { nerd: "", plain: "✔" },
-  "chain-broken": { nerd: "", plain: "⌿" },
-  "arrow-down": { nerd: "", plain: "↓" },
-  adjust: { nerd: "", plain: "◑" },
-  forward: { nerd: "", plain: "»" },
-  "pencil-square-o": { nerd: "", plain: "✐" },
-  tasks: { nerd: "", plain: "☷" }
-};
-function iconNamed(name) {
-  const icon = name === undefined || !Object.hasOwn(icons2, name) ? undefined : icons2[name];
-  return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
-}
-
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
-var iconName = /\bname\s*=\s*["']([^"']*)["']/i;
+var iconName2 = /\bname\s*=\s*["']([^"']*)["']/i;
 function cellsOf(text) {
   return [...text].length;
 }
@@ -12917,7 +13012,7 @@ function segmentsOf(nodes, look = {}, inner = {}) {
       }
     }
     const icon = node.type === "html" ? iconTag.exec(node.value ?? "") : null;
-    const glyph = icon === null ? undefined : iconNamed(iconName.exec(icon[1] ?? "")?.[1]);
+    const glyph = icon === null ? undefined : iconNamed(iconName2.exec(icon[1] ?? "")?.[1]);
     if (glyph !== undefined) {
       segments.push({ text: glyph, look });
       if (nodes[at + 1]?.type === "html" && iconClose.test(nodes[at + 1]?.value ?? ""))
@@ -12957,7 +13052,7 @@ function hasTag(source) {
 }
 function asMarkdown(source) {
   const spans = [];
-  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/<icon\b([^>]*?)\/?>(?:\s*<\/icon\s*>)?/gi, (tag, attributes) => iconNamed(iconName.exec(attributes)?.[1]) ?? tag).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
+  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/<icon\b([^>]*?)\/?>(?:\s*<\/icon\s*>)?/gi, (tag, attributes) => iconNamed(iconName2.exec(attributes)?.[1]) ?? tag).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
 }
 function paragraphOf(node, look = {}) {
   return Text({ wrap: "wrap", children: runsOf2(segmentsOf(node.children ?? [], look)) });
@@ -13007,7 +13102,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13160,7 +13255,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13285,49 +13380,10 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/messages.ts
 var messagesMemory = { senders: {} };
-var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
-var uncolored = "inactive";
-var builtInAgent = "general-purpose";
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
-var frontmatter2 = /^---\r?\n([\s\S]*?)\r?\n---/;
-function scalarOf(head, key) {
-  return new RegExp(`^${key}:[ \\t]*["']?([^"'\\r\\n#]*?)["']?[ \\t]*(?:#.*)?$`, "m").exec(head)?.[1];
-}
-async function markdownFiles(folder) {
-  const entries = await fs.list(folder).catch(ifMissing([]));
-  const nested = await Promise.all(entries.map((entry) => entry.isFolder ? markdownFiles(`${folder}/${entry.name}`) : Promise.resolve(entry.name.endsWith(".md") ? [`${folder}/${entry.name}`] : [])));
-  return nested.flat();
-}
-async function definedColor(folders, name) {
-  for (const folder of folders) {
-    for (const path of await markdownFiles(folder)) {
-      const head = frontmatter2.exec(await fs.read(path))?.[1] ?? "";
-      if ((scalarOf(head, "name") ?? path.slice(path.lastIndexOf("/") + 1, -".md".length)) === name)
-        return scalarOf(head, "color");
-    }
-  }
-  return;
-}
-async function agentFolders(configRoot, agent, project) {
-  const colon = agent.indexOf(":");
-  if (colon === -1)
-    return { folders: [`${project}/.claude/agents`, ...configRoot === undefined ? [] : [`${configRoot}/agents`]], name: agent };
-  const plugin = agent.slice(0, colon);
-  const installed = configRoot === undefined ? undefined : await readJson2(`${configRoot}/plugins/installed_plugins.json`);
-  const copy = Object.entries(installed?.plugins ?? {}).find(([id]) => id.replace(/@[^@]*$/, "") === plugin)?.[1][0];
-  return { folders: copy === undefined ? [] : [`${copy.installPath}/agents`], name: agent.slice(colon + 1) };
-}
-async function senderColor(configRoot, session) {
-  const { agentType } = session;
-  if (agentType === undefined || agentType === builtInAgent)
-    return uncolored;
-  const { folders, name } = await agentFolders(configRoot, agentType, session.project);
-  const color = session.color ?? await definedColor(folders, name);
-  return color !== undefined && agentColors.has(color) ? `${color}_FOR_SUBAGENTS_ONLY` : uncolored;
-}
 function snippetOf(body) {
   const line = body.split(`
 `).find((each) => each.trim() !== "") ?? "";
@@ -13341,7 +13397,7 @@ function messageRows(mod) {
       const senders = { ...mod.state.memory.senders, [missing]: null };
       for (const session of listed)
         if (session.title !== "")
-          senders[session.title] = session.agentType === undefined ? null : { agent: session.agentType, color: await senderColor(configRoot, session) };
+          senders[session.title] = await agentLook(configRoot, session) ?? null;
       mod.state.memory.senders = senders;
     }).catch((error) => mod.log(`cmod read no sender of a message, so its row has no badge: ${String(error)}`)).finally(() => reading = undefined);
   };
@@ -13353,7 +13409,7 @@ function messageRows(mod) {
   };
   const row = (name, snippet) => {
     const sender = senderOf(name);
-    const badge = sender === null ? [] : [Text({ backgroundColor: sender.color, color: "inverseText", bold: true, children: ` ${sender.agent} ` }), Text({ children: " " })];
+    const badge = sender === null ? [] : [agentBadge(sender), Text({ children: " " })];
     return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: name }), ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
   };
   mod.styles.add({
@@ -13371,7 +13427,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13561,7 +13617,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13847,7 +13903,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13877,7 +13933,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -13925,7 +13981,7 @@ async function tipOf(mod) {
 }
 var cmodPlugin = defineMod({
   name: "cmod",
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory, ...agentMemory } },
   options: {
     releaseIdleAfter: option.text({
       title: "Release idle sessions after",
@@ -14014,6 +14070,7 @@ var cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings());
     mod.hotkeys.history.onPress(() => shown.toggleHistory());
     routeAgents(mod);
+    agentWidget(mod);
     messageRows(mod);
     emphasis(mod);
     blocks(mod);
@@ -14496,7 +14553,15 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-xyQ0jx/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-1UDiTa/release/hooks/register.ts
+var partsDrawn = { plugin: "cmod", key: "partsDrawn" };
+var turnsDrawn = { plugin: "cmod", key: "turnsDrawn" };
+var drawnAgain;
+async function redrawParts(redrawn) {
+  if (drawnAgain === undefined)
+    throw new Error("no part cmod draws has rendered yet");
+  await drawnAgain(redrawn);
+}
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
@@ -14507,7 +14572,22 @@ function register(addHook, options) {
     };
     return { ...built, cmod };
   });
-  registerCmodPlugin(addHook, cmodPlugin, options);
+  addHook("ui.render", { component: ["AbovePrompt", "PromptHint", "Spinner", "TurnDuration", "Pane"] }, async ($, eventInput, passOn) => {
+    drawnAgain ??= async ({ isTurns }) => {
+      const { version } = await $.state.get(partsDrawn);
+      await $.state.set(partsDrawn, version + 1);
+      if (!isTurns)
+        return;
+      const turns = await $.state.get(turnsDrawn);
+      await $.state.set(turnsDrawn, turns.version + 1);
+    };
+    if (eventInput.component === "TurnDuration")
+      await $.state.get(turnsDrawn);
+    else
+      await $.state.get(partsDrawn);
+    return passOn(eventInput);
+  });
+  registerCmodPlugin(addHook, cmodPlugin, options, { redrawParts });
 }
 export {
   register
