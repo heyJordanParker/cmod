@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { builtinModules } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import { isAtLeast, isObject, scriptPaths, scriptsSha256 } from '@cmodjs/core/sr
 import { bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { formatOf, readMetadata, sidecarSuffix } from '@cmodjs/core/src/utils/metadata.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { addClaudeApi, listPlugins, loadRefusal, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
+import { addClaudeApi, listPlugins, loadRefusal, loadsIn, testPlugin, validatePlugin, type InstalledPlugin } from '../claude.js'
 import { listFiles, readJson, readText, writeAtomically, type WriteText } from '../files.js'
 import { cmodFloor, cmodRangeOf, installPackages, raisedCmodRange, readDeclared, readPlugin, writeCmodFloor, writeHotkeys, writeUserConfig, type Declared, type Plugin } from '../plugin.js'
 import { bunArgv, capture, run as runCommand } from '../process.js'
@@ -285,12 +285,12 @@ async function checkCmodFloor(plugin: Plugin, write: WriteText): Promise<Result>
   const { core, cmod } = floor
   const range = raisedCmodRange(cmodRangeOf(await readJson(join(plugin.root, '.claude-plugin', 'plugin.json'))), cmod)
   const isOlder = (copy: InstalledPlugin) => !isAtLeast(copy.version, cmod)
-  let copies = await cmodCopies()
+  let copies = await cmodCopies(realpathSync(plugin.root))
   const isUpdated = copies.some((copy) => !copy.isLinked && isOlder(copy))
   if (isUpdated) {
     const resumeProgress = interruptProgress()
     await update.run(['cmod']).finally(resumeProgress)
-    copies = await cmodCopies()
+    copies = await cmodCopies(realpathSync(plugin.root))
   }
   const [oldest] = copies
     .filter((copy) => !copy.isLinked)
@@ -308,12 +308,12 @@ async function checkCmodFloor(plugin: Plugin, write: WriteText): Promise<Result>
   return { status: 'pass', text: lines.join('\n    ') }
 }
 
-async function cmodCopies(): Promise<InstalledPlugin[]> {
+async function cmodCopies(folder: string): Promise<InstalledPlugin[]> {
   const plugins = await listPlugins().catch((error: unknown) => {
     if (error instanceof Error && isObject(error.cause) && error.cause['code'] === 'ENOENT') return []
     throw error
   })
-  return plugins.filter((plugin) => plugin.name === 'cmod')
+  return plugins.filter((plugin) => plugin.name === 'cmod' && loadsIn(plugin, folder))
 }
 
 async function checkImports(plugin: Plugin): Promise<Result> {

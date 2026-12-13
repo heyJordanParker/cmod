@@ -12,7 +12,11 @@ import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath } from './store.js'
 
-export type InstalledPlugin = { id: string; name: string; version: string; scope: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
+export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
+
+export function loadsIn(plugin: Pick<InstalledPlugin, 'projectPath'>, folder: string): boolean {
+  return plugin.projectPath === undefined || folder === plugin.projectPath || folder.startsWith(`${plugin.projectPath}/`)
+}
 
 export type BuiltInPlugin = { id: string; name: string; enabled: boolean }
 
@@ -74,7 +78,7 @@ export async function readPluginList(): Promise<{ installed: InstalledPlugin[]; 
       const details = Array.isArray(entry['errorDetails']) ? entry['errorDetails'].filter(isObject) : []
       const unsatisfied = details.filter((detail) => detail['type'] === 'dependency-version-unsatisfied' && typeof detail['dependency'] === 'string').map((detail) => String(detail['dependency']))
       const version = isObject(manifest) && typeof manifest['version'] === 'string' ? manifest['version'] : String(entry['version'])
-      return { id, name: nameOf(id), version, scope, enabled: entry['enabled'] === true, isLinked: scope === 'session' || checkout !== undefined, installPath, errors, unsatisfied }
+      return { id, name: nameOf(id), version, scope, ...(typeof entry['projectPath'] === 'string' ? { projectPath: entry['projectPath'] } : {}), enabled: entry['enabled'] === true, isLinked: scope === 'session' || checkout !== undefined, installPath, errors, unsatisfied }
     }),
   )
   return { installed, builtIn }

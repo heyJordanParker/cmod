@@ -253,6 +253,22 @@ test('cmod check fails and keeps the cmod dependency when Claude Code can instal
   expect(await dependenciesOf(root)).toEqual([{ name: 'cmod', version: '>=4.3.2' }])
 })
 
+test("cmod check counts only the copies of cmod that load in the mod's folder, so an older copy installed for another project holds back no release", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const elsewhere = { ...cmodAt('4.3.2', 'cmod@cmod', 'local', join(home, 'old-cmod')), projectPath: join(home, 'probe') }
+  const here = { ...cmodAt('4.3.2', 'cmod@cmod', 'local', join(home, 'old-cmod')), projectPath: root }
+  await writeFiles(home, { 'bin/claude': claudeAnswering([cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod')), elsewhere]), '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n', 'cmod/setup/bootstrap.sh': bootstrapOf('4.3.3') })
+  await writeFiles(root, newerCoreMod)
+
+  const passed = await cmod(home, 'check', root)
+  await writeFiles(home, { 'bin/claude': claudeAnswering([cmodAt('4.3.3', 'cmod@cmod', 'user', join(home, 'cmod')), here]) })
+  const failed = await cmod(home, 'check', root)
+
+  expect(passed.stdout).toContain('Wrote the cmod dependency ">=4.3.3"')
+  expect(failed.stdout).toContain('✘ @cmodjs/core 4.3.3 needs cmod 4.3.3, and the newest cmod Claude Code can install here is 4.3.2')
+})
+
 test('cmod check writes the cmod dependency without an update on a machine where Claude Code has no cmod plugin installed', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')

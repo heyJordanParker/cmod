@@ -365,6 +365,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     computer: {
       async sessions(scope, _holding, told) {
+        if (scope['device'] !== undefined && (await deviceNamedBy(scope)) === undefined) throw new RpcError(rpcCodes.notHeld, `This cmod serve runs on another device than ${String(scope['device'])}.`)
         await settled()
         const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const project = typeof scope['project'] === 'string' ? scope['project'] : undefined

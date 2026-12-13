@@ -608,7 +608,15 @@ export function serveConversations({
       throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error
     })
 
+  const listDevice = async (device: string, scope: Request): Promise<SessionData[]> => {
+    const holders = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName && (identity.device?.id === device || identity.device?.name === device))]
+    return firstHolding(holders, ({ peer }) => peer.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope])).catch((error: unknown) => {
+      throw isNotHeld(error) ? new Error(`cmod serve reaches no device ${device}. cmod sessions list lists each session's device.`) : error
+    })
+  }
+
   const listAll = async (scope: Request): Promise<SessionData[]> => {
+    if (typeof scope['device'] === 'string') return listDevice(scope['device'], scope)
     const lists = await Promise.all((await providers()).map((client) => client.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : (report('store', 'Lists no sessions of another sessions provider', error), [])))))
     const seen = new Set<string>()
     return lists.flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id)))
@@ -1263,7 +1271,7 @@ export function serveConversations({
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata']) })
+      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device']) })
       return found.map(asHeld)
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),

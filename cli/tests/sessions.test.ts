@@ -367,6 +367,24 @@ test.concurrent("a Claude Code record that goes away with its process while cmod
   expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout) as { readonly id: string }[]).map((row) => row.id)]).toEqual([0, '', ['staying']])
 })
 
+test.concurrent("cmod sessions list --device lists only that device's sessions, by the name or id cmod device prints, and names a device cmod serve does not reach", async () => {
+  const { home, stop } = await servedSessions({})
+  const procStart = await procStartOf(process.pid)
+  await recordedRunning(home, { '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: 'here', cwd: home, procStart, startedAt: Date.now() }) }, 1)
+  const device = await cmodWith(home, outside, 'device', '--json')
+  if (device.exitCode !== 0) throw new Error(device.stderr)
+  const { id, name } = JSON.parse(device.stdout) as { readonly id: string; readonly name: string }
+
+  const byName = await cmodWith(home, outside, 'sessions', 'list', '--running', '--device', name, '--json')
+  const byId = await cmodWith(home, outside, 'sessions', 'list', '--running', '--device', id, '--json')
+  const elsewhere = await cmodWith(home, outside, 'sessions', 'list', '--running', '--device', 'boat')
+  stop()
+
+  expect([byName.exitCode, byName.stderr, (JSON.parse(byName.stdout) as { readonly id: string }[]).map((row) => row.id)]).toEqual([0, '', ['here']])
+  expect((JSON.parse(byId.stdout) as { readonly id: string }[]).map((row) => row.id)).toEqual(['here'])
+  expect([elsewhere.exitCode, elsewhere.stderr]).toEqual([1, 'cmod sessions: cmod serve reaches no device boat. cmod sessions list lists each session\'s device.\n'])
+})
+
 test.concurrent('a running session lists its process and when its status last changed, from Claude Code\'s record or from what its cmod plugin told', async () => {
   const { home, plugins, stop } = await servedSessions({ told: {} })
   const procStart = await procStartOf(process.pid)

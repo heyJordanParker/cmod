@@ -31,7 +31,7 @@ Options:
           the dependencies Claude Code turned each plugin off for, because they are
           older than the plugin needs`
 
-export type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; folder?: string; dataFolder?: string; services?: readonly string[] }
+export type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; projectPath?: string; folder?: string; dataFolder?: string; services?: readonly string[] }
 
 export async function run(argv: string[]): Promise<number> {
   const { values } = parseArgs({ args: argv, allowPositionals: false, options: { json: { type: 'boolean', default: false } } })
@@ -63,7 +63,7 @@ export async function listRows(): Promise<Row[]> {
   for (const plugin of builtIn) rows.push({ name: plugin.id, version: '', state: plugin.enabled ? 'built into Claude Code' : 'built into Claude Code, disabled', unsatisfied: [] })
   for (const installed of plugins) {
     if (!existsSync(installed.installPath)) {
-      rows.push({ name: installed.id, version: installed.version, state: `${installed.installPath} is missing: run claude plugin update ${installed.id}`, unsatisfied: installed.unsatisfied })
+      rows.push({ name: installed.id, version: installed.version, state: `${installed.installPath} is missing: run claude plugin update ${installed.id}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }) })
       continue
     }
     const root = realpathSync(installed.installPath)
@@ -76,7 +76,7 @@ export async function listRows(): Promise<Row[]> {
     const state = !installed.enabled ? `disabled${errors === '' ? '' : `: ${errors}`}` : errors !== '' ? `Claude Code turned it off: ${errors}` : mod === undefined ? 'enabled' : await setupState(mod)
     const services = mod === undefined ? [] : await serviceNames(mod.name)
     const serving = services.length === 0 ? '' : `, runs ${services.join(' and ')} as a service of this computer`
-    rows.push({ name: installed.id, version: mod?.version ?? installed.version, state: `${origin}${state}${serving}`, unsatisfied: installed.unsatisfied, ...foldersOf(root, mod), ...(services.length === 0 ? {} : { services }) })
+    rows.push({ name: installed.id, version: mod?.version ?? installed.version, state: `${origin}${state}${serving}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }), ...foldersOf(root, mod), ...(services.length === 0 ? {} : { services }) })
   }
   for (const folder of await linkedFolders()) {
     if (!existsSync(`${folder}/.claude-plugin/plugin.json`)) {

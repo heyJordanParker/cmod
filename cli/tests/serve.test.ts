@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { appendFile, utimes } from 'node:fs/promises'
+import { appendFile, rename, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
@@ -155,6 +155,24 @@ test.concurrent('cmod serve exits and takes its socket away when its parent proc
   while (!(await output.read()).done);
 
   expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
+})
+
+test.concurrent('a cmod serve that stops after a newer one took serve.sock leaves the newer one its socket and serve.json, so every command still reaches it', async () => {
+  const home = await temporaryHome()
+  const store = join(home, '.local/share/cmod')
+  const older = startCmod(home, 'serve')
+  await older.waitForOutput('unix:')
+  const newer = Bun.serve({ unix: join(store, 'serve.sock.newer'), fetch: () => new Response('newer') })
+  await rename(join(store, 'serve.sock.newer'), join(store, 'serve.sock'))
+  await writeFiles(home, { '.local/share/cmod/serve.json': JSON.stringify({ url: 'ws://127.0.0.1:1/ui', token: 'newer' }) })
+
+  older.child.kill('SIGTERM')
+  await older.done
+  const answer = await fetch('http://localhost/', { unix: join(store, 'serve.sock') }).then((each) => each.text())
+  await newer.stop(true)
+
+  expect(answer).toBe('newer')
+  expect(JSON.parse(readFileSync(join(store, 'serve.json'), 'utf8'))).toEqual({ url: 'ws://127.0.0.1:1/ui', token: 'newer' })
 })
 
 test.concurrent('cmod harness claude-code exits when cmod serve, its parent, dies before the adapter ever connects, so no adapter outlives its cmod serve', async () => {

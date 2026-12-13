@@ -36,7 +36,7 @@ export const summary = 'Find, read, and drive Claude Code sessions on every devi
 
 const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
 
-export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
+export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--device <name>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
        cmod sessions search <text> [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--subagent <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
        cmod sessions read messages [<session>] [--subagent <id>] [--turn <id>] [--after <id>] [--last <n>] [--around <id> [-C <n>]] [--json]
        cmod sessions read turns [<session>] [--subagent <id>] [--context <n>] [--last <n>] [--json]
@@ -87,7 +87,9 @@ folder's, or --project's, and with --every-project every project's. Each line
 names the device the session runs on, and whether it runs or waits on a dialog.
 --since keeps those active in the last 30m, 6h, 2d, or 1w, or since a date such
 as 2026-10-01, and --running keeps those open in Claude Code now, in every
-project unless --project names one.
+project unless --project names one. --device <name> asks only that device's
+cmod serve, by the name or id cmod device prints, as docker -H asks one daemon,
+so a list of this computer's sessions sends nothing to other devices.
 
 search prints the 50 messages that best match the text, as cass ranks them:
 by BM25, which weighs prompts and replies 3, notes 2, tool calls 1, and any
@@ -396,7 +398,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
     const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
-    const sessions = await ask<SessionData[]>(conversationMethods.sessions, { ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...metadataFilter('list') })
+    const sessions = await ask<SessionData[]>(conversationMethods.sessions, { ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['device'] === undefined ? {} : { device: String(values['device']) }), ...metadataFilter('list') })
     print(sessions, () => sessions.map(sessionLine).join(''))
     return 0
   }

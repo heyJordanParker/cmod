@@ -162,14 +162,17 @@ export async function serve(): Promise<number> {
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const web = webApp({ sessions })
   await mkdir(dirname(socket), { recursive: true })
-  await rm(socket, { force: true })
+  const bound = `${socket}.${process.pid}`
+  await rm(bound, { force: true })
   const server = Bun.serve({
-    unix: socket,
+    unix: bound,
     fetch(request) {
       return answered(sessions.routes, request) ?? answeredOlderPlugin(request) ?? Response.json({ error: `cmod serve has no ${request.method} ${new URL(request.url).pathname}.` }, { status: 404 })
     },
   })
-  await chmod(socket, 0o600)
+  await chmod(bound, 0o600)
+  await rename(bound, socket)
+  const ownSocket = (await stat(socket)).ino
   sessions.startAdapters()
   const apps = serveApps(sessions.routes, await serveToken(), report)
   let api: string | undefined
@@ -231,8 +234,8 @@ export async function serve(): Promise<number> {
     sessions.close()
     await server.stop(true)
     await apps.stop()
-    await rm(socket, { force: true })
-    await rm(serveAppsPath(store), { force: true })
+    if ((await stat(socket).catch(ifMissing(undefined)))?.ino === ownSocket) await rm(socket, { force: true })
+    if (parseServeApps(await readJson(serveAppsPath(store)), serveAppsPath(store))?.url === apps.url) await rm(serveAppsPath(store), { force: true })
     await index.close()
   }
 }
