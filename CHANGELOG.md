@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.5] - 2026-12-13
+
+### Fixed
+
+- `cmod ui` and `cmod terminal` take the start of a session's id, as `cmod sessions` does. With a short id they answered that no such session runs on the computer, even for a running session.
+
 ## [20.17.4] - 2026-12-13
 
 ### Fixed
