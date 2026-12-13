@@ -667,7 +667,8 @@ test('cmod list shows the cmod plugin ready when the cmod program is its version
 
   const current = await cmod(home, 'list')
 
-  expect(current.stdout).toBe(`NAME       VERSION  STATE\ncmod@cmod  ${cmodVersion.padEnd(7)}  ready\n`)
+  const width = Math.max('VERSION'.length, cmodVersion.length)
+  expect(current.stdout).toBe(`NAME       ${'VERSION'.padEnd(width)}  STATE\ncmod@cmod  ${cmodVersion.padEnd(width)}  ready\n`)
 
   await writeFiles(join(home, 'plugins/cmod'), cmodPluginAt('0.0.1'))
 

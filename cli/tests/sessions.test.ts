@@ -84,6 +84,7 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
     },
   })
   await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/old.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', sessionId: 'old', timestamp: '2026-11-20T10:00:00.000Z', cwd: home, origin: { kind: 'human' }, message: { role: 'user', content: 'Rename the tree pane' } })}\n` })
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/planner.jsonl`]: `${JSON.stringify({ type: 'agent-setting', agentSetting: 'cto', sessionId: 'planner' })}\n` })
   const nextMailChange = await serveChanges(home).listen('cmod/Sessions', { session: 'worker', part: 'mail' })
   const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
 
@@ -123,8 +124,8 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   ])
   expect(acted).toEqual([
     ['worker', 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }],
-    ['worker', 'send', { type: 'note', text: '<cmod-message from="planner" title="planner" reply="cmod sessions send planner --reply-to 2">\nTests pass.\n</cmod-message>' }],
-    ['worker', 'send', { type: 'prompt', text: '<cmod-message from="planner" title="planner" reply="cmod sessions send planner --reply-to 3" reply-to="1">\nMerged.\n</cmod-message>' }],
+    ['worker', 'send', { type: 'note', text: '<cmod-message from="planner" title="planner" agent="cto" reply="cmod sessions send planner --reply-to 2">\nTests pass.\n</cmod-message>' }],
+    ['worker', 'send', { type: 'prompt', text: '<cmod-message from="planner" title="planner" agent="cto" reply="cmod sessions send planner --reply-to 3" reply-to="1">\nMerged.\n</cmod-message>' }],
     ['stalled', 'send', { type: 'prompt', text: '<cmod-message id="4">\nGo on\n</cmod-message>' }],
     ['worker', 'abort', {}],
     ['worker', 'end', null],

@@ -510,7 +510,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const replyTo = values['reply-to'] === undefined ? {} : { replyTo: countOf('--reply-to', String(values['reply-to'])) }
     const session = await resolved(given)
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
-    const from = own === undefined ? {} : { from: { session: own, title: (await ask<SessionData>(conversationMethods.session, { session: own })).title } }
+    const sender = own === undefined ? undefined : await ask<SessionData>(conversationMethods.session, { session: own })
+    const from = own === undefined || sender === undefined ? {} : { from: { session: own, title: sender.title, ...(sender.agentType === undefined ? {} : { agentType: sender.agentType }) } }
     const type = values['note'] === true ? Note : Prompt
     const receipt = (await act(session, 'send', { type, text, ...from, ...replyTo })) as SendReceipt | null
     const arrival = reached === undefined ? undefined : arrivalOf(reached, type, receipt?.isConnected)
