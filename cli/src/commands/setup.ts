@@ -81,7 +81,7 @@ async function copyToSetUp(folder: string): Promise<Plugin> {
   const copies = await listPlugins()
   const root = installedOf(copies, given.name)
   if (root !== undefined) return readPlugin(root)
-  return copies.some((copy) => copy.name === given.name && copy.scope === 'session') ? { ...given, steps: { ...given.steps, hotkeys: {} } } : given
+  return given.steps.hotkeys === undefined ? given : { ...given, steps: { ...given.steps, hotkeys: {} } }
 }
 
 export async function installedCopyOf(name: string): Promise<string | undefined> {

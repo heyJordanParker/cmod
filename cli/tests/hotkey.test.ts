@@ -20,6 +20,7 @@ async function createHotkeysMod(home: string, hotkeys: Record<string, unknown>):
     '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
     'package.json': JSON.stringify({ name: 'demo', cmod: { hotkeys } }),
   })
+  await writeFiles(home, { 'bin/claude': claudeAnswering([{ id: 'demo@demo', version: '0.1.0', scope: 'user', enabled: true, installPath: root }]) })
   return root
 }
 
@@ -49,6 +50,18 @@ test('setup of a mod Claude Code loads only from --plugin-dir binds none of its 
   const root = await createHotkeysMod(home, { review })
   const before = '{ "bindings": [{ "context": "Chat", "bindings": { "ctrl+k": "chat:clearInput" } }] }\n'
   await writeFiles(home, { '.claude/keybindings.json': before, 'bin/claude': claudeAnswering([{ id: 'demo@inline', version: '0.1.0', scope: 'session', enabled: true, installPath: root }]) })
+
+  const result = await cmod(home, 'setup', root, '--events')
+
+  expect(result.stdout).toBe('done demo 0.1.0\n')
+  expect(await readFile(keybindings(home), 'utf8')).toBe(before)
+})
+
+test('setup of a folder Claude Code does not list binds none of its hotkeys, because no session loads it', async () => {
+  const home = await temporaryHome()
+  const root = await createHotkeysMod(home, { review })
+  const before = '{ "bindings": [{ "context": "Chat", "bindings": { "ctrl+k": "chat:clearInput" } }] }\n'
+  await writeFiles(home, { '.claude/keybindings.json': before, 'bin/claude': claudeAnswering([]) })
 
   const result = await cmod(home, 'setup', root, '--events')
 

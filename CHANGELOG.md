@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.14] - 2026-12-13
+
+### Fixed
+
+- A `mod.state` write that waited on another Claude Code's store lock no longer lands over a newer value another session wrote meanwhile. The waiting write is dropped, and the other session's value stands.
+- A `mod.state` write the store still refuses when the session ends leaves a `Could not keep state.<key>` failure in the Log, instead of vanishing.
+- `cmod setup` of a folder Claude Code does not list as installed binds none of the mod's hotkeys, because no session loads that folder and `keybindings.json` outlives it. `cmod link` and `cmod install` bind them.
+
 ## [20.17.13] - 2026-12-13
 
 ### Fixed

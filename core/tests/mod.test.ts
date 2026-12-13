@@ -2550,32 +2550,64 @@ test('setting mod.state.global to the value another session already stored write
   expect([fake.store.get('demo.checkedAt'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.checkedAt')).length]).toEqual([[1, 2], 0])
 })
 
-test('a mod.state.global write that meets a held store lock is written again later with the newest value, and reports no failure', async () => {
+async function stateOnHeldStore(refusals: number) {
   let held: Mod<{ global: { count: number } }> | undefined
   const lifecycle = createLifecycle(defineMod({ name: 'demo', state: { global: { count: 0 } }, setup: (mod) => void (held = mod) }))
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  let refusals = 2
+  let left = refusals
   const set = fake.claude.store.set
-  const lockHeldTwice: Claude['store']['set'] = async (key, value) => {
-    if (key !== 'demo.count' || refusals === 0) return set(key, value)
-    refusals -= 1
+  const lockHeld: Claude['store']['set'] = async (key, value) => {
+    if (key !== 'demo.count' || left === 0) return set(key, value)
+    left -= 1
     throw new Error('demo: $.store.set failed: Lock file is already being held')
   }
   const later: (() => void)[] = []
   const after: Claude['clock']['after'] = (ms, run) => (ms === writebackMs ? (later.push(run), { cancel: () => undefined }) : fake.claude.clock.after(ms, run))
-  await lifecycle.start({ ...fake.claude, store: { ...fake.claude.store, set: lockHeldTwice }, clock: { ...fake.claude.clock, after } }, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
-
+  await lifecycle.start({ ...fake.claude, store: { ...fake.claude.store, set: lockHeld }, clock: { ...fake.claude.clock, after } }, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   if (held === undefined) throw new Error('demo did not set up')
-  held.state.global.count = 1
-  await fake.settle()
-  held.state.global.count = 2
-  await fake.settle()
-  while (later.length > 0) {
-    later.shift()?.()
-    await fake.settle()
+  const mod = held
+  const writeBack = async () => {
+    while (later.length > 0) {
+      later.shift()?.()
+      await fake.settle()
+    }
   }
+  const reports = () => fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.count')).length
+  return { mod, fake, lifecycle, writeBack, reports }
+}
 
-  expect([fake.store.get('demo.count'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.count')).length]).toEqual([2, 0])
+test('a mod.state.global write that meets a held store lock is written again later with the newest value, and reports no failure', async () => {
+  const { mod, fake, writeBack, reports } = await stateOnHeldStore(2)
+
+  mod.state.global.count = 1
+  await fake.settle()
+  mod.state.global.count = 2
+  await fake.settle()
+  await writeBack()
+
+  expect([fake.store.get('demo.count'), reports()]).toEqual([2, 0])
+})
+
+test("a refused mod.state.global write that another session's later write overtook stays unwritten, so the other session's value stands", async () => {
+  const { mod, fake, writeBack, reports } = await stateOnHeldStore(1)
+
+  mod.state.global.count = 1
+  await fake.settle()
+  fake.store.set('demo.count', 2)
+  await writeBack()
+
+  expect([fake.store.get('demo.count'), reports()]).toEqual([2, 0])
+})
+
+test('a mod.state.global write the store still refuses when the session ends leaves a Could not keep failure in the Log', async () => {
+  const { mod, fake, lifecycle, reports } = await stateOnHeldStore(5)
+
+  mod.state.global.count = 1
+  await fake.settle()
+  await lifecycle.route('classic.SessionEnd', { hook_event_name: 'SessionEnd', session_id: 'test-session', transcript_path: '', cwd: '/test', reason: 'logout' } as never, async () => ({}))
+  await fake.settle()
+
+  expect([fake.store.get('demo.count'), reports()]).toEqual([undefined, 1])
 })
 
 test("a mod's beforeSend sees the mail its session sends and answers the from it goes out with, and its matcher keeps other recipients' mail as written", async () => {

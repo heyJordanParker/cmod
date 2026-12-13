@@ -28,6 +28,7 @@ export type ModState<State extends object> = {
   load(): Promise<void>
   moveTo(root: string): Promise<void>
   switchSession(session: string, source: ClassicHookInputs['SessionStart']['source'], transcript: string): Promise<void>
+  end(): Promise<void>
 }
 
 const lifetimes: readonly Lifetime[] = ['memory', 'session', 'project', 'global']
@@ -44,6 +45,10 @@ export function onStateChange(state: object, listener: () => void): Subscription
 }
 
 export const writebackMs = 5000
+
+const unread = Symbol('unread')
+
+type Seen = { value: unknown }
 
 export function sessionKeyOf(name: string, key: string, session: string): string {
   return `${name}.${key}.sessions.${session}`
@@ -86,10 +91,13 @@ export function createState<State extends object>({ name, initial, session, root
 
   const read = (lifetime: SavedLifetime, key: string, owner: string) => claude.store.get(storeKey(lifetime, key, owner))
 
-  const write = async (lifetime: SavedLifetime, key: string, value: unknown, owner: string) => {
+  const write = async (lifetime: SavedLifetime, key: string, value: unknown, owner: string, seen: Seen) => {
+    const stored = storeKey(lifetime, key, owner)
+    const before = await claude.store.get(stored)
+    if (seen.value !== unread && JSON.stringify(before) !== JSON.stringify(seen.value)) return
+    seen.value = before
     if (lifetime !== 'project') {
-      const stored = storeKey(lifetime, key, owner)
-      if (JSON.stringify(await claude.store.get(stored)) === JSON.stringify(value)) return
+      if (JSON.stringify(before) === JSON.stringify(value)) return
       return claude.store.set(stored, value)
     }
     await claude.store.delete(storeKey(lifetime, key, owner))
@@ -98,24 +106,28 @@ export function createState<State extends object>({ name, initial, session, root
     for (const oldest of owners.slice(0, -keptProjects)) await claude.store.delete(oldest)
   }
 
-  const unwritten = new Map<string, { readonly lifetime: SavedLifetime; readonly key: string; readonly value: unknown; readonly owner: string }>()
+  const unwritten = new Map<string, { readonly lifetime: SavedLifetime; readonly key: string; readonly value: unknown; readonly owner: string; readonly seen: unknown }>()
   let isWritebackDue = false
+  let isEnding = false
 
   const writeBack = () => {
     isWritebackDue = false
-    for (const { lifetime, key, value, owner } of unwritten.values()) keep(lifetime, key, value, owner)
+    for (const { lifetime, key, value, owner, seen } of unwritten.values()) void keep(lifetime, key, value, owner, seen)
   }
 
-  const keep = (lifetime: SavedLifetime, key: string, value: unknown, owner: string) => {
+  const keep = (lifetime: SavedLifetime, key: string, value: unknown, owner: string, seenBefore: unknown) => {
     const stored = storeKey(lifetime, key, owner)
-    void inTurn(() => write(lifetime, key, value, owner)).then(
+    const seen: Seen = { value: seenBefore }
+    return inTurn(() => write(lifetime, key, value, owner, seen)).then(
       () => void unwritten.delete(stored),
       (error: unknown) => {
-        if (!messageOf(error).includes(heldLock)) {
+        const failed = (cause: unknown) => {
           unwritten.delete(stored)
-          return report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error })
+          report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error: cause })
         }
-        unwritten.set(stored, { lifetime, key, value, owner })
+        if (!messageOf(error).includes(heldLock)) return failed(error)
+        if (isEnding) return failed(new Error(`Another Claude Code held the store's lock until this session ended: ${messageOf(error)}`))
+        unwritten.set(stored, { lifetime, key, value, owner, seen: unwritten.get(stored)?.seen ?? seen.value })
         if (isWritebackDue) return
         isWritebackDue = true
         claude.clock.after(writebackMs, writeBack)
@@ -156,7 +168,7 @@ export function createState<State extends object>({ name, initial, session, root
   const copySession = async (from: string, to: string) => {
     for (const key of Object.keys(declared.session)) {
       const saved = await read('session', key, from)
-      if (saved !== undefined) await write('session', key, saved, to)
+      if (saved !== undefined) await write('session', key, saved, to, { value: unread })
     }
   }
 
@@ -175,7 +187,7 @@ export function createState<State extends object>({ name, initial, session, root
         target[key] = frozen(name, `${lifetime}.${key}`, value)
         if (lifetime !== 'memory') {
           const owner = lifetime === 'project' ? projectRoot : sessionId
-          keep(lifetime, key, value, owner)
+          void keep(lifetime, key, value, owner, unread)
         }
         changed(`${lifetime}.${key}`)
         return true
@@ -209,6 +221,11 @@ export function createState<State extends object>({ name, initial, session, root
         if (source === 'fork') await copySession(sessionId, nextSession)
         return loadGroups(['memory', 'session'], { root: projectRoot, session: nextSession })
       }),
+    async end() {
+      isEnding = true
+      await Promise.all([...unwritten.values()].map(({ lifetime, key, value, owner, seen }) => keep(lifetime, key, value, owner, seen)))
+      isEnding = false
+    },
   }
 }
 

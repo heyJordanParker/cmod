@@ -1196,6 +1196,10 @@ async function createMod<State extends object, Declared extends Options>(definit
     })
     return next(e)
   })
+  router.add('classic.SessionEnd', async (e, next) => {
+    await modState.end()
+    return next(e)
+  })
   router.add('classic.UserPromptSubmit', async (e, next) => {
     staleCwd = undefined
     await followSession()
