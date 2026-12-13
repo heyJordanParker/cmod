@@ -159,8 +159,9 @@ the message, without waiting on the session. Inside Claude Code the mail goes
 from this session, and a running session on this computer takes it at its next
 tool call, as Claude Code's own message between sessions, which it answers with
 SendMessage. Any other session takes it as soon as no turn runs, labelled with
-the sender's id and title and the command that answers it, which --reply-to
-<mail> sends. read mail shows when a session took it. A session whose cmod
+the sender's id, title, and agent and the command that answers it, which
+--reply-to <mail> sends. The receiver sees your session's title and agent on
+every message, so never sign it; rename your session to go by another name. read mail shows when a session took it. A session whose cmod
 plugin does not reach cmod serve, as when Claude Code turns its mods off after
 its hooks worker crashes, gets it once the session is resumed, even after a
 restart. A session that ended resumes on the prompt, unless it ran headless, as

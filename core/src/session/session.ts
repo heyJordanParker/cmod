@@ -167,6 +167,7 @@ export type Mail = {
   readonly from?: SessionId
   readonly sender?: SessionId
   readonly fromTitle?: string
+  readonly fromAgent?: string
   readonly caller?: string
   readonly type: typeof Prompt | typeof Note
   readonly text: string

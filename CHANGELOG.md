@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.9] - 2026-12-13
+
+### Added
+
+- A prompt another mod delivers draws in the transcript as one row, the mod's badge then the prompt's first line, as a message from another session draws. A mod gives its badge an icon and a color with `"icon"` and `"color"` in its `package.json` `"cmod"`.
+- A message's header names the sender's agent beside its session title, as `agent="cto"`, and names a session with no title by the start of its id. A mail keeps the agent as `fromAgent`, which `cmod sessions read mail` shows.
+
+### Changed
+
+- The sessions rule and `cmod sessions send --help` tell a sender that the receiver sees its title and agent on every message, so a message carries no "From <name>." line.
+
 ## [20.17.8] - 2026-12-13
 
 ### Fixed

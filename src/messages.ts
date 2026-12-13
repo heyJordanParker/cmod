@@ -1,12 +1,17 @@
-import { Prompt, sessions, type Mod } from '../node_modules/@cmodjs/core/mod.js'
+import { fs, Prompt, sessions, type Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { cmodPluginName } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { Badge } from '../node_modules/@cmodjs/core/ui/components.js'
 import { Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { agentBadge, agentLook, type AgentLook } from './agents.js'
-import { configRootOf } from './settings.js'
+import { iconNamed } from './icons.js'
+import { configRootOf, storeOf } from './settings.js'
 
-export type MessagesState = { readonly memory: { senders: Readonly<Record<string, AgentLook | null>> } }
+export type ModLook = { readonly icon?: string; readonly color?: string }
 
-export const messagesMemory: MessagesState['memory'] = { senders: {} }
+export type MessagesState = { readonly memory: { senders: Readonly<Record<string, AgentLook | null>>; mods: Readonly<Record<string, ModLook>> } }
+
+export const messagesMemory: MessagesState['memory'] = { senders: {}, mods: {} }
 
 const peerKinds: ReadonlySet<string> = new Set(['peer', 'peer-send-message'])
 
@@ -37,6 +42,27 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
     return known ?? null
   }
 
+  const readMods = new Set<string>()
+  const modLookOf = (name: string): ModLook | undefined => {
+    const known = mod.state.memory.mods[name]
+    if (known !== undefined || readMods.has(name)) return known
+    readMods.add(name)
+    void (async () => {
+      const record = JSON.parse(await fs.read(`${await storeOf(mod)}/records/${name}.json`).catch(ifMissing('null'))) as { readonly root?: unknown } | null
+      const manifest = typeof record?.root === 'string' ? (JSON.parse(await fs.read(`${record.root}/package.json`).catch(ifMissing('{}'))) as { readonly cmod?: { readonly icon?: unknown; readonly color?: unknown } }) : {}
+      const { icon, color } = manifest.cmod ?? {}
+      mod.state.memory.mods = { ...mod.state.memory.mods, [name]: { ...(typeof icon === 'string' ? { icon } : {}), ...(typeof color === 'string' ? { color } : {}) } }
+    })().catch((error: unknown) => mod.log(`cmod read no look of ${name}, so its prompts draw with a plain badge: ${String(error)}`))
+    return undefined
+  }
+
+  const modRow = (name: string, snippet: string) => {
+    const look = modLookOf(name) ?? {}
+    const glyph = iconNamed(look.icon)
+    const badge = Badge({ ...(look.color === undefined ? {} : { color: look.color }), children: glyph === undefined ? name : `${glyph} ${name}` })
+    return Text({ wrap: 'truncate-end', children: [badge, ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
+  }
+
   const row = (name: string, snippet: string) => {
     const sender = senderOf(name)
     const badge = sender === null ? [] : [agentBadge(sender), Text({ children: ' ' })]
@@ -49,6 +75,7 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
       if (isExpanded) return Default({})
       const mail = origin.kind === 'plugin' && origin.name === cmodPluginName ? mailLine.exec(text) : null
       if (mail !== null) return row(mail[2] ?? mail[3] ?? `Message ${mail[1] ?? ''}`, mail[4] ?? '')
+      if (origin.kind === 'plugin' && origin.name !== cmodPluginName) return modRow(origin.name, snippetOf(text))
       if (from === undefined || !peerKinds.has(origin.kind)) return Default({})
       return row(from.name, snippetOf(text))
     },

@@ -986,7 +986,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
 
@@ -1089,6 +1089,9 @@ pragma user_version = 14;`
 const mailWaiting = `create index queue_waiting on queue (session) where deliveredAt is null and failure is null;
 pragma user_version = 15;`
 
+const mailAgents = `alter table queue add column fromAgent text;
+pragma user_version = 16;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1160,12 +1163,13 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 12) db.transaction(() => db.exec(mailSenders))()
   if (version() === 13) db.transaction(() => db.exec(mailReaders))()
   if (version() === 14) db.transaction(() => db.exec(mailWaiting))()
+  if (version() === 15) db.transaction(() => db.exec(mailAgents))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
       db
-        .query('insert into queue (session, "from", fromTitle, sender, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
+        .query('insert into queue (session, "from", fromTitle, fromAgent, sender, caller, type, text, replyTo, asUser, sentAt, task) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
     )
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
   const render = (mail: MailId) => {
@@ -1196,6 +1200,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       to: via[0] ?? SessionId.parse(row.session),
       ...(row.from === null ? {} : { from: SessionId.parse(row.from) }),
       ...(row.fromTitle === null ? {} : { fromTitle: row.fromTitle }),
+      ...(row.fromAgent === null ? {} : { fromAgent: row.fromAgent }),
       ...(row.sender === null ? {} : { sender: SessionId.parse(row.sender) }),
       ...(row.caller === null ? {} : { caller: row.caller }),
       type: row.type,

@@ -1842,6 +1842,32 @@ test('cmod serve acts on no session it does not hold while another device runs i
 
 const planner = { session: SessionId.parse('4b1e9c2a-7d3f-4e15-9a0b-2c6d8e1f3a57'), title: 'Plan the release' }
 
+async function deliveredFrom(from: { readonly session: SessionId; readonly title: string; readonly agentType?: string }): Promise<unknown[]> {
+  const watched = watchedMail()
+  const { fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  let taking = () => undefined as void
+  const asked = new Promise<void>((resolve) => (taking = resolve))
+  const worker = heldBy(fetch, 'worker', () => {
+    taking()
+    return null
+  })
+  await worker.hold()
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from })
+  await asked
+  await app.close()
+  return worker.acted
+}
+
+test("a mail's header names its sender's agent beside its session name, as the person sees it in the drawn row", async () => {
+  expect(await deliveredFrom({ ...planner, agentType: 'cto' })).toEqual([['send', { type: 'prompt', text: `<cmod-message from="${planner.session}" title="Plan the release" agent="cto" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nRerun the deploy\n</cmod-message>` }]])
+})
+
+test("a mail from a session that runs no agent type carries no agent in its header", async () => {
+  expect(await deliveredFrom(planner)).toEqual([['send', { type: 'prompt', text: `<cmod-message from="${planner.session}" title="Plan the release" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nRerun the deploy\n</cmod-message>` }]])
+})
+
+
 const unsigned = (id: number, text: string) => `<cmod-message id="${id}">\n${text}\n</cmod-message>`
 const fromPlanner = (id: number, text: string) => `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to ${id}">\n${text}\n</cmod-message>`
 
@@ -2156,7 +2182,7 @@ test("a beforeSend answer of the sending session's mods sets the mail's from and
 
   expect(askedOf(worker)).toEqual([expect.not.objectContaining({ sender: expect.anything() })])
   expect(askedOf(worker)).toMatchObject([{ session: 'worker', to: 'worker', from: 'orchestrator', text: 'The deploy is green.' }])
-  expect(actedOf(worker)[1]).toEqual(['send', { type: 'prompt', text: '<cmod-message from="orchestrator" reply="cmod sessions send orchestr --reply-to 1">\nThe deploy is green.\n</cmod-message>' }])
+  expect(actedOf(worker)[1]).toEqual(['send', { type: 'prompt', text: '<cmod-message from="orchestrator" title="orchestr" reply="cmod sessions send orchestr --reply-to 1">\nThe deploy is green.\n</cmod-message>' }])
   expect((await mailOf('worker')).map((mail) => [mail['from'], mail['sender']])).toEqual([['orchestrator', undefined]])
   expect((await mailOf('orchestrator')).map((mail) => [mail['from'], mail['sender']])).toEqual([['orchestrator', planner.session]])
   expect((await mailOf(planner.session)).map((mail) => [mail['to'], mail['sender']])).toEqual([['worker', planner.session]])
@@ -2601,7 +2627,7 @@ test('a session resumed after it took its mail gets none of that mail again at i
   serve.close()
 })
 
-test('a send from a session with no title labels the mail without a title attribute', async () => {
+test('a send from a session with no title names its sender by the first 8 characters of its id', async () => {
   const watched = watchedMail()
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
@@ -2611,7 +2637,7 @@ test('a send from a session with no title labels the mail without a title attrib
   await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: { session: planner.session, title: '' } })
   await watched.deliveredTimes(1)
 
-  expect(worker.acted).toEqual([['send', { type: 'prompt', text: `<cmod-message from="${planner.session}" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nRerun the deploy\n</cmod-message>` }]])
+  expect(worker.acted).toEqual([['send', { type: 'prompt', text: `<cmod-message from="${planner.session}" title="4b1e9c2a" reply="cmod sessions send 4b1e9c2a --reply-to 1">\nRerun the deploy\n</cmod-message>` }]])
   await app.close()
   await worker.plugin.close()
   serve.close()

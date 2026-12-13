@@ -81,6 +81,16 @@ Claude Code reads rules without `paths` only as a session starts. So when cmod l
 
 The `Installed` toast lists the rules, as in `Adds 2 rules: sql and tests.`
 
+## The mod's badge
+
+A prompt the mod delivers with `sessions.current.send({ type: Prompt, text })` draws in the transcript as one row: the mod's badge, then the prompt's first line, as a message from another session draws. Pressing the row shows the whole prompt. The badge holds the mod's name, with an icon and a color the mod declares in its `package.json` `"cmod"`, as a VS Code extension declares its `icon` and `galleryBanner.color`:
+
+```json
+{ "cmod": { "icon": "check", "color": "cyan" } }
+```
+
+`icon` names one of the icons an `<icon>` tag takes in a reply, such as `check`, `bolt`, or `rocket`, drawn with the terminal's Nerd Font or as its plain symbol. `color` is a color a `Badge` takes. A mod that declares neither draws its name in a plain badge.
+
 ## Release notes
 
 A mod's `CHANGELOG.md`, at its root, holds what changed in each version, written for the people who use it. It follows the Keep a Changelog format: an `## [Unreleased]` section for what is not released yet, then one `## [<version>] - <date>` section per release, newest first, with its entries under `### Added`, `### Changed`, `### Removed`, and `### Fixed`. A breaking change goes under Changed or Removed, and raises the major version.

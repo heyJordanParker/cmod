@@ -1454,14 +1454,17 @@ export function routeSessions({
       throw new Error(`a beforeSend listener of session ${registration.session} refused the mail: ${answer['refuse']}`)
     }
     const from = SessionId.is(answer['from']) && answer['from'] !== written.from ? answer['from'] : undefined
-    const { fromTitle: writtenTitle, ...rest } = written
-    const fromTitle = from === undefined ? writtenTitle : (await computer.session(from, registeredSession, toldAt()))?.title
+    const { fromTitle: writtenTitle, fromAgent: writtenAgent, ...rest } = written
+    const fromSession = from === undefined ? undefined : await computer.session(from, registeredSession, toldAt())
+    const fromTitle = from === undefined ? writtenTitle : fromSession?.title
+    const fromAgent = from === undefined ? writtenAgent : fromSession?.agentType
     return {
       ...rest,
       ...(typeof answer['text'] === 'string' ? { text: answer['text'] } : {}),
       ...(answer['type'] === Prompt || answer['type'] === Note ? { type: answer['type'] } : {}),
       ...(from === undefined ? {} : { from, sender: registration.session }),
       ...(fromTitle === undefined ? {} : { fromTitle }),
+      ...(fromAgent === undefined ? {} : { fromAgent }),
     }
   }
 
@@ -1811,7 +1814,7 @@ export function routeSessions({
   }
 }
 
-type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'sender' | 'replyTo' | 'asUser'>
+type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser'>
 
 export function mailSeenBy(mail: Mail, session: SessionId): Mail {
   return mail.sender === undefined || session === mail.sender || session === mail.from ? mail : (Object.fromEntries(Object.entries(mail).filter(([key]) => key !== 'sender')) as Mail)
@@ -1821,9 +1824,9 @@ function sentMail(input: unknown): SentMail {
   const { type, text, from, replyTo, as } = (isObject(input) ? input : {}) as Readonly<Record<string, unknown>>
   if (type !== Prompt && type !== Note) throw new RpcError(rpcCodes.invalidParams, `send takes a type, ${Prompt} or ${Note}.`)
   if (typeof text !== 'string' || text.trim() === '') throw new RpcError(rpcCodes.invalidParams, 'send needs text.')
-  if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string')) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title }, the session that sends it.')
+  if (from !== undefined && !(isObject(from) && SessionId.is(from['session']) && typeof from['title'] === 'string' && (from['agentType'] === undefined || typeof from['agentType'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, 'send takes from as { session, title, agentType? }, the session that sends it.')
   if (replyTo !== undefined && !MailId.is(replyTo)) throw new RpcError(rpcCodes.invalidParams, 'send takes replyTo as the id of the mail it answers.')
-  return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), asUser: as === Person }
+  return { type, text, ...(isObject(from) && SessionId.is(from['session']) ? { from: from['session'], fromTitle: String(from['title']), ...(typeof from['agentType'] === 'string' && from['agentType'] !== '' ? { fromAgent: from['agentType'] } : {}) } : {}), ...(MailId.is(replyTo) ? { replyTo } : {}), asUser: as === Person }
 }
 
 export const wakeBytes = 16_384
@@ -1893,8 +1896,9 @@ function labelledText(mail: Mail): string {
   if (mail.from === undefined) return mail.asUser || mail.type !== Prompt || mail.text.startsWith(`<${mailTag} `) ? mail.text : `<${mailTag} id="${mail.id}">\n${mail.text}\n</${mailTag}>`
   const quoted = (value: string) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   const replyTo = mail.replyTo === undefined ? '' : ` reply-to="${mail.replyTo}"`
-  const title = mail.fromTitle === undefined || mail.fromTitle === '' ? '' : ` title="${quoted(mail.fromTitle)}"`
-  return `<${mailTag} from="${quoted(mail.from)}"${title} reply="cmod sessions send ${quoted(mail.from.slice(0, 8))} --reply-to ${mail.id}"${replyTo}>\n${mail.text}\n</${mailTag}>`
+  const title = ` title="${quoted(mail.fromTitle === undefined || mail.fromTitle === '' ? mail.from.slice(0, 8) : mail.fromTitle)}"`
+  const agent = mail.fromAgent === undefined ? '' : ` agent="${quoted(mail.fromAgent)}"`
+  return `<${mailTag} from="${quoted(mail.from)}"${title}${agent} reply="cmod sessions send ${quoted(mail.from.slice(0, 8))} --reply-to ${mail.id}"${replyTo}>\n${mail.text}\n</${mailTag}>`
 }
 
 export function mailLineOf(text: string): string | undefined {

@@ -1407,7 +1407,8 @@ export function serveConversations({
 
   const fromHere = async (input: unknown): Promise<unknown> => {
     if (!isObject(input) || input['as'] !== Session || input['from'] !== undefined) return input
-    return { ...input, from: { session, title: (await sessionNamed(session)).title } }
+    const sender = await sessionNamed(session)
+    return { ...input, from: { session, title: sender.title, ...(sender.agentType === undefined ? {} : { agentType: sender.agentType }) } }
   }
 
   return {

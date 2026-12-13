@@ -3003,6 +3003,21 @@ test("a message cmod delivers draws as the same one line: the sender's agent as 
   expect(await tested.lines(Prompt, { ...mail, text: 'Message 17881: the deploy bounced' } as never)).toEqual(['Message 17881 · the deploy bounced'])
 })
 
+test("a prompt another mod delivers draws as the same one line: the mod's badge with its icon in its color, and the prompt's first line", async () => {
+  const tested = testMod(cmodPlugin, {
+    state: bound,
+    files: {
+      [`${store}/records/inbox.json`]: JSON.stringify({ name: 'inbox', version: '1.0.0', root: '/plugins/inbox', installedAt: '', scriptsSha256: '', uninstall: null, program: null, keys: {} }),
+      '/plugins/inbox/package.json': JSON.stringify({ cmod: { icon: 'check', color: 'cyan' } }),
+    },
+  })
+  const prompt = { text: 'Inbox: the user approved the proposal "Badge icons".\n\nBuild it now.', origin: { kind: 'plugin', name: 'inbox' }, isExpanded: false } as const
+  await tested.lines(Prompt, prompt as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, prompt as never)).toEqual([' ✓ inbox  · Inbox: the user approved the proposal "Badge icons".'])
+})
+
 test("a sender cmod finds no agent for draws with no badge, and the person's own prompt draws as Claude Code draws it", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const { agentType: _agentType, ...plain } = auditor

@@ -5,6 +5,10 @@ Claude Code sessions, this one and every other, on this computer and on each dev
 A `<cmod-message>` is a message from another session or a script. Answer one that names a `reply` with that command, and answer a `<cross-session-message from="<id>">` with `cmod sessions send <id>`, and answer a `<board-event>` in its thread with `cmod board reply <its message id>`.
 Never: read or parse the transcripts in `~/.claude/projects` yourself.
 
+### Send a message with no signature
+The receiver sees your session's title and agent on every message you send. To go by another name, rename your session with `cmod sessions update --title <name>`.
+Never: open a message with "From <name>.".
+
 ### Change cmod and its mods yourself
 `cmod ui draw <session> <mod> <id>` prints any view, Settings included, with a number on each control, and `cmod ui press <session> <number>` presses it, as the person's click does.
 Never: send the person to Settings, ask them to edit a cmod or mod file by hand, or ask them to press a control you can press.

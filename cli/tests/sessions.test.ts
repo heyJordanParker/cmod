@@ -123,8 +123,8 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
   ])
   expect(acted).toEqual([
     ['worker', 'send', { type: 'prompt', text: '<cmod-message id="1">\nRerun the deploy\n</cmod-message>' }],
-    ['worker', 'send', { type: 'note', text: '<cmod-message from="planner" reply="cmod sessions send planner --reply-to 2">\nTests pass.\n</cmod-message>' }],
-    ['worker', 'send', { type: 'prompt', text: '<cmod-message from="planner" reply="cmod sessions send planner --reply-to 3" reply-to="1">\nMerged.\n</cmod-message>' }],
+    ['worker', 'send', { type: 'note', text: '<cmod-message from="planner" title="planner" reply="cmod sessions send planner --reply-to 2">\nTests pass.\n</cmod-message>' }],
+    ['worker', 'send', { type: 'prompt', text: '<cmod-message from="planner" title="planner" reply="cmod sessions send planner --reply-to 3" reply-to="1">\nMerged.\n</cmod-message>' }],
     ['stalled', 'send', { type: 'prompt', text: '<cmod-message id="4">\nGo on\n</cmod-message>' }],
     ['worker', 'abort', {}],
     ['worker', 'end', null],
