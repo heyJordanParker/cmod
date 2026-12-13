@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.0] - 2026-12-13
+
+### Fixed
+
+- A cmod serve that stops after a newer one started no longer deletes the newer one's `serve.sock` and `serve.json`, which left every `cmod` command failing until the service restarted. Bun removes a server's socket path at its stop even after another server bound it, so cmod serve now binds its socket under its own name and renames it into place.
+- `cmod check` counts only the copies of cmod that load in the mod's folder, so an older copy installed for another project no longer holds a release back. cmod serve's plugin check also leaves copies installed for one project alone.
+
+### Added
+
+- `cmod sessions list --device <name>` asks only that device's cmod serve, as `docker -H` asks one daemon, so an app lists this computer's sessions with no call to other devices.
+
 ## [20.14.0] - 2026-12-13
 
 ### Fixed

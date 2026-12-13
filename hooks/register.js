@@ -535,7 +535,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.14.0";
+var coreVersion = "20.15.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6086,7 +6086,15 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   const read = async (id, part, options = {}) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.read`, [id, part, { project: project(), ...options }])).catch((error) => {
     throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error;
   });
+  const listDevice = async (device, scope) => {
+    const holders = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName && (identity.device?.id === device || identity.device?.name === device))];
+    return firstHolding(holders, ({ peer }) => peer.request(`${sessionsInterface}.sessions`, [scope])).catch((error) => {
+      throw isNotHeld(error) ? new Error(`cmod serve reaches no device ${device}. cmod sessions list lists each session's device.`) : error;
+    });
+  };
   const listAll = async (scope) => {
+    if (typeof scope["device"] === "string")
+      return listDevice(scope["device"], scope);
     const lists = await Promise.all((await providers()).map((client) => client.request(`${sessionsInterface}.sessions`, [scope]).catch((error) => client === local.client ? Promise.reject(error) : (report("store", "Lists no sessions of another sessions provider", error), []))));
     const seen = new Set;
     return lists.flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id)));
@@ -6758,7 +6766,7 @@ ${target}`;
   };
   const methods = {
     async[conversationMethods.sessions](request) {
-      const found = await listAll({ project: project(), ...fields(request, ["since", "everyProject", "running", "metadata"]) });
+      const found = await listAll({ project: project(), ...fields(request, ["since", "everyProject", "running", "metadata", "device"]) });
       return found.map(asHeld);
     },
     [conversationMethods.harnesses]: () => local.client.request(`${sessionsInterface}.harnesses`, []),
@@ -11856,7 +11864,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12296,7 +12304,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12529,7 +12537,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12602,10 +12610,10 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12658,7 +12666,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12938,7 +12946,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13091,7 +13099,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13216,7 +13224,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13302,7 +13310,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13492,7 +13500,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13778,7 +13786,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13808,7 +13816,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14427,7 +14435,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-DfUDlU/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
