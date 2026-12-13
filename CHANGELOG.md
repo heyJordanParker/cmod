@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.16.2] - 2026-12-13
+
+### Fixed
+
+- cmod serve asks herdr-core for the terminal of a running session once, instead of every 2 seconds a list ran, and finds the mail still waiting through an index instead of reading every mail each minute.
+
 ## [20.16.1] - 2026-12-13
 
 ### Fixed

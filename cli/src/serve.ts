@@ -146,12 +146,24 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let policy = defaultReleasePolicy
   let owners: { readonly claims: Processes; readonly runners: ReadonlyMap<number, string>; readonly at: number; readonly running: string } = { claims: {}, runners: new Map(), at: 0, running: '' }
   const ownersMemoMs = 2_000
+  const terminalAsked = new Map<number, number>()
+  const unseenTerminalMs = 30_000
+
+  const runnersOf = async (pids: readonly number[], isForced: boolean): Promise<ReadonlyMap<number, string>> => {
+    for (const pid of terminalAsked.keys()) if (!pids.includes(pid)) terminalAsked.delete(pid)
+    const asked = pids.filter((pid) => isForced || (!owners.runners.has(pid) && Date.now() - (terminalAsked.get(pid) ?? 0) >= unseenTerminalMs))
+    const kept = new Map([...owners.runners].filter(([pid]) => pids.includes(pid) && !asked.includes(pid)))
+    if (asked.length === 0) return kept
+    for (const pid of asked) terminalAsked.set(pid, Date.now())
+    const found = await terminalsOfPids(asked).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>()))
+    return new Map([...kept, ...found])
+  }
 
   const readOwners = async (isForced = false) => {
     const pids = running.map((each) => each.pid).toSorted((first, second) => first - second)
     if (!isForced && Date.now() - owners.at < ownersMemoMs && owners.running === pids.join()) return
     const claims = await readProcesses()
-    owners = { claims, runners: await terminalsOfPids(pids).catch((error: unknown) => (report('lists each process with no terminal', error, 'warning'), new Map<number, string>())), at: Date.now(), running: pids.join() }
+    owners = { claims, runners: await runnersOf(pids, isForced), at: Date.now(), running: pids.join() }
   }
 
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined
@@ -1074,6 +1086,9 @@ create index queue_by_sender on queue (sender);
 create index queue_by_first_via on queue (json_extract(via, '$[0]'));
 pragma user_version = 14;`
 
+const mailWaiting = `create index queue_waiting on queue (session) where deliveredAt is null and failure is null;
+pragma user_version = 15;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1144,6 +1159,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 11) db.transaction(() => db.exec(mailBoardIds))()
   if (version() === 12) db.transaction(() => db.exec(mailSenders))()
   if (version() === 13) db.transaction(() => db.exec(mailReaders))()
+  if (version() === 14) db.transaction(() => db.exec(mailWaiting))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
