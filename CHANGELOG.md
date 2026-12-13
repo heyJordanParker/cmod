@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.6] - 2026-12-13
+
+### Fixed
+
+- A mod's `setup` reads the session's metadata and color from its first line, after a reload too. It read `{}` there for seconds, so a mod that chose its behavior from the metadata at setup, such as totalrecall choosing its filter, chose wrong after every restart. A mod gets this once it bundles `@cmodjs/core` 20.17.6.
+- `cmod task stop`, `cmod task start --from`, and a Board `wake=` label take the start of a session's id, as `cmod sessions` does. A short id stopped nothing, failed the fork, or labeled a thread that woke nobody.
+
 ## [20.17.5] - 2026-12-13
 
 ### Fixed

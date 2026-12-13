@@ -53,6 +53,7 @@ export const conversationMethods = {
   cancel: 'cmod:cancel',
   sessionColor: 'cmod:sessionColor',
   sessionMetadata: 'cmod:sessionMetadata',
+  currentSession: 'cmod:currentSession',
   harnesses: 'cmod:harnesses',
   start: 'cmod:start',
 } as const

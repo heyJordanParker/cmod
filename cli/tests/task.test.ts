@@ -369,6 +369,14 @@ test('cmod task start --clone --from forks another session into a task of the se
   expect(await tasksOf(home, 'starter')).toEqual([])
 })
 
+test('cmod task start --clone --from takes the start of the source session\'s id, as cmod sessions does', async () => {
+  const source = '5c0ffee0-0000-4000-8000-000000000002'
+  const home = await backgroundHome((at) => ({ ...starterFiles(at), [`${workProject(at)}/${source}.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"${source}","cwd":${JSON.stringify(join(at, 'work'))}`) }))
+  const started = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Try SQL', '--clone', '--from', source.slice(0, 8), '--json', 'Rebuild this on SQL.')
+
+  expect([started.stderr, (JSON.parse(started.stdout) as { readonly forkedFrom: string }).forkedFrom]).toEqual(['', source])
+})
+
 test('cmod sessions start --fork outside Claude Code starts a top-level session on a copy of the session it names, with the model and effort it gives, which no session owns', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')
@@ -732,6 +740,19 @@ test("cmod task stop on a computer without herdr-core stops a session Claude Cod
   expect(background).toEqual({ exitCode: 0, stdout: '{"isStopped":true}\n', stderr: '' })
   expect(await lines(home, 'stop-args')).toEqual(['stop', '1a2b3c4d'])
   expect([isStarterLeft, interactive, starter.signalCode]).toEqual([true, { exitCode: 0, stdout: '{"isStopped":true}\n', stderr: '' }, 'SIGTERM'])
+})
+
+test('cmod task stop takes the start of a session id, as cmod sessions does, and stops that session', async () => {
+  const home = await backgroundHome()
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '1a2b3c4d' }),
+    [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${sessionId}.jsonl`]: '',
+  })
+
+  const stopped = await cmodWith(home, withoutHerdrCore(home), 'task', 'stop', sessionId.slice(0, 8), '--json')
+
+  expect(stopped).toEqual({ exitCode: 0, stdout: '{"isStopped":true}\n', stderr: '' })
+  expect(await lines(home, 'stop-args')).toEqual(['stop', '1a2b3c4d'])
 })
 
 test('cmod task start outside Claude Code names the session it needs, and starts nothing', async () => {

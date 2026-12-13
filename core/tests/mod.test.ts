@@ -2207,7 +2207,7 @@ test('a dependency call that never answers fails the slash command at its deadli
       },
     }),
   )
-  tested.fakes.cmod.call = () => new Promise(() => undefined)
+  tested.fakes.cmod.call = (call) => (call.method === 'cmod:currentSession' ? Promise.resolve(null) : new Promise(() => undefined))
   tested.fakes.clock.after = (ms, fn) => {
     deadlines.push(ms)
     fn()
@@ -2413,7 +2413,7 @@ test('a hotkey whose listener throws is critical, so its toast shows even when c
   expect(tested.shown.toasts).toContainEqual({ type: 'error', message: 'The Show or hide the tree hotkey failed', description: 'the tree pane is gone' })
 })
 
-const askedRequests = (calls: readonly TestCall[]) => calls.flatMap(({ call, args: [input] }) => (call === 'cmod.call' && (input as { readonly input: { readonly isAsked?: true } }).input.isAsked === true ? [(input as { readonly input: unknown }).input] : []))
+const askedRequests = (calls: readonly TestCall[]) => calls.flatMap(({ call, args: [input] }) => (call === 'cmod.call' && (input as { readonly input: { readonly isAsked?: true } | null }).input?.isAsked === true ? [(input as { readonly input: unknown }).input] : []))
 
 test("a hotkey whose listener drops page.open's promise asks the cmod plugin as the person, which opens the page in the person's frame", async () => {
   let page: Page | undefined
@@ -2627,4 +2627,20 @@ test("raise.beforeMail keeps the mail as the listener answered it, redirected wi
     [jarvis, [], 'Done.'],
     [child, [SessionId.parse('test-session')], 'One more thing.'],
   ])
+})
+
+test("a mod's setup reads the session's metadata from its first line, as it does after a reload restarts the mod mid-session", async () => {
+  let atSetup: unknown
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        atSetup = sessions.current.metadata
+      },
+    }),
+    { sessions: [{ id: SessionId.parse('test-session'), title: 'Here', isRunning: true, metadata: { demo: { memory: 'global' } } }] },
+  )
+  await tested.start()
+
+  expect([atSetup, sessions.current.metadata]).toEqual([{ demo: { memory: 'global' } }, { demo: { memory: 'global' } }])
 })

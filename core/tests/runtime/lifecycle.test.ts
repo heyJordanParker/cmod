@@ -1093,7 +1093,7 @@ test("a restarted module refuses a press on a draw number an earlier module of t
 test('a view opened in setup reaches the cmod plugin with the first list of parts, which says the mod just started', async () => {
   const fake = fakeClaude({ name: 'demo', root })
   const told: unknown[] = []
-  fake.fakes.cmod.call = async (call) => void told.push(call)
+  fake.fakes.cmod.call = async (call) => (call.method === 'cmod:currentSession' ? null : void told.push(call))
   const lifecycle = createLifecycle(
     defineMod({
       name: 'demo',
@@ -2628,7 +2628,7 @@ test('a conversation with saved session values keeps them and never asks cmod fo
   first.state.session.draft = 'call mum'
   await notes.settle()
   const asked: string[] = []
-  notes.fakes.cmod.call = async (input) => (input.method === 'cmod:partsChanged' ? null : (asked.push(input.method), 'another'))
+  notes.fakes.cmod.call = async (input) => (input.method === 'cmod:partsChanged' || input.method === 'cmod:currentSession' ? null : (asked.push(input.method), 'another'))
 
   const reloaded = await notes.session()
 

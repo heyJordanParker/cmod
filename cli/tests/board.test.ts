@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -7,7 +7,9 @@ import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
-import { cmod, deleteTemporaryHomes, temporaryHome } from './cmod.js'
+import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
+
+setDefaultTimeout(spawningTestLimitMs)
 
 const folders: string[] = []
 
@@ -244,6 +246,20 @@ test('a post in a thread labeled wake=<session> wakes that session as a prompt t
     [worker, false],
   ])
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
+})
+
+test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
+  const home = await temporaryHome()
+  const id = '7e57ab1e-0000-4000-8000-000000000003'
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: '' })
+  const serving = startCmodWith(home, { PATH: `${join(home, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }, 'serve')
+  await serving.firstLine()
+
+  const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: lead }, 'board', 'post', 'work', 'review the fix', '--label', `wake=${id.slice(0, 8)}`, '--json')
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([posted.stderr, (JSON.parse(posted.stdout) as BoardMessage).labels]).toEqual(['', { wake: id }])
 })
 
 test('a claimed task is fenced: once its lease lapses, the old claim completes nothing and another session claims it', async () => {

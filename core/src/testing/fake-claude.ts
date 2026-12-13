@@ -4,6 +4,7 @@ import { isObject } from '../records.js'
 import type { Claude } from '../runtime/claude.js'
 import { cmodPluginName } from '../runtime/dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
+import { conversationMethods } from '../runtime/sessions.js'
 import { partMethods } from '../runtime/ui.js'
 import { untagged } from '../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
@@ -126,7 +127,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
   }
 
   const cmodTakesParts: Claude['cmod']['call'] = async (input) => {
-    if (input.to === cmodPluginName && input.method === partMethods.changed) return null
+    if (input.to === cmodPluginName && (input.method === partMethods.changed || input.method === conversationMethods.currentSession)) return null
     throw new Error(`cmod.call(${JSON.stringify(input)}) has no fake answer. Set fakes.cmod.call on the tested mod.`)
   }
 

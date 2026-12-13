@@ -8,6 +8,7 @@ import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
 import { readBoard } from '../board/route.js'
 import { ifMissing } from '../files.js'
+import { startingHere } from '../history.js'
 import { withScript } from '../script.js'
 
 export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
@@ -138,7 +139,8 @@ const labelsOf = (pairs: readonly string[] | undefined): Record<string, string> 
     pairs.map((pair) => {
       const equals = pair.indexOf('=')
       if (equals <= 0) throw new Error(`${pair} is no label: write key=value.`)
-      return [pair.slice(0, equals), pair.slice(equals + 1)]
+      const [key, value] = [pair.slice(0, equals), pair.slice(equals + 1)]
+      return [key, key === 'wake' ? startingHere(value) : value]
     }),
   )
 }

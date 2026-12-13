@@ -460,6 +460,7 @@ export function testMod<State extends object, Declared extends Options = Options
       replies.take(name, call.input)
       return null
     }
+    if (call.to === cmodPluginName && call.method === conversationMethods.currentSession) return { color: conversations.color(), metadata: conversations.metadata() }
     if (call.to !== cmodPluginName || call.method !== partMethods.changed) return dependencies(call)
     const { requests, isAsked, ...listing } = call.input as PartsUpdate
     const isHeld = isAsked === true && requests !== undefined && servedParts.update(name, { requests, isAsked })

@@ -1278,6 +1278,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       client.recolor(e.input as SessionColor)
       return { value: null }
     }
+    if (e.method === conversationMethods.currentSession && definition.name === cmodPluginName && conversations !== undefined) return { value: { color: conversations.color(), metadata: (await conversations.describedMetadata()) ?? null } }
     if (e.method === conversationMethods.sessionMetadata && call.caller === cmodPluginName) {
       client.redescribe(e.input as ToldMetadata)
       return { value: null }
@@ -1336,6 +1337,15 @@ async function createMod<State extends object, Declared extends Options>(definit
     holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...(servedParts === undefined ? {} : { parts: servedParts }),
   })
+  const heardSession = async () => {
+    const held = await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }).catch((error: unknown) => {
+      if (!isStillInstalling(cmodPluginName, error) && !isNoMethod(cmodPluginName, conversationMethods.currentSession, error)) claude.ui.warn('session:held', `${definition.name} starts before it heard its session's metadata: ${messageOf(error)}`)
+      return null
+    })
+    if (!isObject(held)) return
+    if (isObject(held['color'])) client.recolor(held['color'] as SessionColor)
+    if (isObject(held['metadata'])) client.redescribe(held['metadata'] as ToldMetadata)
+  }
   const names = new Set<string>()
   const reserveName = (type: string, name: string, taken: string): Reservation => {
     const key = `${type}:${name}`
@@ -1356,6 +1366,8 @@ async function createMod<State extends object, Declared extends Options>(definit
   if (missing.length > 0) throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key))
   agentType = await failsAs('its session info did not load', async () => (await claude.session.info()).agentType)
   await failsAs('the details of its session did not load', () => followCurrent(session, undefined))
+  if (definition.name !== cmodPluginName) await heardSession()
+  bind(imports)
   const returned = await failsAs('its setup function threw', () => definition.setup(mod))
   conversations?.ready()
   api = apiOf(definition.name, returned)

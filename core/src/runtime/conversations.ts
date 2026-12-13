@@ -43,6 +43,8 @@ const isRelay = (value: unknown): value is Relay => isObject(value) && relayKind
 
 const bufferedTaskRows = 200
 
+const describeWaitMs = 4_000
+
 const questionTool = 'AskUserQuestion'
 
 const permissionPrompt = 'permission prompt'
@@ -121,6 +123,7 @@ export type Conversations = {
   color(): SessionColor
   onColor(listener: (told: SessionColor) => void): void
   metadata(): ToldMetadata | undefined
+  describedMetadata(): Promise<ToldMetadata | undefined>
   onMetadata(listener: (told: ToldMetadata) => void): void
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
@@ -882,6 +885,7 @@ export function serveConversations({
 
   let described: ToldMetadata | undefined
   let onMetadata: (told: ToldMetadata) => void = () => undefined
+  const describedWaiters = new Set<(told: ToldMetadata | undefined) => void>()
 
   const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
@@ -889,6 +893,8 @@ export function serveConversations({
     const metadata = await heldMetadata()
     if (session !== id) return
     described = { session: id, ...metadata }
+    for (const waiter of describedWaiters) waiter(described)
+    describedWaiters.clear()
     onMetadata(described)
     return described
   }
@@ -1439,6 +1445,13 @@ export function serveConversations({
       onColor = listener
     },
     metadata: () => described,
+    describedMetadata: () =>
+      described?.session === session
+        ? Promise.resolve(described)
+        : new Promise((resolve) => {
+            describedWaiters.add(resolve)
+            claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)))
+          }),
     onMetadata(listener) {
       onMetadata = listener
     },

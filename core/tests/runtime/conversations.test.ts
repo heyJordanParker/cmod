@@ -2509,7 +2509,8 @@ async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: 
   configure(cmod)
   const plugin = createLifecycle(defineMod({ name: 'cmod', setup() {} }), undefined, {}, true, serveCmodPlugin)
   const seen: Record<string, CurrentSession> = {}
-  const mods = new Map(names.map((name) => [name, { fake: fakeClaude({ name, root: `/plugins/${name}` }), lifecycle: createLifecycle(defineMod({ name, setup: () => void (seen[name] = sessions.current) })) }]))
+  const atSetup: Record<string, unknown> = {}
+  const mods = new Map(names.map((name) => [name, { fake: fakeClaude({ name, root: `/plugins/${name}` }), lifecycle: createLifecycle(defineMod({ name, setup: () => void ((seen[name] = sessions.current), (atSetup[name] = sessions.current.metadata)) })) }]))
   const askedBy =
     (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
     async ({ to, method, input }: { readonly to: string; readonly method: string; readonly input: unknown }) =>
@@ -2526,7 +2527,7 @@ async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: 
     if (found === undefined) throw new Error(`${name} never ran its setup.`)
     return found
   }
-  return { sessionOf, settle }
+  return { sessionOf, settle, metadataAtSetupOf: (name: string) => atSetup[name] }
 }
 
 test("each mod sets only its own metadata entry, every mod of the session reads every entry, and null removes the caller's entry", async () => {
@@ -2544,6 +2545,33 @@ test("each mod sets only its own metadata entry, every mod of the session reads 
     { anyhost: { effort: 'high', compactWindow: 200000 }, oneclaude: { account: 'a@b.c' } },
   ])
   expect([sessionOf('anyhost').metadata, sessionOf('oneclaude').metadata]).toEqual([{ anyhost: { effort: 'high', compactWindow: 200000 } }, { anyhost: { effort: 'high', compactWindow: 200000 } }])
+})
+
+test("a mod that starts before the cmod plugin read its session back, as after a reload, reads the session's metadata from the first line of its setup", async () => {
+  const metadata = { harness: claudeCodeHarness, isHeadless: false, metadata: { totalrecall: { memory: 'global' } } }
+  const { metadataAtSetupOf } = await modsOfOneSession(
+    'resume',
+    (cmod) => {
+      let readBack = () => {}
+      const asked = new Promise<void>((resolve) => (readBack = resolve))
+      const waitsForReadBack: NonNullable<typeof cmod.fakes.clock.after> = (ms, fn) => {
+        if (ms === 4_000) return readBack(), { cancel: () => undefined }
+        delete cmod.fakes.clock.after
+        const timer = cmod.claude.clock.after(ms, fn)
+        cmod.fakes.clock.after = waitsForReadBack
+        return timer
+      }
+      cmod.fakes.clock.after = waitsForReadBack
+      cmod.fakes.serve.read = async (_session, part) => {
+        if (part !== 'state') return part === 'goal' ? { text: '' } : []
+        await asked
+        return { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata }
+      }
+    },
+    ['totalrecall'],
+  )
+
+  expect(metadataAtSetupOf('totalrecall')).toEqual({ totalrecall: { memory: 'global' } })
 })
 
 test('a session resumed with no CMOD_TASK reads the parent and metadata the newest row of its transcript holds', async () => {
