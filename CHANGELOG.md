@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.1] - 2026-12-13
+
+### Fixed
+
+- A session's last reply lists as plain text in the browser app, Herdr, and `cmod sessions list`: its first line without the tags, quote marks, callout type, or heading marks the reply draws with, so a reply that starts with `<mark>Shipped</mark>` lists as `Shipped`.
+
 ## [20.15.0] - 2026-12-13
 
 ### Fixed
