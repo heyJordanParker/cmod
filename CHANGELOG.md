@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.10] - 2026-12-13
+
+### Fixed
+
+- A message `cmod sessions send` sends from inside a session names the sender's agent in its header too. Only a mod's own send named it.
+- The sessions rule and Skill say to answer a `<cross-session-message>` with the SendMessage tool to its `from` address. They said `cmod sessions send <id>`, but that `from` is a socket address, so the reply failed with `no session uds:…`.
+
 ## [20.17.9] - 2026-12-13
 
 ### Added
