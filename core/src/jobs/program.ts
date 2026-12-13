@@ -175,13 +175,22 @@ export function program(options: {
       claude.clock.after(Math.random() * retryWithinMs, () => following(checkLease(file)))
     }
 
+    let trackedMs: number | undefined
+
+    const trackChanged = async (file: string) => {
+      const changedMs = (await claude.fs.stat(file).catch(ifMissing(undefined)))?.mtimeMs
+      if (changedMs === undefined || changedMs === trackedMs) return
+      trackedMs = changedMs
+      await track(file)
+    }
+
     const follow = async (file: string) => {
       isFollowing = true
       if (!isWatching) {
         isWatching = true
         const programs = interfaces.serveProvider(programsInterface) as InterfaceProvider<typeof programsInterface>
         programs.onChange({ mod: mod.name, program: basename(executable) }, () => following(track(file)))
-        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => (isFollowing && state === 'starting' ? track(file) : undefined))))
+        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => (isFollowing && state === 'starting' ? trackChanged(file) : undefined))))
       }
       await track(file)
     }

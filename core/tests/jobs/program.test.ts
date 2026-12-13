@@ -388,6 +388,36 @@ test("a following session waits for a holder that has not written its instance f
   expect(await address).toEqual({ url: 'http://localhost', socketPath: '/tmp/held.sock' })
 })
 
+test("a following session reads no missing instance file on its lease ticks, and reads the file once a tick finds it, so a cmod/Programs Change cmod serve missed still lands", async () => {
+  const lock = { [`${instanceFile}.lock/4242`]: 'Mon Nov  2 09:00:00 2026' }
+  const { tested, ready } = preview(() => written([{ stream: 'stdout', text: 'held\n' }], true), true, lock)
+  tested.fakes.clock.now = async () => 14_999
+  const ticks: (() => void)[] = []
+  tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
+  const started = await ready()
+  const address = started.ready()
+  await tested.settle()
+  const read = tested.fakes.fs.read
+  let reads = 0
+  tested.fakes.fs.read = async (path: string) => {
+    if (path === instanceFile) reads += 1
+    return (await read?.(path)) ?? ''
+  }
+  const tick = async () => {
+    for (const run of ticks) run()
+    await tested.settle()
+  }
+
+  await tick()
+  await tick()
+  await tick()
+  const readsWhileMissing = reads
+  await tested.fakes.fs.write?.(instanceFile, heldCopy[instanceFile])
+  await tick()
+
+  expect([readsWhileMissing, await address]).toEqual([0, { url: 'http://localhost', socketPath: '/tmp/held.sock' }])
+})
+
 test('an isService program asks cmod program --service for the computer-wide copy, and ready() resolves the address the service wrote to the instance file', async () => {
   const spawned: ProcessSpawnRequest[] = []
   let handle: Program | undefined

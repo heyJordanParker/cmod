@@ -18,11 +18,14 @@ export type DrawnParts = {
   fill(mod: string, cached: string, input: Readonly<Record<string, unknown>>, name: string): Promise<boolean> | undefined
   element(mod: string, cached: string, keyPrefix: string, name: string, reportId: string): RenderElement | null | undefined
   failure(mod: string, cached: string): string | undefined
+  emptyReason(mod: string, cached: string): EmptyReason
   forget(mod: string, ids?: readonly string[]): void
   refill(mod: string): Promise<Redraw>
 }
 
-type Drawn = { readonly data: DrawnPart | null; readonly failure?: string; readonly isRefused: boolean; readonly generation: number }
+export type EmptyReason = { readonly kind: 'waiting' | 'installing' | 'null' | 'failed' } | { readonly kind: 'refused'; readonly rule: string }
+
+type Drawn = { readonly data: DrawnPart | null; readonly failure?: string; readonly refusal?: string; readonly isInstalling?: true; readonly generation: number }
 
 function partOf(input: Readonly<Record<string, unknown>>): string | undefined {
   const id = input['widget'] ?? input['page']
@@ -71,7 +74,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     remember(asked, key, { mod, cached, input, name })
     const generation = generationOf(mod, part)
     if (drawn.get(key)?.generation === generation) return undefined
-    const keep = (data: DrawnPart | null, failure?: string): boolean => {
+    const keep = (data: DrawnPart | null, failure?: string, isInstalling = false): boolean => {
       const before = drawn.get(key)
       const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree)
       const rule = data === null ? undefined : refusal(data.tree, insideData)
@@ -80,7 +83,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
         toldRefusals.add(told)
         report(`refused:${mod}/${part ?? 'markdown'}`, `${name} drew what Claude Code refuses`, new Error(rule))
       }
-      remember(drawn, key, { data, ...(failure === undefined ? {} : { failure }), isRefused: rule !== undefined, generation })
+      remember(drawn, key, { data, ...(failure === undefined ? {} : { failure }), ...(rule === undefined ? {} : { refusal: rule }), ...(isInstalling ? { isInstalling: true as const } : {}), generation })
       if (data !== null && rule === undefined) remember(lastGood, shown, data)
       if (generationOf(mod, part) !== generation) claude.ui.invalidate('ui.render')
       return isChanged
@@ -92,7 +95,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
         .then(
           (data) => keep((data ?? null) as DrawnPart | null),
           (error: unknown) => {
-            if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null)
+            if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null, undefined, true)
             if (isRefill && isUnanswered(error)) return true
             report(`draw:${mod}`, `${name} drew nothing`, error)
             return keep(drawn.get(key)?.data ?? null, messageOf(error))
@@ -112,7 +115,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       const entry = drawn.get(key)
       const shown = shownBy.get(key) ?? ''
       if (entry !== undefined) remember(drawn, key, entry)
-      const data = entry !== undefined && entry.data !== null && !entry.isRefused ? entry.data : lastGood.get(shown)
+      const data = entry !== undefined && entry.data !== null && entry.refusal === undefined ? entry.data : lastGood.get(shown)
       if (data === undefined) return undefined
       remember(lastGood, shown, data)
       if (data.tree === null) return null
@@ -125,6 +128,14 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     },
     failure(mod, cached) {
       return drawn.get(keyOf(mod, cached))?.failure
+    },
+    emptyReason(mod, cached) {
+      const entry = drawn.get(keyOf(mod, cached))
+      if (entry === undefined) return { kind: 'waiting' }
+      if (entry.failure !== undefined) return { kind: 'failed' }
+      if (entry.refusal !== undefined) return { kind: 'refused', rule: entry.refusal }
+      if (entry.isInstalling === true && entry.data === null) return { kind: 'installing' }
+      return entry.data?.tree === null ? { kind: 'null' } : { kind: 'waiting' }
     },
     forget(mod, ids) {
       forgotten += 1

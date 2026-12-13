@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.16] - 2026-12-13
+
+### Fixed
+
+- A widget that draws nothing now leaves a warning in the Log, naming the widget, the area, and why: its mod did not list it, its mod was still installing, its render returned nothing, or it drew what Claude Code refuses. A widget that drew before warns once each time it goes blank. A widget that has never drawn warns once if it still has no drawing 30 seconds after cmod first asked for it. Before, a blank widget left no record, so only the person looking at the screen could tell.
+- A row whose widgets took longer than Claude Code waits for a frame leaves a warning naming those widgets, because Claude Code then draws the row without them.
+- A session following a program another session holds no longer reads the program's missing instance file every 5 seconds while the program has not started. It reads the file when `cmod serve` says it changed, or when a lease check finds a new one.
+
 ## [20.17.15] - 2026-12-13
 
 ### Added
