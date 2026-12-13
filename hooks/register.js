@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.15.6";
+var coreVersion = "20.16.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5415,9 +5415,22 @@ var listeners = new WeakMap;
 function sessionKeyOf(name, key, session) {
   return `${name}.${key}.sessions.${session}`;
 }
+var reading;
+function readsOf(run) {
+  const outer = reading;
+  const reads = new Set;
+  reading = reads;
+  try {
+    return [run(), reads];
+  } finally {
+    reading = outer;
+    for (const read of reads)
+      outer?.add(read);
+  }
+}
 function createState({ name, initial, session, root, claude, report, changed: redraw, forkParent }) {
-  const changed = () => {
-    redraw();
+  const changed = (key) => {
+    redraw(key);
     for (const listener of listeners.get(state) ?? [])
       listener();
   };
@@ -5484,6 +5497,11 @@ function createState({ name, initial, session, root, claude, report, changed: re
   };
   const hasSaved = async (owner) => (await claude.store.keys()).some((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`));
   const group = (lifetime) => new Proxy(current[lifetime], {
+    get(target, key) {
+      if (typeof key === "string")
+        reading?.add(`${lifetime}.${key}`);
+      return Reflect.get(target, key);
+    },
     set(target, key, value) {
       if (typeof key !== "string")
         throw new Error(`${name}: mod.state.${lifetime} keys are text, not ${String(key)}.`);
@@ -5498,7 +5516,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
           report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error });
         });
       }
-      changed();
+      changed(`${lifetime}.${key}`);
       return true;
     }
   });
@@ -7789,6 +7807,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const readPanes = () => syncPanes().catch((error) => claude.ui.warn("panes:read", `${name} keeps its panes' open, shown, and focused state from before: ${messageOf(error)}`));
   const requestedSizes = new Map;
   const styles = new Set;
+  const styleReads = new Set;
+  const paneReads = new Set;
   const markdownRenders = new Map;
   let read;
   let stylers = [];
@@ -8068,7 +8088,10 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       readPanes();
       const table = claude.ui.resolve(e);
       try {
-        return drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns)));
+        const [drawn, reads] = readsOf(() => drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns))));
+        for (const read of reads)
+          paneReads.add(read);
+        return drawn;
       } catch (error) {
         paneLogs.get(init.id)?.(`threw: ${messageOf(error)}`);
         return drawWith(table, () => Text({ color: "error", children: `The ${init.title} pane could not draw: ${messageOf(error)}` }));
@@ -8240,7 +8263,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       throw new Error(`${name}: ${feature} is already added. Add one style per kind.`);
     styles.add(feature);
     announce(feature);
-    const Component = (props) => render(mod(), props);
+    const Component = (props) => {
+      const [drawn, reads] = readsOf(() => render(mod(), props));
+      for (const read of reads)
+        styleReads.add(read);
+      return drawn;
+    };
     const stop = (subscription) => () => {
       subscription?.remove();
       if (markdown !== undefined && markdownRenders.delete(markdown.markdown))
@@ -8403,13 +8431,13 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       beforeStart = undefined;
       send({ ...held, parts: partList(), isStart: true });
     },
-    changed() {
+    changed(key) {
       if (widgets.size > 0 || parts.size > 0)
         send({ redraw: true });
-      if (openPanes.size === 0 && styles.size === 0)
-        return;
-      claude.ui.invalidate("ui.render");
-      if (isResizeQueued)
+      const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : openPanes.size > 0 && paneReads.has(key) || styles.size > 0 && styleReads.has(key);
+      if (isDrawnFrom)
+        claude.ui.invalidate("ui.render");
+      if (openPanes.size === 0 || isResizeQueued)
         return;
       isResizeQueued = true;
       Promise.resolve().then(() => {
@@ -9360,7 +9388,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
   const rows = (area, at) => {
     const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? []);
     if (started.length > 0)
-      Promise.all(started).then(redraw);
+      Promise.all(started).then((changes) => changes.includes(true) && redraw());
     return rowsNow(area, at, undefined);
   };
   const column = (table, children) => drawWith(table, () => Box({ flexDirection: "column", children }));
@@ -9385,8 +9413,8 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     return next(e);
   });
   return {
-    update(mod, { parts: listing, redraw, changed }) {
-      if (listing === undefined && redraw !== true && changed === undefined)
+    update(mod, { parts: listing, redraw: isRedrawn, changed }) {
+      if (listing === undefined && isRedrawn !== true && changed === undefined)
         return;
       parts.forget(mod, listing === undefined ? changed : undefined);
       if (listing !== undefined) {
@@ -9396,7 +9424,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
         if (isNewList)
           return place();
       }
-      claude.ui.invalidate("ui.render");
+      parts.refill(mod).then((isChanged) => isChanged && redraw(), (error) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()));
     },
     widgets: placed,
     layout: () => layout,
@@ -9420,6 +9448,7 @@ function shownAs(mod, input) {
   return `${mod}\x00${JSON.stringify(part)}`;
 }
 var keptDrawings = 200;
+var refilledParts = 20;
 function remember(kept, key, value) {
   kept.delete(key);
   kept.set(key, value);
@@ -9437,37 +9466,43 @@ function drawnParts({ claude, report, press }) {
   const keyOf = (mod, cached) => `${mod}\x00${cached}`;
   const generationOf = (mod, part) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : generations.get(keyOf(mod, part)) ?? 0);
   const toldRefusals = new Set;
+  const asked = new Map;
+  const fill = (mod, cached, input, name) => {
+    const key = keyOf(mod, cached);
+    const part = partOf2(input);
+    const shown = shownAs(mod, input);
+    remember(shownBy, key, shown);
+    remember(asked, key, { mod, cached, input, name });
+    const generation = generationOf(mod, part);
+    if (drawn.get(key)?.generation === generation)
+      return;
+    const keep = (data, failure) => {
+      const before = drawn.get(key);
+      const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree);
+      const rule = data === null ? undefined : refusal(data.tree, insideData);
+      const told = `${mod}\x00${part ?? ""}\x00${rule}`;
+      if (rule !== undefined && !toldRefusals.has(told)) {
+        toldRefusals.add(told);
+        report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
+      }
+      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
+      if (data !== null && rule === undefined)
+        remember(lastGood, shown, data);
+      if (generationOf(mod, part) !== generation)
+        claude.ui.invalidate("ui.render");
+      return isChanged;
+    };
+    const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
+      if (isStillInstalling(mod, error))
+        return keep(drawn.get(key)?.data ?? null);
+      report(`draw:${mod}`, `${name} drew nothing`, error);
+      return keep(drawn.get(key)?.data ?? null, messageOf(error));
+    }).finally(() => drawing.delete(key));
+    drawing.set(key, pending);
+    return pending;
+  };
   return {
-    fill(mod, cached, input, name) {
-      const key = keyOf(mod, cached);
-      const part = partOf2(input);
-      const shown = shownAs(mod, input);
-      remember(shownBy, key, shown);
-      const generation = generationOf(mod, part);
-      if (drawn.get(key)?.generation === generation)
-        return;
-      const keep = (data, failure) => {
-        const rule = data === null ? undefined : refusal(data.tree, insideData);
-        const told = `${mod}\x00${part ?? ""}\x00${rule}`;
-        if (rule !== undefined && !toldRefusals.has(told)) {
-          toldRefusals.add(told);
-          report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
-        }
-        remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
-        if (data !== null && rule === undefined)
-          remember(lastGood, shown, data);
-        if (generationOf(mod, part) !== generation)
-          claude.ui.invalidate("ui.render");
-      };
-      const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
-        if (isStillInstalling(mod, error))
-          return keep(drawn.get(key)?.data ?? null);
-        report(`draw:${mod}`, `${name} drew nothing`, error);
-        keep(drawn.get(key)?.data ?? null, messageOf(error));
-      }).finally(() => drawing.delete(key));
-      drawing.set(key, pending);
-      return pending;
-    },
+    fill,
     element(mod, cached, keyPrefix, name, reportId) {
       const key = keyOf(mod, cached);
       const entry = drawn.get(key);
@@ -9494,6 +9529,15 @@ function drawnParts({ claude, report, press }) {
       forgotten += 1;
       for (const key of ids?.map((id) => keyOf(mod, id)) ?? [mod])
         generations.set(key, forgotten);
+    },
+    async refill(mod) {
+      const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf2(each.input))).map(([, each]) => each);
+      if (stale.length === 0)
+        return false;
+      if (stale.length > refilledParts || stale.some(({ input }) => ("markdown" in input) || input["turn"] !== undefined))
+        return true;
+      await new Promise((resolve) => claude.clock.after(0, resolve));
+      return (await Promise.all(stale.map(({ cached, input, name }) => fill(mod, cached, input, name) ?? false))).includes(true);
     }
   };
 }
@@ -9682,7 +9726,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       ask(mod);
     const cached = `${id}\x00${JSON.stringify(params ?? null)}\x00${columns}\x00${isFocused}\x00${surface}`;
     const name = nameOf(mod, id);
-    parts.fill(mod, cached, { page: id, params: plain(params ?? null), columns, isFocused, surface }, name)?.then(() => claude.ui.invalidate("ui.render"));
+    parts.fill(mod, cached, { page: id, params: plain(params ?? null), columns, isFocused, surface }, name)?.then((isChanged) => isChanged && claude.ui.invalidate("ui.render"));
     const failure = parts.failure(mod, cached);
     return parts.element(mod, cached, `${mod}/${id}:`, name, `page:${mod}/${id}`) ?? (failure === undefined ? undefined : Text({ color: "error", children: `${name} could not draw: ${failure}` }));
   };
@@ -10803,8 +10847,8 @@ async function createMod(definition, runtime) {
     forkedFrom = parent;
     return parent;
   });
-  const stateChanged = () => {
-    area.changed();
+  const stateChanged = (key) => {
+    area.changed(key);
     runtime.installer.changed();
   };
   const modState = createState({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent });
@@ -11878,7 +11922,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12318,7 +12362,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12551,7 +12595,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12624,10 +12668,10 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12680,7 +12724,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12960,7 +13004,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13113,7 +13157,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13238,7 +13282,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13324,7 +13368,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13514,7 +13558,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13800,7 +13844,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13830,7 +13874,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14449,7 +14493,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Cn1Z7r/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-G0oGhh/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);

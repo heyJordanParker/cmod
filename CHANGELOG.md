@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.16.0] - 2026-12-13
+
+### Fixed
+
+- An idle session no longer repaints its whole conversation when a mod's widget tells it changed. cmod draws the widget again first and repaints only when the drawing differs, so a session with a long conversation and only cmod idles under 1% of a core.
+- A change to a mod's state repaints Claude Code's rows only when one of the mod's styles read that value, instead of on every change of a mod that has a style. A mod gets this once it builds on `@cmodjs/core` 20.16.0.
+- `cmod sessions start --fork` passes the arguments after `--` and `--disable-plugins` to the fork, as a start does.
+- cmod serve reads the release and parent of every listed session in two queries per list instead of two per session, answers each poll with each message's text written once, checks a program's exit without running `ps`, and walks a process's parents with one `ps` run.
+
 ## [20.15.6] - 2026-12-13
 
 ### Fixed
