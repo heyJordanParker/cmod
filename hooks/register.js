@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.6";
+var coreVersion = "20.17.7";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -9370,13 +9370,10 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
       place();
   };
   saving = (async () => {
-    const recorded = (await claude.fs.list(`${store}/records`).catch(ifMissing([]))).map((entry) => entry.name).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
     stored = await read().catch((error) => {
       report("widgets:layout", "Could not read the widget layout", error);
       return stored;
     });
-    const named = areas.flatMap((area) => stored.areas[area].flatMap((row) => [...row.left, ...row.right])).map((key) => key.slice(0, key.indexOf("/")));
-    await Promise.all([...new Set([...recorded, ...named])].filter((mod) => mod !== cmodPluginName && mod !== "claude" && !declared.has(mod)).map(ask));
     place();
   })().catch((error) => report("widgets:layout", "Could not list the widgets of the mods", error));
   const widgetOf = (key) => placed().find((widget) => widget.key === key);
@@ -11979,7 +11976,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12419,7 +12416,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12477,7 +12474,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12789,7 +12786,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12862,7 +12859,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13143,7 +13140,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13296,7 +13293,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13421,7 +13418,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13468,7 +13465,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13658,7 +13655,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13944,7 +13941,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13974,7 +13971,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14194,6 +14191,18 @@ var cmodPlugin = defineMod({
     };
     const keepLoaded = () => readLoaded().catch((error) => report({ id: "loaded", message: "Could not read which plugins this session loaded", error }));
     keepLoaded().finally(finishRead);
+    const askParts = async () => {
+      await loading;
+      const recorded = (await claude.fs.list(`${store}/records`).catch(ifMissing([]))).flatMap((entry) => entry.name.endsWith(".json") ? [entry.name.slice(0, -".json".length)] : []);
+      const placed = Object.values(widgets.layout().areas).flatMap((rows) => rows.flatMap((row) => [...row.left, ...row.right])).map((key) => key.slice(0, key.indexOf("/")));
+      const told = new Set((parts?.declared() ?? []).map((each) => each.mod));
+      const asked = [...new Set([...loadedMods, ...recorded, ...placed])].filter((name) => name !== cmodPluginName && name !== "claude" && !told.has(name));
+      await Promise.all(asked.map((name) => claude.cmod.call({ to: name, method: partMethods.list, input: null }).then((listing) => void parts?.update(name, { parts: listing }), (error) => {
+        if (!isStillInstalling(name, error) && !isNotInstalled(name, error))
+          claude.ui.warn(`parts:list:${name}`, `cmod: ${name} did not list its parts, so its views and widgets show once it starts again: ${messageOf(error)}`);
+      })));
+    };
+    askParts().catch((error) => report({ id: "parts:ask", message: "Could not ask the session's mods for their parts", error }));
     let loadedState = await pluginsState();
     const startedAt = new Map;
     const changedLinked = ({ linked }) => [...linked].filter(([name, at]) => loadedState.linked.get(name) !== at && at > (startedAt.get(name) ?? -Infinity));
@@ -14603,7 +14612,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-la5HRa/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-Dc0mFx/release/hooks/register.ts
 var partsDrawn = { plugin: "cmod", key: "partsDrawn" };
 var turnsDrawn = { plugin: "cmod", key: "turnsDrawn" };
 var drawnAgain;

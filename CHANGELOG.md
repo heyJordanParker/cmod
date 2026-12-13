@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.7] - 2026-12-13
+
+### Fixed
+
+- A session keeps every mod's views, widgets, and markdown styles when Claude Code restarts the cmod plugin alone, as it does after updating a plugin by itself. The cmod plugin now asks each loaded mod for its parts when it starts. Before, a mod that did not restart with it lost its views and widgets until its own next start.
+
 ## [20.17.6] - 2026-12-13
 
 ### Fixed
