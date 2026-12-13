@@ -1,6 +1,6 @@
 {
   "name": "@cmodjs/cli",
-  "version": "20.17.17",
+  "version": "20.18.0",
   "description": "Claude Mod Manager: install, try, build, check, and publish Claude Code mods.",
   "license": "MIT",
   "type": "module",
@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
+    "highlight.js": "11.11.1",
     "jsonc-parser": "^3.3.1",
     "typescript": "^7.0.2"
   }
