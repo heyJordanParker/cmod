@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.18.0";
+var coreVersion = "20.18.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -7545,9 +7545,8 @@ function drawWith(table, draw, markdown) {
   const current = { table, markdown, drawnIn: tableFacts.get(table) ?? plainTerminal };
   drawing = current;
   try {
-    return bounded(current, built(current, draw()), () => {
-      return;
-    });
+    const drawn = built(current, draw());
+    return drawn === dropped ? build(current, "Box", {}) : drawn;
   } finally {
     drawing = outer;
   }
@@ -7555,48 +7554,19 @@ function drawWith(table, draw, markdown) {
 function element(name) {
   return (props) => elementNamed(name, props);
 }
-var missing = Symbol("kinds the renderer does not draw");
-var dropped = Symbol("an element its fallback dropped");
-var isMissing2 = (value) => typeof value === "object" && value !== null && (missing in value);
-function missingIn(value) {
-  if (Array.isArray(value))
-    return value.flatMap(missingIn);
-  return isMissing2(value) ? value[missing] : [];
-}
-function instead(current, kinds, fallback) {
-  if (fallback === "drop")
-    return dropped;
-  if (fallback === undefined)
-    return { [missing]: kinds };
-  return built(current, fallback);
-}
-var boundary = "part boundary";
-function bounded(current, drawn, onMissing) {
-  const kinds = missingIn(drawn);
-  if (kinds.length === 0 && drawn !== dropped)
-    return drawn;
-  if (kinds.length > 0)
-    onMissing([...new Set(kinds)]);
-  return build(current, "Box", {});
-}
-function withinPart(element, onMissing) {
-  return drawing === undefined ? { [unbuilt]: { name: boundary, props: { children: element, onMissing } } } : bounded(drawing, element, onMissing);
-}
+var dropped = Symbol("an element its app does not draw");
 function build(current, name, props) {
-  if (name === boundary)
-    return bounded(current, built(current, props.children), props.onMissing);
   const lower = lowerings.get(name);
   if (lower !== undefined)
     return lower(props);
   const { fallback, ...rest } = props;
   const draw = current.table[name];
-  if (draw === undefined && !(name === "Markdown" && current.markdown !== undefined))
-    return instead(current, [name], fallback);
-  const ready = "children" in rest ? { ...rest, children: built(current, rest.children) } : rest;
-  const kinds = "children" in ready ? missingIn(ready.children) : [];
-  if (kinds.length > 0)
-    return instead(current, kinds, fallback);
-  if (name === "Markdown" && current.markdown !== undefined)
+  const isMarkdown = name === "Markdown" && current.markdown !== undefined;
+  if (draw === undefined && !isMarkdown)
+    return fallback === undefined || fallback === "drop" ? dropped : built(current, fallback);
+  const children = "children" in rest ? built(current, rest.children) : undefined;
+  const ready = "children" in rest ? { ...rest, children: children === dropped ? [] : children } : rest;
+  if (isMarkdown)
     return current.markdown(ready);
   return draw(ready);
 }
@@ -7658,8 +7628,6 @@ function elementData(value, numberOf) {
     return value;
   if (unbuilt in value) {
     const { name, props } = value[unbuilt];
-    if (name === boundary)
-      return elementData(props.children, numberOf);
     if (name === "Client")
       throw new Error("Client draws only in panes and styles.");
     return { [elementKey]: name, props: elementData(props, numberOf) };
@@ -7699,7 +7667,15 @@ function drawsFocusable(data, key) {
     return true;
   return Object.values(fields).some((each) => drawsFocusable(each, key));
 }
-function forClaudeCode(table, surface, open, facts = {}) {
+var claudeCodeKinds = {
+  terminal: ["Box", "Text", "Button", "Input", "Select", "Link", "Code", "Markdown", "Progress", "Client", "Raster", "Image"],
+  desktop: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Client", "Shader", "Image"],
+  mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
+  vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
+};
+function forClaudeCode(given, surface, open, facts = {}) {
+  const kinds = claudeCodeKinds[surface];
+  const table = Object.fromEntries(Object.entries(given).filter(([kind]) => kinds.includes(kind)));
   const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table;
   const opening = (draw) => (props) => {
     const { href, ...rest } = props;
@@ -9683,14 +9659,6 @@ function drawnParts({ claude, report, press }) {
     return pending;
   };
   const fill = (mod, cached, input, name) => draw(mod, cached, input, name, false);
-  const warnedMissing = new Set;
-  const warnMissing = (reportId, name, kinds) => {
-    const id = `missing:${reportId}:${kinds.join(",")}`;
-    if (warnedMissing.has(id))
-      return;
-    warnedMissing.add(id);
-    claude.ui.warn(id, `${name} drew nothing: Claude Code draws no ${kinds.join(", ")} here, and no element around it gives a fallback`);
-  };
   return {
     fill,
     element(mod, cached, keyPrefix, name, reportId) {
@@ -9706,7 +9674,7 @@ function drawnParts({ claude, report, press }) {
       if (data.tree === null)
         return null;
       try {
-        return withinPart(elementOf(data.tree, keyPrefix, (handler, args) => press(mod, { draw: data.draw, handler, args })), (kinds) => warnMissing(reportId, name, kinds));
+        return elementOf(data.tree, keyPrefix, (handler, args) => press(mod, { draw: data.draw, handler, args }));
       } catch (error) {
         report(reportId, `${name} could not draw`, error);
         return;
@@ -12174,7 +12142,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12614,7 +12582,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12672,7 +12640,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12984,7 +12952,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13057,7 +13025,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13338,7 +13306,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13491,7 +13459,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13616,7 +13584,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13685,7 +13653,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13875,7 +13843,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14161,7 +14129,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14191,7 +14159,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14832,7 +14800,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-FRvPze/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-h4qZCH/release/hooks/register.ts
 var partsDrawn = { plugin: "cmod", key: "partsDrawn" };
 var turnsDrawn = { plugin: "cmod", key: "turnsDrawn" };
 var drawnAgain;
