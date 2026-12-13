@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.12";
+var coreVersion = "20.17.13";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1245,6 +1245,10 @@ function defineMod(definition) {
     checkSteps(definition.name, definition.installer);
   return definition;
 }
+
+// node_modules/@cmodjs/core/runtime/claude.js
+var heldLock = "Lock file is already being held";
+var heldInput = "the session was stopped and nobody has sent input since";
 
 // node_modules/@cmodjs/core/session/context/turn/message/message.js
 var Message = "message";
@@ -5416,6 +5420,7 @@ ${id}`))
 var lifetimes = ["memory", "session", "project", "global"];
 var keptProjects = 20;
 var listeners = new WeakMap;
+var writebackMs = 5000;
 function sessionKeyOf(name, key, session) {
   return `${name}.${key}.sessions.${session}`;
 }
@@ -5463,6 +5468,27 @@ function createState({ name, initial, session, root, claude, report, changed: re
     const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)));
     for (const oldest of owners.slice(0, -keptProjects))
       await claude.store.delete(oldest);
+  };
+  const unwritten = new Map;
+  let isWritebackDue = false;
+  const writeBack = () => {
+    isWritebackDue = false;
+    for (const { lifetime, key, value, owner } of unwritten.values())
+      keep(lifetime, key, value, owner);
+  };
+  const keep = (lifetime, key, value, owner) => {
+    const stored = storeKey(lifetime, key, owner);
+    inTurn(() => write(lifetime, key, value, owner)).then(() => void unwritten.delete(stored), (error) => {
+      if (!messageOf(error).includes(heldLock)) {
+        unwritten.delete(stored);
+        return report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error });
+      }
+      unwritten.set(stored, { lifetime, key, value, owner });
+      if (isWritebackDue)
+        return;
+      isWritebackDue = true;
+      claude.clock.after(writebackMs, writeBack);
+    });
   };
   const transcriptsKey = `${name}.$transcripts.`;
   const forgetEndedSessions = async (current) => {
@@ -5516,9 +5542,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
       target[key] = frozen(name, `${lifetime}.${key}`, value);
       if (lifetime !== "memory") {
         const owner = lifetime === "project" ? projectRoot : sessionId;
-        inTurn(() => write(lifetime, key, value, owner)).catch((error) => {
-          report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error });
-        });
+        keep(lifetime, key, value, owner);
       }
       changed(`${lifetime}.${key}`);
       return true;
@@ -11451,7 +11475,6 @@ var lifecycle;
 var permissionCheck;
 var registered;
 var lockedRetryMs = [100, 300, 600];
-var heldLock = "Lock file is already being held";
 var timers3 = globalThis;
 async function whenUnlocked(write) {
   for (const waitMs of lockedRetryMs) {
@@ -11981,9 +12004,6 @@ function oneLine(error) {
   return messageOf(error).replace(/\s*\n\s*/g, " ");
 }
 
-// node_modules/@cmodjs/core/runtime/claude.js
-var heldInput = "the session was stopped and nobody has sent input since";
-
 // node_modules/@cmodjs/core/utils/changelog.js
 var unreleased = "Unreleased";
 var heading = /^##\s+\[?([^\]\s]+)\]?(?:\s+-\s+(\S+))?\s*$/;
@@ -12002,7 +12022,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12442,7 +12462,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12500,7 +12520,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12812,7 +12832,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12885,7 +12905,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13166,7 +13186,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13319,7 +13339,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13444,7 +13464,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13513,7 +13533,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13703,7 +13723,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13989,7 +14009,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14019,7 +14039,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14660,7 +14680,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-FXqZKi/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-E9hi7l/release/hooks/register.ts
 var partsDrawn = { plugin: "cmod", key: "partsDrawn" };
 var turnsDrawn = { plugin: "cmod", key: "turnsDrawn" };
 var drawnAgain;
