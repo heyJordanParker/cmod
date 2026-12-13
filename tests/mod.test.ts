@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { DeviceId, Prompt, providers, Reply, SessionId, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
+import { BelowPrompt, DeviceId, Prompt, providers, Reply, SessionId, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { elements, findElement } from '../node_modules/@cmodjs/core/testing/fake-elements.js'
 import type { Claude } from '../node_modules/@cmodjs/core/runtime/claude.js'
@@ -208,7 +208,7 @@ test('a rule taken out of a mod that stays linked is withdrawn by a note, and it
 
 const settled = () => Bun.sleep(0)
 
-const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of Details, the style of Attachment, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
+const ready = { type: 'success', message: 'Installed', description: 'Adds the cmod program, the Sidebar pane, the History view, the Settings view, the Agent widget, the style of Prompt, the style of Paragraph, the style of Table, the style of Heading, the style of ThematicBreak, the style of HtmlBlock, the style of List, the style of BlockQuote, the style of Details, the style of Attachment, the style of CodeBlock, /mods and /history.\nInstalled the cmod program.\nBinds meta+0 to Show or hide the Sidebar.\nBinds meta+m to Show or hide Settings.\nBinds meta+h to Show or hide History.' } as const
 
 const uninstalled = { type: 'success', message: 'four-step is uninstalled' } as const
 
@@ -1880,7 +1880,7 @@ test('a warning lands in the Log as a warning with the versions it ran on, count
       firstAt: '2026-10-26T09:01:00.000Z',
     },
   ])
-  expect(log).toContain('demo warning')
+  expect(log).toContain('demo  warning')
   expect(log).toContain('2 times since')
   expect(log).toContain('mod 0.2.0 · @cmodjs/core 5.3.0 · cmod ')
 })
@@ -2792,7 +2792,7 @@ test('a widget layout another session saves redraws here once cmod/Store tells t
 
 test('the Widgets section of cmod in Settings moves the picked widget, and hides it', async () => {
   type Row = { readonly left: readonly string[]; readonly right: readonly string[] }
-  const layout: { readonly areas: Readonly<Record<string, readonly Row[]>>; readonly hidden: readonly string[] } = { areas: { abovePrompt: [], belowPrompt: [{ left: ['git/branch'], right: [] }], working: [], turnEnd: [], dashboard: [] }, hidden: [] }
+  const layout: { readonly areas: Readonly<Record<string, readonly Row[]>>; readonly hidden: readonly string[] } = { areas: { abovePrompt: [], belowPrompt: [{ left: ['git/branch'], right: [] }], working: [], turnEnd: [{ left: ['cmod/agent'], right: [] }], dashboard: [] }, hidden: [] }
   const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/widgets.json`]: JSON.stringify(layout) }, dependencies: { git: gitWidgets } })
   const saved = async () => JSON.parse((await tested.fakes.fs.read?.(`${store}/widgets.json`)) ?? '{}') as typeof layout
   await tested.type('/mods cmod')
@@ -2985,30 +2985,55 @@ test("a sender cmod finds no agent for draws with no badge, and the person's own
 
 const nbsp = ' '
 
-test("a message's badge takes the color Claude Code draws its agent in: the session's /color, else its definition's color, else none", async () => {
-  const { senderColor } = await import('../src/messages.js')
-  const tested = testMod(cmodPlugin, {
-    state: bound,
-    files: {
-      '/test/home/.claude/agents/team/lead.md': '---\nname: cto\ndescription: Leads.\ncolor: orange\n---\nYou lead.',
-      '/work/app/.claude/agents/builder.md': '---\nname: php-builder\ncolor: "cyan" # the lane color\n---\nYou build.',
-      '/test/home/.claude/agents/plain.md': '---\nname: plain\n---\nNo color.',
-      '/test/home/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'pstack@pstack-claude': [{ installPath: '/cache/pstack/1.0.0' }] } }),
-      '/cache/pstack/1.0.0/agents/poteto-agent.md': '---\nname: poteto-agent\ncolor: purple\n---\nYou work.',
-    },
-  })
-  await tested.start()
-  const colorOf = (session: { readonly agentType?: string; readonly color?: string }) => senderColor('/test/home/.claude', { project: '/work/app', ...session })
+const agentFiles = {
+  '/test/home/.claude/agents/team/lead.md': '---\nname: cto\ndescription: Leads.\ncolor: orange\nicon: crown\n---\nYou lead.',
+  '/work/app/.claude/agents/builder.md': '---\nname: php-builder\ncolor: "cyan" # the lane color\n---\nYou build.',
+  '/test/home/.claude/agents/plain.md': '---\nname: plain\nicon: ⚗\n---\nNo color.',
+  '/test/home/.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'pstack@pstack-claude': [{ installPath: '/cache/pstack/1.0.0' }] } }),
+  '/cache/pstack/1.0.0/agents/poteto-agent.md': '---\nname: poteto-agent\ncolor: purple\nicon: unknown-shape\n---\nYou work.',
+}
 
-  expect(await Promise.all([colorOf({ agentType: 'cto' }), colorOf({ agentType: 'cto', color: 'green' }), colorOf({ agentType: 'php-builder' }), colorOf({ agentType: 'pstack:poteto-agent' }), colorOf({ agentType: 'plain' }), colorOf({ agentType: 'general-purpose' }), colorOf({})])).toEqual([
-    'orange_FOR_SUBAGENTS_ONLY',
-    'green_FOR_SUBAGENTS_ONLY',
-    'cyan_FOR_SUBAGENTS_ONLY',
-    'purple_FOR_SUBAGENTS_ONLY',
-    'inactive',
-    'inactive',
-    'inactive',
+test("an agent's badge takes the color Claude Code draws it in, the session's /color, else its definition's color, else none, and the icon its definition names", async () => {
+  const { agentLook } = await import('../src/agents.js')
+  const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  await tested.start()
+  const lookOf = (session: { readonly agentType?: string; readonly color?: string }) => agentLook('/test/home/.claude', { project: '/work/app', ...session })
+
+  expect(await Promise.all([lookOf({ agentType: 'cto' }), lookOf({ agentType: 'cto', color: 'green' }), lookOf({ agentType: 'php-builder' }), lookOf({ agentType: 'pstack:poteto-agent' }), lookOf({ agentType: 'plain' }), lookOf({ agentType: 'general-purpose' }), lookOf({})])).toEqual([
+    { name: 'cto', color: 'orange_FOR_SUBAGENTS_ONLY', icon: 'crown' },
+    { name: 'cto', color: 'green_FOR_SUBAGENTS_ONLY', icon: 'crown' },
+    { name: 'php-builder', color: 'cyan_FOR_SUBAGENTS_ONLY' },
+    { name: 'pstack:poteto-agent', color: 'purple_FOR_SUBAGENTS_ONLY', icon: 'unknown-shape' },
+    { name: 'plain', color: 'inactive', icon: '⚗' },
+    { name: 'general-purpose', color: 'inactive' },
+    undefined,
   ])
+})
+
+test("the agent a session runs as shows as a widget, agent: then its badge in the agent's color with its icon, and a session that runs as none shows no widget", async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  tested.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'cto' })
+  await tested.start()
+  await tested.settle()
+  const shown = await tested.lines(BelowPrompt)
+
+  const plain = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  await plain.start()
+  await plain.settle()
+
+  expect(shown.join('\n')).toContain('agent:  ♛ cto')
+  expect((await plain.lines(BelowPrompt)).join('')).not.toContain('agent:')
+})
+
+test("a message's badge carries its agent's icon, and an icon name cmod does not know draws no icon", async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  tested.fakes.serve.sessions = () => [auditor, { ...auditor, id: SessionId.parse('8e6bec5f-5eb4-4398-a2f7-f0c19ab73f83'), title: 'Worker', agentType: 'pstack:poteto-agent' }]
+  const from = (name: string) => ({ text: 'Ready.', origin: { kind: 'peer' }, from: { name }, isExpanded: false }) as const
+  await tested.lines(Prompt, from(auditor.title) as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, from(auditor.title) as never)).toEqual([' ♛ cto  Independent orchestration audit · Ready.'])
+  expect(await tested.lines(Prompt, from('Worker') as never)).toEqual([' pstack:poteto-agent  Worker · Ready.'])
 })
 
 test('a reply paragraph draws <mark> as a pill, <kbd> as a key, and <ins>, <del>, and <small> as their text, with the markdown around them kept', async () => {

@@ -11,7 +11,7 @@ import { createLifecycle, readPlugin, type Lifecycle, type ServeCmodPlugin } fro
 import { serveParts } from './runtime/parts.js'
 import { permissionRoutes, type PermissionRoutes } from './runtime/permission-check.js'
 import { cmodStore } from './runtime/programs.js'
-import { serveWidgets } from './runtime/widgets.js'
+import { serveWidgets, type PartsRedrawn } from './runtime/widgets.js'
 import { modComponents } from './ui/styles.js'
 import { messageOf } from './utils/text.js'
 
@@ -155,9 +155,9 @@ function routeCallFailure(_$: EngineInterface, eventInput: Frozen<Args<'cmod.cal
   return lifecycle.caught('cmod.call', withCaller(eventInput, passOn), withoutCaller(passOn), passOn)
 }
 
-export const serveCmodPlugin: ServeCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies }) => {
+export const serveCmodPlugin: ServeCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies, redrawParts }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...(replies === undefined ? {} : { replies }) })
-  const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part) })
+  const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part), ...(redrawParts === undefined ? {} : { redrawParts }) })
   const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...(markdownDrawing === undefined ? {} : { markdownDrawing }), tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) })
   conversations.serveUi(served.ui)
   conversations.onTurnClosed((turn) => served.turnClosed(turn))
@@ -173,8 +173,8 @@ export function registerMod<State extends object, Declared extends Options>(addH
   addHook('ui.render', { component: modComponents }, routeToMod).catch(routeFailure)
 }
 
-export function registerCmodPlugin<State extends object, Declared extends Options>(addHook: AddHook, definition: ModDefinition<State, string, Declared>, options: PluginOptions): void {
-  registerHooks(addHook, definition, options, serveCmodPlugin)
+export function registerCmodPlugin<State extends object, Declared extends Options>(addHook: AddHook, definition: ModDefinition<State, string, Declared>, options: PluginOptions, drawing: { readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void> } = {}): void {
+  registerHooks(addHook, definition, options, (served) => serveCmodPlugin({ ...served, ...drawing }))
   addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'SessionMode', 'Spinner', 'TurnDuration', 'Pane', 'UserMessage', 'AssistantMessage'] }, routeToMod).catch(routeFailure)
   addHook('session.append', routeToMod).catch(routeFailure)
   addHook('session.receive', routeToMod).catch(routeFailure)

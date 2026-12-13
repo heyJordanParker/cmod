@@ -19,7 +19,7 @@ export type DrawnParts = {
   element(mod: string, cached: string, keyPrefix: string, name: string, reportId: string): RenderElement | null | undefined
   failure(mod: string, cached: string): string | undefined
   forget(mod: string, ids?: readonly string[]): void
-  refill(mod: string): Promise<boolean>
+  refill(mod: string): Promise<Redraw>
 }
 
 type Drawn = { readonly data: DrawnPart | null; readonly failure?: string; readonly isRefused: boolean; readonly generation: number }
@@ -39,6 +39,8 @@ function shownAs(mod: string, input: Readonly<Record<string, unknown>>): string 
 }
 
 const keptDrawings = 200
+
+export type Redraw = 'none' | 'parts' | 'turns' | 'everything'
 
 const refilledParts = 20
 
@@ -130,10 +132,12 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     },
     async refill(mod) {
       const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf(each.input))).map(([, each]) => each)
-      if (stale.length === 0) return false
-      if (stale.length > refilledParts || stale.some(({ input }) => 'markdown' in input || input['turn'] !== undefined)) return true
+      if (stale.length === 0) return 'none'
+      if (stale.some(({ input }) => 'markdown' in input)) return 'everything'
+      if (stale.some(({ input }) => input['turn'] !== undefined)) return 'turns'
+      if (stale.length > refilledParts) return 'parts'
       await new Promise<void>((resolve) => claude.clock.after(0, resolve))
-      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true)
+      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true) ? 'parts' : 'none'
     },
   }
 }

@@ -945,8 +945,9 @@ export default class Cmod extends View {
   }
 
   badge(given, drawn, path, t) {
-    const isToned = TONES[given.tone] !== undefined;
-    const color = toneOf(given.tone, t);
+    const own = colorOf(given.color, t);
+    const isToned = own !== undefined || TONES[given.tone] !== undefined;
+    const color = own ?? toneOf(given.tone, t);
     const words = textOf(given.children);
     return div().flex_none().px(6).h(UI.height.inline).flex().items_center().rounded(UI.radius.pill).text_size(UI.text.caption).font_medium()
       .text_color(isToned ? color : t.muted).bg((isToned ? tint(color, "26") : undefined) ?? t.raised)

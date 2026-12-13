@@ -415,13 +415,14 @@ const kit = {
       { $cmodElement: 'Progress', props: { value: 95, width: 10, label: 'Nearly empty', sections: [{ value: 50, tone: 'critical' }, { value: 45, color: 'diffRemoved' }], buffer: 50 } },
       { $cmodElement: 'Pagination', props: { page: 1, pages: 2, onNext: { $cmodHandler: 5 } } },
       { $cmodElement: 'Badge', props: { tone: 'warning', children: 'warning' } },
+      { $cmodElement: 'Badge', props: { color: '#ff8800', children: 'cto' } },
       { $cmodElement: 'Banner', props: { tone: 'warning', children: 'Needs setup: a branch', actions: [{ $cmodElement: 'Button', props: { key: 'demo/kit:finish', label: 'Finish setup', variant: 'primary', onPress: { $cmodHandler: 6 } } }] } },
       { $cmodElement: 'Tooltip', props: { key: 'demo/kit:', text: 'Files Claude read', children: { $cmodElement: 'Text', props: { children: '3 read' } } } },
     ],
   },
 }
 
-test("cmod's Herdr mod draws each host component as Herdr's own control: a Panel as a titled section with no card, a List of rows and tree rows, Tabs, a Switch, a progress bar, Pagination, a tinted Badge and Banner, and a tooltip", async () => {
+test("cmod's Herdr mod draws each host component as Herdr's own control: a Panel as a titled section with no card, a List of rows and tree rows, Tabs, a Switch, a progress bar, Pagination, a tinted Badge in its tone or its own color and a Banner, and a tooltip", async () => {
   const herdr = await herdrWith({}, listing(() => kit, { views: [{ mod: 'demo', id: 'kit', title: 'Kit' }], pages: [] }))
   const root = herdr.render()
   const drawn = found(root, () => true)
@@ -435,6 +436,7 @@ test("cmod's Herdr mod draws each host component as Herdr's own control: a Panel
     ['failed', '#blocked'],
   ])
   expect(drawn.filter((each) => each.calls['role']?.[0] === 'list').map((each) => each.calls['accessibility_label'])).toEqual([['Mods']])
+  expect(drawn.filter((each) => each.calls['role']?.[0] === 'label' && each.calls['accessibility_label']?.[0] === 'cto').map((each) => [each.calls['text_color']?.[0], each.calls['bg']?.[0]])).toEqual([['#ff8800', '#ff880026']])
   expect(drawn.filter((each) => each.kind === 'Tab' && each.args[0] !== 'cmod-tab-demo/kit').map((each) => [each.args[0], each.calls['selected']?.[0]])).toEqual([
     ['demo/kit:demo/kit:tab:options', true],
     ['demo/kit:demo/kit:tab:log', false],

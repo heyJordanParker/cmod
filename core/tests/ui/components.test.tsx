@@ -323,7 +323,7 @@ test('a host component that arrives as data draws in the terminal as the mod dre
   await roundTrip.shown.pane.press('demo/data:tab:split')
 })
 
-test('List, ListItem, Badge, and Banner draw a list of rows, a toned word, and a notice with its actions in the terminal', async () => {
+test('List, ListItem, Badge, and Banner draw a list of rows, a toned badge, and a notice with its actions in the terminal', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
@@ -355,7 +355,7 @@ test('List, ListItem, Badge, and Banner draw a list of rows, a toned word, and a
     }),
   )
 
-  expect(await tested.shown.pane.lines()).toEqual([' ● cmod', ' ● demo', ' ○ old (off)', '', 'demo warning', '', 'Needs setup: Choose a branch', '[ Finish setup ]'])
+  expect(await tested.shown.pane.lines()).toEqual([' ● cmod', ' ● demo', ' ○ old (off)', '', 'demo  warning', '', 'Needs setup: Choose a branch', '[ Finish setup ]'])
   await tested.shown.pane.press('mod:demo')
   expect(tested.state.session.picked).toBe('demo')
 })
@@ -389,8 +389,8 @@ test('a ListItem given a depth draws a row of a tree: indented, with its ▸ or 
   const opened = await tested.shown.pane.lines()
   await tested.shown.pane.press('run:1')
 
-  expect(closed).toEqual(['▸ 12:05 fix the login bug       1 failed'])
-  expect(opened).toEqual(['▾ 12:05 fix the login bug       1 failed', '    Bash bun test'])
+  expect(closed).toEqual(['▸ 12:05 fix the login bug      1 failed'])
+  expect(opened).toEqual(['▾ 12:05 fix the login bug      1 failed', '    Bash bun test'])
   expect(tested.state.session.pressed).toBe('run:1')
 })
 
@@ -422,5 +422,21 @@ test('a Panel given a description and actions draws them on its first line, and 
 test('drawWith lowers a host component with the table it draws with', () => {
   const table = { Box: (props: object) => ({ type: 'Box', props }), Text: (props: object) => ({ type: 'Text', props }), Button: (props: object) => ({ type: 'Button', props }) } as never
 
-  expect(drawWith(table, () => Badge({ tone: 'critical', children: 'failed' }))).toEqual({ type: 'Text', props: { color: 'error', children: 'failed' } } as never)
+  expect(drawWith(table, () => Badge({ tone: 'critical', children: 'failed' }))).toEqual({ type: 'Text', props: { backgroundColor: 'error', color: 'inverseText', bold: true, children: [' ', 'failed', ' '] } } as never)
+})
+
+test('Badge draws as a pill with round caps in its tone or its own color, as Herdr and GitHub draw labels, and as a padded block without a Nerd Font', () => {
+  const withNerdFont = forClaudeCode(table, 'terminal', () => undefined, { hasNerdFont: true })
+
+  expect(cells(drawWith(withNerdFont, () => Badge({ color: 'orange_FOR_SUBAGENTS_ONLY', children: 'project' })))).toEqual([
+    ['\u{E0B6}', 'orange_FOR_SUBAGENTS_ONLY'],
+    ['project', 'inverseText', 'orange_FOR_SUBAGENTS_ONLY'],
+    ['\u{E0B4}', 'orange_FOR_SUBAGENTS_ONLY'],
+  ])
+  expect(cells(drawWith(withNerdFont, () => Badge({ children: 'idle' })))).toEqual([
+    ['\u{E0B6}', 'inactive'],
+    ['idle', 'inverseText', 'inactive'],
+    ['\u{E0B4}', 'inactive'],
+  ])
+  expect(drawWith(forClaudeCode(table, 'terminal', () => undefined, { hasNerdFont: false }), () => Badge({ color: 'cyan_FOR_SUBAGENTS_ONLY', children: 'local' }))).toMatchObject({ props: { backgroundColor: 'cyan_FOR_SUBAGENTS_ONLY', children: [' ', 'local', ' '] } })
 })

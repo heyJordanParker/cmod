@@ -37,7 +37,7 @@ import { boardInterface, createProviders, filesInterface, sessionsInterface, typ
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
-import type { Widgets } from './widgets.js'
+import type { PartsRedrawn, Widgets } from './widgets.js'
 import { Progress } from '../ui/components.js'
 import { Box, forClaudeCode, Text, type DrawnIn } from '../ui/elements.js'
 
@@ -84,6 +84,7 @@ export type ServeCmodPlugin = (served: {
   readonly markdownDrawing?: UiArea<object>['markdownDrawing']
   readonly tellStylers: UiArea<object>['restyled']
   readonly replies?: Replies
+  readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void>
 }) => CmodPlugin
 
 type ModRuntime = {

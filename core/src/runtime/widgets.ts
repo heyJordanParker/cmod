@@ -21,6 +21,8 @@ export type PlacedWidget = { readonly key: string; readonly mod: string; readonl
 
 export type Move = 'up' | 'down' | 'left' | 'right'
 
+export type PartsRedrawn = { readonly isTurns: boolean }
+
 export const claudeHint = 'claude/hint'
 
 export const claudeModes = 'claude/modes'
@@ -120,6 +122,7 @@ export function serveWidgets({
   parts,
   markdownIn,
   tellStore = () => undefined,
+  redrawParts: redrawSubscribed,
 }: {
   readonly claude: Claude
   readonly router: Router
@@ -129,6 +132,7 @@ export function serveWidgets({
   readonly parts: DrawnParts
   readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined
   readonly tellStore?: (part: StorePart) => void
+  readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void>
 }): Widgets {
   const path = widgetsPath(store)
   const declared = new Map<string, readonly WidgetDeclaration[]>()
@@ -147,6 +151,8 @@ export function serveWidgets({
   const read = async () => layoutOf(await readFile())
 
   const redraw = () => claude.ui.invalidate('ui.render')
+
+  const redrawParts = (redrawn: PartsRedrawn) => void (redrawSubscribed?.(redrawn) ?? Promise.reject(new Error('no subscription'))).catch(redraw)
 
   const placed = (): PlacedWidget[] => [...builtInWidgets, ...[...declared].flatMap(([mod, list]) => list.map(({ id, title, areas: listed, place }) => ({ key: `${mod}/${id}`, mod, title, areas: listed, ...(place === undefined ? {} : { place }) })))]
 
@@ -261,7 +267,7 @@ export function serveWidgets({
 
   const rows = (area: Area, at: StyledAt): RenderElement[] => {
     const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? [])
-    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redraw())
+    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ isTurns: false }))
     return rowsNow(area, at, undefined)
   }
 
@@ -296,7 +302,7 @@ export function serveWidgets({
         declared.set(mod, listed)
         if (isNewList) return place()
       }
-      void parts.refill(mod).then((isChanged) => isChanged && redraw(), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
+      void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn === 'none' ? undefined : redrawParts({ isTurns: drawn === 'turns' })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
     },
     widgets: placed,
     layout: () => layout,

@@ -219,10 +219,23 @@ export const ListItem = hostComponent(
   },
 )
 
+type BadgeProps = { readonly children: JSX.Children } & ({ readonly tone?: Tone } | { readonly color: Color })
+
+type BadgeData = { readonly children: JSX.Children; readonly tone?: Tone; readonly color?: Color }
+
+const pillCaps = { start: '\ue0b6', end: '\ue0b4' }
+
+const fillOf = ({ tone, color }: BadgeData): Color => color ?? (tone === undefined || tone === 'neutral' ? palette().mutedForeground : palette()[toneTokens[tone]])
+
 export const Badge = hostComponent(
   'Badge',
-  ({ tone = 'neutral', children }: { readonly tone?: Tone; readonly children: JSX.Children }) => ({ tone, children }),
-  ({ tone, children }: { readonly tone: Tone; readonly children: JSX.Children }) => Text({ ...textOf(tone), children }),
+  (given: BadgeProps): BadgeData => ('color' in given ? { color: given.color, children: given.children } : { tone: given.tone ?? 'neutral', children: given.children }),
+  (badge: BadgeData) => {
+    const fill = fillOf(badge)
+    const body = { backgroundColor: fill, color: palette().background, bold: true }
+    if (!drawnIn().hasNerdFont) return Text({ ...body, children: [' ', badge.children, ' '] })
+    return Text({ children: [Text({ color: fill, children: pillCaps.start }), Text({ ...body, children: badge.children }), Text({ color: fill, children: pillCaps.end })] })
+  },
 )
 
 const wordsOf = (children: JSX.Children): string | undefined => {

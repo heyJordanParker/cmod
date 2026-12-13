@@ -12,6 +12,8 @@ type Declarations = readonly (readonly [string, string | undefined])[]
 
 type Drawing = { readonly rules: string[]; readonly groups: Map<string, string>; scopes: number; scope: string | undefined }
 
+const agentColorKey = /^([a-z]+)_FOR_SUBAGENTS_ONLY$/
+
 const themeKeys: ReadonlySet<string> = new Set(['text', 'inverseText', 'inactive', 'subtle', 'suggestion', 'remember', 'success', 'error', 'warning', 'merged', 'claude', 'permission', 'planMode', 'autoAccept', 'promptBorder', 'bashBorder', 'ide', 'diffAdded', 'diffRemoved', 'diffAddedDimmed', 'diffRemovedDimmed', 'diffAddedWord', 'diffRemovedWord'])
 
 const spaceSteps: Readonly<Record<string, number>> = { xs: 0.25, sm: 0.5, md: 1, lg: 1.5, xl: 2 }
@@ -207,7 +209,10 @@ const elements: Readonly<Record<string, (props: Props, drawing: Drawing) => stri
     const row = handlerOf(props['onPress']) === undefined ? `<span class="list-item${isSelected ? ' selected' : ''}">${inner}</span>` : `<button type="button" class="list-item${isSelected ? ' selected' : ''}"${attribute('data-key', keyOf(props))}${handlerAttribute('data-press', props['onPress'])}>${inner}</button>`
     return `<li class="list-row${depth === undefined ? '' : ' tree-row'}"${isSelected ? ' aria-current="true"' : ''}${level}>${opener}${row}</li>`
   },
-  Badge: (props, drawing) => `<span class="badge tone-${toneOf(props['tone'])}">${nodeHtml(props['children'], drawing)}</span>`,
+  Badge: (props, drawing) => {
+    const color = colorOf(props['color'])
+    return `<span class="badge tone-${toneOf(props['tone'])}"${color === undefined ? '' : ` style="background:${color}"`}>${nodeHtml(props['children'], drawing)}</span>`
+  },
   Banner: (props, drawing) => {
     const title = typeof props['title'] === 'string' ? `<strong class="banner-title">${escaped(props['title'])}</strong>` : ''
     const actions = props['actions'] === undefined ? '' : `<div class="actions">${nodeHtml(props['actions'], drawing)}</div>`
@@ -277,6 +282,8 @@ function sizeOf(value: unknown, axis: 'across' | 'down'): string | undefined {
 
 function colorOf(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
+  const agentColor = agentColorKey.exec(value)?.[1]
+  if (agentColor !== undefined) return agentColor
   if (themeKeys.has(value) || /^[a-z]+[A-Z][A-Za-z]*$/.test(value)) return `var(--${value})`
   return /^#[0-9a-f]{3,8}$/i.test(value) || /^(rgb|hsl)a?\([\d\s.,%]+\)$/i.test(value) || /^[a-z]+$/.test(value) ? value : undefined
 }
