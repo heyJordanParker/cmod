@@ -535,7 +535,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.13.0";
+var coreVersion = "20.14.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -7489,6 +7489,24 @@ function keyed(value, keyPrefix) {
 }
 var elementKey = "$cmodElement";
 var handlerKey = "$cmodHandler";
+async function withMarkdownDrawn(value, draw) {
+  if (Array.isArray(value))
+    return Promise.all(value.map((each) => withMarkdownDrawn(each, draw)));
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return value;
+  const { name, props } = value[unbuilt];
+  if (name === "Markdown")
+    return draw(props);
+  if (!("children" in props))
+    return value;
+  return { [unbuilt]: { name, props: { ...props, children: await withMarkdownDrawn(props.children, draw) } } };
+}
+function markdownText(value) {
+  if (typeof value !== "object" || value === null || !(unbuilt in value))
+    return;
+  const { name, props } = value[unbuilt];
+  return name === "Markdown" && "text" in props && typeof props.text === "string" ? props.text : undefined;
+}
 function elementData(value, numberOf) {
   if (typeof value === "function")
     return { [handlerKey]: numberOf(value) };
@@ -8353,6 +8371,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       return;
     },
     markdownIn,
+    markdownDrawing,
     restyled: (stylers) => hear(stylers, true),
     relisted() {
       send({ parts: partList() });
@@ -9478,7 +9497,7 @@ function partsOf(mod, listing) {
 }
 function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi, tellProviders = () => {
   return;
-} }) {
+}, markdownDrawing }) {
   const declared = new Map;
   const provided = new Map;
   const providersOf = (name) => [...provided.get(name) ?? []];
@@ -9695,7 +9714,31 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     await parts.fill(mod, cached, { widget: id, area, columns, surface, ...turn === undefined ? {} : { turn } }, name);
     return { cached, name, keyPrefix: `${key}:`, component: areaComponents[area] };
   };
+  const drawnByOthers = async (props, at, from, scope) => {
+    const others = providersOf(styleInterface).filter((each) => each !== cmodPluginName);
+    for (const [index, styler] of others.entries()) {
+      if (index < from)
+        continue;
+      const name = `The markdown style of ${styler}`;
+      const cached = `${others.join(",")}\x00${at.surface}\x00${at.columns}\x00${props.text}`;
+      await parts.fill(styler, cached, { markdown: props.text, ...at }, name);
+      const drawn = parts.element(styler, cached, `${styler}/markdown:${scope}:`, name, `markdown:${styler}`);
+      if (drawn !== undefined && drawn !== null)
+        return withMarkdownDrawn(drawn, (inner) => drawnByOthers(inner, at, index + 1, scope));
+    }
+    return Markdown(props);
+  };
+  const styled = async (props, at, scope) => {
+    const own = markdownDrawing?.(props.text, at);
+    if (own === undefined || markdownText(own) === props.text)
+      return drawnByOthers(props, at, 0, scope);
+    return withMarkdownDrawn(own, (inner) => inner.text.length < props.text.length ? styled(inner, at, scope) : drawnByOthers(inner, at, 0, scope));
+  };
   const ui = {
+    async markdown(_session, text, { columns, surface, key }) {
+      const drawn = await styled({ text }, { columns, surface }, key);
+      return numbered({ mod: cmodPluginName, id: `markdown:${key}` }, "Pane", drawn);
+    },
     widgets: () => [...declared.values()].flatMap(({ mod, widgets: listed }) => listed.map(({ id, areas }) => ({ mod, id, areas }))),
     views: () => [...declared.values()].flatMap(({ mod, views }) => views.flatMap(({ id, title, place }) => place === "sidebar" ? [{ mod, id, title }] : [])),
     pages: () => [...declared.values()].flatMap(({ mod, pages }) => pages.map(({ id, title }) => ({ mod, id, title }))),
@@ -9708,7 +9751,11 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       if (failure !== undefined)
         throw new Error(`${name} could not draw: ${failure}`);
       const drawn = parts.element(part.mod, cached, keyPrefix, name, `ui:${part.mod}/${part.id}`);
-      return drawn === undefined ? null : numbered(part, component, drawn ?? Box({}));
+      if (drawn === undefined)
+        return null;
+      let scopes = 0;
+      const markdowned = await withMarkdownDrawn(drawn ?? Box({}), (props) => styled(props, { columns, surface }, props.key ?? String(scopes++)));
+      return numbered(part, component, markdowned);
     },
     async press(_session, handler, { surface, key, value, kind, link }) {
       const known = pressable.get(handler);
@@ -11075,7 +11122,7 @@ async function createMod(definition, runtime) {
     tellRefusedPress(to, error);
   });
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input) });
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, tellStylers: area.restyled });
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, tellStylers: area.restyled });
   const conversations = served?.conversations;
   const widgets = served?.widgets;
   servedParts = served?.parts;
@@ -11374,10 +11421,10 @@ function routeCallToMod(_$, eventInput, passOn) {
 function routeCallFailure(_$, eventInput, passOn) {
   return lifecycle.caught("cmod.call", withCaller(eventInput, passOn), withoutCaller(passOn), passOn);
 }
-var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, tellStylers, replies }) => {
+var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...replies === undefined ? {} : { replies } });
   const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part) });
-  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
+  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
   conversations.serveUi(served.ui);
   conversations.onTurnClosed((turn) => served.turnClosed(turn));
   return { conversations, widgets, parts: served };
@@ -11809,7 +11856,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12249,7 +12296,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12482,7 +12529,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12555,10 +12602,10 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12611,7 +12658,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12891,7 +12938,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13044,7 +13091,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13169,7 +13216,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13255,7 +13302,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13445,7 +13492,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13731,7 +13778,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13761,7 +13808,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14380,7 +14427,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-73FsOn/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
