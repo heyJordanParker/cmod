@@ -105,6 +105,11 @@ function linuxStartOf(pid: number): string | undefined {
   return stat?.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
 }
 
+function readJsonIfPresent(path: string): unknown {
+  const text = readIfPresent(path)
+  return text === undefined ? undefined : JSON.parse(text)
+}
+
 function readIfPresent(path: string): string | undefined {
   try {
     return readFileSync(path, 'utf8')
@@ -171,6 +176,7 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...(intent.title === undefined ? [] : ['--name', intent.title]),
     ...pluginDirArguments(intent.pluginDirs ?? []),
     ...settingsOf(intent, compactAt, permissionMode, now),
+    ...(intent.args ?? []),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
   if (intent.isBackground === true) return { program: cmodArgv()[0] as string, args: [...cmodArgv().slice(1), 'harness', claudeCodeHarness, 'detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
@@ -185,7 +191,8 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     ...(intent.agentType === undefined ? {} : { agentType: intent.agentType }),
     ...(intent.isBackground === undefined ? {} : { isBackground: intent.isBackground }),
   }
-  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return []
+  const plugins = intent.disablesInstalledPlugins === true ? { enabledPlugins: installedPluginsOff(intent.pluginDirs ?? []) } : {}
+  if (intent.parent === undefined && intent.metadata === undefined && intent.color === undefined && Object.keys(settings).length === 0) return Object.keys(plugins).length === 0 ? [] : ['--settings', JSON.stringify(plugins)]
   const task: Omit<TaskData, 'id'> & { readonly session: string } = {
     session: intent.parent ?? '',
     title: intent.title ?? '',
@@ -197,7 +204,14 @@ function settingsOf(intent: LaunchIntent, compactAt: string | undefined, permiss
     isBackground: true,
   }
   const told = { ...task, ...(intent.metadata === undefined ? {} : { metadata: intent.metadata }), ...(intent.color === undefined ? {} : { color: intent.color }), ...(Object.keys(settings).length === 0 ? {} : { settings }) }
-  return ['--settings', JSON.stringify({ env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
+  return ['--settings', JSON.stringify({ ...plugins, env: { CMOD_TASK: JSON.stringify(told), ...(compactAt === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: compactAt }) } })]
+}
+
+function installedPluginsOff(pluginDirs: readonly string[]): Readonly<Record<string, false>> {
+  const installed: unknown = readJsonIfPresent(join(configRoot(), 'plugins', 'installed_plugins.json'))
+  const kept = new Set(['cmod', ...pluginDirs.map((folder) => String((readJsonIfPresent(join(folder, '.claude-plugin', 'plugin.json')) as { readonly name?: unknown } | undefined)?.name ?? ''))])
+  const ids = isObject(installed) && isObject(installed['plugins']) ? Object.keys(installed['plugins']) : []
+  return Object.fromEntries(ids.filter((id) => !kept.has(id.slice(0, id.lastIndexOf('@')))).map((id) => [id, false] as const))
 }
 
 export async function trustFolder(given: string): Promise<void> {
@@ -265,6 +279,13 @@ function serialized<Result>(session: string, work: () => Promise<Result>): Promi
 
 function mainTranscriptOf(native: string, cwd: string): string | undefined {
   return transcriptPaths(indexedAs(NativeId.parse(native)), existsSync(cwd) ? realpathSync(cwd) : cwd)[0]
+}
+
+export async function importIndexed(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: NativeId }> {
+  const imported = importSession(from)
+  const path = transcriptPaths(indexedAs(imported.native), from.cwd === undefined ? '' : existsSync(from.cwd) ? realpathSync(from.cwd) : from.cwd)[0]
+  if (path !== undefined) await serialized(imported.native, () => followTranscript(imported.native, path))
+  return imported
 }
 
 export function openFromLastCompaction(native: NativeId, cwd: string): Promise<void> {
@@ -744,6 +765,8 @@ const tellMs = 200
 
 const followTranscriptMs = 30_000
 
+const exitCheckMs = 1000
+
 export function followClaudeCode(tell: (change: HarnessChange) => void, report: (error: unknown) => void): { close(): void } {
   const pending = new Map<NativeId, Set<HarnessChange['part']>>()
   let flush: ReturnType<typeof setTimeout> | undefined
@@ -757,30 +780,34 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       for (const [each, parts] of changes) for (const changed of parts) tell({ harness: claudeCodeHarness, native: each, part: changed })
     }, tellMs)
   }
-  const recordsOf = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor, entry.name]), cwd: entry.cwd }]))
+  const recordsOf = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor, entry.name]), cwd: entry.cwd, pid: entry.pid }]))
   let known = recordsOf()
+  const compareRecords = () => {
+    const read = recordsOf()
+    for (const session of new Set([...known.keys(), ...read.keys()])) {
+      const [before, after] = [known.get(session), read.get(session)]
+      if (before === undefined) told(session, 'discovered')
+      else if (after === undefined) {
+        told(session, 'ended')
+        const path = mainTranscriptOf(session, before.cwd)
+        if (path !== undefined) void serialized(session, () => moveSummarized(session, path, () => recordsOf().has(session))).catch(report)
+      }
+      else if (before.status !== after.status) told(session, 'status')
+    }
+    known = read
+    listedAt = 0
+    void transcripts.look()
+  }
   const records = observe({
     folders: () => [runningFolder()],
     isRecursive: false,
     list: async () => recordFiles().map((name) => join(runningFolder(), name)),
-    onChange: () => {
-      const read = recordsOf()
-      for (const session of new Set([...known.keys(), ...read.keys()])) {
-        const [before, after] = [known.get(session), read.get(session)]
-        if (before === undefined) told(session, 'discovered')
-        else if (after === undefined) {
-          told(session, 'ended')
-          const path = mainTranscriptOf(session, before.cwd)
-          if (path !== undefined) void serialized(session, () => moveSummarized(session, path, () => recordsOf().has(session))).catch(report)
-        }
-        else if (before.status !== after.status) told(session, 'status')
-      }
-      known = read
-      listedAt = 0
-      void transcripts.look()
-    },
+    onChange: compareRecords,
     report,
   })
+  const exits = setInterval(() => {
+    if ([...known.values()].some(({ pid }) => !isAlive(pid))) compareRecords()
+  }, exitCheckMs)
   const watched = new Map<string, string>()
   const followedAt = new Map<string, number>()
   let listedAt = 0
@@ -853,6 +880,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
     close: () => {
       watcher?.close()
       records.close()
+      clearInterval(exits)
       transcripts.close()
       folders.close()
       clearTimeout(flush)

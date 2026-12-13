@@ -13,7 +13,7 @@ import { memoryMail } from '../node_modules/@cmodjs/core/testing/fake-serve.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { claudeCodeHarness, sessionMetadataOf } from '../node_modules/@cmodjs/core/records.js'
 import { register } from '../hooks/register.js'
-import { cmodPlugin, type CmodPluginState } from '../src/mod.js'
+import { cmodPlugin } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
 
 declare const Bun: { sleep(ms: number): Promise<void>; Glob: new (pattern: string) => { scanSync(options: { readonly cwd: string }): Iterable<string> }; file(path: string): { text(): Promise<string> } }
@@ -376,7 +376,7 @@ test("Settings opens a mod as one page: its version and description, its actions
   expect(page).toContain('0: Dashboard')
   expect(page).toContain('← All mods')
   expect(page).toContain('0.2.0 · A demo mod')
-  expect(page).toContain('Turn off  Remove')
+  expect(page).toContain('Turn off    Remove')
   expect(page).not.toContain('Off:')
   expect(page).toContain('last run passed')
   expect(page).toContain('Branch')
@@ -845,7 +845,7 @@ test("a mod's view in Settings opens inside Settings, not as a Sidebar tab, and 
   const page = await shown()
 
   expect(page).not.toContain('1: Runs')
-  expect(page).toContain('Turn off  Remove')
+  expect(page).toContain('Turn off    Remove')
   expect(page).toContain('last run passed')
   expect(told).toContainEqual({ open: [], shown: 'runs', isFocused: true, inApps: [] })
 })
@@ -1244,7 +1244,7 @@ test("an empty Dashboard says what goes there, and Arrange widgets opens cmod's 
     ` │ Nothing is on the Dashboard yet.${' '.repeat(43)}│`,
     ` │ Place the widgets your mods add here, in Settings.${' '.repeat(25)}│`,
     ` │${' '.repeat(76)}│`,
-    ` │ Arrange widgets${' '.repeat(60)}│`,
+    ` │  Arrange widgets${' '.repeat(59)}│`,
     ` ╰${'─'.repeat(76)}╯`,
     '',
     ' ↑↓ scroll  tab move  esc hide  open in browser',
@@ -1923,102 +1923,42 @@ test('pressing Show errors from installed mods writes preferences.json, then sto
 
 const installedPlugins = '/test/home/.claude/plugins/installed_plugins.json'
 
-function pluginsListed(lists: readonly (readonly { name: string; version: string; state?: string; unsatisfied?: string[] }[])[], global: Partial<CmodPluginState['global']> = {}) {
-  const tested = testMod(cmodPlugin, { state: { global: { installedPlugins: ['cmod'], boundHotkeys: allHotkeys, pluginsCheckedAt: null, ...global } }, files: { [installedPlugins]: '{}', [`${store}/store-changed`]: '' } })
-  const ticks: (() => void)[] = []
-  tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
-  const ran: string[] = []
-  const answers = [...lists]
-  tested.fakes.process.spawn = (request) => {
-    if (request.argv[1] !== 'watch') ran.push(request.argv.slice(1).join(' '))
-    const rows = request.argv[1] === 'list' ? (answers.length > 1 ? answers.shift() : answers[0]) : undefined
-    return rows === undefined ? exited(0) : exited(0, { stream: 'stdout', text: `${JSON.stringify(rows.map((row) => ({ state: 'ready', unsatisfied: [], ...row })))}\n` })
-  }
-  return { tested, ran, ticks }
-}
-
 const turnedOff = 'Claude Code turned it off: Requires "cmod@beta" >=4.0.3, installed 4.0.2'
 
-test('the cmod plugin updates cmod when Claude Code turned a mod off for an older cmod, and the mod turns on', async () => {
-  const { tested, ran } = pluginsListed([[{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }], [{ name: 'cmod@beta', version: '4.0.3' }, { name: 'demo@beta', version: '0.1.0' }]])
-  await tested.start()
-  await tested.settle()
+function pluginsOffRecorded(off: readonly { readonly name: string; readonly state: string }[]) {
+  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/plugins-off.json`]: JSON.stringify({ reason: 'x', off }), [`${store}/store-changed`]: '' } })
+  const ran: string[] = []
+  tested.fakes.process.spawn = (request) => {
+    if (request.argv[1] !== 'watch') ran.push(request.argv.slice(1).join(' '))
+    return exited(0)
+  }
+  return { tested, ran }
+}
 
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update cmod', 'list --json'])
-  expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([])
-  expect(tested.state.global.pluginsCheckedAt).toEqual([0, null])
-})
-
-test('the cmod plugin updates every copy of cmod when two marketplaces hold different versions, because Claude Code loads only one', async () => {
-  const { tested, ran } = pluginsListed([[{ name: 'cmod@alpha', version: '4.0.0' }, { name: 'cmod@beta', version: '4.0.2' }], [{ name: 'cmod@alpha', version: '4.0.2' }, { name: 'cmod@beta', version: '4.0.2' }]])
-  await tested.start()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update cmod', 'list --json'])
-})
-
-test('the cmod plugin updates every copy of a mod two marketplaces hold at different versions once, because Claude Code loads only one', async () => {
-  const { tested, ran, ticks } = pluginsListed([[{ name: 'cmod@cmod', version: '4.3.4' }, { name: 'demo@market', version: '0.9.0' }, { name: 'demo@other-market', version: '0.9.1' }]])
-  await tested.start()
-  await tested.settle()
-  await writeStoreFile(tested, installedPlugins, '{"demo@market":[]}')
-  for (const run of ticks) run()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update demo', 'list --json', 'list --json'])
-})
-
-test('a mod the newest cmod still does not satisfy shows why Claude Code turned it off', async () => {
-  const off = [{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const { tested } = pluginsListed([off])
+test('a mod cmod serve found off for an older cmod shows why in one toast, and the session lists no plugins itself', async () => {
+  const { tested, ran } = pluginsOffRecorded([{ name: 'demo@beta', state: turnedOff }])
   await tested.start()
   await tested.settle()
 
   expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([{ type: 'error', message: 'demo@beta is off', description: turnedOff }])
+  expect(ran.filter((command) => command.startsWith('list') || command.startsWith('update'))).toEqual([])
 })
 
-test('an update that leaves a mod off runs once, whichever session checks next, and Retry runs it again', async () => {
-  const off = [{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const other = pluginsListed([off])
-  await other.tested.start()
-  await other.tested.settle()
-  await writeStoreFile(other.tested, installedPlugins, '{"demo@beta":[]}')
-  for (const run of other.ticks) run()
-  await other.tested.settle()
-
-  expect(other.ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update cmod', 'list --json', 'list --json'])
-  expect(other.tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([{ type: 'error', message: 'demo@beta is off', description: turnedOff }])
-
-  const toasts = await other.tested.fire('ui.render', { surface: 'terminal', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false }, viewport: { columns: 100, rows: 24 } } as never, { type: 'Text', children: ['>'] } as never)
+test("the off toast's Retry runs cmod update cmod, and the toast leaves once cmod serve records every mod on", async () => {
+  const { tested, ran } = pluginsOffRecorded([{ name: 'demo@beta', state: turnedOff }])
+  await tested.start()
+  await tested.settle()
+  const toasts = await tested.fire('ui.render', { surface: 'terminal', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false }, viewport: { columns: 100, rows: 24 } } as never, { type: 'Text', children: ['>'] } as never)
   const retry = findElement(toasts, 'Button', 'Retry')
   if (retry === undefined) throw new Error('The off toast draws no Retry button.')
   await (retry['onPress'] as () => Promise<void>)()
-  await other.tested.settle()
-
-  expect(other.ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update cmod', 'list --json', 'list --json', 'list --json', 'update cmod', 'list --json'])
-})
-
-test('the off toast leaves once the next check finds every mod on', async () => {
-  const off = [{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const { tested, ticks } = pluginsListed([off, off, [{ name: 'cmod@beta', version: '4.0.3' }, { name: 'demo@beta', version: '0.1.0' }]])
-  await tested.start()
   await tested.settle()
-  await writeStoreFile(tested, installedPlugins, '{"cmod@beta":[]}')
-  for (const run of ticks) run()
+  expect(ran.filter((command) => command.startsWith('update'))).toEqual(['update cmod'])
+
+  await writeStoreFile(tested, `${store}/plugins-off.json`, JSON.stringify({ reason: '', off: [] }))
   await tested.settle()
 
   expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([])
-})
-
-test('a plugin check that fails, such as when cmod cannot run Claude Code, runs again at the next start', async () => {
-  const { tested } = pluginsListed([[{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]])
-  tested.fakes.process.spawn = () => exited(1, { stream: 'stderr', text: 'cmod list: claude is not on PATH. Install it, then run the command again.\n' })
-  await tested.start()
-  await tested.settle()
-
-  expect(tested.state.global.pluginsCheckedAt).toBeNull()
-  expect(tested.shown.toasts.filter((toast) => toast.type === 'error').map((toast) => toast.message)).toEqual(['Could not update cmod for the mods that need a newer one'])
-  expect(await ownLog(tested)).toEqual(['Could not update cmod for the mods that need a newer one'])
 })
 
 test('only a session with a linked mod, shown in an app, starts cmod watch', async () => {
@@ -2117,78 +2057,6 @@ test("a build failure written during the session's turn shows nothing until the 
   expect((await ownLog(tested)).filter((message) => message === 'demo does not build')).toHaveLength(1)
 })
 
-test('the cmod plugin updates nothing when every mod has the cmod it needs, and a store change that marks no plugin change lists nothing', async () => {
-  const { tested, ran, ticks } = pluginsListed([[{ name: 'cmod@cmod', version: '4.0.0' }, { name: 'other@cmod', version: '0.1.0' }]])
-  await tested.start()
-  await tested.settle()
-  await writeStoreFile(tested, `${store}/widgets.json`, '{}')
-  for (const run of ticks) run()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json'])
-})
-
-test('a session start lists the mods even when no plugin changed since the last check, and shows a mod off for an older cmod', async () => {
-  const off = [{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const first = pluginsListed([off])
-  await first.tested.start()
-  await first.tested.settle()
-  const { tested, ran } = pluginsListed([off], { pluginsCheckedAt: first.tested.state.global.pluginsCheckedAt })
-  await tested.start()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'update cmod', 'list --json'])
-  expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([{ type: 'error', message: 'demo@beta is off', description: turnedOff }])
-})
-
-test('a session no app shows, such as claude -p, lists no mods at its start when no plugin changed since the last check', async () => {
-  const off = [{ name: 'cmod@beta', version: '4.0.2' }, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const first = pluginsListed([off])
-  await first.tested.start()
-  await first.tested.settle()
-  const { tested, ran } = pluginsListed([off], { pluginsCheckedAt: first.tested.state.global.pluginsCheckedAt })
-  tested.fakes.session.surfaces = async () => []
-  await tested.start()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual([])
-})
-
-test("a linked mod's new plugins-changed mark, with installed_plugins.json unchanged, updates cmod when the mod is off for an older cmod, and shows it while it stays off", async () => {
-  const healthy = [{ name: 'cmod@Developer-linked', version: '4.3.2' }, { name: 'demo@Developer-linked', version: '0.1.0' }]
-  const linkedOff = 'Claude Code turned it off: Requires "cmod@Developer-linked" >=4.3.3, installed 4.3.2'
-  const off = [healthy[0]!, { name: 'demo@Developer-linked', version: '0.1.0', state: linkedOff, unsatisfied: ['cmod@Developer-linked'] }]
-  const { tested, ran, ticks } = pluginsListed([healthy, off, off])
-  await tested.start()
-  await tested.settle()
-
-  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
-  for (const run of ticks) run()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'list --json', 'update cmod', 'list --json'])
-  expect(tested.shown.toasts.filter((toast) => toast.type === 'error')).toEqual([{ type: 'error', message: 'demo@Developer-linked is off', description: linkedOff }])
-})
-
-test('a mod Claude Code installs while cmod checks the plugin list is checked too', async () => {
-  const healthy = [{ name: 'cmod@beta', version: '4.0.2' }]
-  const off = [...healthy, { name: 'demo@beta', version: '0.1.0', state: turnedOff, unsatisfied: ['cmod@beta'] }]
-  const { tested, ran } = pluginsListed([healthy, off, [{ name: 'cmod@beta', version: '4.0.3' }, { name: 'demo@beta', version: '0.1.0' }]])
-  const listing = tested.fakes.process.spawn
-  let isInstalled = false
-  tested.fakes.process.spawn = (request) => {
-    if (request.argv[1] === 'list' && !isInstalled) {
-      isInstalled = true
-      void tested.fakes.fs.write?.(installedPlugins, '{"demo@beta":[]}')
-    }
-    return listing?.(request) as ReturnType<NonNullable<typeof listing>>
-  }
-  await tested.start()
-  await tested.settle()
-
-  expect(ran.filter((command) => !command.startsWith('rules'))).toEqual(['list --json', 'list --json', 'update cmod', 'list --json'])
-})
-
 test('forkParent names the session whose last turn ended on this conversation, and null for a new conversation, reading only its newest rows, so a large conversation is never copied into the hooks worker', async () => {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
   const forkParent = () => tested.fire('cmod.call', { to: 'cmod', method: 'forkParent', input: null })
@@ -2267,7 +2135,7 @@ function watchedStore(tested: ReturnType<typeof testMod>) {
   return { tick: () => advance(2500), advance }
 }
 
-const storeParts: Readonly<Record<string, 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links'>> = { 'plugins-changed': 'plugins', 'installed_plugins.json': 'plugins', 'widgets.json': 'widgets', 'build-failures.json': 'buildFailures', 'preferences.json': 'preferences', 'links.json': 'links', 'known_marketplaces.json': 'links' }
+const storeParts: Readonly<Record<string, 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'>> = { 'plugins-off.json': 'pluginsOff', 'plugins-changed': 'plugins', 'installed_plugins.json': 'plugins', 'widgets.json': 'widgets', 'build-failures.json': 'buildFailures', 'preferences.json': 'preferences', 'links.json': 'links', 'known_marketplaces.json': 'links' }
 
 async function writeStoreFile(tested: ReturnType<typeof testMod>, path: string, text: string) {
   await tested.fakes.fs.write?.(path, text)
@@ -2576,16 +2444,16 @@ test('the cmod plugin gives its session mail once a mod the session loaded faile
 
 test("the cmod plugin asks a mod whose hooks module has not loaded yet again every 2 seconds, as Claude Code answers for it at once, and gives the mail once the mod answers", async () => {
   let probes = 0
-  const loadsOnThirdAsk = async (advance: (ms: number) => Promise<void>) => {
+  const loadsOnThirdAsk = async () => {
     probes += 1
-    if (probes < 3) {
-      void advance(2000)
-      throw new Error(didNotAnswer('totalrecall'))
-    }
+    if (probes < 3) throw new Error(didNotAnswer('totalrecall'))
     return { widgets: [], pages: [] }
   }
+  const askedThrice = async ({ advance }: { readonly advance: (ms: number) => Promise<void> }) => {
+    for (let waited = 0; probes < 3 && waited < 10_000; waited += 2000) await advance(2000)
+  }
 
-  expect(await mailWhileModsStart(async () => undefined, loadsOnThirdAsk)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+  expect(await mailWhileModsStart(askedThrice, loadsOnThirdAsk)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
   expect(probes).toBe(3)
 })
 
@@ -3341,6 +3209,87 @@ test('a callout, a quote, and a list item draw the blocks inside them with every
   ])
 })
 
+const inlineMarks: readonly { readonly source: string; readonly shown: string; readonly raw: readonly string[] }[] = [
+  { source: '<mark>Verified</mark>', shown: 'Verified', raw: ['<mark', '</mark'] },
+  { source: '<mark class="danger">Blocked</mark>', shown: 'Blocked', raw: ['<mark', 'class='] },
+  { source: '<kbd>ctrl+o</kbd>', shown: 'ctrl+o', raw: ['<kbd', '</kbd'] },
+  { source: '<del>11:00</del> <ins>12:00</ins>', shown: '11:00 12:00', raw: ['<del', '</del', '<ins', '</ins'] },
+  { source: '<small>older builds</small>', shown: 'older builds', raw: ['<small', '</small'] },
+  { source: '<icon name="check"/> fixed', shown: '✓ fixed', raw: ['<icon', 'name='] },
+  { source: '`bun test` <ins>runs</ins>', shown: 'bun test', raw: ['`', '<ins'] },
+  { source: '**bold** and *italic* <ins>now</ins>', shown: 'bold and italic now', raw: ['**', '*italic', '<ins'] },
+  { source: '[the docs](https://cmod.dev/docs) <ins>moved</ins>', shown: 'the docs moved', raw: ['](', '[the', '<ins'] },
+  { source: '<progress value="1" max="2"></progress> half', shown: '█ half', raw: ['<progress', 'value='] },
+]
+
+const inlineHolders: readonly { readonly name: string; readonly of: (inline: string) => string }[] = [
+  { name: 'a paragraph', of: (inline) => `Now ${inline}.` },
+  { name: 'a heading', of: (inline) => `## Now ${inline}` },
+  { name: "a callout's title", of: (inline) => `> [!IMPORTANT] Now ${inline}.\n> Body.` },
+  { name: "a callout's body", of: (inline) => `> [!NOTE]\n> Now ${inline}.` },
+  { name: 'a quote', of: (inline) => `> Now ${inline}.` },
+  { name: "a quote's source", of: (inline) => `> Ship it.\n>\n> <cite>Now ${inline}</cite>` },
+  { name: 'a list item', of: (inline) => `- Now ${inline}.` },
+  { name: 'a task item', of: (inline) => `- [ ] Now ${inline}.` },
+  { name: 'an ordered item', of: (inline) => `1. Now ${inline}.` },
+  { name: 'a subitem', of: (inline) => `- Parent\n  - Now ${inline}.` },
+  { name: "a details' summary", of: (inline) => `<details><summary>Now ${inline}</summary>\n\nBody.\n\n</details>` },
+  { name: "a details' body", of: (inline) => `<details open><summary>Evidence</summary>\n\nNow ${inline}.\n\n</details>` },
+  { name: 'a header', of: (inline) => `<header>Now ${inline}</header>` },
+  { name: 'a table cell', of: (inline) => `| Step | State |\n| --- | --- |\n| Now | ${inline} |` },
+]
+
+const blocks: readonly { readonly name: string; readonly source: string; readonly shown: readonly string[]; readonly raw: readonly string[] }[] = [
+  { name: 'a paragraph with a mark', source: 'Deploy <mark>Passed</mark>', shown: ['Deploy', 'Passed'], raw: ['<mark'] },
+  { name: 'a list', source: '- first\n  - second', shown: ['first', 'second'], raw: ['- first'] },
+  { name: 'a task list', source: '- [x] built\n- [ ] shipped', shown: ['built', 'shipped'], raw: ['[x]', '[ ]'] },
+  { name: 'a callout', source: '> [!WARNING] Careful\n> Deletes the index.', shown: ['Careful', 'Deletes the index.'], raw: ['[!WARNING]'] },
+  { name: 'a quote', source: '> Ship it.', shown: ['Ship it.'], raw: ['> Ship'] },
+  { name: 'a table', source: '| Step | State |\n| --- | --- |\n| build | <mark>Done</mark> |', shown: ['Step', 'build', 'Done'], raw: ['| ---', '|---', '<mark'] },
+  { name: 'a details', source: '<details open><summary>Evidence</summary>\n\nRan the suite.\n\n</details>', shown: ['Evidence', 'Ran the suite.'], raw: ['<details', '<summary'] },
+  { name: 'a heading', source: '### Results', shown: ['Results'], raw: ['###'] },
+  { name: 'a header', source: '<header>Release 8.14.0</header>', shown: ['Release 8.14.0'], raw: ['<header'] },
+  { name: 'a code block', source: '```ts title="src/a.ts"\nconst a = 1\n```', shown: ['const a = 1'], raw: ['```'] },
+]
+
+const containers: readonly { readonly name: string; readonly of: (block: string) => string }[] = [
+  { name: 'a callout', of: (block) => `> [!NOTE] Holder\n${block.split('\n').map((line) => `> ${line}`).join('\n')}` },
+  { name: 'a quote', of: (block) => `${block.split('\n').map((line) => `> ${line}`).join('\n')}` },
+  { name: 'a list item', of: (block) => `- Holder\n\n${block.split('\n').map((line) => `  ${line}`).join('\n')}` },
+  { name: "a details' body", of: (block) => `<details open><summary>Holder</summary>\n\n${block}\n\n</details>` },
+]
+
+test('every inline mark draws styled inside every block that holds text', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const failures: string[] = []
+  for (const holder of inlineHolders) {
+    for (const mark of inlineMarks) {
+      const drawn = (await tested.lines(Reply, { text: holder.of(mark.source) } as never)).join('\n').replaceAll('\u00a0', ' ')
+      const raw = mark.raw.filter((text) => drawn.includes(text))
+      if (raw.length > 0 || !drawn.includes(mark.shown)) failures.push(`${mark.source} in ${holder.name}: ${raw.length > 0 ? `draws ${raw.join(' ')}` : `lacks ${mark.shown}`}`)
+    }
+  }
+  expect(failures).toEqual([])
+})
+
+test('every block draws inside every block that holds blocks, and the chain nests to any depth', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const failures: string[] = []
+  const check = async (name: string, text: string, shown: readonly string[], raw: readonly string[]) => {
+    const drawn = (await tested.lines(Reply, { text } as never)).join('\n').replaceAll('\u00a0', ' ')
+    const left = raw.filter((each) => drawn.includes(each))
+    const missing = shown.filter((each) => !drawn.includes(each))
+    if (left.length > 0 || missing.length > 0) failures.push(`${name}: ${[...left.map((each) => `draws ${each}`), ...missing.map((each) => `lacks ${each}`)].join(', ')}`)
+  }
+  for (const container of containers) for (const block of blocks) await check(`${block.name} in ${container.name}`, container.of(block.source), block.shown, block.raw)
+  for (const first of containers) {
+    for (const second of containers) {
+      for (const third of containers) await check(`<del> in ${third.name} in ${second.name} in ${first.name}`, first.of(second.of(third.of('Moved to <del>11:00</del> <ins>12:00</ins>.'))), ['Moved to', '11:00 12:00'], ['<del', '<ins', '[!NOTE]', '<details', '<summary'])
+    }
+  }
+  expect(failures).toEqual([])
+})
+
 test('a <progress> draws as a bar filled to its value, in the color its class names', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
@@ -3447,13 +3396,13 @@ test('a details summary draws its badges', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const reply = { text: 'Done.\n\n<details>\n<summary><mark>Verified</mark> Evidence</summary>\n\n- a\n</details>\n\nNext.' }
 
-  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ Verified Evidence', 'AssistantMessage', '  text: "Next."'])
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ \u00a0Verified\u00a0 Evidence', 'AssistantMessage', '  text: "Next."'])
   const texts = spyOn(elements, 'Text')
   await tested.lines(Reply, reply as never, 'msg_1')
   expect(texts.mock.calls.map(([props]) => props)).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: 'Verified' } as never)
   texts.mockRestore()
   await pressDetails(tested, reply, '▸ Verified Evidence')
-  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾ Verified Evidence', '  – a', 'AssistantMessage', '  text: "Next."'])
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾ \u00a0Verified\u00a0 Evidence', '  – a', 'AssistantMessage', '  text: "Next."'])
 })
 
 test('a table whose cells hold badges draws them as badges, and a table wider than the reply draws through Claude Code', async () => {
@@ -3478,6 +3427,22 @@ test('a table whose cells hold badges draws them as badges, and a table wider th
   const drawn = (await tested.lines(Reply, { text: wide } as never)).join('\n')
   expect(drawn).not.toContain('┌')
   expect(drawn).toContain('**Done**')
+})
+
+test('a /skill added after the session started draws in the permission color from the next turn, so no session watches every skills folder', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const listed: { name: string; description: string; source: 'plugin' | 'user' }[] = [{ name: 'commit', description: '', source: 'plugin' }]
+  tested.fakes.command.list = async () => listed
+  await tested.start()
+  await tested.settle()
+  const skillsIn = async (text: string) => (await drawnTexts(tested, text)).filter(({ color, children }) => color === 'permission' && typeof children === 'string' && children.startsWith('/')).map(({ children }) => children)
+  listed.push({ name: 'ship', description: '', source: 'user' })
+
+  expect(await skillsIn('Run /ship now.')).toEqual([])
+  await claudeCodeOf(tested).fire('turn.start', { text: 'Ship it', turnId: 'turn-1' } as never)
+  await tested.settle()
+  expect(await skillsIn('Then run /ship.')).toEqual(['/ship'])
+  expect(tested.calls.filter(({ call, args }) => (call === 'fs.stat' || call === 'fs.list') && String(args[0]).includes('/skills'))).toEqual([])
 })
 
 test('a known /skill draws in the permission color in a paragraph, a list item, and a heading, and an unknown one, one in a code span, and one in a link stay plain', async () => {

@@ -94,17 +94,17 @@ function calloutOf(source: string): JSX.Element | undefined {
     borderColor: color,
     paddingX: 1,
     flexDirection: 'column',
-    children: [Text({ color, bold: true, children: `${type.icon} ${title === '' ? type.title : title}` }), ...(body === '' ? [] : [Markdown({ text: body })])],
+    children: [Text({ color, bold: true, wrap: 'wrap', children: [`${type.icon} `, ...(title === '' ? [type.title] : runsOf(segmentsOf(parsed(title)[0]?.children ?? [], { color, bold: true })))] }), ...(body === '' ? [] : [Markdown({ text: body })])],
   })
 }
 
-function citeOf(node: Node | undefined): { readonly said: Node | undefined; readonly cite: string } | undefined {
+function citeOf(node: Node | undefined): { readonly said: Node | undefined; readonly cite: readonly Node[] } | undefined {
   const nodes = node?.type === 'paragraph' ? (node.children ?? []) : []
   const open = nodes.findLastIndex((each) => each.type === 'html' && citeOpen.test(each.value ?? ''))
   const close = nodes.findIndex((each, index) => index > open && each.type === 'html' && citeClose.test(each.value ?? ''))
   if (open === -1 || close === -1 || nodes.slice(close + 1).some((each) => plainOf(each).trim() !== '')) return undefined
   const said = nodes.slice(0, open).map((each, index) => (index === open - 1 && each.value !== undefined ? { ...each, value: each.value.trimEnd() } : each))
-  return { said: said.some((each) => plainOf(each).trim() !== '') ? { type: 'paragraph', children: said } : undefined, cite: nodes.slice(open + 1, close).map(plainOf).join('').trim() }
+  return { said: said.some((each) => plainOf(each).trim() !== '') ? { type: 'paragraph', children: said } : undefined, cite: nodes.slice(open + 1, close) }
 }
 
 function quoteOf(source: string): JSX.Element {
@@ -117,7 +117,7 @@ function quoteOf(source: string): JSX.Element {
   const said = cited === undefined ? nodes : [...nodes.slice(0, -1), ...(cited.said === undefined ? [] : [cited.said])]
   const drawn = said.map((node, index) => Box({ flexDirection: 'column', ...(index === 0 ? {} : { marginTop: 1 }), children: blockOf(inner, node, { italic: true }) }))
   const bar = Box({ position: 'absolute', top: 0, bottom: 0, left: 0, width: 1, overflow: 'hidden', children: Text({ color: 'claude', children: Array.from({ length: barRows }, () => '▌').join('\n') }) })
-  return Box({ paddingLeft: 2, flexDirection: 'column', children: [bar, ...drawn, ...(cited === undefined ? [] : [Text({ color: 'inactive', wrap: 'wrap', children: cited.cite })])] })
+  return Box({ paddingLeft: 2, flexDirection: 'column', children: [bar, ...drawn, ...(cited === undefined ? [] : [Text({ wrap: 'wrap', children: runsOf(segmentsOf(cited.cite, { color: 'inactive' })) })])] })
 }
 
 export function blocks<State extends BlocksState>(mod: Mod<State>): void {

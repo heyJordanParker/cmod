@@ -89,6 +89,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
   const serve = fakeServe(() => fakes.serve, {
     ...served,
     files: disk,
+    filesEvery: (ms, run) => (fakes.clock.every ?? idleInterval)(ms, run),
     device: async () => {
       const { id, name } = await (fakes.device.read ?? (async () => testDevice))()
       return { id, name }

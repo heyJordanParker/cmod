@@ -87,7 +87,7 @@ export function textOf(node: RenderNode): string {
   const { type, props, children = [] } = insideOf(node)
   const inner = children.map(textOf).join('')
   if (type === 'Box') return rowsOf(node, Number.POSITIVE_INFINITY).join('\n')
-  if (type === 'Button') return buttonText(String(props['label'] ?? inner), props)
+  if (type === 'Button') return buttonText(inner === '' ? String(props['label'] ?? '') : inner, props)
   if (type === 'Link') return inner === '' ? String(props['label'] ?? props['href']) : inner
   if (type === 'Code') return String(props['source'])
   if (type === 'Markdown') return String(props['text'])

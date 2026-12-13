@@ -309,6 +309,25 @@ test('cmod sessions wait --condition ended returns as soon as a release stopped 
   expect(waited).toEqual({ exitCode: 0, stdout: 'Session lone reached ended.\n', stderr: '' })
 })
 
+test('cmod sessions wait --condition ended returns within seconds of a Claude Code process that died, though its record stays and no file changes', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'work/.keep': '',
+    [`.claude/projects/${join(home, 'work').replace(/[^A-Za-z0-9]/g, '-')}/killed.jsonl`]: `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), cwd: join(home, 'work'), message: { role: 'user', content: 'Wait for me' } })}\n`,
+    '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'killed', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() }),
+  })
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'wait', 'killed', '--condition', 'ready', '--timeout', '5s')
+
+  const waiting = cmod(home, 'sessions', 'wait', 'killed', '--condition', 'ended', '--timeout', '4s')
+  await cmod(home, 'sessions', 'wait', 'killed', '--condition', 'ready', '--timeout', '5s')
+  process.kill(copy.pid, 'SIGKILL')
+
+  expect(await waiting).toEqual({ exitCode: 0, stdout: 'Session killed reached ended.\n', stderr: '' })
+  expect(existsSync(join(home, '.claude/sessions/1.json'))).toBe(true)
+})
+
 test('a prompt sent to a session after release asked for it keeps the process, and a later release ends it once', async () => {
   const { home, statuses, endings } = await ownedHome()
 
@@ -359,6 +378,34 @@ test('cmod sessions open on an ended session resumes it, and its process reads i
   expect(listed[0]?.process.id).toMatch(/^\d+@\S+$/)
   expect(await readFile(join(home, 'hc-args'), 'utf8')).toContain('--resume\nended')
   await rm(join(home, '.claude/sessions/777.json'))
+})
+
+test('cmod sessions open returns once herdr-core runs Claude Code, before Claude Code records itself, and the process keeps its id once Claude Code records it', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${copy.pid}}]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'work/.keep': '',
+    [transcriptPath(home)]: endedTranscript(home),
+  })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  const opening = await cmod(home, 'sessions', 'open', 'ended')
+  const openedId = /process (\S+), starting/.exec(opening.stdout)?.[1] ?? 'none'
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'ended', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
+  await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'ready', '--timeout', '5s')
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { id: string } }[]
+
+  expect(opening.exitCode).toBe(0)
+  expect(openedId).toStartWith(`${copy.pid}@`)
+  expect(listed.map(({ id, process: running }) => [id, running.id])).toEqual([['ended', openedId]])
 })
 
 test('cmod sessions update --release keeps a policy in cmod serve across its restart and writes nothing into the transcript, list shows it merged over the global one, and null drops it', async () => {

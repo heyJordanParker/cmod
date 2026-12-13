@@ -72,7 +72,7 @@ export function keyNamesOf(typed: string): string[] {
   return keys
 }
 
-type CoreTerminal = { readonly address: string; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null }
+type CoreTerminal = { readonly address: string; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null; readonly parent?: string | null }
 
 function installed(program: string): string | undefined {
   return Bun.which(program, { PATH: `${process.env['PATH'] ?? ''}:${join(home(), '.local', 'bin')}` }) ?? undefined
@@ -111,6 +111,20 @@ export function hasHerdrCore(): boolean {
 export async function terminalOfPid(pid: number | undefined): Promise<string | undefined> {
   const listed = pid === undefined || installed('hc') === undefined ? [] : (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals
   return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
+}
+
+export async function pidOfTerminal(address: string): Promise<number | undefined> {
+  if (installed('hc') === undefined) return undefined
+  const found = (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals.find((terminal) => terminal.address === address)
+  return typeof found?.pid === 'number' ? found.pid : undefined
+}
+
+export async function parentTerminalPids(pid: number): Promise<readonly number[]> {
+  if (installed('hc') === undefined) return []
+  const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
+  const parent = terminals.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.parent
+  const found = parent === undefined || parent === null ? undefined : terminals.find((terminal) => terminal.address === parent)
+  return [found?.foreground?.pid, found?.pid].flatMap((each) => (typeof each === 'number' ? [each] : []))
 }
 
 export async function terminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {

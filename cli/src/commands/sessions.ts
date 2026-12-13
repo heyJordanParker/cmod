@@ -52,7 +52,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions export <session> --output <file> [--since <cursor>] [--json]
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
-       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--<field> <value>]... [--json]
+       cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
        cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null]
        cmod sessions open <session>
        cmod sessions release <session>
@@ -201,6 +201,13 @@ idles and opens again on a key. --plugin-dir <folder>, repeatable, loads each
 plugin folder in place of its installed copy for that session only, builds its
 program into development/<session>/programs in the cmod store, and runs each
 program job's copy for that session alone, with nothing installed.
+--disable-plugins turns off every installed plugin but cmod and the
+--plugin-dir folders for that session only, as code --disable-extensions does.
+Arguments after -- go to the harness's program, as docker run passes them to
+the container's command, such as -- --debug-file /tmp/probe.log for Claude Code.
+A session started by another session's process, through any command, becomes
+that session's task: cmod follows the process's parents, then the parent of its
+herdr-core terminal.
 The Claude Code harness trusts the folder a session starts in. Each
 --metadata <name>=<json> gives the new session the metadata entry <name>, a
 mod's name, holding the JSON value, and a value that is no JSON is taken as a
@@ -329,6 +336,7 @@ const options = {
   device: { type: 'string' },
   metadata: { type: 'string', multiple: true },
   'plugin-dir': { type: 'string', multiple: true },
+  'disable-plugins': { type: 'boolean', default: false },
   harness: { type: 'string' },
   effort: { type: 'string' },
   color: { type: 'string' },
@@ -340,11 +348,15 @@ const options = {
   timeout: { type: 'string' },
 } as const
 
-export async function run(argv: string[]): Promise<number> {
+export async function run(given: string[]): Promise<number> {
+  const dash = given.indexOf('--')
+  const argv = dash === -1 ? given : given.slice(0, dash)
+  const passed = dash === -1 ? undefined : given.slice(dash + 1)
   const { known, fields } = harnessFieldsOf(argv, options, 'cmod sessions start')
   const { values: parsed, positionals } = parseArgs({ args: known, allowPositionals: true, options })
-  const [given = ''] = positionals
-  const [command = '', ...rest] = given === 'sessions' ? ['list', ...positionals.slice(1)] : parts.includes(given) ? ['read', ...positionals] : positionals
+  const [first = ''] = positionals
+  const [command = '', ...rest] = first === 'sessions' ? ['list', ...positionals.slice(1)] : parts.includes(first) ? ['read', ...positionals] : positionals
+  if (passed !== undefined && command !== 'start') throw new Error(`cmod sessions ${command} takes no arguments after --, which only start passes to the harness's program.`)
   if (command !== 'start' && parsed.subagent !== undefined && parsed.task !== undefined) throw new Error('cmod sessions takes --subagent or --task, not both: --task is the old name of --subagent.')
   const values = command === 'start' || parsed.subagent === undefined ? parsed : { ...parsed, task: parsed.subagent }
   const project = values.project ?? process.cwd()
@@ -353,10 +365,10 @@ export async function run(argv: string[]): Promise<number> {
   if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
   if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
-  return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print))
+  return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print, passed))
 }
 
-async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void): Promise<number> {
+async function onServe(script: Script, command: string, rest: readonly string[], values: Values, fields: Readonly<Record<string, string>>, print: (value: unknown, lines: () => string) => void, passed: readonly string[] | undefined): Promise<number> {
   const own = currentSession(process.env)
   const act = (session: SessionId, action: string, input: unknown, task?: SubagentId) => script.answer(conversationMethods.act, { session, action, input, ...(task === undefined ? {} : { task }) })
   const actAs = (caller: string, session: SessionId, action: string, input: unknown) => script.answer(conversationMethods.act, { session, action, input }, caller)
@@ -538,11 +550,12 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
-  if (command === 'start' && (own === undefined || pluginDirs !== undefined || values['task'] !== undefined) && rest.length <= 1) {
+  const launches = { ...(passed === undefined ? {} : { args: passed }), ...(values['disable-plugins'] === true ? { disablesInstalledPlugins: true } : {}) }
+  if (command === 'start' && (own === undefined || pluginDirs !== undefined || values['task'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }
-    const task = { ...fields, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
+    const task = { ...fields, ...launches, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(rest[0] === undefined ? {} : { prompt: rest[0] }), ...(title === '' ? {} : { title }), ...(typeof values['task'] === 'string' ? { task: values['task'] } : {}), ...parent, ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
     const started = await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, cwd: resolve(String(values['cwd'] ?? process.cwd())) })
     if (values['attach'] === true) return attach(script.sessions, SessionId.parse(started.id))
     print(started, () => `${started.id}  ${started.title}\n`)
@@ -613,7 +626,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const session = await named('end')
     const message = typeof values['message'] === 'string' ? values['message'] : undefined
     if (message?.trim() === '') throw new Error('cmod sessions end takes a --message with text.')
-    const answer = (await act(session, 'end', message === undefined ? null : { message })) as ({ readonly ends?: 'now' | 'afterTurn'; readonly isMessageShown?: boolean } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
+    const answer = (await act(session, 'end', message === undefined ? null : { message })) as ({ readonly ends?: 'now' | 'afterTurn'; readonly isMessageShown?: boolean; readonly unreached?: readonly string[] } & Partial<Pick<SessionData, 'isRunning' | 'waitingFor'>> & { readonly status?: ProcessStatus }) | null
+    for (const task of answer?.unreached ?? []) process.stderr.write(`cmod sessions end: cmod reached no device that runs task ${task}, so it still runs. cmod sessions end ${task} ends it.\n`)
     if (answer?.isRunning === true) throw new Error(`session ${session} has not ended, because ${answer.waitingFor === undefined ? `it still runs${answer.status === undefined ? '' : `, ${answer.status}`}` : `it waits for the person to answer ${answer.waitingFor.dialog}`}. cmod terminal screen ${session} shows it.`)
     if (message !== undefined && answer?.isRunning === false) {
       process.stdout.write(answer.isMessageShown === true ? `Ended ${session}. Its terminal shows the message.\n` : `Ended ${session}. Its terminal closed with it, so the message is only in its end.\n`)

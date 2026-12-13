@@ -1677,18 +1677,11 @@ test('fs.onChange hears each file that changes, appears, or goes under a folder,
   ])
 })
 
-test('fs.onChange checks a missing path every fourth poll, and still hears it appear', async () => {
+test('fs.onChange hears a path that does not exist yet appear, and the folder it holds change', async () => {
   const changes: unknown[] = []
   const ticks: (() => void)[] = []
-  const tested = testMod(defineMod({ name: 'demo', setup: () => void fs.onChange({ path: ['/work/app/later.json', '/work/app/here.json'] }, (change) => void changes.push(change)) }), { files: { '/work/app/here.json': '{}' } })
+  const tested = testMod(defineMod({ name: 'demo', setup: () => void fs.onChange({ path: ['/work/app/later.json', '/work/app/later/deep'] }, (change) => void changes.push(change)) }), { files: { '/work/app/here.json': '{}' } })
   tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
-  const stats: string[] = []
-  const stat = tested.fakes.fs.stat
-  tested.fakes.fs.stat = async (path) => {
-    stats.push(path)
-    if (stat === undefined) throw new Error('the test kit fakes no fs.stat')
-    return stat(path)
-  }
   await tested.start()
   await tested.settle()
   const tick = async () => {
@@ -1696,17 +1689,14 @@ test('fs.onChange checks a missing path every fourth poll, and still hears it ap
     await tested.settle()
   }
 
-  stats.length = 0
-  await tick()
-  await tick()
-  await tick()
-  const skipped = stats.filter((path) => path === '/work/app/later.json').length
   await tested.fakes.fs.write?.('/work/app/later.json', '{}')
+  await tested.fakes.fs.write?.('/work/app/later/deep/a.md', '')
   await tick()
 
-  expect(skipped).toBe(0)
-  expect(stats.filter((path) => path === '/work/app/here.json')).toHaveLength(4)
-  expect(changes).toEqual([{ path: '/work/app/later.json', type: 'add' }])
+  expect(changes).toEqual([
+    { path: '/work/app/later.json', type: 'add' },
+    { path: '/work/app/later/deep/a.md', type: 'add' },
+  ])
 })
 
 test('an fs.onChange listener that throws shows an error toast, and the next change still reaches it', async () => {
@@ -1736,17 +1726,21 @@ test('an fs.onChange listener that throws shows an error toast, and the next cha
   expect(tested.shown.toasts).toContainEqual(expect.objectContaining({ type: 'error', message: 'The fs.onChange listener failed' }))
 })
 
-test('fs.onChange over more than 2000 files stops with an error toast that names its paths', async () => {
+test('fs.onChange over more than 2000 files stops with an error toast that names its paths, and hears no change after', async () => {
   const files = Object.fromEntries(Array.from({ length: 2001 }, (_, index) => [`/work/app/cache/${index}.json`, '{}']))
-  const tested = testMod(defineMod({ name: 'demo', setup: () => void fs.onChange({ path: '/work/app/cache' }, () => undefined) }), { files })
-  const cancelled: number[] = []
-  tested.fakes.clock.every = () => ({ cancel: () => void cancelled.push(1) })
+  const heard: unknown[] = []
+  const tested = testMod(defineMod({ name: 'demo', setup: () => void fs.onChange({ path: '/work/app/cache' }, (change) => void heard.push(change)) }), { files })
+  const ticks: (() => void)[] = []
+  tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
 
   await tested.start()
   await tested.settle()
 
   expect(tested.shown.toasts).toContainEqual({ type: 'error', message: 'Could not read the files fs.onChange watches', description: 'fs.onChange watches at most 2000 files, and /work/app/cache holds more, so it stopped. Watch a smaller folder.' })
-  expect(cancelled).toEqual([1])
+  await tested.fakes.fs.write?.('/work/app/cache/0.json', '{ "count": 1 }')
+  for (const run of ticks) run()
+  await tested.settle()
+  expect(heard).toEqual([])
 })
 
 test("a method's listener takes the payload its event carries, with the time it has", () => {

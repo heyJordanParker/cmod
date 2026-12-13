@@ -21,6 +21,8 @@ type InstalledPlugins = { readonly plugins?: Readonly<Record<string, readonly { 
 
 const fileKinds = ['agents', 'skills'] as const
 
+const watchedKinds = ['agents'] as const
+
 const globOf = { agents: '**/*.md', skills: '*/SKILL.md' } as const
 
 const nameOf = (kind: (typeof fileKinds)[number], { path, name }: FileMatch): string => {
@@ -99,7 +101,7 @@ export function createListing({
     })
   }
 
-  const watchFolders = (kind: (typeof fileKinds)[number]) => {
+  const watchFolders = (kind: (typeof watchedKinds)[number]) => {
     watchQueue[kind] = (watchQueue[kind] ?? Promise.resolve())
       .then(async () => {
         watching[kind]?.remove()
@@ -113,11 +115,11 @@ export function createListing({
 
   const subscribe = (kind: Kind, listener: Listener): Subscription => {
     listeners[kind].add(listener)
-    if (kind !== 'tools' && listeners[kind].size === 1) watchFolders(kind)
+    if (kind === 'agents' && listeners[kind].size === 1) watchFolders(kind)
     return {
       remove() {
         listeners[kind].delete(listener)
-        if (kind !== 'tools' && listeners[kind].size === 0) watchFolders(kind)
+        if (kind === 'agents' && listeners[kind].size === 0) watchFolders(kind)
       },
     }
   }
@@ -156,7 +158,7 @@ export function createListing({
       onChange: (listener) => subscribe('skills', listener),
     },
     changed() {
-      for (const kind of fileKinds) if (listeners[kind].size > 0) watchFolders(kind)
+      for (const kind of watchedKinds) if (listeners[kind].size > 0) watchFolders(kind)
       for (const kind of Object.keys(listeners) as Kind[]) if (listeners[kind].size > 0) notify(kind)
     },
   }

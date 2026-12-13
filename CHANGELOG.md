@@ -4,6 +4,29 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.13.0] - 2026-12-13
+
+### Fixed
+
+- An idle session no longer burns a fifth of a core. Every session polled each installed plugin's Skill folders through Claude Code twice a second, about 1,400 file calls a second, so 30 open sessions kept several cores busy and every session drew slowly. `skills.onChange` now hears Claude Code's own Skill changes, and one `cmod serve` follows every file a mod's `fs.onChange` or `agents.onChange` watches from the computer's file events. Measured on one Mac: an idle session with only cmod went from 24.5% to 0.7% of a core.
+- `fs.onChange`, `agents.onChange`, and `skills.onChange` cost a session nothing while no file changes. A mod gets this once it updates to this `@cmodjs/core`.
+- Inline tags draw styled in a callout's title and in a quote's source, so `> [!IMPORTANT] Ready at <del>11:00</del> <ins>12:00</ins>` no longer shows the tags as text.
+- A change to the installed plugins checks which mods need a newer cmod once, in `cmod serve`, instead of every session running `cmod list` and `claude plugin list` at once.
+- `cmod sessions wait --condition ended` returns within about a second of a Claude Code process that died, and `cmod sessions end` returns once its stop finished.
+- `cmod sessions end` exits 0 once the session's process ended, and names each of its tasks on a device it no longer reaches as a warning, as `unreached` with `--json`.
+
+### Added
+
+- `cmod sessions start --disable-plugins` turns off every installed plugin but cmod and the `--plugin-dir` folders for that session, and arguments after `--` go to Claude Code, such as `-- --debug-file /tmp/probe.log`.
+- A session that another session's process starts, through any command, becomes that session's task, found through the process's parents and its herdr-core terminal's parent.
+
+### Changed
+
+- `cmod sessions open` returns once herdr-core runs Claude Code, with the status `starting`, instead of waiting about 3 seconds for Claude Code to record itself. The process keeps that id once Claude Code records it.
+- `cmod sessions import` records where the conversation's last compaction starts as it writes, so the first open on that computer reads no whole transcript.
+- The test kit's `Button` draws its children in place of its label, as Claude Code does.
+- A mod built on this `@cmodjs/core` needs cmod 20.13.0, whose `cmod serve` follows its file watches. `cmod check` writes the range.
+
 ## [20.12.0] - 2026-12-12
 
 ### Changed

@@ -292,6 +292,17 @@ export function buildFailuresPath(store: string): string {
   return `${store}/build-failures.json`
 }
 
+export type PluginsOff = { readonly reason: string; readonly off: readonly { readonly name: string; readonly state: string }[] }
+
+export function pluginsOffPath(store: string): string {
+  return `${store}/plugins-off.json`
+}
+
+export function parsePluginsOff(value: unknown): PluginsOff {
+  const off = isObject(value) && Array.isArray(value['off']) ? value['off'].filter((row): row is { readonly name: string; readonly state: string } => isObject(row) && typeof row['name'] === 'string' && typeof row['state'] === 'string') : []
+  return { reason: isObject(value) && typeof value['reason'] === 'string' ? value['reason'] : '', off }
+}
+
 export function linksPath(store: string): string {
   return `${store}/links.json`
 }
@@ -553,9 +564,9 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.12.0'
+export const coreVersion = '20.13.0'
 
-export const oldestCmodVersion = '20.6.0'
+export const oldestCmodVersion = '20.13.0'
 
 export function hotkeyCommand(mod: string, hotkey: string): string {
   return `${mod}--${hotkey}`

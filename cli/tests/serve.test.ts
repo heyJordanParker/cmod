@@ -108,6 +108,28 @@ test.concurrent('a cmod the launcher just installed tells cmod/Store that the pl
   expect(await changes()).toEqual({ part: 'plugins' })
 })
 
+test.concurrent("one cmod serve follows the files every session's mods watch: it tells each change under a watched folder to its listeners, with no session polling, and tells nothing for the files it found when the watch began", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'work/agents/old.md': 'Old.', 'work/elsewhere.md': '' })
+  const serve = await servedChanges(home)
+  const changes = await serve.listen('cmod/Files', { root: join(home, 'work/agents') })
+
+  await writeFiles(home, { 'work/elsewhere.md': 'Changed.', 'work/agents/new.md': 'New.' })
+
+  expect(await changes()).toEqual({ root: join(home, 'work/agents'), path: join(home, 'work/agents/new.md'), type: 'add' })
+})
+
+test.concurrent('cmod serve tells a watched path that did not exist yet once it appears', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'work/.keep': '' })
+  const serve = await servedChanges(home)
+  const changes = await serve.listen('cmod/Files', { root: join(home, 'work/later/rulebook.config.ts') })
+
+  await writeFiles(home, { 'work/later/rulebook.config.ts': 'export default {}' })
+
+  expect(await changes()).toEqual({ root: join(home, 'work/later/rulebook.config.ts'), path: join(home, 'work/later/rulebook.config.ts'), type: 'add' })
+})
+
 test.concurrent('a cmod serve older than the newest cmod installed exits 0 and takes its socket away, so its service starts the newer one', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable, [`.local/share/cmod/bin/cmod/${Number(version.split('.')[0]) + 1}.0.0/cmod`]: cmodExecutable })

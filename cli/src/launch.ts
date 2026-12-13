@@ -66,6 +66,8 @@ export type SessionStart = {
   readonly fork?: { readonly source: SessionId; readonly at?: string }
   readonly forkedFrom?: SessionId
   readonly pluginDirs?: readonly string[]
+  readonly args?: readonly string[]
+  readonly disablesInstalledPlugins?: boolean
 }
 
 export async function prepareDevelopment(session: SessionId, pluginDirs: readonly string[]): Promise<void> {
@@ -131,6 +133,8 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     kind: forked === undefined ? 'start' : 'resume',
     native,
     ...(start.pluginDirs === undefined ? {} : { pluginDirs: start.pluginDirs }),
+    ...(start.args === undefined ? {} : { args: start.args }),
+    ...(start.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}),
     cwd: start.cwd,
     ...(start.prompt === undefined || start.prompt === '' ? {} : { prompt: start.prompt }),
     ...(start.title === undefined || start.title.trim() === '' ? {} : { title: start.title }),
@@ -148,7 +152,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[] }, pidOf: PidOf): Promise<void> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[] }, pidOf: PidOf): Promise<string | undefined> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, cwd, prompt, model, agentType, effort, options, owner } = resumed
   if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
@@ -157,6 +161,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
   const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   await claimProcess(session, ran.terminal)
+  return ran.terminal
 }
 
 export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {

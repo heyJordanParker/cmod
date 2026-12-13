@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { agents, defineMod, skills, tools } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
+import { claudeCodeOf } from '../../src/testing/claude-code.js'
 
 const file = (name: string, description: string, mode?: string) => ['---', `name: ${name}`, `description: ${description}`, ...(mode === undefined ? [] : ['metadata:', '  demo:', `    mode: ${mode}`]), '---', 'Body.', ''].join('\n')
 
@@ -137,30 +138,19 @@ test('agents.onChange runs after an agent file is added', async () => {
   expect(heard).toEqual(['changed'])
 })
 
-test("skills.onChange runs when a SKILL.md is added, however many other files the Skill folders hold, and no error toast shows", async () => {
-  const ticks: (() => void)[] = []
-  const references = Object.fromEntries(Array.from({ length: 2001 }, (_, index) => [`/test/home/.claude/skills/docs/references/${index}.md`, 'Reference.']))
-  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { ...references, '/test/home/.claude/skills/docs/SKILL.md': file('docs', 'Docs') } })
+test('skills.onChange runs when Claude Code reports a Skill file changed and when it rebuilds its tools, and the mod reads no Skill folder to learn it', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { projectRoot: '/work/app', files: { '/test/home/.claude/skills/docs/SKILL.md': file('docs', 'Docs') } })
   tested.fakes.clock.after = immediately
-  tested.fakes.clock.every = (_ms, run) => (ticks.push(run), { cancel: () => undefined })
   await tested.start()
   const heard: string[] = []
-  const tick = async (times = 1) => {
-    for (let at = 0; at < times; at += 1) {
-      for (const run of ticks) run()
-      await tested.settle()
-    }
-  }
-
   skills.onChange(() => void heard.push('changed'))
   await tested.settle()
-  await tick()
-  await tested.fakes.fs.write?.('/test/home/.claude/skills/docs/references/2001.md', 'Reference.')
-  await tick()
-  expect(heard).toEqual([])
 
-  await tested.fakes.fs.write?.('/work/app/.claude/skills/ship/SKILL.md', file('ship', 'Ships'))
-  await tick(4)
+  await claudeCodeOf(tested).fire('classic.ConfigChange', { session_id: 'test-session', transcript_path: '/test/transcripts/test-session.jsonl', cwd: '/work/app', hook_event_name: 'ConfigChange', source: 'skills', file_path: '/work/app/.claude/skills/ship/SKILL.md' } as never)
+  await tested.settle()
+  await claudeCodeOf(tested).fire('classic.ConfigChange', { session_id: 'test-session', transcript_path: '/test/transcripts/test-session.jsonl', cwd: '/work/app', hook_event_name: 'ConfigChange', source: 'user_settings', file_path: '/test/home/.claude/settings.json' } as never)
+  await tested.settle()
 
-  expect({ heard, errors: tested.shown.toasts.filter((toast) => toast.type === 'error') }).toEqual({ heard: ['changed'], errors: [] })
+  expect(heard).toEqual(['changed'])
+  expect(tested.calls.filter(({ call, args }) => (call === 'fs.stat' || call === 'fs.list') && String(args[0]).includes('/skills'))).toEqual([])
 })

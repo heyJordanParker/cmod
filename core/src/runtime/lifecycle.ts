@@ -35,7 +35,7 @@ import { toolCalls } from './tool-calls.js'
 import { createHotkeys } from './hotkeys.js'
 import { boardInterface, createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
-import { createWatches } from './watches.js'
+import { createWatches, type FilesWatcher } from './watches.js'
 import { createUi, openLink, partMethods, stalePress, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
 import type { Widgets } from './widgets.js'
 import { Progress } from '../ui/components.js'
@@ -913,7 +913,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     permissionRoutes: runtime.permissionRoutes,
   })
   let followed: Parameters<typeof client.follow>[0] | undefined
-  const watches = createWatches(claude, report)
+  const watches = createWatches(() => provided.serveProvider(filesInterface) as unknown as FilesWatcher, report)
   const listing = createListing({
     claude,
     files,
@@ -959,6 +959,7 @@ async function createMod<State extends object, Declared extends Options>(definit
   }
   router.add('classic.ConfigChange', async (e, next) => {
     const below = await next(e)
+    if (below.block === undefined && e.source === 'skills') listing.changed()
     if (below.block === undefined && settingsListeners.size > 0) {
       loadingSettings.push(settingsChangeOf(e))
       claude.clock.after(settingsLoadMs, () => void settingsLoaded())

@@ -110,7 +110,7 @@ export const keptChanges = 256
 
 export const storeInterface = 'cmod/Store'
 
-export const storeParts = ['plugins', 'widgets', 'buildFailures', 'preferences', 'links'] as const
+export const storeParts = ['plugins', 'widgets', 'buildFailures', 'preferences', 'links', 'pluginsOff'] as const
 
 export type StorePart = (typeof storeParts)[number]
 
@@ -240,11 +240,13 @@ const keptEvents = 500
 export function interfaceServer({
   implementations,
   onListen,
+  onHeld = () => undefined,
   extraMethod,
   hears = () => true,
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
+  readonly onHeld?: (listening: Listening) => void
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening, payload: unknown) => boolean
 }): InterfaceServer {
@@ -278,6 +280,7 @@ export function interfaceServer({
         list.set(listening.id, listening)
         held.set(connection, list)
         replay(connection, listening)
+        onHeld(listening)
         return {}
       }
       if (method === unlistenMethod) {
@@ -455,6 +458,7 @@ export type SessionComputer = {
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
+  starter(pid: number): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
@@ -554,6 +558,7 @@ export function routeSessions({
   files,
   board,
   onProvidersChange = () => undefined,
+  onFilesWatched = () => undefined,
 }: {
   readonly computer: SessionComputer
   readonly device: () => Promise<Pick<Device, 'id' | 'name'>>
@@ -566,6 +571,7 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly onProvidersChange?: (name: string) => void
+  readonly onFilesWatched?: () => void
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
@@ -680,11 +686,14 @@ export function routeSessions({
       await computer.moveSession(session, { pausedWith: pausedWith ?? null })
     }
     const answer = await acted(session, action, pausedWith === undefined ? input : null, context)
-    if (action === 'end') await pauseTasks(await unstoppedTasksOf(session), session)
-    if (action !== 'end' || !isObject(answer) || answer['ends'] !== 'now') return answer
+    if (action !== 'end') return answer
+    const unreached = await pauseTasks(await unstoppedTasksOf(session), session)
+    const answered: Readonly<Record<string, unknown>> = isObject(answer) ? answer : {}
+    const told = unreached.length === 0 ? answer : { ...answered, unreached }
+    if (answered['ends'] !== 'now') return told
     const ending = await computer.ended(session, askedAt)
     if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
-    return { ...answer, ...ending }
+    return { ...answered, ...(unreached.length === 0 ? {} : { unreached }), ...ending }
   }
 
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
@@ -736,6 +745,14 @@ export function routeSessions({
     return started
   }
 
+  const adoptStarted = async (session: SessionId, pid: number) => {
+    if ((await computer.tasks({ child: session })).length > 0) return
+    const parent = await computer.starter(pid)
+    if (parent === undefined || parent === session) return
+    await computer.keepTask({ child: session, parent, title: '', openedAt: new Date(now()).toISOString() })
+    changed({ session: parent, part: 'tasks' })
+  }
+
   const unstoppedTasksOf = async (parent: SessionId) => (await computer.tasks({ parent })).filter((task) => !closedTasks.includes(task.status))
 
   const stopTaskOf = async (child: SessionId) => {
@@ -760,31 +777,30 @@ export function routeSessions({
     return false
   }
 
-  const endTask = async (task: KeptTask, pausedWith?: SessionId) => {
+  const endTask = async (task: KeptTask, pausedWith?: SessionId): Promise<readonly SessionId[]> => {
     const input = pausedWith === undefined ? null : { pausedWith }
     if (task.device === undefined) {
       await call(task.child, 'end', input).catch((error: unknown) => {
         if (!isNotHeld(error)) throw error
       })
-      if (pausedWith === undefined) await endTasks(await unstoppedTasksOf(task.child))
-      return
+      return pausedWith === undefined ? endTasks(await unstoppedTasksOf(task.child)) : []
     }
     if (pausedWith === undefined) await stopTaskOf(task.child)
-    if (await askRunnerOf(task, 'end', [task.child, input, {}])) return
+    if (await askRunnerOf(task, 'end', [task.child, input, {}])) return []
     throw new Error(`cmod reached no device that runs task ${task.child}, so it still runs. cmod sessions end ${task.child} ends it.`)
   }
 
-  const eachTask = async (tasks: readonly KeptTask[], run: (task: KeptTask) => Promise<void>) => {
-    const failures: unknown[] = []
+  const eachTask = async (tasks: readonly KeptTask[], run: (task: KeptTask) => Promise<readonly SessionId[] | void>): Promise<readonly SessionId[]> => {
+    const unreached: SessionId[] = []
     for (const task of tasks) {
       try {
-        await run(task)
+        unreached.push(...((await run(task)) ?? []))
       } catch (error) {
         report(error)
-        failures.push(error)
+        unreached.push(task.child)
       }
     }
-    if (failures.length > 0) throw failures[0]
+    return unreached
   }
 
   const endTasks = (open: readonly KeptTask[]) => eachTask(open, (task) => endTask(task))
@@ -1640,6 +1656,9 @@ export function routeSessions({
   const interfaces = interfaceServer({
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
+    onHeld: (listening) => {
+      if (listening.interface === filesInterface) onFilesWatched()
+    },
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
         if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, and Close.`)
@@ -1677,6 +1696,7 @@ export function routeSessions({
         tellShown(session)
         void deliver(session).catch(report)
         void (async () => {
+          if (pid !== undefined) await adoptStarted(session, pid)
           if (isHeadless !== true) await computer.keepSession(session, new Date(now()).toISOString())
           await computer.moveSession(session, { pausedWith: null })
           await computer.pauseTask(session, null)

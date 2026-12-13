@@ -302,8 +302,8 @@ declare module 'claude-code' {
       events: { Change: { readonly native: string; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' } }
     }
     'cmod/Store': {
-      methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links'): void }
-      events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' } }
+      methods: { changed(part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff'): void }
+      events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
     }
     'cmod/Programs': {
       methods: { changed(mod: string, program: string): void }

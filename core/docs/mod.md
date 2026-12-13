@@ -375,7 +375,7 @@ type SkillInfo = { readonly name: string; readonly description: string; readonly
 
 - `list` answers every Skill Claude Code lists for the session that a `SKILL.md` file defines, from the person's `skills` folder, the project's `.claude/skills` folder, and each plugin's `skills` folder. A built-in Skill has no file, so it is not listed.
 - `path`, `description`, `metadata`, and `error` are the file's, as for `agents.list`.
-- `onChange` runs when Claude Code rebuilds its tools, and when a file in those folders changes, is added, or goes.
+- `onChange` runs when Claude Code rebuilds its tools, and when Claude Code reports a Skill file changed, was added, or went.
 
 ## settings: Claude Code's settings files
 
@@ -502,7 +502,7 @@ type Stat = { isFile: boolean; isFolder: boolean; isLink: boolean; size: number;
 - `list` lists a folder, the working folder without a path. A symbolic link is neither a file nor a folder, with `isLink` true. `modifiedAt` is the time it last changed, in milliseconds since 1970.
 - `exists` answers whether the path leads to a file or a folder.
 - `stat` answers what the path leads to, following a symbolic link, and rejects a missing path. With `StatOptions` `{ resolve: true }` it also answers `realPath`: the absolute path, every symbolic link followed.
-- `onChange` hears each file that changes, appears, or goes at a path or under a folder, the mod's own saves included. cmod checks the paths twice a second, and at most 2000 files under one call's folders. A call over more stops, with an error toast that names its paths. It works from `setup` or any time later, and for a path that does not exist yet. A relative path is under the session's working folder. `path` takes strings only, unlike other matchers:
+- `onChange` hears each file that changes, appears, or goes at a path or under a folder, the mod's own saves included. One `cmod serve` follows the paths of every session's mods from the computer's file events, so a change arrives within a second and a watch costs the session nothing while no file changes. It follows at most 2000 files under one call's folders. A call over more stops, with an error toast that names its paths. It works from `setup` or any time later, and for a path that does not exist yet. A relative path is under the session's working folder. `path` takes strings only, unlike other matchers:
 
 ```ts
 fs.onChange({ path: `${mod.dataFolder}/history` }, ({ path, type }) => mod.toast(`${path}: ${type}`))

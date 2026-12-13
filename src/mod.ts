@@ -1,7 +1,7 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, skills, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, pluginsChangedPath } from '../node_modules/@cmodjs/core/records.js'
+import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
 import { isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
@@ -29,14 +29,13 @@ import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
 import { webUi } from './web.js'
 
 export type CmodPluginState = {
-  readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[]; pluginsCheckedAt: readonly [number | null, number | null] | null }
+  readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
   readonly session: { tip: string | null } & SidebarState['session'] & SettingsState['session'] & HistoryState['session'] & BlocksState['session']
   readonly memory: SettingsState['memory'] & HistoryState['memory'] & MessagesState['memory'] & AttachmentsState['memory']
 }
 
-const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null }
+const cmodGlobal: CmodPluginState['global'] = { installedPlugins: null, boundHotkeys: [] }
 
-type Listed = { readonly name: string; readonly version: string; readonly state: string; readonly unsatisfied: readonly string[] }
 
 const cmodSession: CmodPluginState['session'] = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession }
 
@@ -211,7 +210,6 @@ export const cmodPlugin = defineMod({
     code(mod)
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error: unknown) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: 'warning' }))
     readCommands()
-    skills.onChange(readCommands)
 
     mod.use(
       slashCommand({
@@ -408,7 +406,10 @@ export const cmodPlugin = defineMod({
     }
     sessions.current.onTurnEnd(stopWorking)
     router.add('turn.start', async (e, next) => {
-      if ((e as typeof e & { readonly agentId?: string }).agentId === undefined) isWorking = true
+      if ((e as typeof e & { readonly agentId?: string }).agentId === undefined) {
+        isWorking = true
+        readCommands()
+      }
       return next(e)
     })
     router.add('turn.complete', async (e, next) => {
@@ -462,49 +463,14 @@ export const cmodPlugin = defineMod({
       return { result: { success: true, message: `Sent mail ${receipt.id ?? ''} to session ${target} through cmod.${notice}`, ...(receipt.id === undefined ? {} : { msg_id: String(receipt.id) }) } satisfies SendMessageResult }
     })
 
-    const isCmod = (id: string) => nameOf(id) === mod.name
-    const updatedFor = 'cmod:cmod-updated-for'
-    let isCheckingPlugins = false
-    const modifiedAt = async (path: string) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? null
-    const pluginsChangedAt = async (file: string) => [await modifiedAt(file), await modifiedAt(changed)] as const
-    const keepPluginsCurrent = async ({ isForced }: { readonly isForced: boolean }): Promise<void> => {
-      if (pluginsFile === undefined || isCheckingPlugins) return
-      isCheckingPlugins = true
-      let checked: CmodPluginState['global']['pluginsCheckedAt']
-      try {
-        checked = await pluginsChangedAt(pluginsFile)
-        if (checked[0] === null || (!isForced && JSON.stringify(checked) === JSON.stringify(mod.state.global.pluginsCheckedAt))) return
-        const session = await claude.session.id()
-        const listed = async () => JSON.parse(await runCmod(claude, ['list', '--json'], session)) as readonly Listed[]
-        const needing = (rows: readonly Listed[]) => rows.filter((row) => row.unsatisfied.some(isCmod))
-        const before = await listed()
-        const versionsOf = (name: string) => [...new Set(before.filter((row) => nameOf(row.name) === name).map((row) => row.version))].toSorted()
-        const hasDifferingCopies = (name: string) => versionsOf(name).length > 1
-        let off = needing(before)
-        const others = [...new Set(before.map((row) => nameOf(row.name)))].filter((name) => name !== mod.name && hasDifferingCopies(name)).toSorted()
-        const outdated = [...(off.length > 0 || hasDifferingCopies(mod.name) ? [mod.name] : []), ...others]
-        const reason = outdated.length > 0 ? JSON.stringify([off.map((row) => row.name).toSorted(), outdated.map((name) => [name, versionsOf(name)])]) : ''
-        if (reason !== '' && reason !== (await claude.store.get(updatedFor))) {
-          await claude.store.set(updatedFor, reason)
-          for (const name of outdated) await runCmod(claude, ['update', name], session)
-          checked = await pluginsChangedAt(pluginsFile)
-          off = needing(await listed())
-        }
-        if (reason === '' && (await claude.store.get(updatedFor)) !== undefined) await claude.store.delete(updatedFor)
-        if (off.length > 0) report({ id: 'needs-cmod', message: `${off.map((row) => row.name).join(', ')} ${off.length === 1 ? 'is' : 'are'} off`, description: off.map((row) => row.state).join('\n'), retry: updateAgain })
-        else mod.toast.dismiss('needs-cmod')
-        mod.state.global.pluginsCheckedAt = checked
-      } finally {
-        isCheckingPlugins = false
-      }
-      if (JSON.stringify(await pluginsChangedAt(pluginsFile)) !== JSON.stringify(checked)) await keepPluginsCurrent({ isForced: false })
+    const pluginsOffFile = pluginsOffPath(store)
+    const showPluginsOff = async () => {
+      const { off } = parsePluginsOff(await readJson(pluginsOffFile))
+      if (off.length > 0) report({ id: 'needs-cmod', message: `${off.map((row) => row.name).join(', ')} ${off.length === 1 ? 'is' : 'are'} off`, description: off.map((row) => row.state).join('\n'), retry: async () => void (await runCmod(claude, ['update', 'cmod'], await claude.session.id())) })
+      else mod.toast.dismiss('needs-cmod')
     }
-    const checkPlugins = (asked: { readonly isForced: boolean }) => void keepPluginsCurrent(asked).catch((error: unknown) => report({ id: 'needs-cmod', message: 'Could not update cmod for the mods that need a newer one', error, retry: updateAgain }))
-    const updateAgain = async () => {
-      await claude.store.delete(updatedFor)
-      checkPlugins({ isForced: true })
-    }
-    checkPlugins({ isForced: (await claude.session.surfaces()).length > 0 })
+    const followPluginsOff = () => void showPluginsOff().catch((error: unknown) => report({ id: 'needs-cmod', message: 'Could not read which mods need a newer cmod', error }))
+    followPluginsOff()
 
     const linksFile = linksPath(store)
     const knownMarketplaces = configRoot === undefined ? undefined : `${configRoot}/plugins/known_marketplaces.json`
@@ -552,10 +518,8 @@ export const cmodPlugin = defineMod({
 
     engineOf(mod).onStoreChange((part) => {
       const isAll = part === undefined
-      if (isAll || part === 'plugins' || part === 'links') {
-        startWatching()
-        checkPlugins({ isForced: false })
-      }
+      if (isAll || part === 'plugins' || part === 'links') startWatching()
+      if (isAll || part === 'pluginsOff') followPluginsOff()
       if (isAll || part === 'buildFailures') void followBuildFailures()
       const reads = [isAll || part === 'widgets' ? widgets.reload() : undefined, isAll || part === 'plugins' || part === 'links' ? checkChanges() : undefined, isAll || part === 'preferences' ? refreshPreferences(mod) : undefined, isAll || part === 'preferences' ? shown.refreshSettings() : undefined]
       void Promise.all(reads).catch((error: unknown) => report({ id: 'store', message: 'Could not read the cmod store again', error }))

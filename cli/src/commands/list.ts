@@ -31,10 +31,28 @@ Options:
           the dependencies Claude Code turned each plugin off for, because they are
           older than the plugin needs`
 
-type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; folder?: string; dataFolder?: string; services?: readonly string[] }
+export type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; folder?: string; dataFolder?: string; services?: readonly string[] }
 
 export async function run(argv: string[]): Promise<number> {
   const { values } = parseArgs({ args: argv, allowPositionals: false, options: { json: { type: 'boolean', default: false } } })
+  const rows = await listRows()
+
+  if (values.json) {
+    process.stdout.write(`${JSON.stringify(rows)}\n`)
+    return 0
+  }
+  if (rows.length === 0) {
+    process.stdout.write('No plugins. cmod install <owner/repo> installs one, and cmod new <name> starts a mod.\n')
+    return 0
+  }
+  const nameWidth = Math.max(4, ...rows.map((row) => row.name.length))
+  const versionWidth = Math.max(7, ...rows.map((row) => row.version.length))
+  process.stdout.write(`${'NAME'.padEnd(nameWidth)}  ${'VERSION'.padEnd(versionWidth)}  STATE\n`)
+  for (const row of rows) process.stdout.write(`${row.name.padEnd(nameWidth)}  ${row.version.padEnd(versionWidth)}  ${row.state}\n`)
+  return 0
+}
+
+export async function listRows(): Promise<Row[]> {
   const store = storeFolder(process.env)
   const foldersOf = (folder: string, mod: Plugin | undefined) => (mod === undefined ? { folder } : { folder, dataFolder: dataFolder(store, mod.name) })
   const rows: Row[] = []
@@ -76,20 +94,7 @@ export async function run(argv: string[]): Promise<number> {
     const record = await readRecord(readText, store, name)
     rows.push({ name, version: record?.version ?? '', state: `removed: run cmod teardown ${name}`, unsatisfied: [], dataFolder: dataFolder(store, name) })
   }
-
-  if (values.json) {
-    process.stdout.write(`${JSON.stringify(rows)}\n`)
-    return 0
-  }
-  if (rows.length === 0) {
-    process.stdout.write('No plugins. cmod install <owner/repo> installs one, and cmod new <name> starts a mod.\n')
-    return 0
-  }
-  const nameWidth = Math.max(4, ...rows.map((row) => row.name.length))
-  const versionWidth = Math.max(7, ...rows.map((row) => row.version.length))
-  process.stdout.write(`${'NAME'.padEnd(nameWidth)}  ${'VERSION'.padEnd(versionWidth)}  STATE\n`)
-  for (const row of rows) process.stdout.write(`${row.name.padEnd(nameWidth)}  ${row.version.padEnd(versionWidth)}  ${row.state}\n`)
-  return 0
+  return rows
 }
 
 async function setupState(plugin: Plugin): Promise<string> {

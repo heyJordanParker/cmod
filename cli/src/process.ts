@@ -123,6 +123,12 @@ export function whenParentEnds(end: () => void): () => void {
   return () => clearInterval(check)
 }
 
+export async function parentPid(pid: number): Promise<number | undefined> {
+  const { exitCode, stdout } = await capture(['/bin/ps', '-o', 'ppid=', '-p', String(pid)])
+  const parent = Number(stdout.trim())
+  return exitCode === 0 && Number.isInteger(parent) && parent > 0 ? parent : undefined
+}
+
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)

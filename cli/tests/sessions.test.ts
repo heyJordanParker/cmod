@@ -665,6 +665,31 @@ test.concurrent("cmod sessions export writes a session's files, read --exports r
   expect([after.exitCode, after.stderr, JSON.parse(after.stdout)]).toEqual([0, '', messages])
 })
 
+test.concurrent("an import records where the conversation's last compaction starts as it writes, so the first open on that computer reads no whole transcript to find it", async () => {
+  const [source, target] = [await temporaryHome(), await temporaryHome()]
+  const session = '8d2e1b63-4e7f-4c9b-8a32-1f6e5d4c3b2a'
+  const project = join(source, 'work/app')
+  const at = (second: number) => `2026-12-09T10:00:0${second}.000Z`
+  const rows = [
+    { type: 'user', uuid: 'u1', timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Remember BLUE-HERON' } },
+    { type: 'assistant', uuid: 'a1', timestamp: at(1), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Noted.' }] } },
+    { type: 'system', subtype: 'compact_boundary', uuid: 'b1', parentUuid: null, timestamp: at(2), compactMetadata: { trigger: 'manual', preservedMessages: { anchorUuid: 'b1-summary', uuids: [] } } },
+    { type: 'user', uuid: 'b1-summary', parentUuid: 'b1', isCompactSummary: true, timestamp: at(3), message: { role: 'user', content: 'Summary: the code word is BLUE-HERON.' } },
+  ]
+  await writeFiles(source, { [`.claude/projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`]: rows.map((row) => `${JSON.stringify(row)}\n`).join('') })
+  const [serving, receiving] = [startCmod(source, 'serve'), startCmod(target, 'serve')]
+  await Promise.all([serving.firstLine(), receiving.firstLine()])
+  const file = join(source, 'export')
+
+  await cmodWith(source, outside, 'sessions', 'export', session, '--output', file)
+  const imported = await cmodWith(target, outside, 'sessions', 'import', file, '--json')
+  serving.child.kill()
+  receiving.child.kill()
+
+  expect(imported.exitCode).toBe(0)
+  expect((JSON.parse(await readFile(join(target, '.local/share/cmod/harness-claude-code/positions', `${session}.json`), 'utf8')) as { last?: { uuid?: string } }).last?.uuid).toBe('b1')
+})
+
 test.concurrent('while a large export waits for its reader, the harness process still exports another session', async () => {
   const home = await temporaryHome()
   const [large, small] = ['7c1f0a52-3d6e-4b8a-9f21-0e5d4c3b2a19', '8d2e1b63-4e7f-4c9b-8a32-1f6e5d4c3b2a']

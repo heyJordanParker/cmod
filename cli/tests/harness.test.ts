@@ -227,6 +227,24 @@ test('a background launch resumes through cmod harness claude-code detach, which
   expect([spec.isDetached, spec.args.filter((arg, at) => arg !== '--settings' && spec.args[at - 1] !== '--settings').slice(-7)]).toEqual([true, ['harness', 'claude-code', 'detach', '--', '--resume', session, '--', 'Go on'].slice(-7)])
 })
 
+test('a launch passes the arguments after -- to Claude Code, and --disable-plugins turns off every installed plugin but cmod and the folders it loads, for that session only', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    '.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'cmod@cmod': [], 'modes@modes': [], 'demo@market': [], 'inbox@linked': [] } }),
+    'checkout/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
+  })
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const { args } = launch({ kind: 'start', native: session, cwd: '/work/shop', prompt: 'Probe it', pluginDirs: [join(home, 'checkout')], disablesInstalledPlugins: true, args: ['--debug-file', '/tmp/probe.log'] })
+
+    expect(args.slice(args.indexOf('--settings'))).toEqual(['--settings', JSON.stringify({ enabledPlugins: { 'modes@modes': false, 'inbox@linked': false } }), '--debug-file', '/tmp/probe.log', '--', 'Probe it'])
+  } finally {
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
 test('a launch refuses a field Claude Code does not take, naming the ones it takes', () => {
   expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { temperature: '0.2' } })).toThrow('Claude Code takes no field temperature. It takes model, effort, agentType, compactAt, and permissionMode.')
 })

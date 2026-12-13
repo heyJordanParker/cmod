@@ -30,6 +30,7 @@ type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const noSessions: Computer = {
   olderProcess: () => undefined,
+  starter: async () => undefined,
   sessions: () => [],
   session: () => undefined,
   search: () => [],
@@ -1654,6 +1655,56 @@ test('ending a parent ends the sessions of its answered tasks on this computer a
   expect(remote.acted).toEqual([['end', null]])
   expect((await devices.mac.computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status} ${task.pausedWith}`)).toEqual(['local answered planner', 'remote answered planner'])
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  await local.plugin.close()
+  await remote.plugin.close()
+  await devices.close()
+})
+
+test('a session that registers with no task, started by a process of another session, becomes that session\'s task, whatever command started it, and a session started on its own stays nobody\'s', async () => {
+  const served = servedComputer({}, {}, { computer: { ...noSessions, starter: async (pid: number) => (pid === 4242 ? SessionId.parse('planner') : undefined) } })
+  const probe = heldBy(served.fetch, 'probe')
+  const alone = heldBy(served.fetch, 'alone')
+
+  await probe.hold(true, 4242)
+  await alone.hold(true, 5151)
+  await probe.plugin.request('$/status', { session: 'probe', status: 'idle' })
+  await alone.plugin.request('$/status', { session: 'alone', status: 'idle' })
+
+  expect((await served.computer.tasks({ parent: SessionId.parse('planner') })).map((task) => String(task.child))).toEqual(['probe'])
+  expect(await served.computer.tasks({ child: SessionId.parse('alone') })).toEqual([])
+  await probe.plugin.close()
+  await alone.plugin.close()
+  served.serve.close()
+})
+
+test('ending a parent ends it and its tasks it reaches, and answers each task whose device it no longer reaches as unreached instead of failing, as docker stop exits 0 once the container stopped', async () => {
+  const watched = watchedMail()
+  const wakes = countedWakes(watched.mailbox)
+  const devices = linkedDevices(
+    { ...noSessions, session: (id: string) => (id === 'remote' ? { ...sessionNamed('remote', true), device: devboxDevice } : undefined), start: startsEach('remote') } as never,
+    { ...noSessions, ...wakes.mailbox, session: (id: string) => (['planner', 'local'].includes(id) ? sessionNamed(id, true) : undefined), start: startsEach('local') } as never,
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const local = heldBy(devices.mac.fetch, 'local')
+  const remote = heldBy(devices.devbox.fetch, 'remote')
+
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Build', 'planner'))
+  await local.hold(true)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Deploy', prompt: 'Deploy it.', cwd: '/srv/app', device: 'devbox', parent: 'planner' }])
+  await remote.hold(true)
+  await devices.relays.mac.forget()
+  const ended = await app.request<Readonly<Record<string, unknown>>>(methodName(sessionsInterface, 'end'), ['planner'])
+
+  expect(ended['unreached']).toEqual(['remote'])
+  expect(local.acted).toEqual([['end', null]])
+  expect(remote.acted).toEqual([])
+  expect(devices.mac.reported).toContain('Error: cmod reached no device that runs task remote, so it still runs. cmod sessions end remote ends it.')
   await app.close()
   await planner.plugin.close()
   await local.plugin.close()
@@ -3446,7 +3497,7 @@ test("cmod serve tells every listener of cmod/Store the part a writer stored, an
   await writer.client.request(methodName(storeInterface, 'changed'), ['plugins'])
 
   expect(await heard).toEqual({ part: 'plugins' })
-  await expect(writer.client.request(methodName(storeInterface, 'changed'), ['records'])).rejects.toThrow('cmod/Store.changed takes the part a writer stored: plugins, widgets, buildFailures, preferences, links.')
+  await expect(writer.client.request(methodName(storeInterface, 'changed'), ['records'])).rejects.toThrow('cmod/Store.changed takes the part a writer stored: plugins, widgets, buildFailures, preferences, links, pluginsOff.')
 })
 
 test("cmod serve tells a listener of cmod/Programs the program whose instance file changed, and lists itself as the provider", async () => {

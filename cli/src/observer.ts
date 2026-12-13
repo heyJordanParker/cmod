@@ -17,12 +17,13 @@ export const quietAfterMs = 60_000
 export type Observing = {
   readonly folders: () => readonly string[]
   readonly isRecursive: boolean
+  readonly shallowFolders?: () => readonly string[]
   readonly list: () => Promise<readonly string[]>
   readonly onChange: (changed: Observed) => void
   readonly report: (error: unknown) => void
 }
 
-export function observe({ folders, isRecursive, list, onChange, report }: Observing): Observer {
+export function observe({ folders, isRecursive, shallowFolders = () => [], list, onChange, report }: Observing): Observer {
   const watchers = new Map<string, FSWatcher>()
   let stamps: ReadonlyMap<string, Stamp> | undefined
   let changedAt = Date.now()
@@ -32,21 +33,21 @@ export function observe({ folders, isRecursive, list, onChange, report }: Observ
   let isClosed = false
 
   const hint = () => {
-    const wanted = new Set(folders())
-    for (const [folder, watcher] of watchers) {
-      if (wanted.has(folder)) continue
+    const wanted = new Map<string, { readonly folder: string; readonly recursive: boolean }>([...shallowFolders().map((folder) => [`shallow:${folder}`, { folder, recursive: false }] as const), ...folders().map((folder) => [`${isRecursive ? 'recursive' : 'shallow'}:${folder}`, { folder, recursive: isRecursive }] as const)])
+    for (const [key, watcher] of watchers) {
+      if (wanted.has(key)) continue
       watcher.close()
-      watchers.delete(folder)
+      watchers.delete(key)
     }
-    for (const folder of wanted) {
-      if (watchers.has(folder) || !existsSync(folder)) continue
+    for (const [key, { folder, recursive }] of wanted) {
+      if (watchers.has(key) || !existsSync(folder)) continue
       try {
-        const watcher = watch(folder, { recursive: isRecursive }, () => void observer.look())
+        const watcher = watch(folder, { recursive }, () => void observer.look())
         watcher.on('error', () => {
           watcher.close()
-          watchers.delete(folder)
+          watchers.delete(key)
         })
-        watchers.set(folder, watcher)
+        watchers.set(key, watcher)
       } catch (error) {
         report(error)
       }

@@ -3,9 +3,10 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
 import { serveFiles, type FileSystem } from '../runtime/files.js'
+import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '../runtime/watched-files.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient, type RpcClock } from '../runtime/rpc.js'
 import type { Device } from '../session/context/turn/device.js'
 
@@ -183,6 +184,7 @@ export function memoryMail(): Mailbox {
 
 const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   olderProcess: () => undefined,
+  starter: async () => undefined,
   sessions: () => [],
   session: () => undefined,
   search: () => [],
@@ -205,6 +207,8 @@ const deviceLink: ProviderIdentity = { mod: 'testMod', program: 'devices' }
 
 const socketOf = (device: string) => `/test/devices/${device}/serve.sock`
 
+const filesPollMs = 500
+
 export function fakeServe(
   fakes: () => Partial<SessionComputer>,
   {
@@ -213,11 +217,12 @@ export function fakeServe(
     clock = realClock,
     terminals,
     files,
+    filesEvery = () => ({ cancel: () => undefined }),
     board,
     report = (error) => {
       throw error
     },
-  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly board?: Implementation; readonly report?: (error: unknown) => void },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: Claude['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
@@ -225,8 +230,30 @@ export function fakeServe(
   const reached = new Map<string, Here>()
   let devices: Provided | undefined
   let requests = 0
+  let stamps = new Map<string, number>()
+  let scannedRoots: readonly string[] = []
+  let filesPoll: { cancel(): void } | undefined
+  const scanFiles = async () => {
+    if (files === undefined) return
+    const roots = watchedRoots(routing.interfaces.listeners(filesInterface, 'Change'))
+    const now = new Map<string, number>()
+    for (const root of roots) {
+      const { files: under, isCut } = await filesUnder(files, root)
+      if (isCut && !scannedRoots.includes(root)) routing.interfaces.emit(filesInterface, 'Change', { root, error: tooManyFiles(root) } satisfies FilesChange)
+      for (const path of under) now.set(path, (await files.stat(path)).mtimeMs)
+    }
+    const changed = new Map<string, { readonly isNew: boolean } | undefined>([...[...now].flatMap(([path, at]) => (stamps.get(path) === at ? [] : [[path, { isNew: !stamps.has(path) }] as const])), ...[...stamps.keys()].flatMap((path) => (now.has(path) ? [] : [[path, undefined] as const]))])
+    const baselined = scannedRoots
+    stamps = now
+    scannedRoots = roots
+    for (const change of changesByRoot(changed, baselined)) routing.interfaces.emit(filesInterface, 'Change', change)
+  }
   const routing = routeSessions({
     device,
+    onFilesWatched: () => {
+      filesPoll ??= filesEvery(filesPollMs, () => void scanFiles().catch(report))
+      void scanFiles().catch(report)
+    },
     ...(terminals === undefined ? {} : { terminals }),
     ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),
     ...(board === undefined ? {} : { board }),
@@ -242,6 +269,7 @@ export function fakeServe(
     report,
     computer: {
       olderProcess: (...args) => answer('olderProcess')(...args),
+      starter: (...args) => answer('starter')(...args),
       sessions: (...args) => answer('sessions')(...args),
       session: async (session, registeredSession, told) => {
         const own = fakes().session
@@ -328,6 +356,7 @@ export function fakeServe(
       return provided
     },
     close: () => {
+      filesPoll?.cancel()
       routing.close()
       for (const each of linked.values()) each.close()
     },

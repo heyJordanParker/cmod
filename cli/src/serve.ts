@@ -3,12 +3,13 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, pluginsChangedPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
+import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardInterface, filesInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -23,15 +24,16 @@ import { deviceKeyOf } from './board/ids.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, killTerminal, screenOfTerminal, stopTerminal, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, parentTerminalPids, pidOfTerminal, screenOfTerminal, stopTerminal, terminalsOfPids } from './herdr.js'
 import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
-import { capture, isAlive, spawn, terminalOf, writeToTerminal } from './process.js'
+import { capture, cmodArgv, isAlive, parentPid, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { observe } from './observer.js'
+import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 
 export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void }
@@ -40,7 +42,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -190,12 +192,13 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
   const launched = new Map<SessionId, SessionData>()
+  const starting = new Map<SessionId, SessionProcess>()
 
   const startOn = async (here: { readonly name: string }, task: SessionStart, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
-    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }) }, pidSettled)
+    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
     launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(started.agentType === undefined ? {} : { agentType: started.agentType }), ...(task.forkedFrom === undefined && task.fork === undefined ? {} : { forkedFrom: SessionId.parse(task.forkedFrom ?? task.fork?.source) }) })
     await refreshRunning()
     return started
@@ -219,6 +222,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       if (!(await stopTerminal(copy.pid))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
     }
     if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
+    await refreshRunning()
     if (end.message !== undefined) {
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
@@ -334,6 +338,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       .catch(reportBoard))
   const routing = routeSessions({
     board: board.implementation,
+    onFilesWatched: () => void filesWatch.look(),
     onProvidersChange: (name) => {
       if (name === harnessInterface) void hearHarnesses()
       if (name === boardInterface || name === sessionsInterface) void hearBoards()
@@ -466,6 +471,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         return startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
       },
       open: async (session, context, registeredSession, prompt) => {
+        const opening = starting.get(session)
+        if (opening !== undefined && !runs(session) && isAlive(opening.pid)) return opening
         touch(session)
         const project = projectOf(session, context, registeredSession)
         if (!runs(session)) {
@@ -475,7 +482,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
           const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
           const owner = mail.parentOf(session)
-          await resumeSession(localHarnesses, {
+          const terminal = await resumeSession(localHarnesses, {
             harness: found.harness,
             session,
             cwd: found.cwd || project || process.cwd(),
@@ -486,6 +493,14 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
             ...(owner === undefined ? {} : { owner }),
             ...(prompt === undefined ? {} : { prompt }),
           }, pidSettled)
+          const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('opened a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
+          if (terminal !== undefined && pid !== undefined) {
+            const startedAt = new Date().toISOString()
+            const process: SessionProcess = { id: ProcessId.of(pid, startedAt), pid, startedAt, status: 'starting', jobs: [], hasBackgroundWork: false, runner: { kind: 'terminal', terminal }, isOwned: true }
+            starting.set(session, process)
+            void refreshRunning()
+            return process
+          }
           await refreshRunning()
           await recorded(session)
         }
@@ -502,6 +517,18 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       async keepRelease(session, release, registeredSession) {
         if (registeredSession(session) === undefined && !runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepRelease(session, release)
+      },
+      async starter(pid) {
+        const pids = new Map(running.map((entry) => [entry.pid, entry.session]))
+        for (let each = await parentPid(pid), steps = 0; each !== undefined && each > 1 && steps < 64; each = await parentPid(each), steps += 1) {
+          const session = pids.get(each)
+          if (session !== undefined) return session
+        }
+        for (const each of await parentTerminalPids(pid).catch((error: unknown) => (report('read no herdr-core terminal that started a session', error, 'warning'), []))) {
+          const session = pids.get(each)
+          if (session !== undefined) return session
+        }
+        return undefined
       },
       olderProcess(session, pid) {
         const records = runningOfSession(session)
@@ -553,7 +580,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let isRefreshDue = false
   const isDue = () => isRefreshDue
   const readRunning = (next: readonly Running[]) => {
-    running = next.toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
+    for (const [session, process] of starting) if (!isAlive(process.pid)) starting.delete(session)
+    running = next.map((each) => (starting.get(each.session)?.pid === each.pid ? { ...each, startedAt: starting.get(each.session)?.startedAt ?? each.startedAt } : each)).toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
     for (const session of read.keys()) {
       launched.delete(session)
@@ -639,18 +667,70 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   }
   let cmodCopy: Promise<InstalledPlugin> | undefined
   const pluginsFile = join(configRoot(), 'plugins', 'installed_plugins.json')
+  let pluginsCheck: Promise<void> | undefined
+  let isPluginsCheckDue = false
+  const pluginsCheckIsDue = () => isPluginsCheckDue && !isClosed
+  const updated = async (name: string) => {
+    const { exitCode, stdout, stderr } = await capture([...cmodArgv(), 'update', name])
+    if (exitCode !== 0) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
+  }
+  const checkPlugins = () => {
+    if (pluginsCheck !== undefined) return void (isPluginsCheckDue = true)
+    pluginsCheck = (async () => {
+      do {
+        isPluginsCheckDue = false
+        if (!existsSync(pluginsFile)) return
+        if (await keepPluginsCurrent(updated)) routing.interfaces.emit(storeInterface, 'Change', { part: 'pluginsOff' } satisfies StoreChange)
+      } while (pluginsCheckIsDue())
+    })()
+      .catch((error: unknown) => report('did not check which mods need a newer cmod', error, 'warning'))
+      .finally(() => void (pluginsCheck = undefined))
+  }
+  checkPlugins()
+  const rootsWatched = () => watchedRoots(routing.interfaces.listeners(filesInterface, 'Change'))
+  const isFolder = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+  const existing = (path: string): string => (existsSync(path) || dirname(path) === path ? path : existing(dirname(path)))
+  const cutRoots = new Set<string>()
+  let listedRoots: readonly string[] = []
+  let baselinedRoots: readonly string[] = []
+  const filesWatch = observe({
+    folders: () => rootsWatched().filter(isFolder),
+    isRecursive: true,
+    shallowFolders: () => rootsWatched().flatMap((root) => (isFolder(root) ? [] : [existing(dirname(root))])),
+    list: async () => {
+      const roots = rootsWatched()
+      const under = await Promise.all(roots.map(async (root) => ({ root, ...(await filesUnder(nodeFiles, root)) })))
+      for (const root of cutRoots) if (!roots.includes(root)) cutRoots.delete(root)
+      for (const { root, isCut } of under) {
+        if (!isCut || cutRoots.has(root)) continue
+        cutRoots.add(root)
+        routing.interfaces.emit(filesInterface, 'Change', { root, error: tooManyFiles(root) } satisfies FilesChange)
+      }
+      baselinedRoots = listedRoots
+      listedRoots = roots
+      return [...new Set(under.flatMap(({ files }) => files))]
+    },
+    onChange: (changed) => {
+      for (const change of changesByRoot(changed, baselinedRoots)) routing.interfaces.emit(filesInterface, 'Change', change)
+    },
+    report: (error) => report('missed a change of a file a mod watches', error, 'warning'),
+  })
   const observers = [
     indexing,
     observe({
-      folders: () => [dirname(pluginsFile)],
+      folders: () => [dirname(pluginsFile), storeFolder(process.env)],
       isRecursive: false,
-      list: async () => [pluginsFile],
-      onChange: () => {
-        cmodCopy = undefined
-        routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
+      list: async () => [pluginsFile, pluginsChangedPath(storeFolder(process.env))],
+      onChange: (changed) => {
+        if (changed.has(pluginsFile)) {
+          cmodCopy = undefined
+          routing.interfaces.emit(storeInterface, 'Change', { part: 'plugins' } satisfies StoreChange)
+        }
+        checkPlugins()
       },
       report: (error) => report("missed a change of Claude Code's installed plugins", error),
     }),
+    filesWatch,
   ]
 
   const touched = new Map<SessionId, number>()
