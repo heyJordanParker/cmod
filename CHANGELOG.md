@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.12] - 2026-12-13
+
+### Fixed
+
+- A mod Claude Code loads only from `claude --plugin-dir <checkout>` no longer writes its hotkeys into `keybindings.json`. That file serves every session and outlives the test, so a test mod's default combo kept running a command no other session has. `cmod link` loads a checkout as installed and binds its hotkeys.
+
 ## [20.17.11] - 2026-12-13
 
 ### Fixed
