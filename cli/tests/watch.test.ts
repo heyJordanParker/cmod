@@ -172,12 +172,18 @@ test.concurrent("cmod watch builds a linked mod's program only for a change to a
   const pluginsChanged = await storeChanges(home, 'plugins')
   const watching = await watchingFolders(home, root)
 
+  const markedSince = async (file: string) => {
+    const changedAt = Math.trunc(statSync(join(root, file)).mtimeMs)
+    const marked = async () => (existsSync(store(home, 'plugins-changed')) ? markOf(await readFile(store(home, 'plugins-changed'), 'utf8'), 'hello-mod') : 0)
+    while (!((await marked()) >= changedAt)) await pluginsChanged()
+  }
+
   await writeFiles(root, { 'src/other.ts': "export const other = 'changed'\n", 'README.md': 'a change outside the program\n' })
-  await pluginsChanged()
+  await markedSince('README.md')
   expect(existsSync(join(home, 'builds'))).toBe(false)
 
   await writeFiles(root, { 'src/greeting.ts': "export const greeting = 'hi'\n" })
-  await pluginsChanged()
+  await markedSince('src/greeting.ts')
   expect(builds(home)).toBe('built\n')
   watching.child.kill()
 })
