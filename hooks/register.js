@@ -361,6 +361,13 @@ function storeChangedPath(store) {
 function buildFailuresPath(store) {
   return `${store}/build-failures.json`;
 }
+function pluginsOffPath(store) {
+  return `${store}/plugins-off.json`;
+}
+function parsePluginsOff(value) {
+  const off = isObject(value) && Array.isArray(value["off"]) ? value["off"].filter((row) => isObject(row) && typeof row["name"] === "string" && typeof row["state"] === "string") : [];
+  return { reason: isObject(value) && typeof value["reason"] === "string" ? value["reason"] : "", off };
+}
 function linksPath(store) {
   return `${store}/links.json`;
 }
@@ -528,8 +535,8 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.12.0";
-var oldestCmodVersion = "20.6.0";
+var coreVersion = "20.13.0";
+var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -1160,10 +1167,6 @@ var settings = {
   local: { read: () => bound().settings.local.read(), update: (values) => bound().settings.local.update(values) },
   beforeChange: (matcherOrListener, listener) => bound().settings.beforeChange(matcherOrListener, listener),
   onChange: (matcherOrListener, listener) => bound().settings.onChange(matcherOrListener, listener)
-};
-var skills = {
-  list: () => bound().skills.list(),
-  onChange: (listener) => bound().skills.onChange(listener)
 };
 var fs = {
   read: (path) => bound().fs.read(path),
@@ -4924,7 +4927,9 @@ function argumentsOf(run, params, signal) {
   return [...given.slice(0, own), ...Array(Math.max(own - given.length, 0)), signal];
 }
 var keptEvents = 500;
-function interfaceServer({ implementations, onListen, extraMethod, hears = () => true }) {
+function interfaceServer({ implementations, onListen, onHeld = () => {
+  return;
+}, extraMethod, hears = () => true }) {
   const held = new Map;
   const recent = new Map;
   const keyOf = (name, event) => `${name}
@@ -4955,6 +4960,7 @@ ${event}`;
         list.set(listening.id, listening);
         held.set(connection, list);
         replay(connection, listening);
+        onHeld(listening);
         return {};
       }
       if (method === unlistenMethod) {
@@ -7157,7 +7163,7 @@ function locatingPrograms(claude) {
 }
 
 // node_modules/@cmodjs/core/runtime/listing.js
-var fileKinds = ["agents", "skills"];
+var watchedKinds = ["agents"];
 var globOf = { agents: "**/*.md", skills: "*/SKILL.md" };
 var nameOf2 = (kind, { path, name }) => {
   if (name !== undefined)
@@ -7228,12 +7234,12 @@ function createListing({ claude, files, places, watches, run, report }) {
   };
   const subscribe = (kind, listener) => {
     listeners[kind].add(listener);
-    if (kind !== "tools" && listeners[kind].size === 1)
+    if (kind === "agents" && listeners[kind].size === 1)
       watchFolders(kind);
     return {
       remove() {
         listeners[kind].delete(listener);
-        if (kind !== "tools" && listeners[kind].size === 0)
+        if (kind === "agents" && listeners[kind].size === 0)
           watchFolders(kind);
       }
     };
@@ -7273,7 +7279,7 @@ function createListing({ claude, files, places, watches, run, report }) {
       onChange: (listener) => subscribe("skills", listener)
     },
     changed() {
-      for (const kind of fileKinds)
+      for (const kind of watchedKinds)
         if (listeners[kind].size > 0)
           watchFolders(kind);
       for (const kind of Object.keys(listeners))
@@ -9772,97 +9778,37 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
 
 // node_modules/@cmodjs/core/runtime/watches.js
 import { picomatch } from "./cmod-vendor.js";
-var watchMs = 500;
-var missingEvery = 4;
-var watchedFiles = 2000;
-function createWatches(claude, report) {
-  const watches = new Set;
-  let polling;
-  let isPolling = false;
-  let ticks = 0;
-  const stampsOf = async (watch) => {
-    const { paths } = watch;
-    const stamps = new Map;
-    const missing = new Set;
-    const skipped = ticks % missingEvery === 0 ? new Set : watch.missing;
-    const visit = async (path, isMatch, depthLeft) => {
-      const stat = await claude.fs.stat(path).catch(ifMissing(undefined));
-      if (stat === undefined)
-        return;
-      if (stat.kind !== "dir") {
-        if (!isMatch(path))
-          return;
-        if (stamps.size === watchedFiles)
-          throw new Error(`fs.onChange watches at most ${watchedFiles} files, and ${paths.join(", ")} holds more, so it stopped. Watch a smaller folder.`);
-        return void stamps.set(path, stat.mtimeMs);
-      }
-      if (depthLeft === 0)
-        return;
-      for (const entry of await claude.fs.list(path).catch(ifMissing([])))
-        await visit(`${path}/${entry.name}`, isMatch, depthLeft - 1);
-    };
-    for (const path of paths) {
-      const scanned = picomatch.scan(path);
-      const base = scanned.isGlob ? scanned.base : path;
-      if (skipped.has(base)) {
-        missing.add(base);
-        continue;
-      }
-      if (scanned.isGlob)
-        await visit(base, picomatch(path, { dot: true }), scanned.glob.includes("**") ? Number.POSITIVE_INFINITY : scanned.glob.split("/").length);
-      else
-        await visit(path, () => true, Number.POSITIVE_INFINITY);
-      if (![...stamps.keys()].some((seen) => seen === base || seen.startsWith(`${base}/`)))
-        missing.add(base);
-    }
-    watch.missing = missing;
-    return stamps;
-  };
-  const stop = (watch) => {
-    watches.delete(watch);
-    if (watches.size > 0)
-      return;
-    polling?.cancel();
-    polling = undefined;
-  };
-  const stampsOrStop = (watch) => stampsOf(watch).catch((error) => {
-    stop(watch);
-    report({ id: "fs:onChange", message: "Could not read the files fs.onChange watches", error });
-    return;
-  });
-  const poll = async () => {
-    if (isPolling)
-      return;
-    isPolling = true;
-    ticks += 1;
-    try {
-      for (const watch of watches) {
-        const now = await stampsOrStop(watch);
-        if (now === undefined)
-          continue;
-        const before = watch.seen;
-        watch.seen = now;
-        if (before === undefined)
-          continue;
-        const changes = [
-          ...[...now].filter(([path, at]) => before.has(path) && before.get(path) !== at).map(([path]) => ({ path, type: "change" })),
-          ...[...now.keys()].filter((path) => !before.has(path)).map((path) => ({ path, type: "add" })),
-          ...[...before.keys()].filter((path) => !now.has(path)).map((path) => ({ path, type: "unlink" }))
-        ];
-        for (const change of changes)
-          await Promise.resolve().then(() => watch.listener(change)).catch((error) => report({ id: "fs:onChange", message: "The fs.onChange listener failed", error }));
-      }
-    } finally {
-      isPolling = false;
-    }
-  };
+
+// node_modules/@cmodjs/core/runtime/watched-files.js
+function isUnder(path, root) {
+  return path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+}
+
+// node_modules/@cmodjs/core/runtime/watches.js
+function createWatches(files, report) {
   return {
     add(paths, listener) {
-      const watch = { paths, listener, seen: undefined, missing: new Set };
-      watches.add(watch);
-      stampsOrStop(watch).then((stamps) => void (watch.seen ??= stamps));
-      polling ??= claude.clock.every(watchMs, () => void poll());
-      return { remove: () => stop(watch) };
+      const watched = paths.map((path) => {
+        const scanned = picomatch.scan(path);
+        if (!scanned.isGlob)
+          return { root: path, isMatch: (changed) => isUnder(changed, path) };
+        const isMatch = picomatch(path, { dot: true });
+        return { root: scanned.base === "" ? "/" : scanned.base, isMatch: (changed) => isMatch(changed) };
+      });
+      const roots = [...new Set(watched.map(({ root }) => root))];
+      const heard = (change) => {
+        if ("error" in change) {
+          subscription.remove();
+          report({ id: "fs:onChange", message: "Could not read the files fs.onChange watches", error: new Error(change.error) });
+          return;
+        }
+        if (roots.find((root) => watched.some((each) => each.root === root && each.isMatch(change.path))) !== change.root)
+          return;
+        Promise.resolve().then(() => listener({ path: change.path, type: change.type })).catch((error) => report({ id: "fs:onChange", message: "The fs.onChange listener failed", error }));
+      };
+      const listened = roots.map((root) => files().onChange({ root }, heard));
+      const subscription = { remove: () => listened.forEach((each) => each.remove()) };
+      return subscription;
     }
   };
 }
@@ -10812,7 +10758,7 @@ async function createMod(definition, runtime) {
     permissionRoutes: runtime.permissionRoutes
   });
   let followed;
-  const watches = createWatches(claude, report);
+  const watches = createWatches(() => provided.serveProvider(filesInterface), report);
   const listing = createListing({
     claude,
     files,
@@ -10853,6 +10799,8 @@ async function createMod(definition, runtime) {
   };
   router.add("classic.ConfigChange", async (e, next) => {
     const below = await next(e);
+    if (below.block === undefined && e.source === "skills")
+      listing.changed();
     if (below.block === undefined && settingsListeners.size > 0) {
       loadingSettings.push(settingsChangeOf(e));
       claude.clock.after(settingsLoadMs, () => void settingsLoaded());
@@ -11861,7 +11809,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12301,7 +12249,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -12534,7 +12482,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12607,10 +12555,10 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12663,7 +12611,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/emphasis.ts
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
 var iconClose = /^<\/icon\s*>$/i;
@@ -12943,7 +12891,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13028,7 +12976,7 @@ function calloutOf(source) {
     borderColor: color,
     paddingX: 1,
     flexDirection: "column",
-    children: [Text({ color, bold: true, children: `${type.icon} ${title === "" ? type.title : title}` }), ...body === "" ? [] : [Markdown({ text: body })]]
+    children: [Text({ color, bold: true, wrap: "wrap", children: [`${type.icon} `, ...title === "" ? [type.title] : runsOf2(segmentsOf(parsed2(title)[0]?.children ?? [], { color, bold: true }))] }), ...body === "" ? [] : [Markdown({ text: body })]]
   });
 }
 function citeOf(node) {
@@ -13038,7 +12986,7 @@ function citeOf(node) {
   if (open === -1 || close === -1 || nodes.slice(close + 1).some((each) => plainOf(each).trim() !== ""))
     return;
   const said = nodes.slice(0, open).map((each, index) => index === open - 1 && each.value !== undefined ? { ...each, value: each.value.trimEnd() } : each);
-  return { said: said.some((each) => plainOf(each).trim() !== "") ? { type: "paragraph", children: said } : undefined, cite: nodes.slice(open + 1, close).map(plainOf).join("").trim() };
+  return { said: said.some((each) => plainOf(each).trim() !== "") ? { type: "paragraph", children: said } : undefined, cite: nodes.slice(open + 1, close) };
 }
 function quoteOf(source) {
   const inner = source.split(`
@@ -13050,7 +12998,7 @@ function quoteOf(source) {
   const drawn = said.map((node, index) => Box({ flexDirection: "column", ...index === 0 ? {} : { marginTop: 1 }, children: blockOf(inner, node, { italic: true }) }));
   const bar = Box({ position: "absolute", top: 0, bottom: 0, left: 0, width: 1, overflow: "hidden", children: Text({ color: "claude", children: Array.from({ length: barRows }, () => "▌").join(`
 `) }) });
-  return Box({ paddingLeft: 2, flexDirection: "column", children: [bar, ...drawn, ...cited === undefined ? [] : [Text({ color: "inactive", wrap: "wrap", children: cited.cite })]] });
+  return Box({ paddingLeft: 2, flexDirection: "column", children: [bar, ...drawn, ...cited === undefined ? [] : [Text({ wrap: "wrap", children: runsOf2(segmentsOf(cited.cite, { color: "inactive" })) })]] });
 }
 function blocks(mod) {
   mod.styles.add({ kind: Heading, render: (_current, { source, depth, columns }) => headingOf(source, depth, columns) });
@@ -13096,7 +13044,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13221,7 +13169,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/messages.ts
 var messagesMemory = { senders: {} };
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
 var uncolored = "inactive";
@@ -13307,7 +13255,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13497,7 +13445,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13783,7 +13731,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -13813,8 +13761,8 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/src/mod.ts
-var cmodGlobal = { installedPlugins: null, boundHotkeys: [], pluginsCheckedAt: null };
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/src/mod.ts
+var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
@@ -13957,7 +13905,6 @@ var cmodPlugin = defineMod({
     code(mod);
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: "warning" }));
     readCommands();
-    skills.onChange(readCommands);
     mod.use(slashCommand({
       name: "mods",
       description: "Open Settings, where you turn your mods off or remove them, and change their options, hotkeys, pages, and widgets",
@@ -14160,8 +14107,10 @@ var cmodPlugin = defineMod({
     };
     sessions.current.onTurnEnd(stopWorking);
     router.add("turn.start", async (e, next) => {
-      if (e.agentId === undefined)
+      if (e.agentId === undefined) {
         isWorking = true;
+        readCommands();
+      }
       return next(e);
     });
     router.add("turn.complete", async (e, next) => {
@@ -14220,57 +14169,17 @@ var cmodPlugin = defineMod({
       const receipt = await (await sessions.get(target)).send({ type: Prompt, text: message, as: Session });
       return { result: { success: true, message: `Sent mail ${receipt.id ?? ""} to session ${target} through cmod.${notice}`, ...receipt.id === undefined ? {} : { msg_id: String(receipt.id) } } };
     });
-    const isCmod = (id) => nameOf3(id) === mod.name;
-    const updatedFor = "cmod:cmod-updated-for";
-    let isCheckingPlugins = false;
-    const modifiedAt = async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs ?? null;
-    const pluginsChangedAt = async (file) => [await modifiedAt(file), await modifiedAt(changed)];
-    const keepPluginsCurrent = async ({ isForced }) => {
-      if (pluginsFile === undefined || isCheckingPlugins)
-        return;
-      isCheckingPlugins = true;
-      let checked;
-      try {
-        checked = await pluginsChangedAt(pluginsFile);
-        if (checked[0] === null || !isForced && JSON.stringify(checked) === JSON.stringify(mod.state.global.pluginsCheckedAt))
-          return;
-        const session = await claude.session.id();
-        const listed = async () => JSON.parse(await runCmod(claude, ["list", "--json"], session));
-        const needing = (rows) => rows.filter((row) => row.unsatisfied.some(isCmod));
-        const before = await listed();
-        const versionsOf = (name) => [...new Set(before.filter((row) => nameOf3(row.name) === name).map((row) => row.version))].toSorted();
-        const hasDifferingCopies = (name) => versionsOf(name).length > 1;
-        let off = needing(before);
-        const others = [...new Set(before.map((row) => nameOf3(row.name)))].filter((name) => name !== mod.name && hasDifferingCopies(name)).toSorted();
-        const outdated = [...off.length > 0 || hasDifferingCopies(mod.name) ? [mod.name] : [], ...others];
-        const reason = outdated.length > 0 ? JSON.stringify([off.map((row) => row.name).toSorted(), outdated.map((name) => [name, versionsOf(name)])]) : "";
-        if (reason !== "" && reason !== await claude.store.get(updatedFor)) {
-          await claude.store.set(updatedFor, reason);
-          for (const name of outdated)
-            await runCmod(claude, ["update", name], session);
-          checked = await pluginsChangedAt(pluginsFile);
-          off = needing(await listed());
-        }
-        if (reason === "" && await claude.store.get(updatedFor) !== undefined)
-          await claude.store.delete(updatedFor);
-        if (off.length > 0)
-          report({ id: "needs-cmod", message: `${off.map((row) => row.name).join(", ")} ${off.length === 1 ? "is" : "are"} off`, description: off.map((row) => row.state).join(`
-`), retry: updateAgain });
-        else
-          mod.toast.dismiss("needs-cmod");
-        mod.state.global.pluginsCheckedAt = checked;
-      } finally {
-        isCheckingPlugins = false;
-      }
-      if (JSON.stringify(await pluginsChangedAt(pluginsFile)) !== JSON.stringify(checked))
-        await keepPluginsCurrent({ isForced: false });
+    const pluginsOffFile = pluginsOffPath(store);
+    const showPluginsOff = async () => {
+      const { off } = parsePluginsOff(await readJson2(pluginsOffFile));
+      if (off.length > 0)
+        report({ id: "needs-cmod", message: `${off.map((row) => row.name).join(", ")} ${off.length === 1 ? "is" : "are"} off`, description: off.map((row) => row.state).join(`
+`), retry: async () => void await runCmod(claude, ["update", "cmod"], await claude.session.id()) });
+      else
+        mod.toast.dismiss("needs-cmod");
     };
-    const checkPlugins = (asked) => void keepPluginsCurrent(asked).catch((error) => report({ id: "needs-cmod", message: "Could not update cmod for the mods that need a newer one", error, retry: updateAgain }));
-    const updateAgain = async () => {
-      await claude.store.delete(updatedFor);
-      checkPlugins({ isForced: true });
-    };
-    checkPlugins({ isForced: (await claude.session.surfaces()).length > 0 });
+    const followPluginsOff = () => void showPluginsOff().catch((error) => report({ id: "needs-cmod", message: "Could not read which mods need a newer cmod", error }));
+    followPluginsOff();
     const linksFile = linksPath(store);
     const knownMarketplaces = configRoot === undefined ? undefined : `${configRoot}/plugins/known_marketplaces.json`;
     const checkoutOf = async (name) => {
@@ -14321,10 +14230,10 @@ var cmodPlugin = defineMod({
     startWatching();
     engineOf(mod).onStoreChange((part) => {
       const isAll = part === undefined;
-      if (isAll || part === "plugins" || part === "links") {
+      if (isAll || part === "plugins" || part === "links")
         startWatching();
-        checkPlugins({ isForced: false });
-      }
+      if (isAll || part === "pluginsOff")
+        followPluginsOff();
       if (isAll || part === "buildFailures")
         followBuildFailures();
       const reads = [isAll || part === "widgets" ? widgets.reload() : undefined, isAll || part === "plugins" || part === "links" ? checkChanges() : undefined, isAll || part === "preferences" ? refreshPreferences(mod) : undefined, isAll || part === "preferences" ? shown.refreshSettings() : undefined];
@@ -14471,7 +14380,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-N0Eyzv/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-3vUKWP/release/hooks/register.ts
 function register(addHook, options) {
   addHook("engine.create", async (_$, eventInput, passOn) => {
     const built = await passOn(eventInput);
