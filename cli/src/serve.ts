@@ -1069,6 +1069,11 @@ pragma user_version = 12;`
 const mailSenders = `alter table queue add column sender text;
 pragma user_version = 13;`
 
+const mailReaders = `create index queue_by_from on queue ("from");
+create index queue_by_sender on queue (sender);
+create index queue_by_first_via on queue (json_extract(via, '$[0]'));
+pragma user_version = 14;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1138,6 +1143,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 10) db.transaction(() => db.exec(mailVia))()
   if (version() === 11) db.transaction(() => db.exec(mailBoardIds))()
   if (version() === 12) db.transaction(() => db.exec(mailSenders))()
+  if (version() === 13) db.transaction(() => db.exec(mailReaders))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1251,7 +1257,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
             'insert into sessions (session, isTurnOpen, at, endedAt, endReason, endedBy, endMessage, exitCode, exitSignal) values (?, 0, ?, ?, ?, ?, ?, ?, ?) on conflict (session) do update set isKept = 1, endedAt = coalesce(endedAt, excluded.endedAt), endReason = coalesce(endReason, excluded.endReason), endedBy = coalesce(endedBy, excluded.endedBy), endMessage = coalesce(endMessage, excluded.endMessage), exitCode = coalesce(exitCode, excluded.exitCode), exitSignal = coalesce(exitSignal, excluded.exitSignal)',
           )
           .run(session, end.at, end.at, end.reason, end.by ?? null, end.message ?? null, end.exitCode, end.signal),
-      keptSessions: async () => db.query<SessionRow, []>('select * from sessions where isKept = 1 order by rowid').all().map(keptSessionOf),
+      keptSessions: async (session) => (session === undefined ? db.query<SessionRow, []>('select * from sessions where isKept = 1 order by rowid').all() : db.query<SessionRow, [string]>('select * from sessions where isKept = 1 and session = ?').all(session)).map(keptSessionOf),
       keepClaim: async ({ session, task, claim, leaseMs }) =>
         void db
           .query('insert into sessions (session, isTurnOpen, at, isKept, boardTask, claim) values (?1, 0, ?2, 0, ?3, ?4) on conflict (session) do update set boardTask = excluded.boardTask, claim = excluded.claim')
@@ -1272,16 +1278,16 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
             : 'pausedWith' in scope
               ? db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where taskPausedWith = ? order by openedAt`).all(scope.pausedWith)
               : 'isOpen' in scope
-              ? db.query<TaskRow, []>(`select ${taskSelect} from sessions where taskStatus in ('running', 'waiting')`).all()
+              ? db.query<TaskRow, [string | null]>(`select ${taskSelect} from sessions where taskStatus in ('running', 'waiting') and (?1 is null or parent = ?1)`).all(scope.of ?? null)
               : 'isOwed' in scope
-                ? db.query<TaskRow, []>(`select t.*, queue.deliveredAt as wakeDeliveredAt from (select ${taskSelect} from sessions where parent is not null) t join queue on queue.id = t.wake where t.status in ('answered', 'failed', 'stopped', 'ended') and queue.failure is null`).all()
+                ? db.query<TaskRow, [string | null]>(`select t.*, queue.deliveredAt as wakeDeliveredAt from (select ${taskSelect} from sessions where parent is not null and (?1 is null or parent = ?1)) t join queue on queue.id = t.wake where t.status in ('answered', 'failed', 'stopped', 'ended') and queue.failure is null`).all(scope.of ?? null)
                 : db.query<TaskRow, []>(`select ${taskSelect} from sessions where parent is not null and device is not null and taskStatus != 'ended'`).all()
         ).map(keptTaskOf),
       queued: async (session) => db.query<MailRow, [string]>('select * from queue where session = ? and deliveredAt is null and failure is null order by id').all(session).map(mailOf),
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       delivered: async (id, at) => void db.query('update queue set deliveredAt = ? where id = ?').run(at, id),
       failed: async (id, failure) => void db.query('update queue set failure = ? where id = ?').run(failure, id),
-      mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number, string]>('select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, ?4) = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id').all(session, id ?? null, last ?? -1, '$[0]').map(mailOf),
+      mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number]>(`select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, '$[0]') = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id`).all(session, id ?? null, last ?? -1).map(mailOf),
     },
     releaseOf,
     chosenReleases: () => db.query<{ session: string }, []>('select session from releases').all().map((row) => SessionId.parse(row.session)),

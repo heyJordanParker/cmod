@@ -138,12 +138,12 @@ export function memoryMail(): Mailbox {
     cancelWake: async (child, reason) => cancel(child, reason),
     tasks: async (scope) => {
       if ('isOwed' in scope) {
-        return [...tasks.values()].flatMap((task) => {
+        return [...tasks.values()].filter((task) => scope.of === undefined || task.parent === scope.of).flatMap((task) => {
           const mail = task.wake === undefined ? undefined : kept[task.wake - 1]
           return mail !== undefined && mail.failure === undefined && settledTasks.includes(task.status) ? [{ ...task, ...(mail.deliveredAt === undefined ? {} : { wakeDeliveredAt: mail.deliveredAt }) }] : []
         })
       }
-      return [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'pausedWith' in scope ? task.pausedWith === scope.pausedWith : 'isOpen' in scope ? openTasks.includes(task.status) : task.device !== undefined && task.status !== 'ended'))
+      return [...tasks.values()].filter((task) => ('parent' in scope ? task.parent === scope.parent : 'child' in scope ? task.child === scope.child : 'pausedWith' in scope ? task.pausedWith === scope.pausedWith : 'isOpen' in scope ? openTasks.includes(task.status) && (scope.of === undefined || task.parent === scope.of) : task.device !== undefined && task.status !== 'ended'))
     },
     pauseTask: async (child, pausedWith) => {
       const task = tasks.get(child)
@@ -168,7 +168,7 @@ export function memoryMail(): Mailbox {
       const first = row.end
       sessions.set(session, { ...row, end: { reason: first?.reason ?? end.reason, at: first?.at ?? end.at, ...((first?.by ?? end.by) === undefined ? {} : { by: first?.by ?? end.by }), exitCode: first?.exitCode ?? end.exitCode, signal: first?.signal ?? end.signal } })
     },
-    keptSessions: async () => [...sessions.values()],
+    keptSessions: async (session) => [...sessions.values()].filter((row) => session === undefined || row.session === session),
     keepClaim: async (kept) => void claims.set(kept.session, kept),
     claims: async () => [...claims.values()],
     queued: async (session) => kept.filter((mail) => mail.session === session && isQueued(mail)),

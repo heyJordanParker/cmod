@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.16.1] - 2026-12-13
+
+### Fixed
+
+- cmod serve reads one session's kept row and its waiting tasks when it shows that session, instead of every session's, which took most of its time while sessions worked, and finds a session's mail through indexes instead of reading every mail.
+
 ## [20.16.0] - 2026-12-13
 
 ### Fixed

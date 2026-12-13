@@ -477,7 +477,7 @@ export type SessionComputer = {
   keepSession(session: SessionId, at: string): Promise<void>
   moveSession(session: SessionId, change: SessionChange): Promise<void>
   endSession(session: SessionId, end: SessionEnd): Promise<void>
-  keptSessions(): Promise<readonly KeptSession[]>
+  keptSessions(session?: SessionId): Promise<readonly KeptSession[]>
   keepClaim(kept: KeptClaim): Promise<void>
   claims(): Promise<readonly KeptClaim[]>
 }
@@ -500,7 +500,7 @@ export type TaskMove = { readonly status: TaskState; readonly key?: string; read
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
-export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true } | { readonly isOwed: true }
+export type TaskScope = { readonly parent: SessionId } | { readonly child: SessionId } | { readonly pausedWith: SessionId } | { readonly isElsewhere: true } | { readonly isOpen: true; readonly of?: SessionId } | { readonly isOwed: true; readonly of?: SessionId }
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
@@ -838,7 +838,7 @@ export function routeSessions({
     const pending = restoring.get(session)
     if (pending !== undefined) return pending
     const run = (async () => {
-      const row = (await computer.keptSessions()).find((each) => each.session === session)
+      const row = (await computer.keptSessions(session))[0]
       const prompt = await continuationOf(row, isAsked)
       if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
       const opened = await computer.open(session, context, registeredSession, prompt)
@@ -852,7 +852,7 @@ export function routeSessions({
   }
 
   const lost = async (session: SessionId) => {
-    const row = (await computer.keptSessions()).find((each) => each.session === session)
+    const row = (await computer.keptSessions(session))[0]
     if (row === undefined || row.end !== undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined || restoring.has(session)) return
     if ((await computer.session(session, registeredSession, toldAt()))?.isRunning === true || (await runnerElsewhere(session)) !== undefined) return
     await computer.endSession(session, endOf('lost'))
@@ -885,7 +885,7 @@ export function routeSessions({
     }
   }
 
-  const keptRows = async (): Promise<ReadonlyMap<SessionId, KeptSession>> => new Map((await computer.keptSessions()).map((row) => [row.session, row]))
+  const keptRows = async (session?: SessionId): Promise<ReadonlyMap<SessionId, KeptSession>> => new Map((await computer.keptSessions(session)).map((row) => [row.session, row]))
 
   const waking = new Set<SessionId>()
 
@@ -899,7 +899,7 @@ export function routeSessions({
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
-  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus(data, registrationOf(data.id), await waitingParents()), await keptRows()))
+  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus(data, registrationOf(data.id), await waitingParents(data.id)), await keptRows(data.id)))
 
   const acknowledge = async (child: SessionId, reader: string) => {
     const [task] = await computer.tasks({ child })
@@ -1128,7 +1128,7 @@ export function routeSessions({
     const current = held.get(session)
     if (current?.claim === undefined) return
     const claim = current.claim
-    const row = (await computer.keptSessions()).find((each) => each.session === session)
+    const row = (await computer.keptSessions(session))[0]
     if (row?.end === undefined || row.end.reason === 'shutdown' || registrationOf(session) !== undefined || restoring.has(session)) return
     const data = await computer.session(session, registeredSession, toldAt())
     if (data?.isRunning === true) return
@@ -1502,7 +1502,7 @@ export function routeSessions({
     return task.wakeDeliveredAt === undefined || answeredAt === undefined || Date.parse(task.wakeDeliveredAt) > Date.parse(answeredAt)
   }
 
-  const waitingParents = async (): Promise<ReadonlySet<string>> => new Set([...(await computer.tasks({ isOpen: true })), ...(await computer.tasks({ isOwed: true })).filter(owesWake)].map((task) => task.parent))
+  const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => new Set([...(await computer.tasks({ isOpen: true, ...(of === undefined ? {} : { of }) })), ...(await computer.tasks({ isOwed: true, ...(of === undefined ? {} : { of }) })).filter(owesWake)].map((task) => task.parent))
 
   const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): SessionData => {
     const told = toldStatus(listed, registration)
@@ -1712,7 +1712,7 @@ export function routeSessions({
       if (method === sessionActs.stop) {
         const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
-        const message = endMessageOf(params) ?? (await computer.keptSessions()).find((row) => row.session === named)?.end?.message
+        const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
         return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
       }
       if (method === sessionActs.status) {
@@ -1735,7 +1735,7 @@ export function routeSessions({
         const registration = registrations.get(connection)
         const { session, reason } = (isObject(params) ? params : {}) as Partial<SessionEnded>
         if (registration === undefined || registration.session !== session || typeof reason !== 'string' || reason === 'other') return { result: null }
-        const row = (await computer.keptSessions()).find((each) => each.session === session)
+        const row = (await computer.keptSessions(session))[0]
         if (row !== undefined && row.pausedWith === undefined) await computer.endSession(session, endOf('quit'))
         return { result: null }
       }
