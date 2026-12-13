@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.3] - 2026-12-13
+
+### Fixed
+
+- A prompt from one running session to another goes through Claude Code's own channel between sessions again, so it arrives as one folded row that names its sender, and the cmod plugin draws that row with the sender agent's colored badge and icon. Since 20.0.0 every such prompt arrived as a `Prompt from the cmod plugin` row with the raw `Message <id> from <title> (<id>): …` line under it, which no plugin can restyle, because Claude Code never runs a plugin's hooks on a row its own prompt made. 20.17.2's redraw is gone, as it could not change that row. A note, a mail from outside a session, and a prompt Claude Code cannot route still reach the receiver through its own cmod plugin.
+
 ## [20.17.2] - 2026-12-13
 
 ### Fixed
