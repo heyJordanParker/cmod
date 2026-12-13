@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.2] - 2026-12-13
+
+### Fixed
+
+- `cmod sessions reload-plugins` and `restart` of an idle session no longer fail with `The connection closed: the client left its poll`. The reload restarted the cmod plugin that was to answer, so the session reloaded and the command still failed. The cmod plugin now answers first, and the command prints `Session <id> runs /<command> now.`
+- A file a mod's `fs.onChange` or `agents.onChange` watches that changes right after the watch starts is heard. cmod serve now answers the watch only once it has read the files under it, so a change in that moment no longer counted as a file it found at the start.
+
 ## [20.15.1] - 2026-12-13
 
 ### Fixed
