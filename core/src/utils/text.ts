@@ -8,10 +8,25 @@ export function firstLine(text: string): string {
 }
 
 export function replyPreview(text: string): string {
-  return firstLine(text.replace(/<\/?[A-Za-z][^<>]*>/g, ''))
-    .replace(/^(?:>\s*)+/, '')
+  const lines = text.replace(/<\/?[A-Za-z][^<>]*>/g, '').split('\n')
+  const isTableRule = (line: string) => /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*$/.test(line)
+  const plain = lines.filter((line) => !/^\s*(`{3,}|~{3,})/.test(line) && !isTableRule(line)).map(plainLine)
+  return plain.find((line) => line !== '') ?? ''
+}
+
+function plainLine(line: string): string {
+  return line
+    .replace(/^\s*(?:>\s*)*/, '')
     .replace(/^\[![A-Za-z]+\]\s*/, '')
     .replace(/^#{1,6}\s+/, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(\*|_)(?=\S)(.+?)(?<=\S)\1/g, '$2')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\s*\|\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 const summaryChars = 200

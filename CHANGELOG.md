@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.3] - 2026-12-13
+
+### Fixed
+
+- A session's last reply lists as its first line's text with all of its markdown taken away too: list and task markers, bold, italic, code marks, links, table pipes, and code fences, beside the tags, quote marks, callout types, and heading marks 20.15.1 took away.
+
 ## [20.15.2] - 2026-12-13
 
 ### Fixed
