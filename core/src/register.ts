@@ -1,7 +1,7 @@
 import type { Args, Caught, EngineInterface, EventResult, Frozen, Next, On, PluginOptions, ToolCallArgs } from 'claude-code'
 import type { ModDefinition } from './mod.js'
 import type { Options } from './options.js'
-import type { Claude } from './runtime/claude.js'
+import { heldLock, type Claude } from './runtime/claude.js'
 import type { RoutedEvent } from './runtime/hooks.js'
 import { serveConversations } from './runtime/conversations.js'
 import { settledAfterAbort } from './runtime/deadline.js'
@@ -26,8 +26,6 @@ export function registeredMod(): ModDefinition<object> | undefined {
 }
 
 const lockedRetryMs = [100, 300, 600] as const
-
-const heldLock = 'Lock file is already being held'
 
 const timers = globalThis as unknown as { setTimeout(run: () => void, ms: number): unknown }
 

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.13] - 2026-12-13
+
+### Fixed
+
+- A mod's `mod.state` value is no longer lost when another Claude Code holds the store's lock. A write still refused after cmod's retries used to be dropped with a `Could not keep state.<key>` failure, so other sessions read the old value. cmod now keeps the newest value of each key and writes it again every 5 seconds until it lands. A mod gets the fix when it rebuilds on this `@cmodjs/core`.
+
 ## [20.17.12] - 2026-12-13
 
 ### Fixed

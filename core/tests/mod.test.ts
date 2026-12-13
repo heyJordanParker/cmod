@@ -7,6 +7,7 @@ import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, mo
 import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
+import { writebackMs } from '../src/runtime/state.js'
 import { installView } from '../src/runtime/installer.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type FakeSession, type TestedMod } from '../src/testing.js'
@@ -2547,6 +2548,34 @@ test('setting mod.state.global to the value another session already stored write
   await fake.settle()
 
   expect([fake.store.get('demo.checkedAt'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.checkedAt')).length]).toEqual([[1, 2], 0])
+})
+
+test('a mod.state.global write that meets a held store lock is written again later with the newest value, and reports no failure', async () => {
+  let held: Mod<{ global: { count: number } }> | undefined
+  const lifecycle = createLifecycle(defineMod({ name: 'demo', state: { global: { count: 0 } }, setup: (mod) => void (held = mod) }))
+  const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
+  let refusals = 2
+  const set = fake.claude.store.set
+  const lockHeldTwice: Claude['store']['set'] = async (key, value) => {
+    if (key !== 'demo.count' || refusals === 0) return set(key, value)
+    refusals -= 1
+    throw new Error('demo: $.store.set failed: Lock file is already being held')
+  }
+  const later: (() => void)[] = []
+  const after: Claude['clock']['after'] = (ms, run) => (ms === writebackMs ? (later.push(run), { cancel: () => undefined }) : fake.claude.clock.after(ms, run))
+  await lifecycle.start({ ...fake.claude, store: { ...fake.claude.store, set: lockHeldTwice }, clock: { ...fake.claude.clock, after } }, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+
+  if (held === undefined) throw new Error('demo did not set up')
+  held.state.global.count = 1
+  await fake.settle()
+  held.state.global.count = 2
+  await fake.settle()
+  while (later.length > 0) {
+    later.shift()?.()
+    await fake.settle()
+  }
+
+  expect([fake.store.get('demo.count'), fake.calls.filter(({ args }) => JSON.stringify(args).includes('Could not keep state.global.count')).length]).toEqual([2, 0])
 })
 
 test("a mod's beforeSend sees the mail its session sends and answers the from it goes out with, and its matcher keeps other recipients' mail as written", async () => {

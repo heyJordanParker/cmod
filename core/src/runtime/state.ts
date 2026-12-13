@@ -1,6 +1,7 @@
 import type { ClassicHookInputs } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
-import type { Claude } from './claude.js'
+import { messageOf } from '../utils/text.js'
+import { heldLock, type Claude } from './claude.js'
 import type { Failure } from './toaster.js'
 
 type Lifetime = 'memory' | 'session' | 'project' | 'global'
@@ -41,6 +42,8 @@ export function onStateChange(state: object, listener: () => void): Subscription
   listeners.set(state, own)
   return { remove: () => void own.delete(listener) }
 }
+
+export const writebackMs = 5000
 
 export function sessionKeyOf(name: string, key: string, session: string): string {
   return `${name}.${key}.sessions.${session}`
@@ -95,6 +98,31 @@ export function createState<State extends object>({ name, initial, session, root
     for (const oldest of owners.slice(0, -keptProjects)) await claude.store.delete(oldest)
   }
 
+  const unwritten = new Map<string, { readonly lifetime: SavedLifetime; readonly key: string; readonly value: unknown; readonly owner: string }>()
+  let isWritebackDue = false
+
+  const writeBack = () => {
+    isWritebackDue = false
+    for (const { lifetime, key, value, owner } of unwritten.values()) keep(lifetime, key, value, owner)
+  }
+
+  const keep = (lifetime: SavedLifetime, key: string, value: unknown, owner: string) => {
+    const stored = storeKey(lifetime, key, owner)
+    void inTurn(() => write(lifetime, key, value, owner)).then(
+      () => void unwritten.delete(stored),
+      (error: unknown) => {
+        if (!messageOf(error).includes(heldLock)) {
+          unwritten.delete(stored)
+          return report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error })
+        }
+        unwritten.set(stored, { lifetime, key, value, owner })
+        if (isWritebackDue) return
+        isWritebackDue = true
+        claude.clock.after(writebackMs, writeBack)
+      },
+    )
+  }
+
   const transcriptsKey = `${name}.$transcripts.`
 
   const forgetEndedSessions = async (current: string) => {
@@ -147,9 +175,7 @@ export function createState<State extends object>({ name, initial, session, root
         target[key] = frozen(name, `${lifetime}.${key}`, value)
         if (lifetime !== 'memory') {
           const owner = lifetime === 'project' ? projectRoot : sessionId
-          inTurn(() => write(lifetime, key, value, owner)).catch((error: unknown) => {
-            report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error })
-          })
+          keep(lifetime, key, value, owner)
         }
         changed(`${lifetime}.${key}`)
         return true

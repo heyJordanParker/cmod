@@ -49,6 +49,8 @@ import type {
 import type { Device } from '../session/context/turn/device.js'
 import type { TerminalVariables } from '../records.js'
 
+export const heldLock = 'Lock file is already being held'
+
 export const heldInput = 'the session was stopped and nobody has sent input since'
 
 export type Claude = {
