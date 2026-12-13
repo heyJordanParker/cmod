@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.6] - 2026-12-13
+
+### Fixed
+
+- A session keeps its last reply after its plugins reload, through every status its reloaded cmod plugin tells until its next turn starts. 20.15.5 kept it only for the first status, and the next one, such as a context update, dropped it.
+
 ## [20.15.5] - 2026-12-13
 
 ### Fixed

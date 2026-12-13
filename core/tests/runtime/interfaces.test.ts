@@ -2594,6 +2594,7 @@ test("a session's last answered turn stays listed after its cmod plugin reloads,
   const after = heldBy(fetch, 'worker')
   await after.hold(true)
   await after.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  await after.plugin.request('$/status', { session: 'worker', status: 'idle', contextPercent: 12 })
   const { app } = appOn(fetch)
 
   const listed = (await app.request('cmod/Sessions.sessions', [{ running: true }])) as readonly { readonly lastTurn?: unknown }[]
