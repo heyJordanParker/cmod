@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
 import { cmod, cmodWith, deleteTemporaryHomes, hashOf, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { claudeAnswering } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -41,6 +42,18 @@ test('setup binds the mod hotkeys in the Chat bindings, keeps a combo the person
   expect((await cmod(home, 'teardown', 'demo')).exitCode).toBe(0)
 
   expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:clearInput', 'alt+m': 'command:review' } }] })
+})
+
+test('setup of a mod Claude Code loads only from --plugin-dir binds none of its hotkeys, so a test copy leaves keybindings.json as it was', async () => {
+  const home = await temporaryHome()
+  const root = await createHotkeysMod(home, { review })
+  const before = '{ "bindings": [{ "context": "Chat", "bindings": { "ctrl+k": "chat:clearInput" } }] }\n'
+  await writeFiles(home, { '.claude/keybindings.json': before, 'bin/claude': claudeAnswering([{ id: 'demo@inline', version: '0.1.0', scope: 'session', enabled: true, installPath: root }]) })
+
+  const result = await cmod(home, 'setup', root, '--events')
+
+  expect(result.stdout).toBe('done demo 0.1.0\n')
+  expect(await readFile(keybindings(home), 'utf8')).toBe(before)
 })
 
 test('an update from cmod 3 moves the key its record bound to a slash command onto the hotkey that declares that combo', async () => {

@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { formatEvent, hotkeyBindings, hotkeyCommand, isProgramNewer, marketplaceOf, programModifiedMs, readRecord, recordPath, scriptPaths, scriptsSha256, storeFolder, writeRecord, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import type { Hotkeys } from '@cmodjs/core/src/hotkeys.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
-import { listPlugins, relinkPluginFolders } from '../claude.js'
+import { listPlugins, relinkPluginFolders, type InstalledPlugin } from '../claude.js'
 import { readPlugin, type Plugin } from '../plugin.js'
 import { runStep } from '../process.js'
 import { DownloadFailed, fetchProgram, folderEnvironment, moveDownloads, programOf, programsFolder, programSteps, refuseThisMachine, removeData, removeProgram, restoreProgram } from '../program.js'
@@ -69,28 +69,36 @@ export async function run(argv: string[]): Promise<number> {
   await relinkPluginFolders()
   const folder = positionals[0] as string
   if (values.events) return setupWithEvents(folder)
-  const plugin = await readPlugin(await installedCopy(folder))
+  const plugin = await copyToSetUp(folder)
   const progress = startProgress()
   const code = await setupInTerminal(plugin, progress)
   if (code === 0) noteNextStep(plugin, progress)
   return code
 }
 
-async function installedCopy(folder: string): Promise<string> {
-  return (await installedCopyOf((await readPlugin(folder)).name)) ?? folder
+async function copyToSetUp(folder: string): Promise<Plugin> {
+  const given = await readPlugin(folder)
+  const copies = await listPlugins()
+  const root = installedOf(copies, given.name)
+  if (root !== undefined) return readPlugin(root)
+  return copies.some((copy) => copy.name === given.name && copy.scope === 'session') ? { ...given, steps: { ...given.steps, hotkeys: {} } } : given
 }
 
 export async function installedCopyOf(name: string): Promise<string | undefined> {
-  const copies = (await listPlugins()).filter((copy) => copy.name === name && copy.scope !== 'session')
-  return (copies.find((copy) => copy.enabled) ?? copies[0])?.installPath
+  return installedOf(await listPlugins(), name)
+}
+
+function installedOf(copies: readonly InstalledPlugin[], name: string): string | undefined {
+  const installed = copies.filter((copy) => copy.name === name && copy.scope !== 'session')
+  return (installed.find((copy) => copy.enabled) ?? installed[0])?.installPath
 }
 
 async function setupWithEvents(folder: string): Promise<number> {
   let failure: unknown
   let root = folder
   try {
-    root = await installedCopy(folder)
-    const plugin = await readPlugin(root)
+    const plugin = await copyToSetUp(folder)
+    root = plugin.root
     const code = await runSetup(plugin, printEvent)
     if (code === 0) printEvent({ type: 'done', name: plugin.name, version: plugin.version })
     if (code !== 1) return code
