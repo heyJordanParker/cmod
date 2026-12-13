@@ -1457,6 +1457,20 @@ test('cmod:isLoaded answers true for a mod this Claude Code loaded or that told 
   expect(await isLoaded(3)).toEqual({ deny: "cmod: cmod:isLoaded takes the name of a mod, as { name: 'my-mod' }." })
 })
 
+test("cmod:isLoaded answers true for a running mod that installed_plugins.json lacks and that told the cmod plugin nothing since the cmod plugin started, because it asks the mod itself, and false once the mod is gone", async () => {
+  const { tested } = await startedWith({ 'other@market': '1.0.0' })
+  const answer = tested.fakes.cmod.call
+  let isRunning = true
+  tested.fakes.cmod.call = async (input) => (input.to === 'running' ? (isRunning ? { widgets: [], pages: [] } : Promise.reject(new Error('running is not installed. Install it in Plugins.'))) : answer!(input))
+  const isLoaded = (name: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:isLoaded', input: { name }, caller: 'caller' } as never)
+
+  const whileRunning = await isLoaded('running')
+  isRunning = false
+  const others = [await isLoaded('missing'), await isLoaded('other')]
+
+  expect([whileRunning, ...others]).toEqual([{ value: true }, { value: false }, { value: true }])
+})
+
 test('a reload that takes out a mod with widgets asks it for no widgets, so nothing reaches the Log', async () => {
   const { tested, reloads, tick } = await startedWith({ 'other@market': '1.0.0' })
   await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [{ id: 'count', title: 'Count', areas: ['belowPrompt'] }], pages: [] } }, caller: 'other' } as never)

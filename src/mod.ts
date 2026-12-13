@@ -4,10 +4,10 @@ import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, 
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import type { Parts } from '../node_modules/@cmodjs/core/runtime/parts.js'
-import { partMethods } from '../node_modules/@cmodjs/core/runtime/ui.js'
+import { partMethods, type PartList } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
 import { startedMetadata, type SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
@@ -645,8 +645,17 @@ export const cmodPlugin = defineMod({
         return logFailure(failure)
       },
       async [loadedMethod](input: { readonly name?: unknown }) {
-        if (typeof input.name !== 'string') throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`)
-        return isLoaded(input.name)
+        const { name } = input
+        if (typeof name !== 'string') throw new Error(`${loadedMethod} takes the name of a mod, as { name: 'my-mod' }.`)
+        if (await isLoaded(name)) return true
+        return claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
+          (listing) => (parts?.update(name, { parts: listing as PartList }), true),
+          (error: unknown) => {
+            if (isStillInstalling(name, error)) return true
+            if (isNotInstalled(name, error)) return false
+            throw error
+          },
+        )
       },
     }
   },
