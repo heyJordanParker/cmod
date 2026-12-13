@@ -1471,6 +1471,24 @@ test("cmod:isLoaded answers true for a running mod that installed_plugins.json l
   expect([whileRunning, ...others]).toEqual([{ value: true }, { value: false }, { value: true }])
 })
 
+test("a cmod plugin that starts in a running session, as when Claude Code restarts it alone, keeps the parts of each loaded mod that told it nothing, because it asks each one for them", async () => {
+  const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true, 'other@market': true })
+  await tested.fakes.fs.write?.(installedPlugins, installedJson({ 'other@market': '1.0.0' }))
+  await tested.fakes.fs.write?.('/test/home/.claude/plugins/cache/other@market/.claude-plugin/plugin.json', JSON.stringify({ name: 'other', version: '1.0.0', dependencies: ['cmod'] }))
+  const answer = tested.fakes.cmod.call
+  const stylers: unknown[] = []
+  tested.fakes.cmod.call = async (input) => {
+    if (input.to !== 'other') return answer!(input)
+    if (input.method === 'cmod:markdownStylers') stylers.push(input.input)
+    return input.method === 'cmod:parts' ? { widgets: [], pages: [], provides: ['cmod/Style'] } : null
+  }
+
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await tested.settle()
+
+  expect([...((stylers.at(-1) ?? []) as string[])].sort()).toEqual(['cmod', 'other'])
+})
+
 test('a reload that takes out a mod with widgets asks it for no widgets, so nothing reaches the Log', async () => {
   const { tested, reloads, tick } = await startedWith({ 'other@market': '1.0.0' })
   await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [{ id: 'count', title: 'Count', areas: ['belowPrompt'] }], pages: [] } }, caller: 'other' } as never)

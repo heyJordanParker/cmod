@@ -7,7 +7,7 @@ import type { StyledAt } from '../ui/styles.js'
 import { ifMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
-import { cmodPluginName, isNotInstalled, isStillInstalling } from './dependencies.js'
+import { isNotInstalled, isStillInstalling } from './dependencies.js'
 import type { StorePart } from './interfaces.js'
 import type { DrawnParts } from './parts.js'
 import type { Router } from './router.js'
@@ -216,13 +216,10 @@ export function serveWidgets({
   }
 
   saving = (async () => {
-    const recorded = (await claude.fs.list(`${store}/records`).catch(ifMissing([]))).map((entry) => entry.name).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -'.json'.length))
     stored = await read().catch((error: unknown) => {
       report('widgets:layout', 'Could not read the widget layout', error)
       return stored
     })
-    const named = areas.flatMap((area) => stored.areas[area].flatMap((row) => [...row.left, ...row.right])).map((key) => key.slice(0, key.indexOf('/')))
-    await Promise.all([...new Set([...recorded, ...named])].filter((mod) => mod !== cmodPluginName && mod !== 'claude' && !declared.has(mod)).map(ask))
     place()
   })().catch((error: unknown) => report('widgets:layout', 'Could not list the widgets of the mods', error))
 

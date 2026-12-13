@@ -286,6 +286,24 @@ export const cmodPlugin = defineMod({
     }
     const keepLoaded = () => readLoaded().catch((error: unknown) => report({ id: 'loaded', message: 'Could not read which plugins this session loaded', error }))
     void keepLoaded().finally(finishRead)
+    const askParts = async () => {
+      await loading
+      const recorded = (await claude.fs.list(`${store}/records`).catch(ifMissing([]))).flatMap((entry) => (entry.name.endsWith('.json') ? [entry.name.slice(0, -'.json'.length)] : []))
+      const placed = Object.values(widgets.layout().areas).flatMap((rows) => rows.flatMap((row) => [...row.left, ...row.right])).map((key) => key.slice(0, key.indexOf('/')))
+      const told = new Set((parts?.declared() ?? []).map((each) => each.mod))
+      const asked = [...new Set([...loadedMods, ...recorded, ...placed])].filter((name) => name !== cmodPluginName && name !== 'claude' && !told.has(name))
+      await Promise.all(
+        asked.map((name) =>
+          claude.cmod.call({ to: name, method: partMethods.list, input: null }).then(
+            (listing) => void parts?.update(name, { parts: listing as PartList }),
+            (error: unknown) => {
+              if (!isStillInstalling(name, error) && !isNotInstalled(name, error)) claude.ui.warn(`parts:list:${name}`, `cmod: ${name} did not list its parts, so its views and widgets show once it starts again: ${messageOf(error)}`)
+            },
+          ),
+        ),
+      )
+    }
+    void askParts().catch((error: unknown) => report({ id: 'parts:ask', message: "Could not ask the session's mods for their parts", error }))
 
     let loadedState = await pluginsState()
     const startedAt = new Map<string, number>()
