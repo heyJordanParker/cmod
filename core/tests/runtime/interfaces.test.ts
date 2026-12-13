@@ -2583,6 +2583,26 @@ test("a stop request names the session it stops, so a plugin instance whose regi
   serve.close()
 })
 
+test("a session's last answered turn stays listed after its cmod plugin reloads and tells its status without one, so an unread reply stays unread", async () => {
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, sessions: () => [sessionNamed('worker', true)] } })
+  const lastTurn = { reason: 'answered', at: '2026-12-13T05:00:00.000Z', reply: 'Deployed.' }
+  const before = heldBy(fetch, 'worker')
+  await before.hold(true)
+  await before.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn })
+  await before.plugin.close()
+  const after = heldBy(fetch, 'worker')
+  await after.hold(true)
+  await after.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  const { app } = appOn(fetch)
+
+  const listed = (await app.request('cmod/Sessions.sessions', [{ running: true }])) as readonly { readonly lastTurn?: unknown }[]
+
+  expect(listed.map((each) => each.lastTurn)).toEqual([lastTurn])
+  expect(reported).toEqual([])
+  await after.plugin.close()
+  serve.close()
+})
+
 test("an end through cmod serve drops the ended session from the running ones, and the session's own stop request still gets its answer", async () => {
   let finishStop = () => undefined as void
   const listed = (holding: RegisteredSessionOf) => (holding('worker') === undefined ? [] : [sessionNamed('worker', true)])

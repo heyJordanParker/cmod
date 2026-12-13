@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.15.4] - 2026-12-13
+
+### Fixed
+
+- A session keeps its last reply in the browser app and `cmod sessions list` after its plugins reload, so an unread reply stays under Replied. cmod serve kept the reply only as long as the cmod plugin that told it, so every `/reload-plugins` moved each replied session to Idle with no reply.
+
 ## [20.15.3] - 2026-12-13
 
 ### Fixed

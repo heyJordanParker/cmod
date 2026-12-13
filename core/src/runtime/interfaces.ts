@@ -575,6 +575,11 @@ export function routeSessions({
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
+  const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
+  const keptTurn = (session: string): Told => {
+    const lastTurn = lastTurns.get(session)
+    return lastTurn === undefined ? {} : { lastTurn }
+  }
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
   const toldAt = (): ToldAt => new Map([...registrations.values()].map((registration) => [registration.session, registration.toldAt]))
   const registeredSession: RegisteredSessionOf = (session) => {
@@ -1685,7 +1690,7 @@ export function routeSessions({
         if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: keptTurn(session), toldAt: 0 }) })
         waking.delete(session)
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
@@ -1717,8 +1722,13 @@ export function routeSessions({
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
         const { session, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown }
-        const told = toldOf(wire)
-        if (registration === undefined || registration.session !== session || JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
+        const heard = toldOf(wire)
+        if (registration === undefined || registration.session !== session) return { result: null }
+        const isFirstStatus = registration.told.status === undefined
+        const told = heard.lastTurn === undefined && isFirstStatus ? { ...heard, ...keptTurn(registration.session) } : heard
+        if (told.lastTurn === undefined) lastTurns.delete(registration.session)
+        else lastTurns.set(registration.session, told.lastTurn)
+        if (JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
