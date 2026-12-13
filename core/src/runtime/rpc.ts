@@ -218,6 +218,8 @@ const wallClock: RpcClock = {
   },
 }
 
+export const longestPollMs = 240_000
+
 export function rpcRoutes({
   handle,
   onClose,
@@ -281,13 +283,13 @@ export function rpcRoutes({
     return each
   }
 
-  const poll = (each: Held, signal: AbortSignal, chars: number | undefined) =>
+  const poll = (each: Held, signal: AbortSignal, chars: number | undefined, waitMs: number) =>
     new Promise<string>((resolve) => {
       each.poll?.('[]')
       each.isUnpolled = false
       each.chars = chars
       if (each.outbox.length > 0) return resolve(takenWithin(each.outbox, chars))
-      const timer = wallClock.after(pollMs, () => answer('[]'))
+      const timer = wallClock.after(waitMs, () => answer('[]'))
       const answer = (messages: string) => {
         timer.cancel()
         if (each.poll === answer) each.poll = undefined
@@ -346,6 +348,7 @@ export function rpcRoutes({
     const url = new URL(request.path, 'http://cmod')
     const [, id] = /^\/rpc\/([\w-]{1,64})$/.exec(url.pathname) ?? []
     const chars = Number(url.searchParams.get('chars'))
+    const wait = Number(url.searchParams.get('wait'))
     try {
       if (url.pathname === rpcPath && request.method === 'POST') return await answerOnce(request)
       if (url.pathname === `${rpcPath}/connect` && request.method === 'POST') return { status: 200, json: { connection: open().connection.id } }
@@ -355,7 +358,7 @@ export function rpcRoutes({
         return { status: 204 }
       }
       const each = known(id)
-      if (request.method === 'GET') return { status: 200, body: await poll(each, request.signal, Number.isInteger(chars) && chars > 0 ? chars : undefined) }
+      if (request.method === 'GET') return { status: 200, body: await poll(each, request.signal, Number.isInteger(chars) && chars > 0 ? chars : undefined, Number.isInteger(wait) && wait > 0 ? Math.min(wait, longestPollMs) : pollMs) }
       if (request.method === 'POST') {
         each.connection.receive(await request.json())
         return { status: 204 }
@@ -411,15 +414,15 @@ class GoneError extends Error {
   }
 }
 
-export type HttpCall = (path: string, init: { readonly method: 'GET' | 'POST' | 'DELETE'; readonly body?: string }) => Promise<{ readonly status: number; readonly text: string }>
+export type HttpCall = (path: string, init: { readonly method: 'GET' | 'POST' | 'DELETE'; readonly body?: string; readonly timeoutMs?: number }) => Promise<{ readonly status: number; readonly text: string }>
 
-export type HttpFetch = (url: string, init: { readonly method: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string }) => Promise<{ readonly status: number; readonly text: string }>
+export type HttpFetch = (url: string, init: { readonly method: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string; readonly timeoutMs?: number }) => Promise<{ readonly status: number; readonly text: string }>
 
 export function addressCall(fetch: HttpFetch, address: string): HttpCall {
   const socketPath = address.startsWith('unix:') ? address.slice('unix:'.length) : address.startsWith('/') ? address : undefined
   const base = socketPath !== undefined ? 'http://localhost' : /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') : `http://${address}`
   return async (path, init) => {
-    const answer = await fetch(`${base}${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), ...(socketPath === undefined ? {} : { socketPath }) })
+    const answer = await fetch(`${base}${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), ...(socketPath === undefined ? {} : { socketPath }), ...(init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }) })
     return { status: answer.status, text: answer.text }
   }
 }
@@ -439,8 +442,10 @@ export function connectRpc({
   fetchClock = wallClock,
   retryMs = 2000,
   keepsConnecting = false,
+  pollWaitMs,
 }: {
   readonly call: HttpCall
+  readonly pollWaitMs?: number
   readonly handle: RpcHandler
   readonly onConnect?: (client: RpcClient) => unknown
   readonly onError?: (error: unknown) => void
@@ -459,7 +464,8 @@ export function connectRpc({
 
   const answered: HttpCall = (path, init) =>
     new Promise((resolve) => {
-      const timer = fetchClock.after(callDeadline.ms, () => resolve({ status: 0, text: `cmod serve did not answer ${init.method} ${path} within ${callDeadline.ms / 1000} s` }))
+      const deadlineMs = callDeadline.ms + (init.timeoutMs ?? 0)
+      const timer = fetchClock.after(deadlineMs, () => resolve({ status: 0, text: `cmod serve did not answer ${init.method} ${path} within ${deadlineMs / 1000} s` }))
       void call(path, init).then(
         (answer) => (timer.cancel(), resolve(answer)),
         (error: unknown) => (timer.cancel(), resolve({ status: 0, text: String(error) })),
@@ -499,7 +505,7 @@ export function connectRpc({
 
   const pollLoop = async (link: Link) => {
     while (current === link && !isClosed) {
-      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}`, { method: 'GET' })
+      const answer = await answered(`${rpcPath}/${link.id}?chars=${pollChars}${pollWaitMs === undefined ? '' : `&wait=${pollWaitMs}`}`, { method: 'GET', ...(pollWaitMs === undefined ? {} : { timeoutMs: pollWaitMs }) })
       if (current !== link) return
       if (answer.status !== 200) return lose(link, new RpcUnreached(`cmod serve answered the poll with ${answer.status}: ${answer.text}`))
       for (const message of [JSON.parse(answer.text) as unknown].flat()) {

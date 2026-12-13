@@ -21,7 +21,7 @@ import { cmodPluginName, isNoMethod, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
-import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient } from './rpc.js'
+import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
 import { conversationMethods, everySession, isAct, isHeardBy, isInScope, pickedColor, resultOf, spawnTask, usageOf, type Act, type Listened, type SessionColor, type ToldMetadata } from './sessions.js'
@@ -536,6 +536,7 @@ export function serveConversations({
   const local: { readonly client: RpcClient } = {
     client: connectRpc({
       call: call(`unix:${serveSocketPath(store)}`),
+      pollWaitMs: longestPollMs,
       handle,
       onConnect: async (client) => {
         isUnreached = false

@@ -142,7 +142,7 @@ export async function run(argv: string[]): Promise<number> {
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
-      await removeService(mod, basename(executable))
+      await removeService(mod, basename(executable), { reason: 'cmod program --remove-service, as the mod no longer declares it' })
     } finally {
       await lock[Symbol.asyncDispose]()
     }
@@ -157,7 +157,7 @@ export async function run(argv: string[]): Promise<number> {
       const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined)
       if (service !== undefined) {
         if (!(await isStartedWithin(file, serviceStartMs))) {
-          await removeService(mod, basename(executable), { keepsLog: true })
+          await removeService(mod, basename(executable), { keepsLog: true, reason: `it wrote no instance file and kept no holder within ${serviceStartMs / 1000} seconds` })
           throw new Error(`the ${service.label} service did not start ${executable} within ${serviceStartMs / 1000} seconds, so cmod removed it. ${service.status} shows why.`)
         }
         process.stdout.write('held\n')

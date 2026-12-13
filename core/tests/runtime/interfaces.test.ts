@@ -679,6 +679,25 @@ test('a client with no connection, such as curl, posts one JSON-RPC request or a
   routes.close()
 })
 
+test('a poll that asks to wait stays held past cmod serve\'s usual answer time, up to four minutes, and answers the moment a message comes, so an idle session polls far less often', async () => {
+  const routes = rpcRoutes({ handle: () => async () => null, now: () => Date.now(), pollMs: 20 })
+  const asked = (path: string) => routes.route({ method: 'GET', path, signal: new AbortController().signal, json: async () => [] }) as Promise<RpcHttpAnswer>
+  const connect = async () => ((await routes.route({ method: 'POST', path: '/rpc/connect', signal: new AbortController().signal, json: async () => [] })) as RpcHttpAnswer).json as { readonly connection: string }
+  const waiting = (await connect()).connection
+  const quick = (await connect()).connection
+  let held: RpcHttpAnswer | undefined
+  const long = asked(`/rpc/${waiting}?wait=60000`).then((answer) => (held = answer))
+
+  const usual = await asked(`/rpc/${quick}`)
+  const isHeldPastUsual = held === undefined
+  routes.connections().find((each) => each.id === waiting)?.notify('demo/Echo.tell', ['now'])
+  await long
+
+  expect([usual, isHeldPastUsual]).toEqual([{ status: 200, body: '[]' }, true])
+  expect(JSON.parse(held?.body ?? '[]')).toEqual([{ jsonrpc: '2.0', method: 'demo/Echo.tell', params: ['now'] }])
+  routes.close()
+})
+
 test('a poll its client abandons drops its connection at once: cmod serve forgets it, its calls fail as closed, and its next poll answers 410', async () => {
   const closed: string[] = []
   const routes = rpcRoutes({ handle: () => async () => null, onClose: (connection) => void closed.push(connection.id), now: () => Date.now() })

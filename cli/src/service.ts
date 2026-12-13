@@ -1,4 +1,4 @@
-import { readdir, rm, rmdir } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isObject, serviceFolder, serviceLogPath, servicePath, storeFolder, type ProcessType } from '@cmodjs/core/src/records.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
@@ -37,14 +37,16 @@ export async function startService(mod: string, command: readonly string[], vari
     const written = (await readService(record))?.environment
     const kept = written === undefined ? {} : Object.fromEntries(sessionNames.filter((name) => !variables.includes(name)).map((name) => [name, written[name]]))
     const environment = environmentOf(own)
-    const isChanged = (await readText(unit)) !== textOf(environmentOf({ ...own, ...kept }))
+    const before = await readText(unit)
+    const isChanged = before !== textOf(environmentOf({ ...own, ...kept }))
     if (isChanged || written === undefined) await writeAtomically(record, `${JSON.stringify({ label, unit, environment } satisfies Service)}\n`)
+    if (isChanged && before !== undefined) await noteService(log, `rewrote ${label}: ${changedLine(before, textOf(environment))}`)
     if (isChanged) await writeAtomically(unit, textOf(environment), { mode: 0o600 })
     await manager.start(label, unit, isChanged)
     return { label, status: manager.status(label, log) }
   } catch (error) {
     if (await manager.hasTaken(label)) {
-      await removeService(mod, executable, { keepsLog: true })
+      await removeService(mod, executable, { keepsLog: true, reason: `the service manager took it and could not start it: ${messageOf(error)}` })
       throw new Error(`the ${label} service did not start ${executable}: ${messageOf(error)}\ncmod removed the service. ${manager.status(label, log)} shows why.`)
     }
     await rm(unit, { force: true })
@@ -54,10 +56,23 @@ export async function startService(mod: string, command: readonly string[], vari
   }
 }
 
-export async function removeService(mod: string, program: string, { keepsLog = false }: { keepsLog?: boolean } = {}): Promise<void> {
+function changedLine(before: string, after: string): string {
+  const old = before.split('\n')
+  const changed = after.split('\n').findIndex((line, index) => line.trim() !== old[index]?.trim())
+  return changed === -1 ? 'only its line count changed' : `line ${changed + 1} was ${JSON.stringify(old[changed]?.trim() ?? '')}, now ${JSON.stringify(after.split('\n')[changed]?.trim() ?? '')}`
+}
+
+async function noteService(log: string, what: string): Promise<void> {
+  const session = process.env['CLAUDE_CODE_SESSION_ID'] ?? 'no session'
+  await mkdir(dirname(log), { recursive: true })
+  await appendFile(log, `cmod program: ${new Date().toISOString()} ${session} (pid ${process.pid}, parent ${process.ppid}) ${what}\n`)
+}
+
+export async function removeService(mod: string, program: string, { keepsLog = false, reason }: { keepsLog?: boolean; reason?: string } = {}): Promise<void> {
   const record = servicePath(storeFolder(process.env), mod, program)
   const service = await readService(record)
   if (service === undefined) return
+  if (reason !== undefined) await noteService(serviceLogPath(storeFolder(process.env), mod, program), `removed ${service.label}: ${reason}`)
   await manager.remove(service.label, service.unit)
   if (!keepsLog) await rm(serviceLogPath(storeFolder(process.env), mod, program), { force: true })
   await removeRecord(record)

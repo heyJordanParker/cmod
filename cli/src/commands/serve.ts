@@ -3,7 +3,7 @@ import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises
 import { dirname, join } from 'node:path'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
-import { rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
+import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
@@ -15,6 +15,8 @@ import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '..
 import { webApp } from '../web.js'
 
 const apiProgram = 'api'
+
+const heldRequestSeconds = longestPollMs / 1000 + 15
 
 export const summary = "Serve this computer's sessions to every session, script, and the browser app."
 
@@ -169,6 +171,7 @@ export async function serve(): Promise<number> {
     fetch(request) {
       return answered(sessions.routes, request) ?? answeredOlderPlugin(request) ?? Response.json({ error: `cmod serve has no ${request.method} ${new URL(request.url).pathname}.` }, { status: 404 })
     },
+    ...({ idleTimeout: heldRequestSeconds } as object),
   })
   await chmod(bound, 0o600)
   await rename(bound, socket)

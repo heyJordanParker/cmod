@@ -1,7 +1,7 @@
 import { serveSocketPath, storeFolder } from '../records.js'
 import { interfaceListeners, onMethod, type Listening } from './interfaces.js'
 import type { Yaml } from '../utils/metadata.js'
-import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
+import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient, type RpcClock, type RpcHandler } from './rpc.js'
 
 declare const process: { readonly env: Readonly<Record<string, string | undefined>> }
 
@@ -47,6 +47,7 @@ export function connectServe({
 }): RpcClient {
   return connectRpc({
     call: addressCall(bunFetch, `unix:${serveSocketPath(storeFolder(process.env))}`),
+    pollWaitMs: longestPollMs,
     handle,
     ...(onConnect === undefined ? {} : { onConnect }),
     ...(onError === undefined ? {} : { onError }),

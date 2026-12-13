@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.1] - 2026-12-13
+
+### Fixed
+
+- An idle session asks cmod serve for news every 4 minutes instead of every 8 seconds. cmod serve holds the session's request open and answers it the moment a message comes, so nothing arrives later than before.
+- cmod writes each rewrite and removal of a mod's service to that service's log, with the session that did it and why, so a service that restarts again and again shows its cause.
+
 ## [20.17.0] - 2026-12-13
 
 ### Added

@@ -584,7 +584,9 @@ test.concurrent.skipIf(!isMac)("cmod program --service on macOS whose program ex
   expect(stderr).toContain(`the ${label('demo')} service did not start fake-server within 15 seconds, so cmod removed it. ~/.local/share/cmod/services/demo/fake-server.log shows why.`)
   expect(existsSync(unitOf(home, 'demo'))).toBe(false)
   expect(readdirSync(servicesOf(home, 'demo'))).toEqual(['fake-server.log'])
-  expect(new Set(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n'))).toEqual(new Set(['boom']))
+  const logged = readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n')
+  expect(new Set(logged.filter((line) => !line.startsWith('cmod program: ')))).toEqual(new Set(['boom']))
+  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it wrote no instance file and kept no holder within 15 seconds`])
 })
 
 test.concurrent.skipIf(!isMac)('cmod program --service on macOS fails for a program that exits after 8 seconds at every restart, though a restarted holder holds the lock when the 15 seconds end', async () => {
@@ -711,16 +713,20 @@ function expectReloaded(home: string, loaded: number): void {
   }
 }
 
-test.concurrent("a cmod program --service whose command changed rewrites the service and loads it again once the service manager let the old one go", async () => {
+test.concurrent("a cmod program --service whose command changed rewrites the service, loads it again once the service manager let the old one go, and writes which session rewrote it and what changed to the service log", async () => {
   const home = await serviceHome()
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server', '--port', '1')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   const loaded = serviceCalls(home).length
 
-  const changed = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server', '--port', '2')
+  const changed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'rewriting-session' }, 'program', 'demo', '--service', '--', 'fake-server', '--port', '2')
+  const noted = readFileSync(join(home, '.local/share/cmod/services/demo/fake-server.log'), 'utf8').split('\n').filter((line) => line.startsWith('cmod program: '))
 
   expect(changed).toMatchObject({ exitCode: 0, stdout: 'held\n', stderr: '' })
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(isMac ? '<string>2</string>' : '"2"')
   expectReloaded(home, loaded)
+  expect(noted).toHaveLength(1)
+  expect(noted[0]).toContain(`rewriting-session (pid `)
+  expect(noted[0]).toContain(isMac ? 'was "<string>1</string>", now "<string>2</string>"' : '--port')
 })
 
 test.concurrent("a mod whose declared environment value changed rewrites the service and loads it again once the service manager let the old one go", async () => {
