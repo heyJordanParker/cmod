@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.15";
+var coreVersion = "20.17.16";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -9293,6 +9293,7 @@ var builtInWidgets = [
   { key: claudeModes, mod: "claude", title: "Claude Code's mode labels", areas: [BelowPrompt] }
 ];
 var areaComponents = { abovePrompt: "AbovePrompt", belowPrompt: "PromptHint", working: "Spinner", turnEnd: "TurnDuration", dashboard: "Pane" };
+var neverDrawnMs = 30000;
 var promptIndent = 4;
 var transcriptIndent = 2;
 var widgetSizes = { fit: { flexShrink: 0 }, fill: { flexGrow: 1, flexShrink: 1, minWidth: 0 } };
@@ -9439,12 +9440,57 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
       return;
     return parts.fill(widget.mod, cacheKey(key, area, at, turn), { widget: key.slice(widget.mod.length + 1), area, columns: at.columns, surface: at.surface, ...turn === undefined ? {} : { turn } }, nameOf(widget));
   };
+  const drew = new Set;
+  const warnedEmpty = new Map;
+  const timedEmpty = new Set;
+  const names = new Map;
+  const emptySentence = (reason) => {
+    if (reason.kind === "unlisted")
+      return "its mod did not list its widgets: not installed, or still installing";
+    if (reason.kind === "installing")
+      return "its mod was still installing when cmod asked it to draw";
+    if (reason.kind === "null")
+      return "its render returned nothing";
+    if (reason.kind === "refused")
+      return `it drew what Claude Code refuses: ${reason.rule}`;
+    return "cmod has not yet got its drawing";
+  };
+  const warnEmpty = (key, area, reason) => {
+    if (reason.kind === "failed" || warnedEmpty.get(key) === reason.kind)
+      return;
+    warnedEmpty.set(key, reason.kind);
+    claude.ui.warn(`widget-empty:${key}:${reason.kind}`, `${names.get(key) ?? `The widget ${key}`} drew nothing in ${area}: ${emptySentence(reason)}`);
+  };
+  const emptyReason = (key, cached) => {
+    const widget = widgetOf(key);
+    return widget === undefined ? { kind: "unlisted" } : parts.emptyReason(widget.mod, cached);
+  };
+  const drewNothing = (key, area, cached) => {
+    if (key.startsWith("claude/"))
+      return;
+    if (drew.has(key))
+      return warnEmpty(key, area, emptyReason(key, cached));
+    if (timedEmpty.has(key))
+      return;
+    timedEmpty.add(key);
+    claude.clock.after(neverDrawnMs, () => {
+      if (!drew.has(key) && keysIn(area).includes(key))
+        warnEmpty(key, area, emptyReason(key, cached));
+    });
+  };
   const elementFor = (key, area, at, turn) => {
     const widget = widgetOf(key);
-    if (widget === undefined)
+    const cached = cacheKey(key, area, at, turn);
+    if (widget !== undefined)
+      names.set(key, nameOf(widget));
+    const element = widget === undefined ? undefined : parts.element(widget.mod, cached, `${key}:`, nameOf(widget), `widget:${key}`);
+    if (element === undefined || element === null || widget === undefined) {
+      drewNothing(key, area, cached);
       return;
-    const element = parts.element(widget.mod, cacheKey(key, area, at, turn), `${key}:`, nameOf(widget), `widget:${key}`);
-    return element === undefined || element === null ? undefined : Box({ ...widgetSizes[widget.place?.size ?? "fit"], children: element });
+    }
+    drew.add(key);
+    warnedEmpty.delete(key);
+    return Box({ ...widgetSizes[widget.place?.size ?? "fit"], children: element });
   };
   const isHidden = (key) => layout.hidden.includes(key);
   const shown = (keys) => keys.filter((key) => !isHidden(key));
@@ -9456,8 +9502,22 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     return left.length + right.length === 0 ? [] : [Box({ ...isBesideMode ? {} : { justifyContent: "space-between", width: at.columns }, columnGap: 2, children: [group(row.left, left), group(row.right, right)] })];
   });
   const keysIn = (area) => layout.areas[area].flatMap((row) => shown([...row.left, ...row.right]));
-  const draw = async (area, table, at, turn, isBesideMode = false) => {
-    await Promise.all(keysIn(area).map((key) => fill(key, area, at, turn)));
+  const draw = async (area, table, at, turn, signal, isBesideMode = false) => {
+    const waiting = new Set(keysIn(area));
+    const skipped = () => {
+      const slow = [...waiting].flatMap((key) => {
+        const widget = widgetOf(key);
+        return widget === undefined ? [] : [nameOf(widget)];
+      });
+      if (slow.length > 0)
+        claude.ui.warn(`widget-skipped:${area}`, `The ${area} row drew without its widgets: ${listed(slow)} took longer than Claude Code waits for a frame`);
+    };
+    signal?.addEventListener("abort", skipped, { once: true });
+    await Promise.all([...waiting].map(async (key) => {
+      await fill(key, area, at, turn);
+      waiting.delete(key);
+    }));
+    signal?.removeEventListener("abort", skipped);
     return drawWith(table, () => rowsNow(area, at, turn, isBesideMode), markdownIn(table, at));
   };
   const rows = (area, at) => {
@@ -9472,18 +9532,18 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     const table = claude.ui.resolve(e);
     const inTranscript = styledAt(e, viewportColumns(e) - transcriptIndent);
     if (e.component === "AbovePrompt")
-      return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns)));
+      return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns), undefined, next.signal));
     if (e.component === "PromptHint") {
       const at = styledAt(e, viewportColumns(e) - promptIndent);
-      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, true)) : below(table, await next(e), await draw(BelowPrompt, table, at));
+      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, next.signal, true)) : below(table, await next(e), await draw(BelowPrompt, table, at, undefined, next.signal));
     }
     if (e.component === "SessionMode")
       return isHidden(claudeModes) ? column(table, []) : next(e);
     if (e.component === "Spinner")
-      return below(table, await next(e), await draw(Working, table, inTranscript));
+      return below(table, await next(e), await draw(Working, table, inTranscript, undefined, next.signal));
     if (e.component === "TurnDuration") {
       const turn = turnClosedBy(e.requestId);
-      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn));
+      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn, next.signal));
     }
     return next(e);
   });
@@ -9551,7 +9611,7 @@ function drawnParts({ claude, report, press }) {
     const generation = generationOf(mod, part);
     if (drawn.get(key)?.generation === generation)
       return;
-    const keep = (data, failure) => {
+    const keep = (data, failure, isInstalling = false) => {
       const before = drawn.get(key);
       const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree);
       const rule = data === null ? undefined : refusal(data.tree, insideData);
@@ -9560,7 +9620,7 @@ function drawnParts({ claude, report, press }) {
         toldRefusals.add(told);
         report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
       }
-      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
+      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, ...rule === undefined ? {} : { refusal: rule }, ...isInstalling ? { isInstalling: true } : {}, generation });
       if (data !== null && rule === undefined)
         remember(lastGood, shown, data);
       if (generationOf(mod, part) !== generation)
@@ -9569,7 +9629,7 @@ function drawnParts({ claude, report, press }) {
     };
     const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
       if (isStillInstalling(mod, error))
-        return keep(drawn.get(key)?.data ?? null);
+        return keep(drawn.get(key)?.data ?? null, undefined, true);
       if (isRefill && isUnanswered(error))
         return true;
       report(`draw:${mod}`, `${name} drew nothing`, error);
@@ -9587,7 +9647,7 @@ function drawnParts({ claude, report, press }) {
       const shown = shownBy.get(key) ?? "";
       if (entry !== undefined)
         remember(drawn, key, entry);
-      const data = entry !== undefined && entry.data !== null && !entry.isRefused ? entry.data : lastGood.get(shown);
+      const data = entry !== undefined && entry.data !== null && entry.refusal === undefined ? entry.data : lastGood.get(shown);
       if (data === undefined)
         return;
       remember(lastGood, shown, data);
@@ -9602,6 +9662,18 @@ function drawnParts({ claude, report, press }) {
     },
     failure(mod, cached) {
       return drawn.get(keyOf(mod, cached))?.failure;
+    },
+    emptyReason(mod, cached) {
+      const entry = drawn.get(keyOf(mod, cached));
+      if (entry === undefined)
+        return { kind: "waiting" };
+      if (entry.failure !== undefined)
+        return { kind: "failed" };
+      if (entry.refusal !== undefined)
+        return { kind: "refused", rule: entry.refusal };
+      if (entry.isInstalling === true && entry.data === null)
+        return { kind: "installing" };
+      return entry.data?.tree === null ? { kind: "null" } : { kind: "waiting" };
     },
     forget(mod, ids) {
       forgotten += 1;
@@ -11840,13 +11912,21 @@ function program(options) {
       state = "starting";
       claude.clock.after(Math.random() * retryWithinMs, () => following(checkLease(file)));
     };
+    let trackedMs;
+    const trackChanged = async (file) => {
+      const changedMs = (await claude.fs.stat(file).catch(ifMissing(undefined)))?.mtimeMs;
+      if (changedMs === undefined || changedMs === trackedMs)
+        return;
+      trackedMs = changedMs;
+      await track(file);
+    };
     const follow = async (file) => {
       isFollowing = true;
       if (!isWatching) {
         isWatching = true;
         const programs = interfaces.serveProvider(programsInterface);
         programs.onChange({ mod: mod.name, program: basename4(executable) }, () => following(track(file)));
-        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? track(file) : undefined)));
+        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? trackChanged(file) : undefined)));
       }
       await track(file);
     };
@@ -12042,7 +12122,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12482,7 +12562,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12540,7 +12620,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12852,7 +12932,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -12925,7 +13005,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13206,7 +13286,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13359,7 +13439,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13484,7 +13564,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13553,7 +13633,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13743,7 +13823,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14029,7 +14109,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14059,7 +14139,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14700,7 +14780,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-7TMqgw/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-0gXkMJ/release/hooks/register.ts
 var partsDrawn = { plugin: "cmod", key: "partsDrawn" };
 var turnsDrawn = { plugin: "cmod", key: "turnsDrawn" };
 var drawnAgain;
