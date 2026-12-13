@@ -239,7 +239,10 @@ export function testMod<State extends object, Declared extends Options = Options
   })
   conversations.start(sessionId)
   for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...kept })
-  const callMod = async (method: string, input: unknown, caller = cmodPluginName) => calledAnswer(caller, await lifecycle.route('cmod.call', { to: name, method, input, caller } as unknown as Frozen<Args<'cmod.call'>>, async () => ({ deny: notInstalled(name) })))
+  const callMod = async (method: string, input: unknown, caller = cmodPluginName) => {
+    const route = () => lifecycle.route('cmod.call', { to: name, method, input, caller } as unknown as Frozen<Args<'cmod.call'>>, async () => ({ deny: notInstalled(name) }))
+    return calledAnswer(caller, await (caller === cmodPluginName ? asCmodPlugin(route) : route()))
+  }
   const tellColor = async (told: SessionColor) => {
     if (name !== cmodPluginName) await callMod(conversationMethods.sessionColor, told)
   }

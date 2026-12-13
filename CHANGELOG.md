@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.11] - 2026-12-13
+
+### Fixed
+
+- A button or field in a mod's view or page that calls cmod, such as saving the session's metadata or sending a message, works. Claude Code skipped the cmod plugin while it was still running the press it handed the mod, so the handler failed with `cmod did not answer in time`. The press now ends when the handler first calls cmod, and that call goes out once the press returned. A mod gets the fix when it rebuilds on this `@cmodjs/core`.
+- The test kit runs a view's press as the cmod plugin's own call to the mod, as Claude Code does, so a test sees a handler that calls cmod fail the way a session does.
+
 ## [20.17.10] - 2026-12-13
 
 ### Fixed

@@ -1456,6 +1456,22 @@ test('a Button with an href in a view opens the web page through cmod, which dra
   expect(ran).toEqual([['uname', '-s'], ['open', 'https://example.com/docs']])
 })
 
+test("a view's button that changes the session's metadata through the cmod plugin saves it, though the cmod plugin's own press call runs the handler", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      async setup(mod) {
+        await mod.views.add({ id: 'goal', title: 'Goal', render: () => Input({ key: 'goal', onSubmit: (text) => sessions.current.update({ metadata: { goal: text } }) }) }).open()
+      },
+    }),
+  )
+
+  await tested.shown.view.input('goal', 'first line\nsecond line')
+  await tested.settle()
+
+  expect({ toasts: tested.shown.toasts.filter((toast) => toast.type !== 'success').map((toast) => `${toast.message}: ${toast.description ?? ''}`), metadata: sessions.current.metadata }).toEqual({ toasts: [], metadata: { demo: { goal: 'first line\nsecond line' } } })
+})
+
 const answerBox = (focus: (key: string) => Promise<void>) => Box({ flexDirection: 'column', children: [Text({ children: 'Ship it on Friday?' }), Button({ key: 'answer-button', label: 'Answer', onPress: () => focus('answer') }), Input({ key: 'answer', placeholder: 'Your answer', onSubmit: () => undefined })] })
 
 test("view.focus moves the keyboard to the view's field once, so the view shown again after the person hid it keeps its own keys", async () => {

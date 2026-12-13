@@ -835,10 +835,20 @@ export function createLifecycle<State extends object, Declared extends Options =
   }
 }
 
+function afterPress(claude: Claude, leavePress: () => Promise<void>): Claude {
+  if (claude.plugin.name === cmodPluginName) return claude
+  const call: Claude['cmod']['call'] = async (input) => {
+    if (input.to === cmodPluginName) await leavePress()
+    return claude.cmod.call(input)
+  }
+  return { ...claude, cmod: { call } }
+}
+
 async function createMod<State extends object, Declared extends Options>(definition: ModDefinition<State, string, Declared>, runtime: ModRuntime): Promise<ActiveMod<State, Declared>> {
   const { router, toaster } = runtime
   const report = (failure: Failure) => void toaster.fail(failure)
-  const claude = answeringOwnCalls(withBareRefusals(runtime.claude), router)
+  let leavePress = async () => {}
+  const claude = afterPress(answeringOwnCalls(withBareRefusals(runtime.claude), router), () => leavePress())
   const added: string[] = []
   const announce = (feature: string) => {
     added.push(feature)
@@ -867,6 +877,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
   })
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided() })
+  leavePress = area.leavePress
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
   const askParent = async (): Promise<SessionId | undefined> => {
     if (definition.name === cmodPluginName) return undefined

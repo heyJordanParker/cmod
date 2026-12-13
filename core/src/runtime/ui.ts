@@ -225,6 +225,7 @@ export type UiArea<State extends object> = {
   readonly widgets: Mod<State>['widgets']
   readonly styles: Mod<State>['styles']
   asked<Value>(run: () => Value | Promise<Value>): Promise<Value>
+  leavePress(): Promise<void>
   isPersonActing(): boolean
   answerInput<Answer>(run: () => Promise<Answer>, passInput: () => Promise<unknown>): Promise<Answer>
   answer(method: string, input: unknown, caller: string): Promise<{ readonly value: unknown }> | undefined
@@ -280,6 +281,8 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let unheldRequests = 0
   let collected: PartsUpdate[] | undefined
   let collecting = 0
+  let handOff: (() => void) | undefined
+  let pressLeft: Promise<void> | undefined
   let queued: PartsUpdate[] | undefined
   let isCooling = false
 
@@ -388,10 +391,12 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const collect = async (run: () => unknown): Promise<PartsUpdate> => {
     collecting += 1
     collected ??= []
+    const handedOff = new Promise<void>((resolve) => (handOff = resolve))
     try {
-      await run()
+      await Promise.race([run(), handedOff])
     } finally {
       collecting -= 1
+      handOff = undefined
     }
     const mine = collected
     collected = collecting === 0 ? undefined : []
@@ -828,6 +833,15 @@ export function createUi<State extends object>({ name, claude, router, report, a
     widgets: { add: addWidget },
     styles: { add: addStyle },
     asked,
+    async leavePress() {
+      if (handOff !== undefined) {
+        const release = handOff
+        handOff = undefined
+        pressLeft = new Promise<void>((resolve) => claude.clock.after(0, () => resolve((pressLeft = undefined))))
+        release()
+      }
+      await pressLeft
+    },
     isPersonActing: () => askedDepth > 0 || collecting > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests
