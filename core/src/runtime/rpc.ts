@@ -50,11 +50,10 @@ const partMethod = '$/part'
 
 export const pollChars = 1_000_000
 
-function partsOf(message: RpcMessage, chars: number): RpcMessage[] {
-  const text = JSON.stringify(message)
+function partsOf(text: string, chars: number): string[] {
   const size = Math.max(1, Math.floor(chars / 4))
   const count = Math.ceil(text.length / size)
-  return Array.from({ length: count }, (_, index) => ({ jsonrpc: '2.0', method: partMethod, params: { text: text.slice(index * size, (index + 1) * size), isLast: index === count - 1 } }))
+  return Array.from({ length: count }, (_, index) => JSON.stringify({ jsonrpc: '2.0', method: partMethod, params: { text: text.slice(index * size, (index + 1) * size), isLast: index === count - 1 } }))
 }
 
 function partOf(message: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -64,22 +63,22 @@ function partOf(message: unknown): Readonly<Record<string, unknown>> | undefined
   return fields['method'] === partMethod && typeof params === 'object' && params !== null ? (params as Readonly<Record<string, unknown>>) : undefined
 }
 
-function takenWithin(outbox: RpcMessage[], chars: number | undefined): RpcMessage[] {
-  if (chars === undefined) return outbox.splice(0)
-  const taken: RpcMessage[] = []
+type Queued = { readonly text: string; readonly isPart: boolean }
+
+function takenWithin(outbox: Queued[], chars: number | undefined): string {
+  const taken: string[] = []
   let size = 0
   while (outbox.length > 0) {
-    const next = outbox[0] as RpcMessage
-    const length = JSON.stringify(next).length
-    if (length > chars && !('method' in next && next.method === partMethod)) {
-      outbox.splice(0, 1, ...partsOf(next, chars))
+    const next = outbox[0] as Queued
+    if (chars !== undefined && next.text.length > chars && !next.isPart) {
+      outbox.splice(0, 1, ...partsOf(next.text, chars).map((text) => ({ text, isPart: true })))
       continue
     }
-    if (taken.length > 0 && size + length > chars) break
-    taken.push(outbox.shift() as RpcMessage)
-    size += length
+    if (chars !== undefined && taken.length > 0 && size + next.text.length > chars) break
+    taken.push((outbox.shift() as Queued).text)
+    size += next.text.length
   }
-  return taken
+  return `[${taken.join(',')}]`
 }
 
 type Waiting = { resolve(value: unknown): void; reject(error: Error): void }
@@ -192,8 +191,8 @@ export type RpcConnection = Peer & { readonly id: string }
 type Held = {
   readonly peer: Peer
   readonly connection: RpcConnection
-  readonly outbox: RpcMessage[]
-  poll: ((messages: RpcMessage[]) => void) | undefined
+  readonly outbox: Queued[]
+  poll: ((messages: string) => void) | undefined
   chars: number | undefined
   seenAt: number
   isUnpolled: boolean
@@ -201,7 +200,7 @@ type Held = {
 
 export type RpcHttpRequest = { readonly method: string; readonly path: string; readonly signal: AbortSignal; json(): Promise<unknown> }
 
-export type RpcHttpAnswer = { readonly status: number; readonly json?: unknown }
+export type RpcHttpAnswer = { readonly status: number; readonly json?: unknown; readonly body?: string }
 
 export type RpcRoutes = {
   route(request: RpcHttpRequest): Promise<RpcHttpAnswer> | undefined
@@ -240,19 +239,19 @@ export function rpcRoutes({
     const each = held.get(id)
     if (each === undefined) return
     held.delete(id)
-    each.poll?.([])
+    each.poll?.('[]')
     each.peer.close(reason)
     onClose?.(each.connection)
   }
 
   const open = (): Held => {
     const id = crypto.randomUUID()
-    const outbox: RpcMessage[] = []
+    const outbox: Queued[] = []
     let entry: Held | undefined
     const peer = createPeer({
       send: (message) => {
         if (entry === undefined) return
-        outbox.push(message)
+        outbox.push({ text: JSON.stringify(message), isPart: false })
         if (entry.poll === undefined) {
           if (!entry.isUnpolled) onUnpolled?.(entry.connection)
           entry.isUnpolled = true
@@ -283,13 +282,13 @@ export function rpcRoutes({
   }
 
   const poll = (each: Held, signal: AbortSignal, chars: number | undefined) =>
-    new Promise<RpcMessage[]>((resolve) => {
-      each.poll?.([])
+    new Promise<string>((resolve) => {
+      each.poll?.('[]')
       each.isUnpolled = false
       each.chars = chars
       if (each.outbox.length > 0) return resolve(takenWithin(each.outbox, chars))
-      const timer = wallClock.after(pollMs, () => answer([]))
-      const answer = (messages: RpcMessage[]) => {
+      const timer = wallClock.after(pollMs, () => answer('[]'))
+      const answer = (messages: string) => {
         timer.cancel()
         if (each.poll === answer) each.poll = undefined
         each.seenAt = now()
@@ -300,7 +299,7 @@ export function rpcRoutes({
         if (each.poll !== answer) return
         each.poll = undefined
         timer.cancel()
-        resolve([])
+        resolve('[]')
         drop(each.connection.id, new Error('the client left its poll'))
       })
     })
@@ -356,7 +355,7 @@ export function rpcRoutes({
         return { status: 204 }
       }
       const each = known(id)
-      if (request.method === 'GET') return { status: 200, json: await poll(each, request.signal, Number.isInteger(chars) && chars > 0 ? chars : undefined) }
+      if (request.method === 'GET') return { status: 200, body: await poll(each, request.signal, Number.isInteger(chars) && chars > 0 ? chars : undefined) }
       if (request.method === 'POST') {
         each.connection.receive(await request.json())
         return { status: 204 }

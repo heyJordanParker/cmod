@@ -226,7 +226,7 @@ export function serveWidgets({
 
   const nameOf = (widget: PlacedWidget) => `The ${widget.title} widget of ${widget.mod}`
 
-  const fill = (key: string, area: Area, at: StyledAt, turn: TurnData | undefined): Promise<void> | undefined => {
+  const fill = (key: string, area: Area, at: StyledAt, turn: TurnData | undefined): Promise<boolean> | undefined => {
     const widget = widgetOf(key)
     if (widget === undefined || !widget.areas.includes(area)) return undefined
     return parts.fill(widget.mod, cacheKey(key, area, at, turn), { widget: key.slice(widget.mod.length + 1), area, columns: at.columns, surface: at.surface, ...(turn === undefined ? {} : { turn }) }, nameOf(widget))
@@ -261,7 +261,7 @@ export function serveWidgets({
 
   const rows = (area: Area, at: StyledAt): RenderElement[] => {
     const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? [])
-    if (started.length > 0) void Promise.all(started).then(redraw)
+    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redraw())
     return rowsNow(area, at, undefined)
   }
 
@@ -287,8 +287,8 @@ export function serveWidgets({
   })
 
   return {
-    update(mod, { parts: listing, redraw, changed }) {
-      if (listing === undefined && redraw !== true && changed === undefined) return
+    update(mod, { parts: listing, redraw: isRedrawn, changed }) {
+      if (listing === undefined && isRedrawn !== true && changed === undefined) return
       parts.forget(mod, listing === undefined ? changed : undefined)
       if (listing !== undefined) {
         const listed = widgetsOf(listing)
@@ -296,7 +296,7 @@ export function serveWidgets({
         declared.set(mod, listed)
         if (isNewList) return place()
       }
-      claude.ui.invalidate('ui.render')
+      void parts.refill(mod).then((isChanged) => isChanged && redraw(), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
     },
     widgets: placed,
     layout: () => layout,

@@ -52,7 +52,7 @@ const noSessions: Computer = {
 function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undefined): HttpFetch {
   return async (url, init) => {
     const answer = await routesAt(init.socketPath)?.route({ method: init.method, path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown })
-    return { status: answer?.status ?? 404, text: answer?.json === undefined ? '' : JSON.stringify(answer.json) }
+    return { status: answer?.status ?? 404, text: answer?.body ?? (answer?.json === undefined ? '' : JSON.stringify(answer.json)) }
   }
 }
 
@@ -691,7 +691,7 @@ test('a poll its client abandons drops its connection at once: cmod serve forget
   left.abort()
   const call = await connection?.request('$/ping').catch((error: unknown) => (error as Error).message)
 
-  expect(await abandoned).toEqual({ status: 200, json: [] })
+  expect(await abandoned).toEqual({ status: 200, body: '[]' })
   expect(closed).toEqual([id])
   expect(routes.connections()).toEqual([])
   expect(call).toBe('The connection closed: the client left its poll')

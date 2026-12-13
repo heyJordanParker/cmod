@@ -60,7 +60,7 @@ A group other than `memory`, `session`, `project`, and `global` throws `<mod>: s
 
 ## Change a value
 
-Assign to a key. cmod saves the new value and redraws the mod.
+Assign to a key. cmod saves the new value and draws again each part of the mod that read it: a widget, view, or page whose drawing changed, an open pane, and Claude Code's rows only when a style read that key, so a value no style reads never redraws the conversation.
 
 - A key the state does not declare throws `<mod>: mod.state.<group>.<key> is not declared. Add it to state.<group> in defineMod with its starting value.`
 - An object or an array in the state is frozen. Changing it in place throws `<mod>: mod.state.<path> cannot change in place.` Assign a new value instead:

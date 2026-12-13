@@ -520,13 +520,14 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     print({ ...(receipt === null ? {} : { ...(receipt.id === undefined ? {} : { id: receipt.id }), state: receipt.state, ...(receipt.isConnected === undefined ? {} : { isConnected: receipt.isConnected }) }), ...receiver, ...(arrival?.startsTurn === undefined ? {} : { startsTurn: arrival.startsTurn }) }, () => `Sent ${message} to ${named}. ${arrival?.words ?? 'It arrives as soon as the session can take it.'} cmod sessions read mail ${session.slice(0, 8)} shows when it arrives.\n`)
     return 0
   }
+  const launches = { ...(passed === undefined ? {} : { args: passed }), ...(values['disable-plugins'] === true ? { disablesInstalledPlugins: true } : {}) }
   if (command === 'start' && rest.length === 1 && typeof values['fork'] === 'string') {
     const elsewhere = ['harness', 'cwd'].filter((key) => values[key] !== undefined)
     if (elsewhere.length > 0 && values['device'] === undefined) throw new Error(`cmod sessions start --fork runs the copy in the folder and harness of the session it copies, so it takes --${elsewhere.join(' and --')} only with --device, which starts the fork fresh on that device.`)
     const forkPluginDirs = pluginDirsOf(values)
     if (forkPluginDirs !== undefined && values['device'] !== undefined) throw new Error('cmod sessions start --fork --plugin-dir loads folders of this computer, so it takes no --device.')
     const source = await resolved(values['fork'])
-    const fork = { ...fields, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
+    const fork = { ...fields, ...launches, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
     const forkedOnDevice = Object.fromEntries(Object.entries(fork).filter(([field]) => field !== 'at'))
     const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     const forkHere = async () => {
@@ -535,7 +536,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       const started = (await startForked({ ...forkedOnDevice, harness: reached.harness, cwd: reached.project, ...(own === undefined ? {} : { parent: own }) })) as unknown as SessionData
       return { id: started.id, title: started.title, forkedFrom: source, ...(started.model === '' ? {} : { model: started.model }), openedBy: '', openedAt: started.startedAt, isBackground: true }
     }
-    const forked = own !== undefined && forkPluginDirs === undefined ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere() : await startForked(forkedOnDevice)
+    const forked = own !== undefined && forkPluginDirs === undefined && Object.keys(launches).length === 0 ? ((await (own === source ? act(source, 'fork', fork) : act(own, 'forkSession', { ...fork, source }))) as TaskData) : values['device'] === undefined ? await forkHere() : await startForked(forkedOnDevice)
     print(forked, () => `${forked.id}  ${forked.title}\n`)
     return 0
   }
@@ -552,7 +553,6 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
-  const launches = { ...(passed === undefined ? {} : { args: passed }), ...(values['disable-plugins'] === true ? { disablesInstalledPlugins: true } : {}) }
   if (command === 'start' && (own === undefined || pluginDirs !== undefined || values['task'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''

@@ -1864,7 +1864,7 @@ function servingProviders(providers: readonly Pick<SessionsProvider, 'socket' | 
   const files = fakeFiles(Object.assign({}, ...providers.map((each) => each.instance)) as Record<string, string>)
   const fetch = async (url: string, init: { readonly method?: string; readonly body?: unknown; readonly socketPath?: string } = {}) => {
     const answered = await providers.find((each) => each.socket === init.socketPath)?.route(url, init)
-    return { status: answered?.status ?? 404, ok: answered !== undefined && answered.status < 300, headers: {}, text: answered?.json === undefined ? '' : JSON.stringify(answered.json) }
+    return { status: answered?.status ?? 404, ok: answered !== undefined && answered.status < 300, headers: {}, text: answered?.body ?? (answered?.json === undefined ? '' : JSON.stringify(answered.json)) }
   }
   return fakeServe(() => ({ sessions: () => [...here], ...computer }), { device: async () => testDevice, programs: { store: '/store', files: { list: (path) => files.list(path).catch(ifMissing([])), read: (path) => files.read(path).catch(ifMissing(undefined)) }, fetch, clock: retriesAtOnce }, ...(report === undefined ? {} : { report }) })
 }
@@ -2475,7 +2475,7 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   fake.fakes.fs = fakeFiles({})
   fake.fakes.http.fetch = async (url, init = {}) => {
     const answer = await routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown })
-    return { status: answer?.status ?? 404, ok: answer !== undefined && answer.status < 300, headers: {}, text: answer?.json === undefined ? '' : JSON.stringify(answer.json) }
+    return { status: answer?.status ?? 404, ok: answer !== undefined && answer.status < 300, headers: {}, text: answer?.body ?? (answer?.json === undefined ? '' : JSON.stringify(answer.json)) }
   }
   fake.fakes.process.spawn = () => printed('[]')
   configure(fake)

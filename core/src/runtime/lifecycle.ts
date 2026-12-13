@@ -889,8 +889,8 @@ async function createMod<State extends object, Declared extends Options>(definit
       forkedFrom = parent
       return parent
     }))
-  const stateChanged = () => {
-    area.changed()
+  const stateChanged = (key?: string) => {
+    area.changed(key)
     runtime.installer.changed()
   }
   const modState = createState<State>({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent })

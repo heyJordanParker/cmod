@@ -16,7 +16,7 @@ export type StateOptions = {
   readonly root: string
   readonly claude: Claude
   readonly report: (failure: Failure) => void
-  readonly changed: () => void
+  readonly changed: (key?: string) => void
   readonly forkParent: () => Promise<string | undefined>
 }
 
@@ -46,9 +46,23 @@ export function sessionKeyOf(name: string, key: string, session: string): string
   return `${name}.${key}.sessions.${session}`
 }
 
+let reading: Set<string> | undefined
+
+export function readsOf<Result>(run: () => Result): readonly [Result, ReadonlySet<string>] {
+  const outer = reading
+  const reads = new Set<string>()
+  reading = reads
+  try {
+    return [run(), reads]
+  } finally {
+    reading = outer
+    for (const read of reads) outer?.add(read)
+  }
+}
+
 export function createState<State extends object>({ name, initial, session, root, claude, report, changed: redraw, forkParent }: StateOptions): ModState<State> {
-  const changed = () => {
-    redraw()
+  const changed = (key?: string) => {
+    redraw(key)
     for (const listener of listeners.get(state) ?? []) listener()
   }
   const declared = declaredGroups(name, initial)
@@ -122,6 +136,10 @@ export function createState<State extends object>({ name, initial, session, root
 
   const group = (lifetime: Lifetime) =>
     new Proxy(current[lifetime], {
+      get(target, key) {
+        if (typeof key === 'string') reading?.add(`${lifetime}.${key}`)
+        return Reflect.get(target, key)
+      },
       set(target, key, value) {
         if (typeof key !== 'string') throw new Error(`${name}: mod.state.${lifetime} keys are text, not ${String(key)}.`)
         if (!Object.hasOwn(declared[lifetime], key)) throw new Error(`${name}: mod.state.${lifetime}.${key} is not declared. Add it to state.${lifetime} in defineMod with its starting value.`)
@@ -133,7 +151,7 @@ export function createState<State extends object>({ name, initial, session, root
             report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error })
           })
         }
-        changed()
+        changed(`${lifetime}.${key}`)
         return true
       },
     })

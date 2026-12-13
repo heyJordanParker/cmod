@@ -123,10 +123,13 @@ export function whenParentEnds(end: () => void): () => void {
   return () => clearInterval(check)
 }
 
-export async function parentPid(pid: number): Promise<number | undefined> {
-  const { exitCode, stdout } = await capture(['/bin/ps', '-o', 'ppid=', '-p', String(pid)])
-  const parent = Number(stdout.trim())
-  return exitCode === 0 && Number.isInteger(parent) && parent > 0 ? parent : undefined
+export async function parentPids(): Promise<ReadonlyMap<number, number>> {
+  const { exitCode, stdout, stderr } = await capture(['/bin/ps', '-axo', 'pid=,ppid='])
+  if (exitCode !== 0) throw new Error(`ps listed no processes: ${stderr.trim()}`)
+  return new Map(stdout.split('\n').flatMap((line) => {
+    const [pid, parent] = line.trim().split(/\s+/).map(Number)
+    return pid !== undefined && parent !== undefined && Number.isInteger(pid) && Number.isInteger(parent) ? [[pid, parent] as const] : []
+  }))
 }
 
 export function isAlive(pid: number): boolean {

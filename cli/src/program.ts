@@ -6,7 +6,7 @@ import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { home, ifMissing, readJson, readLink, readText, tilde, writeAtomically } from './files.js'
 import type { Plugin } from './plugin.js'
-import { capture, inLoginShell, runStep } from './process.js'
+import { capture, inLoginShell, isAlive, runStep } from './process.js'
 import type { Progress } from './progress.js'
 import { isLinked } from './settings.js'
 import { deleteSecrets, isHolding, isLockHeld, storePath, takeLock } from './store.js'
@@ -332,7 +332,7 @@ export async function stopCopy(pid: number, started: string): Promise<NodeJS.Sig
 export async function hasExited(mod: string, name: string, session?: string): Promise<boolean> {
   const file = instancePath(storeFolder(process.env), mod, name, session)
   const copy = (await readJson(file)) as ProgramInstance | undefined
-  if (copy !== undefined) return !(await isHolding(copy.pid, copy.started))
+  if (copy !== undefined) return !isAlive(copy.pid)
   return existsSync(dirname(file)) && !(await isLockHeld(`${file}.lock`))
 }
 

@@ -401,6 +401,19 @@ test('cmod sessions start --fork --plugin-dir loads each folder in the fork, as 
   expect(JSON.parse(await readFile(join(home, '.local/share/cmod/development', `${args[2] ?? ''}.json`), 'utf8'))).toEqual({ pluginDirs: [await realpath(folder)] })
 })
 
+test('cmod sessions start --fork passes the arguments after -- to Claude Code and turns plugins off with --disable-plugins, as a start does', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`), '.claude/plugins/installed_plugins.json': JSON.stringify({ plugins: { 'cmod@cmod': [], 'modes@modes': [] } }) })
+
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--disable-plugins', '--json', '--', '--debug-file', '/tmp/fork.log')
+  const args = await lines(home, 'bg-args')
+
+  expect(forked.stderr).toBe('')
+  expect(args.slice(args.indexOf('--debug-file'), args.indexOf('--debug-file') + 2)).toEqual(['--debug-file', '/tmp/fork.log'])
+  expect(JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}')).toMatchObject({ enabledPlugins: { 'modes@modes': false } })
+})
+
 test('a fork cmod sessions start just launched reads the session it copies, before Claude Code records the fork', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

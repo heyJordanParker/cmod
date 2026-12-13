@@ -295,6 +295,39 @@ test('a mod that lists a new widget asks Claude Code for one redraw, not one to 
   expect(fake.calls.slice(start).filter(({ call }) => call === 'ui.invalidate')).toEqual([{ call: 'ui.invalidate', args: ['ui.render'] }])
 })
 
+test("a mod that tells a widget changed draws it again once the mod's own call returned, and asks Claude Code for a redraw only when the drawing differs, so an idle session repaints none of its rows", async () => {
+  const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }))
+  let branch = 'main'
+  let isInsideTell = false
+  fake.fakes.cmod.call = async (input) => {
+    if (input.method !== partMethods.draw) return null
+    if (isInsideTell) throw new Error('demo did not answer in time, so Claude Code went on without it.')
+    return { draw: 1, tree: { $cmodElement: 'Text', props: { children: branch } } }
+  }
+  const told = (update: Parameters<typeof widgets.update>[1]) => {
+    isInsideTell = true
+    widgets.update('demo', update)
+    isInsideTell = false
+  }
+  tell('demo', [{ id: 'branch', title: 'Branch', areas: [BelowPrompt] }])
+  await fake.settle()
+  const shown = () => JSON.stringify(elementData(widgets.rows(BelowPrompt, { columns: 80, surface: 'terminal' }), () => 0))
+  shown()
+  await fake.settle()
+  const redraws = () => fake.calls.filter(({ call }) => call === 'ui.invalidate').length
+  const before = redraws()
+
+  told({ changed: ['branch'] })
+  await fake.settle()
+  const afterSame = redraws()
+  branch = 'release'
+  told({ changed: ['branch'] })
+  await fake.settle()
+
+  expect([afterSame - before, redraws() - afterSame]).toEqual([0, 1])
+  expect(shown()).toContain('release')
+})
+
 test('a fit widget keeps its width, a fill widget gives up width, only a side holding a fill widget shrinks, and a place this cmod does not know draws as a fit widget on the left', async () => {
   const { fake, widgets, tell } = servedLayout(layout({}))
   fake.fakes.cmod.call = async ({ method, input }) => (method === partMethods.draw ? { draw: 1, tree: { $cmodElement: 'Text', props: { children: (input as { readonly widget: string }).widget } } } : null)

@@ -651,6 +651,35 @@ const headings = defineMod({
   },
 })
 
+test("a state change redraws Claude Code's rows only when a style drew from that value, so a mod's counters never repaint the transcript", async () => {
+  let shout: (polls: number, isLoud: boolean) => void = () => undefined
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      state: { memory: { isLoud: false, polls: 0 } },
+      setup(mod) {
+        mod.styles.add({ kind: Heading, render: (drawing, { text }) => Text({ bold: true, children: drawing.state.memory.isLoud ? text.toUpperCase() : text }) })
+        shout = (polls, isLoud) => {
+          mod.state.memory.polls = polls
+          mod.state.memory.isLoud = isLoud
+        }
+      },
+    }),
+  )
+  await tested.lines(Reply, { text: '# Plan', isFirstOfReply: true })
+  const redraws = () => tested.calls.filter((call) => call.call === 'ui.invalidate').length
+  const before = redraws()
+
+  shout(1, false)
+  await tested.settle()
+  const afterPoll = redraws()
+  shout(2, true)
+  await tested.settle()
+
+  expect([afterPoll - before, redraws() - afterPoll]).toEqual([0, 1])
+  expect(await tested.lines(Reply, { text: '# Plan', isFirstOfReply: true })).toContain('⏺ PLAN')
+})
+
 test('a second AssistantMessage drawn in one test is its own reply', async () => {
   const tested = testMod(headings)
   const reply = { text: '# Plan\n\nWe read.\n\n## Steps', isFirstOfReply: true }

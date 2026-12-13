@@ -12,6 +12,7 @@ import type { Claude } from './claude.js'
 import { styleInterface } from './interfaces.js'
 import { cmodPluginName, isStillInstalling } from './dependencies.js'
 import type { Router } from './router.js'
+import { readsOf } from './state.js'
 import type { Failure } from './toaster.js'
 
 export const partMethods = {
@@ -232,7 +233,7 @@ export type UiArea<State extends object> = {
   restyled(stylers: readonly string[]): void
   relisted(): void
   started(): void
-  changed(): void
+  changed(key?: string): void
   restorePanes(): Promise<void>
 }
 
@@ -258,6 +259,8 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const readPanes = () => syncPanes().catch((error: unknown) => claude.ui.warn('panes:read', `${name} keeps its panes' open, shown, and focused state from before: ${messageOf(error)}`))
   const requestedSizes = new Map<string, PaneSize>()
   const styles = new Set<string>()
+  const styleReads = new Set<string>()
+  const paneReads = new Set<string>()
   const markdownRenders = new Map<string, MarkdownRender>()
   let read: MarkdownReader | undefined
   let stylers: readonly string[] = []
@@ -538,7 +541,9 @@ export function createUi<State extends object>({ name, claude, router, report, a
       void readPanes()
       const table = claude.ui.resolve(e)
       try {
-        return drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns)))
+        const [drawn, reads] = readsOf(() => drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns))))
+        for (const read of reads) paneReads.add(read)
+        return drawn
       } catch (error) {
         paneLogs.get(init.id)?.(`threw: ${messageOf(error)}`)
         return drawWith(table, () => Text({ color: 'error', children: `The ${init.title} pane could not draw: ${messageOf(error)}` }))
@@ -703,7 +708,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
     if (styles.has(feature)) throw new Error(`${name}: ${feature} is already added. Add one style per kind.`)
     styles.add(feature)
     announce(feature)
-    const Component = (props: object) => render(mod(), props as never)
+    const Component = (props: object) => {
+      const [drawn, reads] = readsOf(() => render(mod(), props as never))
+      for (const read of reads) styleReads.add(read)
+      return drawn
+    }
     const stop = (subscription?: Subscription) => () => {
       subscription?.remove()
       if (markdown !== undefined && markdownRenders.delete(markdown.markdown)) void send({ parts: partList() })
@@ -853,11 +862,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
       beforeStart = undefined
       void send({ ...held, parts: partList(), isStart: true })
     },
-    changed() {
+    changed(key) {
       if (widgets.size > 0 || parts.size > 0) void send({ redraw: true })
-      if (openPanes.size === 0 && styles.size === 0) return
-      claude.ui.invalidate('ui.render')
-      if (isResizeQueued) return
+      const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : (openPanes.size > 0 && paneReads.has(key)) || (styles.size > 0 && styleReads.has(key))
+      if (isDrawnFrom) claude.ui.invalidate('ui.render')
+      if (openPanes.size === 0 || isResizeQueued) return
       isResizeQueued = true
       void Promise.resolve().then(() => {
         isResizeQueued = false

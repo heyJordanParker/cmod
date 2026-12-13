@@ -15,10 +15,11 @@ import { partMethods, stalePress, type DrawnPart, type PageDeclaration, type Par
 import { areaComponents, widgetsOf, type Widgets } from './widgets.js'
 
 export type DrawnParts = {
-  fill(mod: string, cached: string, input: Readonly<Record<string, unknown>>, name: string): Promise<void> | undefined
+  fill(mod: string, cached: string, input: Readonly<Record<string, unknown>>, name: string): Promise<boolean> | undefined
   element(mod: string, cached: string, keyPrefix: string, name: string, reportId: string): RenderElement | null | undefined
   failure(mod: string, cached: string): string | undefined
   forget(mod: string, ids?: readonly string[]): void
+  refill(mod: string): Promise<boolean>
 }
 
 type Drawn = { readonly data: DrawnPart | null; readonly failure?: string; readonly isRefused: boolean; readonly generation: number }
@@ -39,6 +40,8 @@ function shownAs(mod: string, input: Readonly<Record<string, unknown>>): string 
 
 const keptDrawings = 200
 
+const refilledParts = 20
+
 function remember<Value>(kept: Map<string, Value>, key: string, value: Value): void {
   kept.delete(key)
   kept.set(key, value)
@@ -48,7 +51,7 @@ function remember<Value>(kept: Map<string, Value>, key: string, value: Value): v
 
 export function drawnParts({ claude, report, press }: { readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly press: (mod: string, press: PartPress) => void }): DrawnParts {
   const drawn = new Map<string, Drawn>()
-  const drawing = new Map<string, Promise<void>>()
+  const drawing = new Map<string, Promise<boolean>>()
   const shownBy = new Map<string, string>()
   const lastGood = new Map<string, DrawnPart>()
   const generations = new Map<string, number>()
@@ -56,42 +59,49 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
   const keyOf = (mod: string, cached: string) => `${mod}\u0000${cached}`
   const generationOf = (mod: string, part: string | undefined) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : (generations.get(keyOf(mod, part)) ?? 0))
   const toldRefusals = new Set<string>()
+  const asked = new Map<string, { readonly mod: string; readonly cached: string; readonly input: Readonly<Record<string, unknown>>; readonly name: string }>()
+
+  const fill: DrawnParts['fill'] = (mod, cached, input, name) => {
+    const key = keyOf(mod, cached)
+    const part = partOf(input)
+    const shown = shownAs(mod, input)
+    remember(shownBy, key, shown)
+    remember(asked, key, { mod, cached, input, name })
+    const generation = generationOf(mod, part)
+    if (drawn.get(key)?.generation === generation) return undefined
+    const keep = (data: DrawnPart | null, failure?: string): boolean => {
+      const before = drawn.get(key)
+      const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree)
+      const rule = data === null ? undefined : refusal(data.tree, insideData)
+      const told = `${mod}\u0000${part ?? ''}\u0000${rule}`
+      if (rule !== undefined && !toldRefusals.has(told)) {
+        toldRefusals.add(told)
+        report(`refused:${mod}/${part ?? 'markdown'}`, `${name} drew what Claude Code refuses`, new Error(rule))
+      }
+      remember(drawn, key, { data, ...(failure === undefined ? {} : { failure }), isRefused: rule !== undefined, generation })
+      if (data !== null && rule === undefined) remember(lastGood, shown, data)
+      if (generationOf(mod, part) !== generation) claude.ui.invalidate('ui.render')
+      return isChanged
+    }
+    const pending =
+      drawing.get(key) ??
+      claude.cmod
+        .call({ to: mod, method: partMethods.draw, input })
+        .then(
+          (data) => keep((data ?? null) as DrawnPart | null),
+          (error: unknown) => {
+            if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null)
+            report(`draw:${mod}`, `${name} drew nothing`, error)
+            return keep(drawn.get(key)?.data ?? null, messageOf(error))
+          },
+        )
+        .finally(() => drawing.delete(key))
+    drawing.set(key, pending)
+    return pending
+  }
 
   return {
-    fill(mod, cached, input, name) {
-      const key = keyOf(mod, cached)
-      const part = partOf(input)
-      const shown = shownAs(mod, input)
-      remember(shownBy, key, shown)
-      const generation = generationOf(mod, part)
-      if (drawn.get(key)?.generation === generation) return undefined
-      const keep = (data: DrawnPart | null, failure?: string) => {
-        const rule = data === null ? undefined : refusal(data.tree, insideData)
-        const told = `${mod}\u0000${part ?? ''}\u0000${rule}`
-        if (rule !== undefined && !toldRefusals.has(told)) {
-          toldRefusals.add(told)
-          report(`refused:${mod}/${part ?? 'markdown'}`, `${name} drew what Claude Code refuses`, new Error(rule))
-        }
-        remember(drawn, key, { data, ...(failure === undefined ? {} : { failure }), isRefused: rule !== undefined, generation })
-        if (data !== null && rule === undefined) remember(lastGood, shown, data)
-        if (generationOf(mod, part) !== generation) claude.ui.invalidate('ui.render')
-      }
-      const pending =
-        drawing.get(key) ??
-        claude.cmod
-          .call({ to: mod, method: partMethods.draw, input })
-          .then(
-            (data) => keep((data ?? null) as DrawnPart | null),
-            (error: unknown) => {
-              if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null)
-              report(`draw:${mod}`, `${name} drew nothing`, error)
-              keep(drawn.get(key)?.data ?? null, messageOf(error))
-            },
-          )
-          .finally(() => drawing.delete(key))
-      drawing.set(key, pending)
-      return pending
-    },
+    fill,
     element(mod, cached, keyPrefix, name, reportId) {
       const key = keyOf(mod, cached)
       const entry = drawn.get(key)
@@ -114,6 +124,13 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     forget(mod, ids) {
       forgotten += 1
       for (const key of ids?.map((id) => keyOf(mod, id)) ?? [mod]) generations.set(key, forgotten)
+    },
+    async refill(mod) {
+      const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf(each.input))).map(([, each]) => each)
+      if (stale.length === 0) return false
+      if (stale.length > refilledParts || stale.some(({ input }) => 'markdown' in input || input['turn'] !== undefined)) return true
+      await new Promise<void>((resolve) => claude.clock.after(0, resolve))
+      return (await Promise.all(stale.map(({ cached, input, name }) => fill(mod, cached, input, name) ?? false))).includes(true)
     },
   }
 }
@@ -366,7 +383,7 @@ export function serveParts({
     if (!declared.has(mod)) void ask(mod)
     const cached = `${id}\u0000${JSON.stringify(params ?? null)}\u0000${columns}\u0000${isFocused}\u0000${surface}`
     const name = nameOf(mod, id)
-    void parts.fill(mod, cached, { page: id, params: plain(params ?? null), columns, isFocused, surface }, name)?.then(() => claude.ui.invalidate('ui.render'))
+    void parts.fill(mod, cached, { page: id, params: plain(params ?? null), columns, isFocused, surface }, name)?.then((isChanged) => isChanged && claude.ui.invalidate('ui.render'))
     const failure = parts.failure(mod, cached)
     return parts.element(mod, cached, `${mod}/${id}:`, name, `page:${mod}/${id}`) ?? (failure === undefined ? undefined : Text({ color: 'error', children: `${name} could not draw: ${failure}` }))
   }

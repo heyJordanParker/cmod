@@ -28,7 +28,7 @@ import { herdrTerminals, killTerminal, parentTerminalPids, pidOfTerminal, screen
 import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
-import { capture, cmodArgv, isAlive, parentPid, spawn, terminalOf, writeToTerminal } from './process.js'
+import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
@@ -162,24 +162,24 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
   }
 
-  const parentRowOf = (session: SessionId): { readonly parent?: SessionId } => {
-    const parent = mail.parentOf(session)
-    return parent === undefined ? {} : { parent }
+  const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData[] => {
+    const { releases, parents } = mail.keptFor(sessions.map((session) => session.id))
+    return sessions.map((session) => {
+      const parent = session.parent === undefined ? parents.get(session.id) : undefined
+      return withProcess(
+        {
+          ...wireOf(session),
+          ...(parent === undefined ? {} : { parent }),
+          ...here,
+          isRunning: session.isRunning || told.has(session.id),
+          release: withRelease(policy, releases.get(session.id)),
+          ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
+          ...statusOf(records.get(session.id), told, session.id),
+        },
+        records.get(session.id),
+      )
+    })
   }
-
-  const sessionData = (session: IndexedSession | SessionData, here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData =>
-    withProcess(
-      {
-        ...wireOf(session),
-        ...(session.parent === undefined ? parentRowOf(session.id) : {}),
-        ...here,
-        isRunning: session.isRunning || told.has(session.id),
-        release: withRelease(policy, mail.releaseOf(session.id)),
-        ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
-        ...statusOf(records.get(session.id), told, session.id),
-      },
-      records.get(session.id),
-    )
 
   const diedAt = async (session: SessionId, project: string, registeredSession: RegisteredSessionOf): Promise<string | undefined> => {
     const record = newestRunning(session)
@@ -376,7 +376,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
         const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
         const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
-        return [...unindexed, ...listed].map((session) => sessionData(session, here, visits, records, told))
+        return sessionsData([...unindexed, ...listed], here, visits, records, told)
       },
       async session(session, registeredSession, told) {
         await harnessesStarted
@@ -390,7 +390,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
         const found = launch === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...launch, ...indexed, isRunning: true, metadata: { ...indexed?.metadata, ...launch.metadata }, ...(launch.forkedFrom === undefined ? {} : { forkedFrom: launch.forkedFrom }) }
         if (found === undefined) return undefined
-        return sessionData(found, here, visits, records, told)
+        return sessionsData([found], here, visits, records, told)[0]
       },
       async indexed(session) {
         await index.indexSessions([session])
@@ -521,7 +521,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       },
       async starter(pid) {
         const pids = new Map(running.map((entry) => [entry.pid, entry.session]))
-        for (let each = await parentPid(pid), steps = 0; each !== undefined && each > 1 && steps < 64; each = await parentPid(each), steps += 1) {
+        const parents = await parentPids()
+        for (let each = parents.get(pid), steps = 0; each !== undefined && each > 1 && steps < 64; each = parents.get(each), steps += 1) {
           const session = pids.get(each)
           if (session !== undefined) return session
         }
@@ -1114,7 +1115,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1288,6 +1289,15 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       const row = taskRow(child)
       return row === null ? undefined : SessionId.parse(row.parent)
     },
+    keptFor: (sessions) => {
+      const ids = JSON.stringify(sessions)
+      const releases = db.query<{ session: string; release: string }, [string]>('select session, release from releases where session in (select value from json_each(?))').all(ids)
+      const parents = db.query<{ session: string; parent: string }, [string]>('select session, parent from sessions where parent is not null and session in (select value from json_each(?))').all(ids)
+      return {
+        releases: new Map(releases.map((row) => [SessionId.parse(row.session), JSON.parse(row.release) as Partial<ReleasePolicy>])),
+        parents: new Map(parents.map((row) => [SessionId.parse(row.session), SessionId.parse(row.parent)])),
+      }
+    },
     forgetTasks: (session) =>
       db.transaction(() => {
         db.query('delete from sessions where isKept = 0 and (parent = ?1 or session = ?1)').run(session)
@@ -1374,7 +1384,7 @@ export function serveApps(routes: RpcRoutes, token: string, report: (doing: stri
 
 export function answered(routes: RpcRoutes, request: Request): Promise<Response> | undefined {
   const answer = routes.route({ method: request.method, path: `${new URL(request.url).pathname}${new URL(request.url).search}`, signal: request.signal, json: () => request.json() })
-  return answer?.then(({ status, json }) => (json === undefined ? new Response(null, { status }) : Response.json(json, { status })))
+  return answer?.then(({ status, json, body }) => (body !== undefined ? new Response(body, { status, headers: { 'content-type': 'application/json' } }) : json === undefined ? new Response(null, { status }) : Response.json(json, { status })))
 }
 
 export function answeredOlderPlugin(request: Request): Promise<Response> | undefined {
