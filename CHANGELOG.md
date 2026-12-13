@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.16.3] - 2026-12-13
+
+### Fixed
+
+- A widget whose mod is busy when cmod draws it again after a change no longer writes `The <widget> widget of <mod> drew nothing: <mod> did not answer in time` to the Log. cmod draws it at the next repaint instead, as it did before 20.16.0.
+
 ## [20.16.2] - 2026-12-13
 
 ### Fixed

@@ -7,7 +7,7 @@ import { Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdown
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
-import { cmodPluginName, isNotInstalled, isStillInstalling } from './dependencies.js'
+import { cmodPluginName, isNotInstalled, isStillInstalling, isUnanswered } from './dependencies.js'
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
 import type { Router } from './router.js'
@@ -61,7 +61,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
   const toldRefusals = new Set<string>()
   const asked = new Map<string, { readonly mod: string; readonly cached: string; readonly input: Readonly<Record<string, unknown>>; readonly name: string }>()
 
-  const fill: DrawnParts['fill'] = (mod, cached, input, name) => {
+  const draw = (mod: string, cached: string, input: Readonly<Record<string, unknown>>, name: string, isRefill: boolean): Promise<boolean> | undefined => {
     const key = keyOf(mod, cached)
     const part = partOf(input)
     const shown = shownAs(mod, input)
@@ -91,6 +91,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
           (data) => keep((data ?? null) as DrawnPart | null),
           (error: unknown) => {
             if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null)
+            if (isRefill && isUnanswered(error)) return true
             report(`draw:${mod}`, `${name} drew nothing`, error)
             return keep(drawn.get(key)?.data ?? null, messageOf(error))
           },
@@ -99,6 +100,8 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     drawing.set(key, pending)
     return pending
   }
+
+  const fill: DrawnParts['fill'] = (mod, cached, input, name) => draw(mod, cached, input, name, false)
 
   return {
     fill,
@@ -130,7 +133,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       if (stale.length === 0) return false
       if (stale.length > refilledParts || stale.some(({ input }) => 'markdown' in input || input['turn'] !== undefined)) return true
       await new Promise<void>((resolve) => claude.clock.after(0, resolve))
-      return (await Promise.all(stale.map(({ cached, input, name }) => fill(mod, cached, input, name) ?? false))).includes(true)
+      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true)
     },
   }
 }

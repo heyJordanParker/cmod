@@ -328,6 +328,30 @@ test("a mod that tells a widget changed draws it again once the mod's own call r
   expect(shown()).toContain('release')
 })
 
+test("a part a mod's change draws again, whose mod does not answer in time, reaches no Log and draws at the next render instead", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/test/cmod' })
+  const reported: string[] = []
+  let isAnswering = true
+  let branch = 'main'
+  fake.fakes.cmod.call = async () => {
+    if (!isAnswering) throw new Error('demo did not answer in time, so Claude Code went on without it.')
+    return { draw: 1, tree: { $cmodElement: 'Text', props: { children: branch } } }
+  }
+  const parts = drawnParts({ claude: fake.claude, report: (id) => void reported.push(id), press: () => undefined })
+  const shown = () => JSON.stringify(elementData(parts.element('demo', 'branch', 'demo/branch:', 'The branch widget', 'widget:demo/branch') ?? null, () => 0))
+  await parts.fill('demo', 'branch', { widget: 'branch' }, 'The branch widget')
+
+  parts.forget('demo', ['branch'])
+  isAnswering = false
+  const isRedrawn = await parts.refill('demo')
+  isAnswering = true
+  branch = 'release'
+  await parts.fill('demo', 'branch', { widget: 'branch' }, 'The branch widget')
+
+  expect([isRedrawn, reported]).toEqual([true, []])
+  expect(shown()).toContain('release')
+})
+
 test('a fit widget keeps its width, a fill widget gives up width, only a side holding a fill widget shrinks, and a place this cmod does not know draws as a fit widget on the left', async () => {
   const { fake, widgets, tell } = servedLayout(layout({}))
   fake.fakes.cmod.call = async ({ method, input }) => (method === partMethods.draw ? { draw: 1, tree: { $cmodElement: 'Text', props: { children: (input as { readonly widget: string }).widget } } } : null)
