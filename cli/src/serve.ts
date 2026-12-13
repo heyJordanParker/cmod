@@ -338,7 +338,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       .catch(reportBoard))
   const routing = routeSessions({
     board: board.implementation,
-    onFilesWatched: () => void filesWatch.look(),
+    onFilesWatched: () => filesWatch.look(),
     onProvidersChange: (name) => {
       if (name === harnessInterface) void hearHarnesses()
       if (name === boardInterface || name === sessionsInterface) void hearBoards()

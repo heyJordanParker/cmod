@@ -252,7 +252,7 @@ export function fakeServe(
     device,
     onFilesWatched: () => {
       filesPoll ??= filesEvery(filesPollMs, () => void scanFiles().catch(report))
-      void scanFiles().catch(report)
+      return scanFiles().catch(report)
     },
     ...(terminals === undefined ? {} : { terminals }),
     ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),

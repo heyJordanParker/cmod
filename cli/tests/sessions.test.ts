@@ -157,7 +157,7 @@ test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach 
   stop()
 
   expect([skills, plugins, restarted]).toEqual([
-    { exitCode: 0, stdout: 'Session idle ran /reload-skills.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session idle runs /reload-skills now.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session working runs /reload-plugins once its turn ends, and then carries on.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session working runs /restart once its turn ends, and then carries on.\n', stderr: '' },
   ])

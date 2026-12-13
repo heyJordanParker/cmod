@@ -1090,7 +1090,9 @@ export function serveConversations({
         commandsAfterTurn.add(devCommands[action])
         return { runs: 'afterTurn' }
       }
-      await runCommand(devCommands[action], false)
+      const command = devCommands[action]
+      if (command === devCommands.reloadSkills) await runCommand(command, false)
+      else claude.clock.after(0, () => void runCommand(command, false).catch((error: unknown) => report('command', `Could not run /${command}`, error)))
       return { runs: 'now' }
     }
     if (action === 'send') {

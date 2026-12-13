@@ -152,6 +152,18 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
   ])
 })
 
+test('a session asked to reload its plugins while idle answers without waiting for the reload, because the reload restarts the cmod plugin that answers and its call never returns', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const ran: string[] = []
+  tested.fakes.command.run = ({ command }) => (ran.push(command), new Promise(() => undefined))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  const answer = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'reloadPlugins', input: null }, caller: 'cmod' } as never)
+  await tested.settle()
+
+  expect([answer, ran]).toEqual([{ value: { runs: 'now' } }, ['reload-plugins']])
+})
+
 test('a session asked to reload its skills while idle runs /reload-skills at once and prompts nothing', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

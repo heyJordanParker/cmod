@@ -677,7 +677,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (devCommand !== undefined) {
     const session = await named(command)
     const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' }
-    process.stdout.write(runs === 'now' ? `Session ${session} ran /${command}.\n` : `Session ${session} runs /${command} once its turn ends, and then carries on.\n`)
+    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : `Session ${session} runs /${command} once its turn ends, and then carries on.\n`)
     return 0
   }
   if (command === 'delete') {

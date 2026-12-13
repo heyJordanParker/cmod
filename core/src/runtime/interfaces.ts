@@ -246,7 +246,7 @@ export function interfaceServer({
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
-  readonly onHeld?: (listening: Listening) => void
+  readonly onHeld?: (listening: Listening) => void | Promise<void>
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening, payload: unknown) => boolean
 }): InterfaceServer {
@@ -280,7 +280,7 @@ export function interfaceServer({
         list.set(listening.id, listening)
         held.set(connection, list)
         replay(connection, listening)
-        onHeld(listening)
+        await onHeld(listening)
         return {}
       }
       if (method === unlistenMethod) {
@@ -571,7 +571,7 @@ export function routeSessions({
   readonly files?: Implementation
   readonly board?: Implementation
   readonly onProvidersChange?: (name: string) => void
-  readonly onFilesWatched?: () => void
+  readonly onFilesWatched?: () => void | Promise<void>
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
@@ -1656,9 +1656,7 @@ export function routeSessions({
   const interfaces = interfaceServer({
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
-    onHeld: (listening) => {
-      if (listening.interface === filesInterface) onFilesWatched()
-    },
+    onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
         if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, and Close.`)
