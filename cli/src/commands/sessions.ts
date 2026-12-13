@@ -21,7 +21,7 @@ import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
+import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, isWhole, onlyStarting, startingHere, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, pidThrough, resumeSession, runningOn } from '../launch.js'
 import { removeDevelopment } from '../program.js'
@@ -280,7 +280,6 @@ later, except the session that runs it.
 
 index indexes every saved conversation on this computer.`
 
-const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const parts: readonly string[] = ['messages', 'turns', 'contexts', 'subagents', 'tasks', 'goal', 'usage', 'state', 'mail']
 
@@ -792,22 +791,6 @@ async function followHere(script: Script, rest: readonly string[], values: Value
   } finally {
     history.close()
   }
-}
-
-function isWhole(given: string): boolean {
-  return sessionId.test(given) || !/^[0-9a-f-]+$/.test(given)
-}
-
-function onlyStarting<Session extends { readonly id: string }>(given: string, sessions: readonly Session[], lineOf: (session: Session) => string): string {
-  const matches = sessions.filter((session) => session.id.startsWith(given))
-  const [only] = matches
-  if (matches.length === 1 && only !== undefined) return only.id
-  if (matches.length === 0) throw new Error(`no session id starts with ${given}. cmod sessions list --every-project lists the sessions.`)
-  throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(lineOf).join('').trimEnd()}`)
-}
-
-function startingHere(given: string): SessionId {
-  return SessionId.parse(isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`))
 }
 
 function pluginDirsOf(values: Values): string[] | undefined {

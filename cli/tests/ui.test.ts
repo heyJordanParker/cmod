@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
-import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome } from './cmod.js'
+import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmod, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -22,7 +22,7 @@ async function served(home: string) {
   return serving
 }
 
-async function servedSession(answers: Answers) {
+async function servedSession(answers: Answers, id = 'worker') {
   const home = await temporaryHome()
   let serving = await served(home)
   const socket = join(home, '.local/share/cmod/serve.sock')
@@ -41,7 +41,7 @@ async function servedSession(answers: Answers) {
     clock: stoppedClock,
   })
   clients.push(session)
-  await session.request('$/registerSession', { session: 'worker', project: home, cwd: home })
+  await session.request('$/registerSession', { session: id, project: home, cwd: home })
   return {
     home,
     asked,
@@ -85,6 +85,18 @@ test.concurrent("cmod ui lists a session's views, draws one, presses its handler
     ['press', 'worker', 3, { surface: 'herdr', key: 'demo/runs:rerun' }],
     ['open', 'worker', { mod: 'demo', id: 'runs' }],
   ])
+})
+
+test.concurrent("cmod ui draws for a session named by the start of its id, as cmod sessions takes it", async () => {
+  const id = '4b1e9c2a-0d6f-4e8b-9a3c-5f7d1e2b8c40'
+  const { home, asked, stop } = await servedSession({ draw: () => runsDrawing }, id)
+  await writeFiles(home, { [`.claude/projects/${home.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: '' })
+
+  const drawn = await cmod(home, 'ui', 'draw', '4b1e9c2a', 'demo', 'runs')
+  stop()
+
+  expect([drawn.stderr, JSON.parse(drawn.stdout)]).toEqual(['', runsDrawing])
+  expect(asked).toEqual([['draw', id, { mod: 'demo', id: 'runs' }, { columns: 80, surface: 'terminal' }]])
 })
 
 test.concurrent("cmod ui show tells the session the parts a client shows, tells nothing on a renewal of the same parts, and tells the empty list when the client clears them", async () => {

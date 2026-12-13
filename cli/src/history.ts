@@ -353,6 +353,24 @@ export function transcriptSessions(): SessionId[] {
   return [...new Set(foldersIn({ project: '', everyProject: true }).flatMap((folder) => readdirSync(folder).flatMap((name) => (name.endsWith('.jsonl') ? [name.slice(0, -'.jsonl'.length)] : [])).filter(SessionId.is)))]
 }
 
+const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function isWhole(given: string): boolean {
+  return sessionId.test(given) || !/^[0-9a-f-]+$/.test(given)
+}
+
+export function onlyStarting<Session extends { readonly id: string }>(given: string, sessions: readonly Session[], lineOf: (session: Session) => string): string {
+  const matches = sessions.filter((session) => session.id.startsWith(given))
+  const [only] = matches
+  if (matches.length === 1 && only !== undefined) return only.id
+  if (matches.length === 0) throw new Error(`no session id starts with ${given}. cmod sessions list --every-project lists the sessions.`)
+  throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(lineOf).join('').trimEnd()}`)
+}
+
+export function startingHere(given: string): SessionId {
+  return SessionId.parse(isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`))
+}
+
 export function hasTranscript(session: SessionId, project: string): boolean {
   return sessionFolder(session, project) !== undefined
 }

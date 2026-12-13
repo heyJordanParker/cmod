@@ -7,6 +7,7 @@ import { surfaces, type Surface } from '@cmodjs/core/src/session/session.js'
 import { areas, type Area } from '@cmodjs/core/src/ui/areas.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { ifMissing } from '../files.js'
+import { startingHere } from '../history.js'
 import { withServe } from '../script.js'
 
 export const summary = "Reach each session's widgets, views, and pages, as an app that draws them does."
@@ -78,13 +79,14 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 function asked(command: string | undefined, named: readonly string[], values: { readonly columns?: string | undefined; readonly surface?: string | undefined; readonly area?: string | undefined; readonly after?: string | undefined; readonly host?: boolean | undefined; readonly visible?: boolean | undefined }): Promise<unknown> {
-  const [session, mod, id] = named
-  if (command === 'list' && named.length === 2 && (uiParts as readonly unknown[]).includes(named[0])) return calledOnServe(named[0] as string, [named[1]])
+  const [given, mod, id] = named
+  const session = given === undefined || command === 'list' || command === 'follow' ? given : startingHere(given)
+  if (command === 'list' && named.length === 2 && (uiParts as readonly unknown[]).includes(named[0])) return calledOnServe(named[0] as string, [startingHere(named[1] as string)])
   if (command === 'draw' && named.length === 3) return calledOnServe('draw', [session, { mod, id }, { columns: columnsOf(values.columns), surface: surfaceOf(values.surface), ...areaOf(values.area) }])
   if (command === 'press' && (named.length === 2 || named.length === 3)) return calledOnServe('press', [session, handlerOf(named[1] as string), pressOf(named[2])])
   if ((command === 'open' || command === 'close') && named.length === 3) return calledOnServe(command, [session, { mod, id }])
   if (command === 'show' && named.length >= 2) return calledOnServe('show', [session, named[1], named.slice(2).map(partOf), ...(values.host === true || values.visible === true ? [{ ...(values.host === true ? { isHost: true } : {}), ...(values.visible === true ? { isVisible: true } : {}) }] : [])])
-  if (command === 'follow') return follow(named, values.after)
+  if (command === 'follow') return follow(named.map(startingHere), values.after)
   throw new Error(`cmod ui takes list <widgets|views|pages> <session>, draw <session> <mod> <id>, press <session> <handler> [<json>], open or close <session> <mod> <id>, show <session> <client> [<mod>/<id>...], or follow [<session>...].\n\n${help}`)
 }
 

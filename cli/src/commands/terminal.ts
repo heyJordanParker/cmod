@@ -1,5 +1,6 @@
 import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { startingHere } from '../history.js'
 import { withScript } from '../script.js'
 
 export const summary = "Read, type into, or show a session's terminal, through the app that runs it."
@@ -24,8 +25,9 @@ const places = ['focus', 'peek', 'tab', 'right', 'down', 'hide'] as const
 type Terminal = InterfaceProvider<'cmod/Terminal'>
 
 export async function run(argv: string[]): Promise<number> {
-  const [command, session, given, ...rest] = argv
-  if (session === undefined || rest.length > 0) throw new Error(`cmod terminal takes screen, press, or show, and a session.\n\n${help}`)
+  const [command, named, given, ...rest] = argv
+  if (named === undefined || rest.length > 0) throw new Error(`cmod terminal takes screen, press, or show, and a session.\n\n${help}`)
+  const session = startingHere(named)
   if (command === 'screen' && given === undefined) {
     process.stdout.write(`${await onTerminal(session, (terminal) => terminal.screen(session))}\n`)
     return 0
