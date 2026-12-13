@@ -2583,12 +2583,13 @@ test("a stop request names the session it stops, so a plugin instance whose regi
   serve.close()
 })
 
-test("a session's last answered turn stays listed after its cmod plugin reloads and tells its status without one, so an unread reply stays unread", async () => {
+test("a session's last answered turn stays listed after its cmod plugin reloads, even through the /reload-plugins turn, and tells its status without one, so an unread reply stays unread", async () => {
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, sessions: () => [sessionNamed('worker', true)] } })
   const lastTurn = { reason: 'answered', at: '2026-12-13T05:00:00.000Z', reply: 'Deployed.' }
   const before = heldBy(fetch, 'worker')
   await before.hold(true)
   await before.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn })
+  await before.plugin.request('$/status', { session: 'worker', status: 'busy' })
   await before.plugin.close()
   const after = heldBy(fetch, 'worker')
   await after.hold(true)

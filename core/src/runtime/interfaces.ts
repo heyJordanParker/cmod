@@ -1726,8 +1726,7 @@ export function routeSessions({
         if (registration === undefined || registration.session !== session) return { result: null }
         const isFirstStatus = registration.told.status === undefined
         const told = heard.lastTurn === undefined && isFirstStatus ? { ...heard, ...keptTurn(registration.session) } : heard
-        if (told.lastTurn === undefined) lastTurns.delete(registration.session)
-        else lastTurns.set(registration.session, told.lastTurn)
+        if (told.lastTurn !== undefined) lastTurns.set(registration.session, told.lastTurn)
         if (JSON.stringify(told) === JSON.stringify(registration.told)) return { result: null }
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
