@@ -1050,6 +1050,19 @@ test('the test kit answers subscribe with a snapshot of the session', async () =
   expect(first?.kind === 'snapshot' && first.session.title).toBe('Rename the tree pane')
 })
 
+test("the test kit's subscribe yields a metadata change after the session's metadata changes, as cmod serve does", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+  const events = sessions.current.subscribe()[Symbol.asyncIterator]()
+  const snapshot = await events.next()
+
+  await sessions.current.update({ metadata: { memory: 'global' } })
+  const change = await events.next()
+  await events.return?.()
+
+  expect([snapshot.value?.kind, change.value?.kind === 'change' && change.value.part]).toEqual(['snapshot', 'metadata'])
+})
+
 function waitedSession() {
   const fake = fakeClaude({ name: 'demo', root: '/work' })
   const listeners = new Set<(change: SequencedChange) => void>()

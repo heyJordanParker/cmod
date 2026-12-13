@@ -76,7 +76,7 @@ export type FakeSessions = {
   nextMailId(): MailId
 }
 
-export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
+export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running' | 'title' | 'metadata') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
   const kept = new Map<string, Kept>()
   const mailed: Mail[] = []
   const ended: FakeSessions['ended'] = []
@@ -281,6 +281,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
         session.data = { ...(release === undefined ? session.data : withOverride(session.data, release)), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
+        if (settings.title !== undefined) changed(session.data.id, 'title')
+        if (metadata !== undefined) changed(session.data.id, 'metadata')
         return metadata === undefined ? null : metadataOf(session)
       }
       if (action === 'open') {

@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.8] - 2026-12-13
+
+### Fixed
+
+- The test kit's `subscribe` yields a `metadata` or `title` change after the session's metadata or title changes, as `cmod serve` does. A mod that resyncs on a metadata change can now test it with `testMod`.
+- The docs list `metadata` among the parts a `subscribe` change names. `Session.subscribe` already yielded it, but the list left it out.
+
 ## [20.17.7] - 2026-12-13
 
 ### Fixed
