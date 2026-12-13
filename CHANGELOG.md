@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.4] - 2026-12-13
+
+### Fixed
+
+- `mods.isLoaded` answers true for a mod that runs, even after the cmod plugin restarted alone while an update rewrote the plugin files. The cmod plugin now asks such a mod for its parts instead of answering false until the mod restarted, which kept a running mod's features off for over an hour.
+
 ## [20.17.3] - 2026-12-13
 
 ### Fixed
