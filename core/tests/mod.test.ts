@@ -2706,6 +2706,25 @@ test("raise.beforeMail keeps the mail as the listener answered it, redirected wi
   ])
 })
 
+test("raise.beforeMail keeps a discarded mail with its reason in the session's mail, and delivers a person's mail as kept", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        sessions.current.beforeMail((mail) => ({ discard: `a duplicate of ${mail.text}` }))
+      },
+    }),
+  )
+  await tested.start()
+
+  expect(await tested.raise.beforeMail({ text: 'Rerun the deploy' })).toEqual({ discard: 'a duplicate of Rerun the deploy' })
+  await tested.raise.beforeMail({ text: 'Ship it.', asUser: true })
+  expect((await sessions.current.mail()).map((mail) => [mail.text, mail.discarded])).toEqual([
+    ['Rerun the deploy', 'a duplicate of Rerun the deploy'],
+    ['Ship it.', undefined],
+  ])
+})
+
 test("a mod's setup reads the session's metadata from its first line, as it does after a reload restarts the mod mid-session", async () => {
   let atSetup: unknown
   const tested = testMod(

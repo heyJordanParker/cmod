@@ -1199,7 +1199,7 @@ export function serveConversations({
 
   const askMail = async (mail: Mail, process: SessionData['process']) => {
     const answer = (await wants(Mail)) ? await decide(undefined, process)(Mail, { type: Mail, mail }) : undefined
-    return answer === undefined ? null : picked(answer, ['text', 'type', 'session', 'refuse'])
+    return answer === undefined ? null : picked(answer, ['text', 'type', 'session', 'refuse', 'discard'])
   }
 
   const askSend = async (mail: Mail) => {

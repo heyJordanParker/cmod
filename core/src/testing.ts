@@ -1087,6 +1087,7 @@ function installJsx(): void {
 function keptMail(arriving: Mail, answer: AnswerOf<'Mail'> | undefined): Mail {
   if (answer === undefined) return arriving
   if ('refuse' in answer) return { ...arriving, failure: answer.refuse }
+  if ('discard' in answer) return arriving.asUser ? arriving : { ...arriving, deliveredAt: new Date().toISOString(), discarded: answer.discard }
   const changed = { ...arriving, ...(answer.text === undefined ? {} : { text: answer.text }), ...(answer.type === undefined ? {} : { type: answer.type }) }
   return answer.session === undefined || answer.session === arriving.session ? changed : { ...changed, session: answer.session, via: [...arriving.via, arriving.session] }
 }

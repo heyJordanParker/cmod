@@ -1932,7 +1932,11 @@ function watchedMail() {
     bounced()
   }
   return {
-    mailbox: { ...kept, delivered, failed } satisfies Mailbox,
+    mailbox: { ...kept, delivered, failed, discarded: async (id: MailId, reason: string, at: string) => {
+      await kept.discarded(id, reason, at)
+      count += 1
+      for (const each of waiting.filter((wait) => count >= wait.count)) each.resolve()
+    } } satisfies Mailbox,
     bounces,
     deliveredTimes: (times: number) => new Promise<void>((resolve) => (count >= times ? resolve() : waiting.push({ count: times, resolve }))),
     failedTimes: (times: number) => new Promise<void>((resolve) => (failures >= times ? resolve() : failing.push({ count: times, resolve }))),
@@ -2232,6 +2236,68 @@ test('a bounce of a mail whose beforeSend set another from goes to the session t
   await app.close()
   await child.plugin.close()
   await orchestrator.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("a beforeMail discard delivers nothing and bounces nothing: the sender sees its mail delivered, and only the receiver's mail keeps the reason", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const child = heldBy(fetch, planner.session)
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askMail' ? { discard: 'a duplicate of mail 412' } : null))
+  await child.holdAsking()
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+  const mailOf = (session: string) => app.request<readonly Record<string, unknown>[]>('cmod/Sessions.read', [session, 'mail'])
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(worker).map(([action]) => action)).toEqual(['askMail'])
+  expect(actedOf(child).filter(([action]) => action === 'send')).toEqual([])
+  expect(reported).toEqual([])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, mail.failure, mail.discarded])).toEqual([[false, undefined, 'a duplicate of mail 412']])
+  expect((await mailOf('worker')).map((mail) => mail['discarded'])).toEqual(['a duplicate of mail 412'])
+  expect((await mailOf(planner.session)).map((mail) => [mail['deliveredAt'] === undefined, mail['discarded']])).toEqual([[false, undefined]])
+  await app.close()
+  await child.plugin.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test('a mail redirected to a session whose beforeMail discards it ends there, with the first session in its via', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const orchestrator = heldBy(fetch, 'orchestrator', (_input, action) => (action === 'askMail' ? { session: 'fork' } : null))
+  const fork = heldBy(fetch, 'fork', (_input, action) => (action === 'askMail' ? { discard: 'the fork already has it' } : null))
+  await orchestrator.holdAsking()
+  await fork.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('orchestrator', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(fork).map(([action]) => action)).toEqual(['askMail'])
+  expect((await computer.mail(SessionId.parse('fork'), {})).map((mail) => [mail.session, mail.via, mail.discarded])).toEqual([[SessionId.parse('fork'), [SessionId.parse('orchestrator')], 'the fork already has it']])
+  await app.close()
+  await orchestrator.plugin.close()
+  await fork.plugin.close()
+  serve.close()
+})
+
+test("a beforeMail discard of a person's mail delivers it as kept, because the person reads no mail log", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (_input, action) => (action === 'askMail' ? { discard: 'a duplicate' } : null))
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.', as: 'person' })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(worker)).toEqual([['askMail', expect.anything()], ['send', { type: 'prompt', text: 'Ship it.', as: 'person' }]])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.discarded)).toEqual([undefined])
+  await app.close()
   await worker.plugin.close()
   serve.close()
 })

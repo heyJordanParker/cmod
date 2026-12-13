@@ -34,6 +34,7 @@ export type Answers = {
   readonly note: string
   readonly title: string
   readonly refuse: string
+  readonly discard: string
   readonly input: Readonly<Record<string, unknown>>
   readonly result: unknown
   readonly prompt: string
@@ -380,13 +381,13 @@ export const beforeAnswerKeys: Readonly<Record<BeforeEvent, readonly (keyof Answ
   taskStart: ['prompt', 'title', 'owner', 'isAsync', 'refuse'],
   turnEnd: ['refuse', 'note'],
   contextEnd: ['refuse', 'summary'],
-  mail: ['text', 'type', 'session', 'refuse'],
+  mail: ['text', 'type', 'session', 'refuse', 'discard'],
   send: ['text', 'type', 'from', 'refuse'],
   offer: ['refuse'],
 }
 
 export function foldBefore(event: BeforeEvent, change: SessionChange, askers: readonly ((change: SessionChange) => Promise<unknown>)[], report: (error: unknown) => void): Promise<Partial<Answers> | undefined> {
-  return foldAnswers(methodOf('before', event), beforeAnswerKeys[event], ['refuse', 'result', 'session'], change, askers, report, withAnswer)
+  return foldAnswers(methodOf('before', event), beforeAnswerKeys[event], ['refuse', 'discard', 'result', 'session'], change, askers, report, withAnswer)
 }
 
 export function takenAnswer(method: string, takes: readonly string[], answer: unknown): unknown {

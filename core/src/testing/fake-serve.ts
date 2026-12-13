@@ -59,7 +59,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -175,6 +175,7 @@ export function memoryMail(): Mailbox {
     queuedSessions: async () => [...new Set(kept.filter(isQueued).map((mail) => mail.session))],
     delivered: async (id, deliveredAt) => change(id, { deliveredAt }),
     failed: async (id, failure) => change(id, { failure }),
+    discarded: async (id, reason, at) => change(id, { deliveredAt: at, discarded: reason }),
     mail: async (session, { last, id }) => {
       const rows = kept.filter((mail) => (mail.session === session || mail.to === session || mail.from === session || mail.sender === session) && (id === undefined || mail.id === id))
       return last === undefined ? rows : rows.slice(-last)
@@ -296,6 +297,7 @@ export function fakeServe(
       queuedSessions: (...args) => answer('queuedSessions')(...args),
       delivered: (...args) => answer('delivered')(...args),
       failed: (...args) => answer('failed')(...args),
+      discarded: (...args) => answer('discarded')(...args),
       mail: (...args) => answer('mail')(...args),
       keepTask: (...args) => answer('keepTask')(...args),
       moveTask: (...args) => answer('moveTask')(...args),

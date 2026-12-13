@@ -467,6 +467,7 @@ export type SessionComputer = {
   queuedSessions(): Promise<readonly SessionId[]>
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
+  discarded(id: MailId, reason: string, at: string): Promise<void>
   mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
@@ -1346,6 +1347,13 @@ export function routeSessions({
       await bounce(mail, answer['refuse'])
       return undefined
     }
+    if (typeof answer['discard'] === 'string' && !mail.asUser) {
+      const deliveredAt = new Date(now()).toISOString()
+      await computer.discarded(mail.id, answer['discard'], deliveredAt)
+      heardMail({ ...mail, deliveredAt, discarded: answer['discard'] })
+      changed({ session: mail.session, part: 'mail' })
+      return undefined
+    }
     const text = typeof answer['text'] === 'string' ? answer['text'] : undefined
     const type = answer['type'] === Prompt || answer['type'] === Note ? answer['type'] : undefined
     const reworded: Mail = { ...mail, ...(text === undefined ? {} : { text }), ...(type === undefined ? {} : { type }) }
@@ -1817,7 +1825,8 @@ export function routeSessions({
 type SentMail = Pick<Mail, 'type' | 'text' | 'from' | 'fromTitle' | 'fromAgent' | 'sender' | 'replyTo' | 'asUser'>
 
 export function mailSeenBy(mail: Mail, session: SessionId): Mail {
-  return mail.sender === undefined || session === mail.sender || session === mail.from ? mail : (Object.fromEntries(Object.entries(mail).filter(([key]) => key !== 'sender')) as Mail)
+  const hidden = [...(mail.sender === undefined || session === mail.sender || session === mail.from ? [] : ['sender']), ...(mail.discarded === undefined || session === mail.session ? [] : ['discarded'])]
+  return hidden.length === 0 ? mail : (Object.fromEntries(Object.entries(mail).filter(([key]) => !hidden.includes(key))) as Mail)
 }
 
 function sentMail(input: unknown): SentMail {

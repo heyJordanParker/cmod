@@ -111,7 +111,7 @@ Starts the mod: loads its state, runs `setup`, and adds its listeners, views, pa
 - `raise.beforeTurnEnd({ answer?, failure? })` asks about the open turn ending. It rejects when no turn is open: add a `Prompt` first.
 - `raise.beforeContextEnd()` asks about a compaction of the open context, and resolves with the mod's answer, such as `{ summary }`. `{ task }` asks about the compaction of a subagent's context, a subagent `tested.startSubagent` started.
 - `raise.beforeSessionStart({ source: 'compact' })` asks about the main agent's compaction.
-- `raise.beforeMail({ text, from })` asks about a mail arriving for the session, as `cmod serve` asks it, and resolves with the answer, such as `{ session }` for a redirect. The listener may await any `sessions` call, as it may in a session. The kit keeps the mail as the answer leaves it, as `cmod serve` does: a redirect moves its `session` and adds this session to its `via`, a `{ refuse }` sets its `failure`, so each session's `mail()` reads it afterwards.
+- `raise.beforeMail({ text, from })` asks about a mail arriving for the session, as `cmod serve` asks it, and resolves with the answer, such as `{ session }` for a redirect. The listener may await any `sessions` call, as it may in a session. The kit keeps the mail as the answer leaves it, as `cmod serve` does: a redirect moves its `session` and adds this session to its `via`, a `{ refuse }` sets its `failure`, and a `{ discard }` sets its `discarded` reason, except on a person's mail, so each session's `mail()` reads it afterwards.
 - A `note` that `raise` returns is the mod's own text. What Claude Code receives, as `claudeCodeOf(tested).fire` shows it, holds the note inside the mod's tag, such as `<my-mod_mod>…</my-mod_mod>`.
 
 ```ts

@@ -986,7 +986,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
   }
 }
 
-type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; task: string | null; via: string | null }
+type MailRow = { id: number; session: string; from: string | null; fromTitle: string | null; fromAgent: string | null; sender: string | null; caller: string | null; type: Mail['type']; text: string; replyTo: number | null; asUser: number; sentAt: string; deliveredAt: string | null; failure: string | null; discarded: string | null; task: string | null; via: string | null }
 
 type TaskRow = { child: string; parent: string; title: string; openedAt: string; device: string | null; status: TaskState; at: string; key: string | null; wake: number | null; round: number; acknowledged: number; wakeText: string | null; pausedWith: string | null; wakeDeliveredAt?: string | null; held: string | null }
 
@@ -1092,6 +1092,9 @@ pragma user_version = 15;`
 const mailAgents = `alter table queue add column fromAgent text;
 pragma user_version = 16;`
 
+const mailDiscards = `alter table queue add column discarded text;
+pragma user_version = 17;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1138,7 +1141,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1164,6 +1167,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 13) db.transaction(() => db.exec(mailReaders))()
   if (version() === 14) db.transaction(() => db.exec(mailWaiting))()
   if (version() === 15) db.transaction(() => db.exec(mailAgents))()
+  if (version() === 16) db.transaction(() => db.exec(mailDiscards))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1210,6 +1214,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       sentAt: row.sentAt,
       ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
       ...(row.failure === null ? {} : { failure: row.failure }),
+      ...(row.discarded === null ? {} : { discarded: row.discarded }),
       ...(row.task === null ? {} : { task: SessionId.parse(row.task) }),
       via,
     }
@@ -1308,6 +1313,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       queuedSessions: async () => db.query<{ session: string }, []>('select distinct session from queue where deliveredAt is null and failure is null').all().map((row) => SessionId.parse(row.session)),
       delivered: async (id, at) => void db.query('update queue set deliveredAt = ? where id = ?').run(at, id),
       failed: async (id, failure) => void db.query('update queue set failure = ? where id = ?').run(failure, id),
+      discarded: async (id, reason, at) => void db.query('update queue set deliveredAt = ?, discarded = ? where id = ?').run(at, reason, id),
       mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number]>(`select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, '$[0]') = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id`).all(session, id ?? null, last ?? -1).map(mailOf),
     },
     releaseOf,

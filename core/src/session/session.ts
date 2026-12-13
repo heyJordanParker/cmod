@@ -74,7 +74,7 @@ export type BeforeAnswer = {
   readonly taskStart: { readonly prompt?: string; readonly title?: string; readonly owner?: { readonly agentType?: string; readonly model?: string; readonly cwd?: string }; readonly isAsync?: boolean } | Refusal
   readonly turnEnd: { readonly note: string } | Refusal
   readonly contextEnd: { readonly summary: string } | Refusal
-  readonly mail: { readonly text?: string; readonly type?: typeof Prompt | typeof Note; readonly session?: SessionId } | Refusal
+  readonly mail: { readonly text?: string; readonly type?: typeof Prompt | typeof Note; readonly session?: SessionId } | Refusal | { readonly discard: string }
   readonly send: { readonly text?: string; readonly type?: typeof Prompt | typeof Note; readonly from?: SessionId } | Refusal
   readonly offer: Refusal
 }
@@ -177,6 +177,7 @@ export type Mail = {
   readonly sentAt: string
   readonly deliveredAt?: string
   readonly failure?: string
+  readonly discarded?: string
   readonly task?: SessionId
 }
 

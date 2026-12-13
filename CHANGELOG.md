@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.15] - 2026-12-13
+
+### Added
+
+- A `beforeMail` listener can answer `{ discard: '<reason>' }` to drop a mail it has no use for, such as a duplicate, as Sieve's `discard` does. The mail reaches no session, queues its sender no note, and leaves no Log line. Its sender sees it delivered, and only the receiving session reads the reason as the mail's `discarded`, in `mail()`, `onMail`, and `cmod sessions read mail`. A mail a person sent is delivered as kept even when a listener discards it. Before, the only way to stop a mail was `{ refuse }`, which bounced a note to a sender that did nothing wrong.
+
 ## [20.17.14] - 2026-12-13
 
 ### Fixed

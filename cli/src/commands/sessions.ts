@@ -853,8 +853,9 @@ function senderWords(from: Sender): string {
 }
 
 function mailLine(mail: Mail): string {
-  const state = mail.deliveredAt !== undefined ? 'delivered' : mail.failure !== undefined ? 'failed' : 'queued'
-  const failure = mail.failure === undefined ? '' : `\n  ${mail.failure}`
+  const state = mail.discarded !== undefined ? 'discarded' : mail.deliveredAt !== undefined ? 'delivered' : mail.failure !== undefined ? 'failed' : 'queued'
+  const why = mail.failure ?? mail.discarded
+  const failure = why === undefined ? '' : `\n  ${why}`
   const sender = mail.sender === undefined ? '' : ` sent by ${mail.sender}`
   const delivered = mail.session === mail.to ? '' : ` delivered to ${mail.session}`
   return `${localTime(mail.sentAt, true)}  ${mail.id}  ${state}  from ${mail.from ?? 'outside a session'}${sender} to ${mail.to}${delivered}  ${mail.type}  ${firstLine(mail.text)}${failure}\n`
