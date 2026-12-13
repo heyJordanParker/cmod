@@ -16,6 +16,7 @@ type Manager = {
   remove(label: string, unit: string): Promise<void>
   hasTaken(label: string): Promise<boolean>
   status(label: string, log: string): string
+  note(log: string, line: string): Promise<void>
 }
 
 const passedVariables = ['XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'CLAUDE_CONFIG_DIR', 'HERDR_APP_HOME']
@@ -63,9 +64,7 @@ function changedLine(before: string, after: string): string {
 }
 
 async function noteService(log: string, what: string): Promise<void> {
-  const session = process.env['CLAUDE_CODE_SESSION_ID'] ?? 'no session'
-  await mkdir(dirname(log), { recursive: true })
-  await appendFile(log, `cmod program: ${new Date().toISOString()} ${session} (pid ${process.pid}, parent ${process.ppid}) ${what}\n`)
+  await manager.note(log, `cmod program: ${new Date().toISOString()} ${process.env['CLAUDE_CODE_SESSION_ID'] ?? 'no session'} (pid ${process.pid}, parent ${process.ppid}) ${what}\n`)
 }
 
 export async function removeService(mod: string, program: string, { keepsLog = false, reason }: { keepsLog?: boolean; reason?: string } = {}): Promise<void> {
@@ -169,6 +168,10 @@ const launchd: Manager = {
   },
   hasTaken: isLoadedInLaunchd,
   status: (_label, log) => tilde(log),
+  async note(log, line) {
+    await mkdir(dirname(log), { recursive: true })
+    await appendFile(log, line)
+  },
 }
 
 const quoted = (text: string) => `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', '\\n').replaceAll('%', '%%')}"`
@@ -206,6 +209,7 @@ const systemd: Manager = {
   },
   hasTaken: async (label) => Bun.which('systemctl') !== null && (await capture(['systemctl', '--user', 'is-enabled', '--quiet', `${label}.service`])).exitCode === 0,
   status: (label) => `journalctl --user -u ${label}.service`,
+  note: async (_log, line) => void process.stderr.write(line),
 }
 
 const manager = process.platform === 'darwin' ? launchd : systemd

@@ -719,9 +719,9 @@ test.concurrent("a cmod program --service whose command changed rewrites the ser
   const loaded = serviceCalls(home).length
 
   const changed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'rewriting-session' }, 'program', 'demo', '--service', '--', 'fake-server', '--port', '2')
-  const noted = readFileSync(join(home, '.local/share/cmod/services/demo/fake-server.log'), 'utf8').split('\n').filter((line) => line.startsWith('cmod program: '))
+  const noted = (isMac ? readFileSync(join(home, '.local/share/cmod/services/demo/fake-server.log'), 'utf8') : changed.stderr).split('\n').filter((line) => line.startsWith('cmod program: '))
 
-  expect(changed).toMatchObject({ exitCode: 0, stdout: 'held\n', stderr: '' })
+  expect(changed).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(isMac ? '<string>2</string>' : '"2"')
   expectReloaded(home, loaded)
   expect(noted).toHaveLength(1)
@@ -736,7 +736,7 @@ test.concurrent("a mod whose declared environment value changed rewrites the ser
 
   const changed = await cmodWith(home, { DEMO_DEVICE: 'mac-2' }, 'program', 'demo', '--service', '--env', 'DEMO_DEVICE', '--', 'fake-server')
 
-  expect(changed).toMatchObject({ exitCode: 0, stdout: 'held\n', stderr: '' })
+  expect(changed).toMatchObject({ exitCode: 0, stdout: 'held\n', stderr: isMac ? '' : expect.stringContaining('rewrote') })
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain('mac-2')
   expectReloaded(home, loaded)
 })
@@ -845,7 +845,7 @@ test.concurrent("cmod program --remove-service, which the first session of a mod
   expect((await cmod(home, 'setup', root, '--events')).exitCode).toBe(0)
   const loaded = serviceCalls(home).length
 
-  expect(await cmod(home, 'program', 'demo', '--remove-service', '--', 'fake-server')).toEqual({ exitCode: 0, stdout: '', stderr: '' })
+  expect(await cmod(home, 'program', 'demo', '--remove-service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: '', stderr: isMac ? '' : expect.stringContaining('removed') })
 
   const calls = serviceCalls(home).slice(loaded)
   if (isMac) {
