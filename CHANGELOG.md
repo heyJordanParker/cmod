@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.17.2] - 2026-12-13
+
+### Fixed
+
+- A message from another session draws as one line again, the sender's badge, its title, and the message, instead of a `Prompt from the cmod plugin` row and the raw `Message <id> from <title> (<id>): …` line. Claude Code skips the cmod plugin's own drawing of a row its own prompt made, and since 20.17.0 nothing drew the row again; cmod now draws it again as the message's turn starts.
+
 ## [20.17.1] - 2026-12-13
 
 ### Fixed

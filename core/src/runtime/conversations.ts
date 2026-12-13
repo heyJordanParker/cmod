@@ -219,9 +219,11 @@ export function serveConversations({
   const openCalls = new Map<string, ToolCallArgs>()
   type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
   const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
+  let isMailRowUnstyled = false
   const submitMail = async (text: string): Promise<Entered> => {
     const line = mailLineOf(text)
     if (line === undefined) return claude.prompt.submit({ text })
+    isMailRowUnstyled = true
     const appended = await claude.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
     if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the message: ${appended.deny}`)
     void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
@@ -301,6 +303,10 @@ export function serveConversations({
     const agent = (e as typeof e & { readonly agentId?: string }).agentId ?? ''
     engineTurns.set(agent, e.turnId)
     if (agent === '') turnMoved(true)
+    if (agent === '' && isMailRowUnstyled) {
+      isMailRowUnstyled = false
+      claude.clock.after(0, () => claude.ui.invalidate('ui.render'))
+    }
     return next(e)
   })
   router.add('session.end', async (e, next) => {

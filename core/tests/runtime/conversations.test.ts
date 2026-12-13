@@ -1781,6 +1781,25 @@ test("a mod's prompt to another running session reaches it through that session'
   expect(JSON.stringify(other.fake.calls.filter((call) => call.call === 'session.append'))).toContain('Rerun the deploy')
 })
 
+test("a delivered mail's row draws again once its turn starts, because Claude Code skips the cmod plugin's own render of a row its own prompt made, so cmod's style draws it as one line", async () => {
+  const running = (id: SessionId) => ({ id, title: id, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true })
+  const serve = fakeServe(() => ({ session: (id) => running(id) }), { device: async () => testDevice })
+  const here = await connected(serve, 'here')
+  const other = await connected(serve, 'other')
+  const redraws = () => other.fake.calls.filter((call) => call.call === 'ui.invalidate').length
+  await here.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'other', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy', as: 'session' } }, caller: 'demo' })
+  await settled(here, other)
+  const beforeTurn = redraws()
+
+  await other.router.dispatch('turn.start', { text: 'Message 1 from here (here): Rerun the deploy', turnId: 'turn-1' }, async () => ({ turnId: 'turn-1' }))
+  await settled(other)
+  const afterMailTurn = redraws()
+  await other.router.dispatch('turn.start', { text: 'Ship it', turnId: 'turn-2' }, async () => ({ turnId: 'turn-2' }))
+  await settled(other)
+
+  expect([afterMailTurn - beforeTurn, redraws() - afterMailTurn]).toEqual([1, 0])
+})
+
 test("a mod hears only the session it runs in: its listener on another session hears nothing, and a released mod's listener on every session hears its own", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const told: string[] = []
