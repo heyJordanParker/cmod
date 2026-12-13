@@ -1,4 +1,3 @@
-import type { Args, EngineInterface, EventResult, Frozen } from 'claude-code'
 import { notInstalled } from '../node_modules/@cmodjs/core/mod.js'
 import { registerCmodPlugin, type AddHook, type PluginOptions } from '../node_modules/@cmodjs/core/register.js'
 import { didNotAnswer } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
@@ -11,19 +10,6 @@ const partsDrawn = { plugin: 'cmod', key: 'partsDrawn' } as const
 const turnsDrawn = { plugin: 'cmod', key: 'turnsDrawn' } as const
 
 let drawnAgain: ((redrawn: PartsRedrawn) => Promise<void>) | undefined
-
-async function followParts<E extends Frozen<Args<'ui.render'>>>($: EngineInterface, eventInput: E, passOn: (passed: E) => Promise<EventResult<'ui.render'>>): Promise<EventResult<'ui.render'>> {
-  drawnAgain ??= async ({ isTurns }) => {
-    const { version } = await $.state.get(partsDrawn)
-    await $.state.set(partsDrawn, version + 1)
-    if (!isTurns) return
-    const turns = await $.state.get(turnsDrawn)
-    await $.state.set(turnsDrawn, turns.version + 1)
-  }
-  if (eventInput.component === 'TurnDuration') await $.state.get(turnsDrawn)
-  else await $.state.get(partsDrawn)
-  return passOn(eventInput)
-}
 
 async function redrawParts(redrawn: PartsRedrawn): Promise<void> {
   if (drawnAgain === undefined) throw new Error('no part cmod draws has rendered yet')
@@ -40,6 +26,17 @@ export function register(addHook: AddHook, options: PluginOptions): void {
     }
     return { ...built, cmod }
   })
-  addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'Spinner', 'TurnDuration', 'Pane'] }, followParts)
+  addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'Spinner', 'TurnDuration', 'Pane'] }, async ($, eventInput, passOn) => {
+    drawnAgain ??= async ({ isTurns }) => {
+      const { version } = await $.state.get(partsDrawn)
+      await $.state.set(partsDrawn, version + 1)
+      if (!isTurns) return
+      const turns = await $.state.get(turnsDrawn)
+      await $.state.set(turnsDrawn, turns.version + 1)
+    }
+    if (eventInput.component === 'TurnDuration') await $.state.get(turnsDrawn)
+    else await $.state.get(partsDrawn)
+    return passOn(eventInput)
+  })
   registerCmodPlugin(addHook, cmodPlugin, options, { redrawParts })
 }
