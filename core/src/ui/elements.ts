@@ -199,11 +199,15 @@ export const claudeCodeKinds = {
   vscode: ['Box', 'Text', 'Button', 'Input', 'Select', 'Svg', 'Link', 'Code', 'Markdown', 'Progress', 'Image'],
 } as const satisfies { readonly [Surface in RenderSurface]: readonly (keyof Elements[Surface])[] }
 
+const claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/
+
 export function forClaudeCode(given: ElementTable, surface: RenderSurface, open: (href: string, press: UiPressArgument) => void, facts: Partial<DrawnIn> = {}): ElementTable {
   const kinds: readonly string[] = claudeCodeKinds[surface]
   const table = Object.fromEntries(Object.entries(given).filter(([kind]) => kinds.includes(kind))) as unknown as ElementTable
   const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table as CompletedTable
-  const opening = (draw: (props: object) => RenderElement) => (props: Readonly<Record<string, unknown>>) => {
+  const opening = (draw: (props: object) => RenderElement) => (given: Readonly<Record<string, unknown>>) => {
+    const { hotkey, ...unkeyed } = given
+    const props = typeof hotkey === 'string' && claudeCodeHotkeys.test(hotkey) ? given : unkeyed
     const { href, ...rest } = props
     if (typeof href !== 'string') return draw(props)
     const { label, children } = rest

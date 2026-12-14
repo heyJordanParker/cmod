@@ -39,7 +39,7 @@ const sides = [
 
 const linkSchemes = /^(https?:|mailto:|file:)/i
 
-const hotkeys = /^[0-9a-z]$/
+const hotkeys = /^(?:[0-9a-z!-/:-@[-`{-~]|up|down|left|right|backspace|delete)$/
 
 const base64 = /^[A-Za-z0-9+/]*={0,2}$/
 

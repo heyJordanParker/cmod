@@ -41,6 +41,12 @@ test("a Button carries the number of the handler elementData kept for its onPres
   expect(pressed).toEqual(['next'])
 })
 
+test('a Button takes an arrow key, Backspace, Delete, or a punctuation mark as its browser hotkey, and refuses any other name', () => {
+  const { html } = drawn(Box({ children: ['up', 'down', 'left', 'right', 'backspace', 'delete', '/', 'enter', 'ctrl+k'].map((hotkey) => Button({ key: hotkey, label: hotkey, hotkey, onPress: () => undefined })) }))
+
+  expect([...html.matchAll(/data-hotkey="([^"]*)"/g)].map(([, hotkey]) => hotkey)).toEqual(['up', 'down', 'left', 'right', 'backspace', 'delete', '/'])
+})
+
 test('a Button that JSX draws with no children, as children: [], draws its label', () => {
   const html = htmlOf({ $cmodElement: 'Button', props: { variant: 'primary', key: 'ci/runs:open', label: 'Open', onPress: { $cmodHandler: 4 }, children: [] } }, unhighlighted)
 

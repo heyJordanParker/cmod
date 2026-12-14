@@ -42,6 +42,10 @@ export const styleInterface = 'cmod/Style'
 
 export const uiInterface = 'cmod/UI'
 
+export const computerViewsInterface = 'cmod/ComputerViews'
+
+export const computerPlace = 'computer:'
+
 export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'markdown', 'press', 'open', 'close'] as const
 
 export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close']
@@ -1610,7 +1614,24 @@ export function routeSessions({
     throw new RpcError(rpcCodes.notHeld, isRunning ? `Session ${session} runs here, but no cmod plugin of 7.0.0 or later in it reaches cmod serve, so its views show only in Claude Code. Run /reload-plugins in it to show them here.` : `No session ${session} runs on this computer, so it shows no UI.`)
   }
 
+  const computerUi = async (mod: string, method: string, args: readonly unknown[]) => {
+    const own = (await device()).id
+    const provider = (await providers.list(computerViewsInterface)).find((identity) => identity.mod === mod && (identity.device === undefined || identity.device.id === own))
+    if (provider === undefined) throw new RpcError(rpcCodes.notProvided, `No program of ${mod} draws a computer view on this computer.`)
+    const asked = (name: string, given: readonly unknown[]) => providers.call({ interface: computerViewsInterface, method: name, args: given, ...provider })
+    if (method === 'views') return asked('views', [])
+    if (method === 'draw') {
+      const [part, at] = args as readonly [{ readonly id: string }, { readonly columns: number; readonly surface: string }]
+      return asked('draw', [part.id, { columns: at.columns, surface: at.surface }])
+    }
+    if (method === 'press') return asked('press', args)
+    if (method === 'widgets' || method === 'pages') return []
+    if (method === 'markdown') throw new RpcError(rpcCodes.invalidParams, `${computerPlace}${mod} draws no conversation, so it styles no markdown.`)
+    return null
+  }
+
   const askedUi = async (session: string, method: string, args: readonly unknown[]) => {
+    if (session.startsWith(computerPlace)) return computerUi(session.slice(computerPlace.length), method, args)
     try {
       return await (await showing(session)).request(sessionActs.ui, { method, args: [session, ...args] })
     } catch (error) {
@@ -1642,6 +1663,7 @@ export function routeSessions({
   }
 
   const show = async (session: string, client: unknown, parts: unknown, options: unknown) => {
+    if (session.startsWith(computerPlace)) return null
     await showing(session)
     if (typeof client !== 'string' || client === '') throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the client that shows the parts, a name its app picks.`)
     if (!Array.isArray(parts) || !parts.every((each) => isObject(each) && typeof each['mod'] === 'string' && typeof each['id'] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${uiInterface}.show takes the parts it shows as { mod, id }[].`)
@@ -1771,6 +1793,26 @@ export function routeSessions({
     },
   })
 
+  let computerHeard: readonly Subscription[] = []
+  let hearingComputer = Promise.resolve()
+  const hearComputerViews = () =>
+    (hearingComputer = hearingComputer.then(async () => {
+      const own = (await device()).id
+      const listed = (await providers.list(computerViewsInterface)).filter((identity) => identity.device === undefined || identity.device.id === own)
+      const replaced = computerHeard
+      computerHeard = await Promise.all(
+        listed.flatMap((identity) => {
+          const session = `${computerPlace}${identity.mod}`
+          return [
+            providers.hear(listeningOf(computerViewsInterface, 'on', 'Redraw', [], undefined), identity, (payload) => interfaces.emit(uiInterface, 'Redraw', { ...(isObject(payload) ? payload : {}), mod: identity.mod, session }, [session])),
+            providers.hear(listeningOf(computerViewsInterface, 'on', 'Change', [], undefined), identity, () => interfaces.emit(uiInterface, 'Change', { session, part: 'views' }, [session])),
+          ]
+        }),
+      )
+      for (const each of replaced) each.remove()
+      for (const identity of listed) interfaces.emit(uiInterface, 'Change', { session: `${computerPlace}${identity.mod}`, part: 'views' }, [`${computerPlace}${identity.mod}`])
+    }))
+
   const toldNames = new Set<string>()
   const providersChanged: ChangedProviders = (name, from) =>
     void (async () => {
@@ -1781,6 +1823,7 @@ export function routeSessions({
         interfaces.emit(providersInterface, 'Change', { interface: each, device: at } satisfies ProvidersChange)
         onProvidersChange(each)
         if (each === sessionsInterface) void followTasksOn(at.id, from !== undefined).catch(report)
+        if (each === computerViewsInterface && from === undefined) void hearComputerViews().catch(report)
       }
     })().catch(report)
 

@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.5] - 2026-12-14
+
+### Added
+
+- A mod's service program draws computer views with `connect().views.add`, which the browser app shows under This computer with no Claude Code session running, such as an inbox read from a phone on the tailnet. Each app reaches them through `cmod/UI` at `computer:<mod>`.
+- The browser app opens any session or view with ⌘K or Ctrl+K, a list you filter by typing and pick with the arrow keys and Enter.
+- A `Button` in the browser takes an arrow key, Backspace, Delete, or a punctuation mark as its `hotkey`. Claude Code's terminal keeps taking only a digit, a letter, or a punctuation mark, and draws such a button with no hotkey.
+
 ## [20.18.4] - 2026-12-14
 
 ### Fixed

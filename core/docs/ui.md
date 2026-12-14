@@ -243,6 +243,34 @@ event Close { session, mod, id }
 - `Change` tells that a mod added or removed a widget, view, or page, and `Redraw` that a part of a mod may draw new data, after a state change the mod drew differently. A mod names only the parts whose drawing changed, at most once every 100 ms.
 - `Open` and `Close` tell that a mod opened or closed one of its views or pages itself, with `open()` or `close()` on it, from a press, a slash command, or a timer, as a VS Code extension's `reveal` asks the workbench to show its view. An app shows the part on `Open` and takes it away on `Close`. An app's own `open` and `close` tell neither. A view in Settings, and a request for Settings, tell `Open` of the cmod plugin's `settings` view. An `Open` the person asked for, from a slash command, a hotkey, or a press in Claude Code, carries `isAsked: true`, and so does the cmod plugin's own open of its History or Settings while a place hosts the session, as VS Code's `reveal` with focus brings a view's container forward.
 
+### Computer views: draw with no session
+
+A view belongs to a session, so it goes away when every session ends. A program a `program` job runs with `isService` outlives every session, so it draws computer views, which the browser app shows under This computer even when no Claude Code runs, such as an inbox read from a phone on the tailnet:
+
+```ts
+import { connect } from '@cmodjs/core/rpc.js'
+import { Box, Button, Text } from '@cmodjs/core/ui/elements.js'
+
+const connection = await connect()
+let count = 0
+const counter = connection.views.add({
+  id: 'counter',
+  title: 'Counter',
+  render: ({ columns }) => Box({ children: [Text({ children: `${count} presses` }), Button({ label: 'Press', onPress: () => void (count += 1) })] }),
+})
+```
+
+```ts
+type ComputerViews = { add(view: ComputerViewInit): ComputerView }
+type ComputerViewInit = { readonly id: string; readonly title: string; render(props: { readonly columns: number; readonly surface: Surface }): JSX.Element }
+type ComputerView = { readonly id: string; redraw(): void; remove(): void }
+```
+
+- `add` throws `a computer view needs an isService program, because a singleInstance program ends with the session that started it` in any other program. `cmod program` sets `CMOD_SERVICE=1` for the service's own copy, which `connect()` reads.
+- The program provides `cmod/ComputerViews` for its views, and each app reaches them through `cmod/UI` at the place `computer:<mod>`, as it reaches a session's views: `views`, `draw`, and `press`.
+- A press runs the handler and draws the view again. `redraw()` draws it again after a change the program makes itself, and `remove()` takes it away.
+- A handler stays pressable for the last two draws of its view, and an older one fails with `<mod>: that button drew before the last redraw. Press the one it shows now.`
+
 ### Herdr draws them through cmod/UI
 
 The Herdr app shows Claude Code in its terminals, and cmod's Herdr mod draws every mod's widgets, views, and pages beside them, so a mod writes no Herdr code. `cmod serve` places it in `mods/cmod/` of Herdr's home ([cmod serve](commands.md#cmod-serve)). It holds one WebSocket to `cmod serve`, at the address `serve.json` names, for as long as Herdr runs, and calls `cmod/UI` over it with `surface: 'herdr'` and `columns` its width in 8-pixel columns. A lost connection keeps the last drawing with a note above it and connects again after 0.5, 1, 2, 5, then every 10 seconds. Toasts and questions stay in Claude Code's own terminal, which Herdr shows.

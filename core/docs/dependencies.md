@@ -186,6 +186,7 @@ type Connection = {
   tell(name: string, event: string, payload: unknown): void
   ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
+  readonly views: ComputerViews
 }
 ```
 
@@ -197,6 +198,7 @@ type Connection = {
 - `call` and `listen` reach an interface without picking a provider: `cmod serve` answers `cmod/Sessions` and `cmod/UI` itself, sends any other interface to its one provider, on this computer or a device it reaches, and refuses when no program or several provide it. `providers` picks one.
 - `call` rejects with `<interface>.<method> passed its 30 s deadline` when the provider has not answered after 30 seconds, such as a provider on a device that went to sleep mid-call. It then sends `$/cancelRequest`, so the provider's handler sees its signal abort.
 - `close` ends the connection, and `cmod serve` drops the program's providers with it.
+- `views.add` draws a computer view, which the browser app shows with no session running ([ui.md](ui.md#computer-views-draw-with-no-session)).
 - A program that only provides prints no address, so its job's `ready()` rejects once it runs. Its mod waits with the job's `provider(name)` instead, which resolves with that program's provider of `name` once the program provides it ([jobs.md](jobs.md#program)).
 
 A `cmod/Sessions` provider answers every method its type in the cmod plugin's types file names. Each method on one session takes the session's id first. For a session the provider does not hold, the method throws `NotHeld`, imported from `rpc.js`, so cmod asks the next provider, as a VS Code `FileSystemProvider` throws `FileSystemError.FileNotFound`. Its message is `This provider holds no session <id>.`, which the caller reads when no provider holds the session. A `cmod/Board` provider names what it lacks as the second argument, as `new NotHeld(id, 'thread')`, whose message is `This provider holds no thread <id>.` Any other error ends the call with its message, and cmod asks no further provider:

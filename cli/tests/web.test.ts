@@ -552,6 +552,23 @@ test.concurrent("a burst of status Changes of another provider's session reads t
   expect(other.count('cmod/Sessions.session') - before).toBeLessThanOrEqual(2)
 })
 
+test.concurrent('the screen carries every running session and each of its views for quick open, idle sessions included', async () => {
+  const home = await homeWith({})
+  const other = anotherStore(home, ['r1', 'r2'])
+  await writeFiles(home, { [otherInstance]: other.instance })
+  const { base, serving } = await served(home)
+  const browser = await browsed(base, serving.printed)
+
+  const screen = await browser.showing('Idle 1', 'data-key="quick:r2:conversation"')
+  browser.close()
+  serving.child.kill()
+
+  expect([...screen.html.matchAll(/data-key="quick:([^"]+)"[^>]*>([^<]*)</g)].map(([, key, label]) => [key, label])).toEqual([
+    ['r1:conversation', 'build-box-1  app'],
+    ['r2:conversation', 'build-box-2  app'],
+  ])
+})
+
 test.concurrent("a running Change of another provider's session the list holds reads only that session, and drops its row once it no longer runs", async () => {
   const home = await homeWith({})
   const other = anotherStore(home, ['r1', 'r2'])
@@ -563,7 +580,7 @@ test.concurrent("a running Change of another provider's session the list holds r
   const from = other.received.length
 
   other.end('r1')
-  const dropped = await browser.showing('build-box-2')
+  const dropped = await browser.showing('data-key="open:r2"')
   browser.close()
   serving.child.kill()
 

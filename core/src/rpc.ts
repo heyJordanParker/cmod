@@ -2,7 +2,8 @@ import { serveSocketPath, storeFolder } from './records.js'
 import { bind, importsOnly } from './runtime/bound.js'
 import { connectServe } from './runtime/bun.js'
 import { cmodPluginName } from './runtime/dependencies.js'
-import { createProviders, interfaceListeners, interfaceMethods, programConnection, serveProviders, type Connection } from './runtime/interfaces.js'
+import { computerViews, type ComputerViews } from './runtime/computer.js'
+import { createProviders, interfaceListeners, interfaceMethods, programConnection, serveProviders, type Connection as ServeConnection } from './runtime/interfaces.js'
 import { RpcError, rpcCodes } from './runtime/rpc.js'
 import { messageOf } from './utils/text.js'
 
@@ -12,7 +13,9 @@ declare function setTimeout(run: () => void, ms: number): unknown
 
 declare function clearTimeout(timer: unknown): void
 
-export type { Connection }
+export type { ComputerView, ComputerViewInit, ComputerViewProps, ComputerViews } from './runtime/computer.js'
+
+export type Connection = ServeConnection & { readonly views: ComputerViews }
 
 export class NotHeld extends Error {
   constructor(id: string, kind = 'session') {
@@ -25,6 +28,8 @@ const modVariable = 'CMOD_MOD'
 const programVariable = 'CMOD_PROGRAM'
 
 const sessionVariable = 'CMOD_SESSION'
+
+const serviceVariable = 'CMOD_SERVICE'
 
 export async function connect(): Promise<Connection> {
   const mod = process.env[modVariable]
@@ -67,5 +72,5 @@ export async function connect(): Promise<Connection> {
   const provided = createProviders({ name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod}'s program reaches no ${method}.`)), changed: () => undefined, after, report })
   bind(importsOnly({ provide: (name, methods) => served.provide(name, methods), providers: (name) => provided.providers(name) as never }, `${mod}'s program`))
   await isConnected
-  return programConnection({ client, listeners, served, after })
+  return { ...programConnection({ client, listeners, served, after }), views: computerViews({ mod, isService: process.env[serviceVariable] === '1', provide: (name, methods) => served.provide(name, methods) }) }
 }

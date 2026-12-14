@@ -32,7 +32,8 @@ that file. For a command that prints nothing and only provides interfaces, it wr
 the pid and start time there once cmod serve says the copy provided one, and
 prints provided. The command gets CMOD_MOD, the
 mod's name, and CMOD_PROGRAM, the program's, which connect() from
-@cmodjs/core/rpc.js reads to provide interfaces, and CMOD_DATA and CMOD_CACHE,
+@cmodjs/core/rpc.js reads to provide interfaces, CMOD_SERVICE=1 when the
+holder is the program's service, which lets connect().views add computer views, and CMOD_DATA and CMOD_CACHE,
 the mod's data and cache folders, as an install step gets them. It touches its file in the lock
 every 5 seconds, so a session can tell a live holder from a killed one. Every
 other one prints the address in that file, then each new one it reads when

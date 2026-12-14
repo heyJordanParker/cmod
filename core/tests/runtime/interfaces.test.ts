@@ -13,6 +13,8 @@ import { program, type Program } from '../../src/jobs/program.js'
 import { testDevice } from '../../src/testing/fake-claude.js'
 import { memoryMail, retriesAtOnce, type Mailbox } from '../../src/testing/fake-serve.js'
 import { NotHeld } from '../../src/rpc.js'
+import { computerViews } from '../../src/runtime/computer.js'
+import { Box, Button, Text } from '../../src/ui/elements.js'
 
 declare function setTimeout(run: () => void, ms: number): unknown
 
@@ -355,6 +357,47 @@ test("a mod's session code that provides a name that is no interface name throws
   const tested = testMod(defineMod({ name: 'demo', setup: () => void provide('Platform' as never, {} as never) }))
 
   await expect(tested.start()).rejects.toThrow('Platform is no interface name, such as demo/Platform.')
+})
+
+test("a service program's computer view lists, draws, and presses through cmod/UI at computer:<mod> while no session runs, and its redraw reaches every app as a cmod/UI Redraw", async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('demo', { mod: 'demo', program: 'demo' })
+  const app = connect('browser')
+  let items = 0
+  computerViews({ mod: 'demo', isService: true, provide: (name, methods) => program.served.provide(name, methods) }).add({
+    id: 'items',
+    title: 'Items',
+    render: ({ columns }) => Box({ children: [Text({ children: `${items} items at ${columns} columns` }), Button({ key: 'add', label: 'Add', onPress: () => void (items += 1) })] }),
+  })
+  await program.client.request('$/providers', { interface: 'cmod/ComputerViews' })
+  const redraws: unknown[] = []
+  const heard = new Promise<void>((resolve) => {
+    app.listeners.listen(app.client, listeningOf(uiInterface, 'on', 'Redraw', ['computer:demo'], undefined), (payload) => {
+      redraws.push(payload)
+      resolve()
+    })
+  })
+  const ui = (method: string, ...args: unknown[]) => app.client.request(methodName(uiInterface, method), ['computer:demo', ...args])
+  const handlerOf = (tree: unknown) => (JSON.stringify(tree).match(/"\$cmodHandler":(\d+)/) ?? [])[1]
+
+  const views = await ui('views')
+  const before = await ui('draw', { mod: 'demo', id: 'items' }, { columns: 80, surface: 'browser' })
+  await ui('press', Number(handlerOf(before)), { surface: 'browser', key: 'add' })
+  await heard
+  const after = await ui('draw', { mod: 'demo', id: 'items' }, { columns: 80, surface: 'browser' })
+
+  expect(views).toEqual([{ mod: 'demo', id: 'items', title: 'Items' }])
+  expect(JSON.stringify(before)).toContain('0 items at 80 columns')
+  expect(JSON.stringify(after)).toContain('1 items at 80 columns')
+  expect(redraws).toEqual([{ id: 'items', mod: 'demo', session: 'computer:demo' }])
+  for (const each of [program, app]) await each.client.close()
+  serve.close()
+})
+
+test('a computer view added from a program that is not a service throws, because the program ends with the session that started it', () => {
+  const views = computerViews({ mod: 'demo', isService: false, provide: () => { throw new Error('nothing provides') } })
+
+  expect(() => views.add({ id: 'items', title: 'Items', render: () => Box({}) })).toThrow('a computer view needs an isService program, because a singleInstance program ends with the session that started it')
 })
 
 test('a program that provides through its connection to cmod serve answers a caller on another connection, tells it events, and leaves the list once its connection closes', async () => {

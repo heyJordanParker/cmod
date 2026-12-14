@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
-import { findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { computerPlace, computerViewsInterface, findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { highlighted } from './highlight.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
@@ -16,7 +16,7 @@ import { callSummary, messageOf } from '@cmodjs/core/src/utils/text.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { Running } from './running.js'
 import type { SessionServer } from './serve.js'
-import { appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
+import { appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type QuickEntry, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
 const idleSeconds = 30
@@ -46,6 +46,7 @@ type Agent = {
   summary: SessionData | undefined
   messages: SessionMessage[]
   readonly store?: ProviderIdentity
+  readonly computer?: string
   readFeedSoon?: () => void
   readSessionSoon?: () => void
 }
@@ -256,7 +257,12 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     return dialog === 'permission prompt' ? 'Wants permission to run a tool' : dialog === 'input needed' ? 'Asks you a question' : `Waits on ${dialog ?? 'you'} in its terminal`
   }
 
+  const computerRowOf = (agent: Agent, mod: string): AgentRow => {
+    const titles = unitsOf(agent)?.views.map(({ title }) => title) ?? []
+    return { id: agent.entry.session, title: mod, project: 'program', group: 'computer', reason: titles.length === 0 ? 'Views of this computer' : titles.join(' · '), at: '', isUnread: false }
+  }
   const rowOf = (agent: Agent): AgentRow => {
+    if (agent.computer !== undefined) return computerRowOf(agent, agent.computer)
     const { entry, summary } = agent
     const wait = waitOf(agent)
     const ended = lastTurnOf(agent)
@@ -443,22 +449,37 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
         const agent = at()
         if (agent !== undefined) act(stream, agent, 'abort', {})
       },
+      jump(place, tab) {
+        if (!agents.has(SessionId.parse(place))) return
+        stream.cursor = SessionId.parse(place)
+        stream.tab = tab
+        stream.focus = 'row'
+        stream.notice = undefined
+      },
     }
   }
 
+  const quickOf = (listed: readonly AgentRow[]): QuickEntry[] =>
+    listed.flatMap((row) => {
+      const agent = agents.get(SessionId.parse(row.id))
+      if (agent === undefined) return []
+      const views = (unitsOf(agent)?.views ?? []).map((unit) => ({ place: row.id, tab: unitKey(unit), label: `${row.title} › ${unit.title}` }))
+      return agent.computer === undefined ? [{ place: row.id, tab: conversationTab, label: `${row.title}  ${row.project}` }, ...views] : views
+    })
   const screenOf = (stream: Stream, on: On): Screen => {
     const listed = rows()
+    const quick = quickOf(listed)
     if (stream.cursor === undefined || !agents.has(stream.cursor)) stream.cursor = listed[0] === undefined ? undefined : SessionId.parse(listed[0].id)
     const agent = stream.cursor === undefined ? undefined : agents.get(stream.cursor)
     if (agent === undefined) {
       showIn(stream, undefined)
-      return { rows: listed, tab: stream.tab, isIdleOpen: stream.isIdleOpen, focus: stream.focus, sent: stream.sent, ...(stream.notice === undefined ? {} : { notice: stream.notice }) }
+      return { rows: listed, quick, tab: stream.tab, isIdleOpen: stream.isIdleOpen, focus: stream.focus, sent: stream.sent, ...(stream.notice === undefined ? {} : { notice: stream.notice }) }
     }
     const row = listed.find((each) => each.id === agent.entry.session) ?? rowOf(agent)
     const units = unitsOf(agent)
     const tabs = tabsOf(agent, units)
-    const shown = tabs.find((tab) => tab.key === stream.tab)
-    if (shown === undefined) stream.tab = conversationTab
+    const shown = tabs.find((tab) => tab.key === stream.tab) ?? (agent.computer === undefined ? undefined : tabs[0])
+    stream.tab = shown?.key ?? conversationTab
     showIn(stream, shown === undefined ? undefined : { session: agent.entry.session, unit: shown.unit })
     const drawn =shown === undefined ? undefined : drawnOf(agent.entry.session, shown.unit, columnsOf(stream))
     const drawing = drawn === undefined ? undefined : drawn.failure !== undefined ? ({ $cmodElement: 'Text', props: { color: 'error', children: `${shown?.label ?? 'It'} could not draw: ${drawn.failure}` } } satisfies ElementData) : drawn.value === undefined || drawn.value === null ? undefined : (forwarded(stream, drawn.value, agent.entry.session, on) as ElementData)
@@ -466,6 +487,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const contextPercent = agent.summary?.contextPercent
     return {
       rows: listed,
+      quick,
       cursor: agent.entry.session,
       tab: stream.tab,
       isIdleOpen: stream.isIdleOpen,
@@ -483,6 +505,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
         tabs: tabs.map(({ key, label, isClosable }) => ({ key, label, isClosable })),
         pages: units?.pages.filter((each) => openPages.get(agent.entry.session)?.has(unitKey(each)) !== true) ?? [],
         ...(drawing === undefined ? {} : { page: drawing }),
+        ...(agent.computer === undefined ? {} : { isComputer: true as const }),
       },
     }
   }
@@ -558,7 +581,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     for (const [session, feed] of feeds) if (!shown.has(session) || agents.get(session) !== feed.agent) dropFeed(session, feed)
     for (const session of shown) {
       const agent = agents.get(session)
-      if (agent === undefined || feeds.has(session)) continue
+      if (agent === undefined || agent.computer !== undefined || feeds.has(session)) continue
       const readFeedSoon = (agent.readFeedSoon ??= oneAtATime(`shows no new messages of ${session}`, () => readFeed(agent)))
       const subscription = hearSessions(agent.store, [session], feedChanges, readFeedSoon)
       feeds.set(session, { agent, subscription })
@@ -589,7 +612,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
 
   const summarizeSoon = oneAtATime('kept the models, colors, projects, and statuses it read last', async () => {
     const listed = new Map((await callOwn<SessionData[]>(sessionsInterface, 'sessions', [{ everyProject: true, running: true }])).map((summary) => [summary.id, summary]))
-    for (const agent of agents.values()) if (agent.store === undefined) agent.summary = listed.get(agent.entry.session)
+    for (const agent of agents.values()) if (agent.store === undefined && agent.computer === undefined) agent.summary = listed.get(agent.entry.session)
     redrawAll()
   })
 
@@ -599,7 +622,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const running = new Set<string>(entries.map((entry) => entry.session))
     let isChanged = false
     for (const [id, agent] of agents) {
-      if (running.has(id) || agent.store !== undefined) continue
+      if (running.has(id) || agent.store !== undefined || agent.computer !== undefined) continue
       forget(id)
       isChanged = true
     }
@@ -681,13 +704,25 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   const changedHere = ({ session, part }: SessionsChange) => {
     readRegistrySoon()
     const agent = agents.get(session)
-    if (part !== 'running' && agent !== undefined && agent.store === undefined) readSessionSoon(agent)
+    if (part !== 'running' && agent !== undefined && agent.store === undefined && agent.computer === undefined) readSessionSoon(agent)
   }
+  const followComputersSoon = oneAtATime('kept the computer views it listed last', async () => {
+    const mods = new Set((await sessions.providers.list(computerViewsInterface)).filter((identity) => identity.device === undefined).map(({ mod }) => mod))
+    if (watched === undefined) return
+    for (const [id, agent] of agents) if (agent.computer !== undefined && !mods.has(agent.computer)) forget(id)
+    for (const mod of mods) {
+      const session = SessionId.parse(`${computerPlace}${mod}`)
+      if (!agents.has(session)) agents.set(session, { entry: { session, cwd: '', title: mod }, summary: undefined, messages: [], computer: mod })
+    }
+    redrawAll()
+  })
   const startWatching = () => {
     if (watched !== undefined) return
     const local = hearSessions(undefined, [], listChanges, changedHere)
     const providers = listen(providersInterface, 'Change', followStoresSoon, { interface: sessionsInterface })
-    watched = [local, providers]
+    const computers = listen(providersInterface, 'Change', followComputersSoon, { interface: computerViewsInterface })
+    watched = [local, providers, computers]
+    void computers.ready.then(followComputersSoon)
     void local.ready.then(() => {
       readRegistry()
       summarizeSoon()
@@ -697,7 +732,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   const stopWatching = () => {
     for (const each of [...(watched ?? []), ...stores.values()]) each.remove()
     for (const [session, feed] of feeds) dropFeed(session, feed)
-    for (const [id, agent] of agents) if (agent.store !== undefined) forget(id)
+    for (const [id, agent] of agents) if (agent.store !== undefined || agent.computer !== undefined) forget(id)
     watched = undefined
     stores.clear()
   }

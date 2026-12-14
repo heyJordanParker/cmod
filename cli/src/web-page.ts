@@ -2,7 +2,7 @@
 
 import type { ElementData, HandlerData } from '@cmodjs/core/src/runtime/web.js'
 
-export type Group = 'needs' | 'replied' | 'working' | 'idle'
+export type Group = 'computer' | 'needs' | 'replied' | 'working' | 'idle'
 
 export type AgentRow = {
   readonly id: string
@@ -32,10 +32,14 @@ export type OpenAgent = {
   readonly tabs: readonly UnitTab[]
   readonly pages: readonly UiUnit[]
   readonly page?: ElementData
+  readonly isComputer?: true
 }
+
+export type QuickEntry = { readonly place: string; readonly tab: string; readonly label: string }
 
 export type Screen = {
   readonly rows: readonly AgentRow[]
+  readonly quick?: readonly QuickEntry[]
   readonly cursor?: string
   readonly open?: OpenAgent
   readonly tab: string
@@ -60,15 +64,16 @@ export type ScreenActions = {
   openPage(page: UiUnit): void
   prompt(text: string): void
   stop(): void
+  jump(place: string, tab: string): void
 }
 
 export const conversationTab = 'conversation'
 
 export const listColumns = 46
 
-const groupTitles: Readonly<Record<Group, string>> = { needs: 'Needs you', replied: 'Replied', working: 'Working', idle: 'Idle' }
+const groupTitles: Readonly<Record<Group, string>> = { computer: 'This computer', needs: 'Needs you', replied: 'Replied', working: 'Working', idle: 'Idle' }
 
-export const groupOrder: readonly Group[] = ['needs', 'replied', 'working', 'idle']
+export const groupOrder: readonly Group[] = ['computer', 'needs', 'replied', 'working', 'idle']
 
 type Children = ElementData | string | readonly (ElementData | string)[]
 
@@ -188,7 +193,12 @@ export function appScreen(screen: Screen, actions: ScreenActions, on: On): Eleme
     paddingX: 1,
     children: [Box({ flexDirection: 'column', flexGrow: 1, children: groups.length === 0 ? [Text({ dimColor: true, children: 'No Claude Code session runs now. Start one, and it shows here.' })] : groups }), keyBar],
   })
-  return Box({ flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on)] })
+  const quick = Box({
+    key: 'quick',
+    flexDirection: 'column',
+    children: (screen.quick ?? []).map((entry) => Button({ plain: true, key: `quick:${entry.place}:${entry.tab}`, label: entry.label, onPress: on(`quick:${entry.place}:${entry.tab}`, () => actions.jump(entry.place, entry.tab)) })),
+  })
+  return Box({ flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
 }
 
 function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: On): ElementData {
@@ -202,7 +212,7 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
     flexDirection: 'row',
     flexWrap: 'wrap',
     columnGap: 2,
-    children: [...tab(conversationTab, 'Conversation', false), ...open.tabs.flatMap((each) => tab(each.key, each.label, each.isClosable)), ...open.pages.map((page) => Button({ plain: true, key: `page:${page.mod}/${page.id}`, label: `+ ${page.title}`, dimColor: true, onPress: on(`page:${page.mod}/${page.id}`, () => actions.openPage(page)) }))],
+    children: [...(open.isComputer === true ? [] : tab(conversationTab, 'Conversation', false)), ...open.tabs.flatMap((each) => tab(each.key, each.label, each.isClosable)), ...open.pages.map((page) => Button({ plain: true, key: `page:${page.mod}/${page.id}`, label: `+ ${page.title}`, dimColor: true, onPress: on(`page:${page.mod}/${page.id}`, () => actions.openPage(page)) }))],
   })
   const feed = Box({
     key: `feed:${row.id}`,
@@ -234,15 +244,19 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
       tabs,
       screen.tab === conversationTab ? feed : page,
       ...notices.map((text) => Text({ color: 'warning', children: text })),
-      Box({
-        flexDirection: 'row',
-        columnGap: 1,
-        alignItems: 'flex-start',
-        children: [
-          Input({ key: `prompt:${row.id}:${screen.sent}`, rows: 3, placeholder: `Reply to ${row.title}`, submitLabel: 'send', ...(screen.focus === 'prompt' ? { autoFocus: true } : {}), onSubmit: on(`prompt:${row.id}:${screen.sent}`, ({ value }) => actions.prompt(value ?? '')) }),
-          ...(open.isWorking ? [Button({ key: 'stop', label: 'Stop', onPress: on('stop', actions.stop) })] : []),
-        ],
-      }),
+      ...(open.isComputer === true ? [] : [promptOf(row, open, screen, actions, on)]),
+    ],
+  })
+}
+
+function promptOf(row: AgentRow, open: OpenAgent, screen: Screen, actions: ScreenActions, on: On): ElementData {
+  return Box({
+    flexDirection: 'row',
+    columnGap: 1,
+    alignItems: 'flex-start',
+    children: [
+      Input({ key: `prompt:${row.id}:${screen.sent}`, rows: 3, placeholder: `Reply to ${row.title}`, submitLabel: 'send', ...(screen.focus === 'prompt' ? { autoFocus: true } : {}), onSubmit: on(`prompt:${row.id}:${screen.sent}`, ({ value }) => actions.prompt(value ?? '')) }),
+      ...(open.isWorking ? [Button({ key: 'stop', label: 'Stop', onPress: on('stop', actions.stop) })] : []),
     ],
   })
 }
@@ -260,6 +274,12 @@ html,body{height:100%}
 body{margin:0;background:var(--background);color:var(--text);font:13px/var(--row) ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 #status{position:fixed;right:1ch;bottom:calc(var(--row)/2);color:var(--inactive)}
 #status:empty{display:none}
+[data-key="quick"]{display:none}
+#quickopen{position:fixed;top:15vh;left:50%;transform:translateX(-50%);width:min(80ch,90vw);max-height:60vh;display:flex;flex-direction:column;background:var(--background);border:1px solid var(--promptBorder);padding:calc(var(--row)/2) 1ch;z-index:2}
+#quickopen input{font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--subtle);outline:none;padding-bottom:calc(var(--row)/4)}
+#quickopen ol{list-style:none;margin:0;padding:0;overflow:auto}
+#quickopen li{padding:0 1ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#quickopen li[aria-selected="true"]{background:var(--userMessageBackground)}
 #app{height:100vh;padding:calc(var(--row)/2) 0}
 #probe{position:absolute;visibility:hidden;white-space:pre}
 [data-key="list"]{overflow:auto;border-right:1px solid var(--subtle)}
@@ -500,8 +520,63 @@ function client(): void {
     const field = event.target
     if (field instanceof HTMLSelectElement) input(field, 'select', field.getAttribute('data-select'), { value: field.value })
   })
+  const namedKeys: Readonly<Partial<Record<string, string>>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Backspace: 'backspace', Delete: 'delete' }
+  const quickOpen = () => {
+    document.getElementById('quickopen')?.remove()
+    const entries = [...app.querySelectorAll<HTMLButtonElement>('[data-key="quick"] button')]
+    const box = document.createElement('div')
+    box.id = 'quickopen'
+    box.setAttribute('role', 'dialog')
+    const field = document.createElement('input')
+    field.placeholder = 'Go to a place or view'
+    const list = document.createElement('ol')
+    box.append(field, list)
+    document.body.append(box)
+    let shown: HTMLButtonElement[] = []
+    let at = 0
+    const draw = () => {
+      const words = field.value.toLowerCase().split(/\s+/).filter((word) => word !== '')
+      shown = entries.filter((entry) => words.every((word) => entry.textContent.toLowerCase().includes(word)))
+      at = Math.min(at, Math.max(shown.length - 1, 0))
+      list.replaceChildren(...shown.map((entry, index) => {
+        const item = document.createElement('li')
+        item.textContent = entry.textContent
+        item.setAttribute('aria-selected', String(index === at))
+        item.addEventListener('mousedown', (pressed) => {
+          pressed.preventDefault()
+          box.remove()
+          entry.click()
+        })
+        return item
+      }))
+    }
+    field.addEventListener('input', () => ((at = 0), draw()))
+    field.addEventListener('blur', () => box.remove())
+    field.addEventListener('keydown', (pressed) => {
+      if (pressed.key === 'Escape') {
+        box.remove()
+        return
+      }
+      if (pressed.key === 'ArrowDown' || pressed.key === 'ArrowUp') {
+        pressed.preventDefault()
+        at = Math.min(Math.max(at + (pressed.key === 'ArrowDown' ? 1 : -1), 0), Math.max(shown.length - 1, 0))
+        return draw()
+      }
+      if (pressed.key !== 'Enter') return
+      pressed.preventDefault()
+      const chosen = shown[at]
+      box.remove()
+      chosen?.click()
+    })
+    draw()
+    field.focus()
+  }
   document.addEventListener('keydown', (event) => {
     const focused = document.activeElement
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      return quickOpen()
+    }
     if (event.key === 'Escape' && isField(focused)) {
       event.preventDefault()
       focused.blur()
@@ -510,8 +585,8 @@ function client(): void {
       return
     }
     if (event.metaKey || event.ctrlKey || event.altKey || isField(focused)) return
-    const key = event.key.toLowerCase()
-    if (!/^[0-9a-z]$/.test(key)) return
+    const key = namedKeys[event.key] ?? (/^[A-Z]$/.test(event.key) ? event.key.toLowerCase() : event.key)
+    if (!/^(?:[0-9a-z!-/:-@[-`{-~]|up|down|left|right|backspace|delete)$/.test(key)) return
     const pressed = [...app.querySelectorAll<HTMLElement>('button[data-hotkey]')].findLast((each) => each.getAttribute('data-hotkey') === key)
     if (pressed === undefined) return
     event.preventDefault()
