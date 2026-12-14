@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.6] - 2026-12-14
+
+### Fixed
+
+- A cmod run with another home on the same computer, such as a mod's development home, no longer replaces the person's own cmod serve service. Each cmod store outside the account's home gets its own service name, and a session whose service name runs another store's service loads its own again.
+- A second cmod serve on the same cmod store exits and names the process that already serves it, also when the service manager starts it.
+
 ## [20.21.5] - 2026-12-14
 
 ### Fixed
