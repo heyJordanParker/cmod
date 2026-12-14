@@ -3057,7 +3057,7 @@ test("another session's message draws as one line: its agent as a badge, its tit
   await tested.lines(Prompt, message as never)
   await tested.settle()
 
-  expect(await tested.lines(Prompt, message as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
+  expect(await tested.lines(Prompt, message as never)).toEqual([' Independent orchestration audit  · The audit is written to 2026-11-29T2250Z.md.'])
 })
 
 test("a message cmod delivers draws as the same one line: the sender's agent as a badge, its title, and the message's first line", async () => {
@@ -3067,7 +3067,7 @@ test("a message cmod delivers draws as the same one line: the sender's agent as 
   await tested.lines(Prompt, mail as never)
   await tested.settle()
 
-  expect(await tested.lines(Prompt, mail as never)).toEqual([' cto  Independent orchestration audit · The audit is written to 2026-11-29T2250…'])
+  expect(await tested.lines(Prompt, mail as never)).toEqual([' Independent orchestration audit  · The audit is written to 2026-11-29T2250Z.md.'])
   expect(await tested.lines(Prompt, { ...mail, text: 'Message 17881: the deploy bounced' } as never)).toEqual(['Message 17881 · the deploy bounced'])
 })
 
@@ -3094,7 +3094,7 @@ test("a sender cmod finds no agent for draws with no badge, and the person's own
   await tested.lines(Prompt, message as never)
   await tested.settle()
 
-  expect(await tested.lines(Prompt, message as never)).toEqual(['Independent orchestration audit · Ready.'])
+  expect(await tested.lines(Prompt, message as never)).toEqual([' Independent orchestration audit  · Ready.'])
   expect((await tested.lines(Prompt, { text: 'Ship it', origin: { kind: 'composer' }, isExpanded: false } as never))[0]).toBe('UserMessage')
 })
 
@@ -3146,8 +3146,23 @@ test("a message's badge carries its agent's icon, and an icon name cmod does not
   await tested.lines(Prompt, from(auditor.title) as never)
   await tested.settle()
 
-  expect(await tested.lines(Prompt, from(auditor.title) as never)).toEqual([' ♛ cto  Independent orchestration audit · Ready.'])
-  expect(await tested.lines(Prompt, from('Worker') as never)).toEqual([' pstack:poteto-agent  Worker · Ready.'])
+  expect(await tested.lines(Prompt, from(auditor.title) as never)).toEqual([' ♛ Independent orchestration audit  · Ready.'])
+  expect(await tested.lines(Prompt, from('Worker') as never)).toEqual([' Worker  · Ready.'])
+})
+
+test("a message row draws its sender as one badge: the agent type's color and icon with the session's own title, or a neutral badge without a type", async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  const { agentType: _agentType, ...untyped } = auditor
+  tested.fakes.serve.sessions = () => [
+    { ...auditor, title: 'planner' },
+    { ...untyped, id: SessionId.parse('8e6bec5f-5eb4-4398-a2f7-f0c19ab73f84'), title: 'scribe' },
+  ]
+  const mail = (from: string) => ({ text: `Message 1 from ${from} (8e6bec5f): Ready.`, origin: { kind: 'plugin', name: 'cmod' }, isExpanded: false }) as const
+  await tested.lines(Prompt, mail('planner') as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, mail('planner') as never)).toEqual([' ♛ planner  · Ready.'])
+  expect(await tested.lines(Prompt, mail('scribe') as never)).toEqual([' scribe  · Ready.'])
 })
 
 test('a code span and a status pill copy back as written: their spaces are spaces, never no-break spaces', async () => {

@@ -63,10 +63,9 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
     return Text({ wrap: 'truncate-end', children: [badge, ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
   }
 
-  const row = (name: string, snippet: string) => {
-    const sender = senderOf(name)
-    const badge = sender === null ? [] : [agentBadge(sender), Text({ children: ' ' })]
-    return Text({ wrap: 'truncate-end', children: [...badge, Text({ bold: true, children: name }), ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
+  const row = (name: string, snippet: string, isSender = true) => {
+    const shown = isSender ? agentBadge(senderOf(name), name) : Text({ children: name })
+    return Text({ wrap: 'truncate-end', children: [shown, ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
   }
 
   mod.styles.add({
@@ -74,7 +73,10 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
     render: (_current, { text, origin, from, isExpanded, Default }) => {
       if (isExpanded) return Default({})
       const mail = origin.kind === 'plugin' && origin.name === cmodPluginName ? mailLine.exec(text) : null
-      if (mail !== null) return row(mail[2] ?? mail[3] ?? `Message ${mail[1] ?? ''}`, mail[4] ?? '')
+      if (mail !== null) {
+        const sender = mail[2] ?? mail[3]
+        return sender === undefined ? row(`Message ${mail[1] ?? ''}`, mail[4] ?? '', false) : row(sender, mail[4] ?? '')
+      }
       if (origin.kind === 'plugin' && origin.name !== cmodPluginName) return modRow(origin.name, snippetOf(text))
       if (from === undefined || !peerKinds.has(origin.kind)) return Default({})
       return row(from.name, snippetOf(text))
