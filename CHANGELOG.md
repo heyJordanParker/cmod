@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.13] - 2026-12-14
+
+### Changed
+
+- An index pass reads only the transcripts a change named, so a busy session with a thousand subagent transcripts costs `cmod serve` about half a millisecond per pass instead of 12 to 15.
+- `cmod serve`'s work log names its 15 busiest callers each minute, as `<caller> <method> <n>×`, so the cost of every session and program that calls it shows by name.
+- A call made while `cmod serve` restarts, for an update or after a crash, now waits and is answered, where it failed at once with `there is no socket`. launchd or the systemd user manager holds `serve.sock` across every restart, so every `cmod sessions` command and every session's cmod plugin connects to the same path. A mod's `program({ isService: true, socket })` gets the same restart with no gap.
+
+### Fixed
+
+- A view's or page's `open()` sent outside a press, such as from a tool, now waits until the cmod plugin has the request, even when another update was waiting to go out. It used to resolve before, so `fakes.ui.openPart` could not delay it.
+
 ## [20.18.12] - 2026-12-14
 
 ### Added
