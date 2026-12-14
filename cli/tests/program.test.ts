@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
 import { chmod, mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
@@ -26,6 +26,17 @@ async function serverHome(): Promise<string> {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/fake-server': fakeServer, 'bin/crash-server': crashServer })
   return home
+}
+
+function changedTo(folder: string, isDone: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (isDone()) return resolve()
+    const watcher = watch(folder, { recursive: true }, () => {
+      if (!isDone()) return
+      watcher.close()
+      resolve()
+    })
+  })
 }
 
 function serverLog(home: string): string[] {
@@ -422,14 +433,13 @@ async function versionedServerHome(install = '#!/bin/sh\n'): Promise<{ home: str
   return { home, root, instance: join(home, '.local/share/cmod/instances/demo/fake-server.json') }
 }
 
-test.concurrent('cmod program --service with no cmod serve counts the service as started within a few seconds of its instance file, never at the 15-second deadline', async () => {
+test.concurrent('cmod program --service with no cmod serve prints held once the service is loaded, and its holder writes the instance file', async () => {
   const home = await serviceHome()
 
   const { exitCode, stdout } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server', '--port', '0')
-  const heldAt = Date.now()
+  await changedTo(join(home, '.local/share/cmod/instances/demo'), () => existsSync(join(home, '.local/share/cmod/instances/demo/fake-server.json')))
 
   expect([exitCode, stdout]).toEqual([0, 'held\n'])
-  expect(heldAt - statSync(join(home, '.local/share/cmod/instances/demo/fake-server.json')).mtimeMs).toBeLessThan(5000)
 })
 
 test.concurrent("cmod program --service writes a launchd agent on macOS, which sends standard error to the service's log in the cmod store, and a systemd user service on Linux, that runs cmod program with the program's command, home, and a restart on every exit, loads it, and prints held once the service holds the lock", async () => {
@@ -560,44 +570,58 @@ test.concurrent("after Claude Code updates itself and deletes the version the se
   expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
 })
 
-test.concurrent('cmod program --service whose service holds nothing within 15 seconds removes the service and its record, and fails', async () => {
+test.concurrent('cmod program --service applies the service and prints held without waiting on its program, so no session removes a service every session shares', async () => {
   const home = await serviceHome()
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': '#!/bin/sh\necho "this cmod cannot start" >&2\nexit 1\n' })
 
-  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+  const { exitCode, stdout } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
 
-  expect(exitCode).toBe(1)
-  expect(stderr).toContain(`the ${label('demo')} service did not start fake-server within 15 seconds, so cmod removed it.`)
-  expect(existsSync(unitOf(home, 'demo'))).toBe(false)
-  expect(existsSync(join(servicesOf(home, 'demo'), 'fake-server.json'))).toBe(false)
-  expect(await isGone(join(home, '.config/systemd/user/default.target.wants', `${label('demo')}.service`))).toBe(true)
-  expect(serverIds(home, 'start')).toEqual([])
+  expect([exitCode, stdout, existsSync(unitOf(home, 'demo')), existsSync(join(servicesOf(home, 'demo'), 'fake-server.json'))]).toEqual([0, 'held\n', true, true])
 })
 
-test.concurrent.skipIf(!isMac)("cmod program --service on macOS whose program exits at once fails with an error that names the service's log, and the log, which the removal keeps, holds the program's standard error", async () => {
+test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed by its own holder at the fifth failed start within 60 seconds, keeping the log of the program's standard error, and the Log names that log", async () => {
   const home = await serviceHome()
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\necho boom >&2\nexit 1\n' })
 
-  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+  expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await changedTo(home, () => !existsSync(join(servicesOf(home, 'demo'), 'fake-server.json')) && !existsSync(unitOf(home, 'demo')))
 
-  expect(exitCode).toBe(1)
-  expect(stderr).toContain(`the ${label('demo')} service did not start fake-server within 15 seconds, so cmod removed it. ~/.local/share/cmod/services/demo/fake-server.log shows why.`)
-  expect(existsSync(unitOf(home, 'demo'))).toBe(false)
-  expect(readdirSync(servicesOf(home, 'demo'))).toEqual(['fake-server.log'])
   const logged = readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n')
   expect(new Set(logged.filter((line) => !line.startsWith('cmod program: ')))).toEqual(new Set(['boom']))
-  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it wrote no instance file and kept no holder within 15 seconds`])
+  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it failed to start 5 times within 60 seconds`])
+  expect((await cmod(home, 'log')).stdout).toContain('The fake-server service of demo failed to start 5 times within 60 seconds, so cmod removed it')
 })
 
-test.concurrent.skipIf(!isMac)('cmod program --service on macOS fails for a program that exits after 8 seconds at every restart, though a restarted holder holds the lock when the 15 seconds end', async () => {
+test.concurrent.skipIf(!isMac)('a service whose program exits after 8 seconds at every restart is removed by its holder at the fifth failed start, because a run under 10 seconds is a failed start', async () => {
   const home = await serviceHome()
   await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\nsleep 8\necho boom >&2\nexit 1\n' })
 
-  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+  expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await changedTo(home, () => !existsSync(unitOf(home, 'demo')))
 
-  expect(exitCode).toBe(1)
-  expect(stderr).toContain(`the ${label('demo')} service did not start fake-server within 15 seconds, so cmod removed it.`)
-  expect(existsSync(unitOf(home, 'demo'))).toBe(false)
+  expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label('demo')}: it failed to start 5 times within 60 seconds`)
+})
+
+test.concurrent.skipIf(!isMac)('a service whose program fails four times and then runs keeps its service', async () => {
+  const home = await serviceHome()
+  const runs = join(home, 'runs')
+  const instance = join(home, '.local/share/cmod/instances/demo/fake-server.json')
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': `#!/bin/sh\necho run >> ${runs}\nif [ "$(wc -l < ${runs})" -le 4 ]; then exit 1; fi\necho unix:/tmp/kept.sock\nexec tail -f /dev/null\n` })
+
+  expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await changedTo(home, () => existsSync(instance))
+
+  expect([existsSync(unitOf(home, 'demo')), readFileSync(instance, 'utf8').includes('unix:/tmp/kept.sock')]).toEqual([true, true])
+})
+
+test.concurrent.skipIf(!isMac)('cmod program --service keeps the service when its program restarts once while the session waits, because every session shares it and launchd keeps it alive', async () => {
+  const home = await serviceHome()
+  const ran = join(home, 'ran-once')
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': `#!/bin/sh\nif [ ! -e ${ran} ]; then touch ${ran}; sleep 8; exit 1; fi\nexec tail -f /dev/null\n` })
+
+  const { exitCode, stdout } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
+
+  expect([exitCode, stdout, existsSync(unitOf(home, 'demo'))]).toEqual([0, 'held\n', true])
 })
 
 test.concurrent("a holder whose service's log grew past 1 MiB keeps only the last whole lines of its last 512 KiB before it starts the program, so a program that fails at every restart never fills the disk", async () => {
@@ -679,6 +703,7 @@ test.concurrent("a service's program runs with the CMOD_DATA and CMOD_CACHE of t
   const loaded = serviceCalls(home).length
 
   expect(await cmodWith(home, moved, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await changedTo(home, () => serverLog(home).length === 2)
 
   expect(serverLog(home)).toEqual([`data ${home}/.local/share/cmod/data/demo`, `cache ${home}/caches/cmod/demo`])
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(moved.XDG_CACHE_HOME)

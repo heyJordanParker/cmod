@@ -183,14 +183,14 @@ export async function serve(): Promise<number> {
   const writeApps = () => writeAtomically(serveAppsPath(store), `${JSON.stringify({ url: apps.url, token: apps.token, ...(api === undefined ? {} : { api }) } satisfies ServeApps, null, 2)}\n`, { mode: 0o600 })
   await writeApps()
   const ending = new AbortController()
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort())
-  const stopParentCheck = whenParentEnds(() => ending.abort())
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
+  const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   let page: number | undefined
   let checking = Promise.resolve()
   const check = () =>
     void (checking = checking.then(async () => {
       if (ending.signal.aborted) return
-      if (await isNewerCmodInstalled()) return ending.abort()
+      if (await isNewerCmodInstalled()) return ending.abort('a newer cmod is installed')
       const preferences = parsePreferences(await readJson(preferencesPath(store)), preferencesPath(store))
       const isApiWanted = preferences.servesApi && preferences.servesTailnet
       if (isApiWanted && !served.isApiOn) {
@@ -231,6 +231,7 @@ export async function serve(): Promise<number> {
   try {
     if (!ending.signal.aborted) await new Promise<void>((resolve) => ending.signal.addEventListener('abort', () => resolve(), { once: true }))
     await checking
+    process.stderr.write(`cmod serve: ${new Date().toISOString()} exits, because ${String(ending.signal.reason)}\n`)
     return 0
   } finally {
     stopParentCheck()

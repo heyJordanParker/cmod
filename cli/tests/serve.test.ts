@@ -87,14 +87,24 @@ async function servedHome(status: object = {}, served?: string) {
   return { home, folder, client, act, nextHeard, heardAll, mailChanges, indexChanges, waitForOutput: serving.waitForOutput, stop, stopped: () => (stop(), serving.done), exited: serving.done }
 }
 
-test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and a newer cmod is in the cmod store, so its service starts the newer one', async () => {
+
+const withoutExitLine = (stderr: string) => stderr.replace(/^cmod serve: \S+ exits, because it got SIGTERM\n/m, '')
+
+test.concurrent('a running cmod serve exits 0 once cmod/Store tells that the plugins changed and a newer cmod is in the cmod store, so its service starts the newer one, and writes why it exited to its log', async () => {
   const { home, client, exited } = await servedHome()
   await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable, [`.local/share/cmod/bin/cmod/${Number(version.split('.')[0]) + 1}.0.0/cmod`]: cmodExecutable })
 
   await client.request('cmod/Store.changed', ['plugins'])
+  const { exitCode, stderr } = await exited
 
-  expect((await exited).exitCode).toBe(0)
-  expect(existsSync(join(home, '.local/share/cmod/serve.sock'))).toBe(false)
+  expect([exitCode, existsSync(join(home, '.local/share/cmod/serve.sock'))]).toEqual([0, false])
+  expect(stderr).toMatch(/cmod serve: \S+ exits, because a newer cmod is installed\n/)
+})
+
+test.concurrent('a cmod serve that gets SIGTERM writes that it exits because of it', async () => {
+  const { stopped } = await servedHome()
+
+  expect((await stopped()).stderr).toMatch(/cmod serve: \S+ exits, because it got SIGTERM\n/)
 })
 
 test.concurrent('a cmod the launcher just installed tells cmod/Store that the plugins changed, so every older cmod watch and cmod serve reads the newest cmod', async () => {
@@ -239,7 +249,7 @@ test.concurrent('cmod serve lists a session Claude Code records as waiting with 
   ])
   expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '1' })
   expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'running', waitingFor: undefined })
-  expect(stderr).toBe('')
+  expect(withoutExitLine(stderr)).toBe('')
 })
 
 test.concurrent('cmod serve tells one title Change and no status Change when the name Claude Code records for a running session changes', async () => {
@@ -258,7 +268,7 @@ test.concurrent('cmod serve tells one title Change and no status Change when the
     { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: '1' },
     { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '2' },
   ])
-  expect(stderr).toBe('')
+  expect(withoutExitLine(stderr)).toBe('')
 })
 
 test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names a cmod plugin from 7.0.0 calls, and refuses its listener on another session', async () => {

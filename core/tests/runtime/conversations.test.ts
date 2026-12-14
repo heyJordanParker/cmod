@@ -1670,7 +1670,7 @@ async function connected(serve: FakeServe, session: string, { project = '/work/a
   fake.fakes.process.spawn = () => printed('[]')
   configure(fake)
   const reported: string[] = []
-  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {} })
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => project, report: (_id, message, error) => void reported.push(`${message}: ${messageOf(error)}`), clear: () => {}, random: () => 1 })
   served.ready()
   await router.dispatch('classic.SessionStart', { session_id: session, source: 'startup' } as never, async () => ({}))
   await fake.settle()
@@ -1683,6 +1683,8 @@ const settled = async (...plugins: readonly { readonly fake: FakeClaude }[]) => 
 
 const typedPrompt = (text: string) => ({ uuid: `prompt-${text.replaceAll(' ', '-')}`, door: 'user', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text }] } })
 
+const retryDelays = new Set([1_000, 2_000, 4_000, 8_000, 16_000])
+
 async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { device: async () => testDevice }), configure: (fake: FakeClaude) => void = () => undefined) {
   let serve: FakeServe | undefined = first
   const retries: (() => void)[] = []
@@ -1692,8 +1694,8 @@ async function servedThroughRestarts(first: FakeServe = fakeServe(() => ({}), { 
       fake.fakes.http.fetch = (url, init) => (serve === undefined ? Promise.reject(new Error('connect ECONNREFUSED serve.sock')) : serve.fetch(url, init))
       fake.fakes.clock.after = (ms, run) => {
         let isCancelled = false
-        if (ms === 2000) retries.push(run)
-        else if (ms < 2000) void Promise.resolve().then(() => isCancelled || run())
+        if (retryDelays.has(ms)) retries.push(run)
+        else if (ms < 1000) void Promise.resolve().then(() => isCancelled || run())
         return { cancel: () => void (isCancelled = true) }
       }
     },

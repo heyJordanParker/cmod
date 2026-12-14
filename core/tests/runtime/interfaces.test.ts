@@ -731,8 +731,8 @@ test('a request made while cmod serve is down waits for it, and the cmod serve t
     if (routes === undefined) throw new Error('ECONNREFUSED')
     return fetchOf(() => routes)(url, init)
   }
-  const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: { after: (ms, run) => {
-    if (ms === 2000) {
+  const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, random: () => 1, clock: { after: (ms, run) => {
+    if (ms === 1000) {
       noticed()
       void cameBack.then(run)
     }
@@ -762,6 +762,27 @@ test('a request that waits for cmod serve fails at its 30 s deadline on the clie
   clock.pass(1)
 
   expect([early, await asked]).toEqual(['still waiting', 'demo/Echo.echo passed its 30 s deadline'])
+  await client.close()
+})
+
+test('a client that cannot reach cmod serve tries again after 1, 2, 4, 8, 16, then at most 30 s, each spread at random below its bound, so 30 sessions never connect at once', async () => {
+  const clock = manualClock()
+  const delays: number[] = []
+  let scheduled = () => undefined as void
+  const retries = { after: (ms: number, run: () => void) => (delays.push(ms), scheduled(), clock.after(ms, run)) }
+  const nextRetry = () => new Promise<void>((resolve) => (scheduled = resolve))
+  const refusing: HttpFetch = async () => ({ status: 503, text: 'restarting' })
+  let retry = nextRetry()
+  const client = connectRpc({ call: addressCall(refusing, 'unix:/store/serve.sock'), handle: async () => null, clock: retries, fetchClock: manualClock(), keepsConnecting: true, random: () => 1 })
+
+  for (let tries = 0; tries < 7; tries += 1) {
+    await retry
+    retry = nextRetry()
+    clock.pass(delays.at(-1) ?? 0)
+  }
+  await retry
+
+  expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000])
   await client.close()
 })
 

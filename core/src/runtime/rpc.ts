@@ -432,6 +432,8 @@ export type RpcClient = Pick<Peer, 'request' | 'notify'> & {
   close(): Promise<void>
 }
 
+const longestRetryMs = 30_000
+
 export function connectRpc({
   call,
   handle,
@@ -440,7 +442,8 @@ export function connectRpc({
   onLost,
   clock,
   fetchClock = wallClock,
-  retryMs = 2000,
+  retryMs = 1000,
+  random = Math.random,
   keepsConnecting = false,
   pollWaitMs,
 }: {
@@ -453,6 +456,7 @@ export function connectRpc({
   readonly clock: RpcClock
   readonly fetchClock?: RpcClock
   readonly retryMs?: number
+  readonly random?: () => number
   readonly keepsConnecting?: boolean
 }): RpcClient {
   type Link = { readonly id: string; readonly peer: Peer; lastAsked: RpcId | undefined; readonly undelivered: Set<RpcId>; part: string }
@@ -525,12 +529,13 @@ export function connectRpc({
 
   let hasConnected = false
   let isRetrying = false
+  let failedConnects = 0
   const waiting = new Set<{ resolve(link: Link): void; reject(error: Error): void }>()
 
   const reconnect = () => {
     if (isClosed || isRetrying || !(keepsConnecting || hasConnected)) return
     isRetrying = true
-    clock.after(retryMs, () => {
+    clock.after(random() * Math.min(longestRetryMs, retryMs * 2 ** failedConnects), () => {
       isRetrying = false
       void Promise.allSettled([connecting]).then(() => {
         if (!isClosed && current === undefined) void connection().catch(() => undefined)
@@ -560,6 +565,7 @@ export function connectRpc({
       }
       current = link
       hasConnected = true
+      failedConnects = 0
       void pollLoop(link)
       void (async () => onConnect?.(client))().catch((error: unknown) => onError?.(error))
       for (const each of waiting) each.resolve(link)
@@ -567,6 +573,7 @@ export function connectRpc({
     } catch (error) {
       onError?.(error)
       reconnect()
+      failedConnects += 1
       throw new RpcUnreached(error instanceof Error ? error.message : String(error), { cause: error })
     }
   }

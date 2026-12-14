@@ -1,24 +1,25 @@
+import { spawn as spawnDetached } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, open, readdir, rm, utimes } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as after } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { developmentProgramPath, instancePath, interfaceName, processTypes, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
+import { countedLog, developmentProgramPath, instancePath, interfaceName, logEntriesOf, logFolder, processTypes, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
 import { connectServe, hearServe, tellServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, methodName, programsInterface, providerActs, storeInterface, type ProgramsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { ifMissing, readJson, writeAtomically } from '../files.js'
+import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.js'
 import { observe, type Observer } from '../observer.js'
 import { readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { removeService, serviceNames, startService } from '../service.js'
-import { isHolding, lockHolder, modLock, startTime, takeLock } from '../store.js'
+import { modLock, startTime, takeLock } from '../store.js'
 import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 
 export const summary = "Run one copy of a mod's program for every session."
 
-export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service] -- <command…>
+export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service [--reason <text>]] -- <command…>
 
 ${summary}
 
@@ -69,17 +70,23 @@ its updates keep, such as ~/.local/bin/claude, and each --env variable, and
 cmod records it in services/<mod>/<program>.json. On macOS the service writes
 its standard error to services/<mod>/<program>.log, which each holder cuts to
 the last whole lines of its last 512 KiB once it passes 1 MiB, and Linux keeps
-it in the journal. Holding the mod's lock in the cmod store, it loads the
-service when it is new, changed, or not loaded, waits up to 15 seconds for the
-program to start, prints held, and exits 0. A program has started once it
-printed its address, or once its connection to cmod serve provided an
-interface. A service whose program did neither by then, and whose lock no
-holder holds, is removed as cmod remove does, and it fails. When the computer does not take the service,
+it in the journal. Holding the mod's lock in the cmod store only while it
+writes and loads, it writes the service when it is new or changed, loads it when it
+is not loaded, prints held, and exits 0, so every session applies the same service
+and none removes one that starts slowly. The session then follows the instance
+file. The service's own holder judges the program: a run that exits before it
+printed its address or provided an interface, or within 10 seconds of its start,
+is a failed start, which it records in instances/<mod>/<program>.starts. At the
+5th failed start within 60 seconds, the holder writes a failure to the Log and
+removes the service as cmod remove does, keeping the log. When the computer does not take the service,
 it deletes the service's file and record and runs as --no-wait does. When the
 computer took the service and could not start it, it stops, disables, and
 deletes the service and its record, as cmod remove does, and fails with the
 error. Both failures keep the log and name it, or the journalctl command on
 Linux.
+
+With --remove-service and --reason <text>, the removal line in the service's log
+gives that reason, and the log stays.
 
 With --web-app, which a session passes for a program job with isWebApp, the
 holder puts the copy on your tailnet while servesTailnet in preferences.json
@@ -107,7 +114,11 @@ const checkMs = 5000
 
 const tailscaleCheckMs = 60_000
 
-const serviceStartMs = 15_000
+const failedRunMs = 10_000
+
+const failedStartsWindowMs = 60_000
+
+const failedStartsMax = 5
 
 const logBytes = 1_048_576
 
@@ -125,6 +136,7 @@ export async function run(argv: string[]): Promise<number> {
       service: { type: 'boolean', default: false },
       env: { type: 'string', multiple: true, default: [] },
       'remove-service': { type: 'boolean', default: false },
+      reason: { type: 'string' },
       'web-app': { type: 'boolean', default: false },
       provides: { type: 'string', multiple: true, default: [] },
       'process-type': { type: 'string' },
@@ -142,7 +154,7 @@ export async function run(argv: string[]): Promise<number> {
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
-      await removeService(mod, basename(executable), { reason: 'cmod program --remove-service, as the mod no longer declares it' })
+      await removeService(mod, basename(executable), { reason: values.reason ?? 'cmod program --remove-service, as the mod no longer declares it', keepsLog: values.reason !== undefined })
     } finally {
       await lock[Symbol.asyncDispose]()
     }
@@ -153,18 +165,10 @@ export async function run(argv: string[]): Promise<number> {
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
     const lock = await takeLock(modLock(mod))
-    try {
-      const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined)
-      if (service !== undefined) {
-        if (!(await isStartedWithin(file, serviceStartMs))) {
-          await removeService(mod, basename(executable), { keepsLog: true, reason: `it wrote no instance file and kept no holder within ${serviceStartMs / 1000} seconds` })
-          throw new Error(`the ${service.label} service did not start ${executable} within ${serviceStartMs / 1000} seconds, so cmod removed it. ${service.status} shows why.`)
-        }
-        process.stdout.write('held\n')
-        return 0
-      }
-    } finally {
-      await lock[Symbol.asyncDispose]()
+    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined).finally(() => lock[Symbol.asyncDispose]())
+    if (service !== undefined) {
+      process.stdout.write('held\n')
+      return 0
     }
   }
   if (values['no-wait'] && development === undefined && (await serviceNames(mod)).includes(basename(executable))) {
@@ -236,6 +240,9 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   const tailnet = isWebApp ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
+  const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
+  const startedAtMs = Date.now()
+  const run = { isReady: false }
   const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit' })
   const stopping = () => {
     child.kill('SIGTERM')
@@ -259,6 +266,7 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const started = await startTime(child.pid)
     let recorded: Promise<void> = Promise.resolve()
     const record = (instance: ProgramInstance) => (recorded = recorded.then(async () => {
+      run.isReady = true
       await writeAtomically(file, `${JSON.stringify(instance)}\n`)
       await tellPrograms(change)
     }))
@@ -287,6 +295,7 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const code = await child.exited
     asking.abort()
     await provided
+    if (isService && !ending.aborted) await judgeRun(mod, file, log, executable, !run.isReady || Date.now() - startedAtMs < failedRunMs)
     return ending.aborted ? 0 : code
   } catch (error) {
     stopping()
@@ -303,6 +312,25 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   }
 }
 
+async function judgeRun(mod: string, file: string, log: string, executable: string, isFailed: boolean): Promise<void> {
+  const starts = `${file.slice(0, -'.json'.length)}.starts`
+  if (!isFailed) {
+    await rm(starts, { force: true })
+    return
+  }
+  const now = Date.now()
+  const recent = [...((await readText(starts)) ?? '').split('\n').flatMap((line) => (/^\d+$/.test(line) ? [Number(line)] : [])).filter((at) => now - at < failedStartsWindowMs), now]
+  await writeAtomically(starts, `${recent.join('\n')}\n`)
+  if (recent.length < failedStartsMax) return
+  await rm(starts, { force: true })
+  const program = basename(executable)
+  const reason = `it failed to start ${failedStartsMax} times within ${failedStartsWindowMs / 1000} seconds`
+  const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
+  const entry = { mod, id: `service:${program}`, level: 'error' as const, message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times within ${failedStartsWindowMs / 1000} seconds, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() }
+  await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
+  spawnDetached(join(programsFolder(), 'cmod'), ['program', mod, '--remove-service', '--reason', reason, '--', executable], { detached: true, stdio: 'ignore' }).unref()
+}
+
 async function forget(file: string, change: ProgramsChange): Promise<void> {
   await rm(file, { force: true })
   await tellPrograms(change)
@@ -314,43 +342,6 @@ async function tellPrograms({ mod, program }: ProgramsChange): Promise<void> {
 
 function followInstance(file: string, hinted: readonly string[], changed: () => void): Observer {
   return observe({ folders: () => hinted, isRecursive: false, list: async () => [file], onChange: changed, report: (error) => void process.stderr.write(`cmod program: missed a change of ${file}: ${messageOf(error)}\n`) })
-}
-
-async function isStartedWithin(file: string, ms: number): Promise<boolean> {
-  const lock = `${file}.lock`
-  const deadline = AbortSignal.timeout(ms)
-  let isDue = true
-  let wake = () => undefined as void
-  let firstHolder: string | undefined
-  const instance = observe({
-    folders: () => [],
-    isRecursive: false,
-    list: async () => [file, ...(await readdir(lock).catch(ifMissing([] as string[]))).map((holder) => join(lock, holder))],
-    onChange: () => {
-      isDue = true
-      wake()
-    },
-    report: (error) => void process.stderr.write(`cmod program: missed a change of ${file}: ${messageOf(error)}\n`),
-  })
-  await instance.look()
-  const isRecorded = async () => {
-    const recorded = (await readJson(file)) as ProgramInstance | undefined
-    return recorded !== undefined && (await isHolding(recorded.pid, recorded.started))
-  }
-  try {
-    while (!deadline.aborted) {
-      if (!isDue) await new Promise<void>((resolve) => {
-        wake = resolve
-        deadline.addEventListener('abort', () => resolve(), { once: true })
-      })
-      isDue = false
-      if (await isRecorded()) return true
-      firstHolder ??= await lockHolder(lock)
-    }
-    return (await isRecorded()) || (firstHolder !== undefined && (await lockHolder(lock)) === firstHolder)
-  } finally {
-    instance.close()
-  }
 }
 
 async function isProvidedOnServe(mod: string, program: string, signal: AbortSignal): Promise<boolean> {

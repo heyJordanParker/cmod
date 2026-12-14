@@ -451,20 +451,19 @@ test("a holder that waits for its copy's first provide asks cmod serve again onc
   expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ pid: later.pid, started: await startTime(later.pid) })
 })
 
-test("cmod program --service of a program that only connect()s and provides writes its instance record once it provides, with its pid and start time and no address, and prints held once it provides, so it holds the mod's lock no longer", async () => {
+test("cmod program --service of a program that only connect()s and provides prints held without waiting on it, and the service's holder writes its instance record once it provides, with its pid and start time and no address", async () => {
   const home = await servedHome()
   const { connected } = await writeLaterProvider(home)
   const record = join(home, '.local/share/cmod/instances/demo/later-provider.json')
-  const started = startCmod(home, 'program', 'demo', '--service', '--', 'later-provider')
+  const instanceChanged = await serveChanges(home).listen('cmod/Programs', { mod: 'demo', program: 'later-provider' })
 
+  const held = await cmod(home, 'program', 'demo', '--service', '--', 'later-provider')
   const later = await connected
   const isRecordedBeforeProvide = existsSync(record)
-  const hasExitedBeforeProvide = started.child.exitCode !== null
   later.provide()
-  const held = await started.done
+  while (!existsSync(record)) await instanceChanged()
 
-  expect([isRecordedBeforeProvide, hasExitedBeforeProvide]).toEqual([false, false])
-  expect([held.exitCode, held.stdout, held.stderr]).toEqual([0, 'held\n', ''])
+  expect([held.exitCode, held.stdout, held.stderr, isRecordedBeforeProvide]).toEqual([0, 'held\n', '', false])
   expect(JSON.parse(readFileSync(record, 'utf8'))).toEqual({ pid: later.pid, started: await startTime(later.pid) })
 })
 
@@ -499,9 +498,10 @@ test("a build of a linked checkout that changes the program of a service that on
     'cli/package.json': JSON.stringify({ name: 'linked-provider', cmod: { build: `mkdir -p dist && cp "$HOME/provider-build" dist/linked-provider-${process.platform}-${process.arch}`, output: 'dist' } }),
   })
   expect((await cmod(home, 'link', checkout)).exitCode).toBe(0)
-  expect(await cmod(home, 'program', 'demo', '--service', '--', 'linked-provider')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
-  const first = recorded()?.pid
   const instanceChanged = await serveChanges(home).listen('cmod/Programs', { mod: 'demo', program: 'linked-provider' })
+  expect(await cmod(home, 'program', 'demo', '--service', '--', 'linked-provider')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  while (recorded() === undefined) await instanceChanged()
+  const first = recorded()?.pid
 
   await writeFiles(home, { 'provider-build': buildOf('second.ts') })
   expect((await cmod(home, 'link', checkout)).exitCode).toBe(0)
@@ -515,16 +515,17 @@ test("a build of a linked checkout that changes the program of a service that on
   expect(await echo?.echo('ping')).toBe('second ping')
 })
 
-test('cmod program --service of a program that prints its address and provides nothing prints held once its address is in the instance file, which holds its address, pid, and start time and nothing else', async () => {
+test("cmod program --service of a program that prints its address and provides nothing prints held, and the service's holder writes an instance file that holds its address, pid, and start time and nothing else", async () => {
   const home = await servedHome()
   await writeServicePrograms(home, { 'address-server': '#!/bin/sh\necho "unix:$HOME/$$.sock"\nexec sleep 600\n' })
-  const startedAt = Date.now()
+  const record = join(home, '.local/share/cmod/instances/demo/address-server.json')
+  const instanceChanged = await serveChanges(home).listen('cmod/Programs', { mod: 'demo', program: 'address-server' })
 
   const held = await cmod(home, 'program', 'demo', '--service', '--', 'address-server')
-  const instance = JSON.parse(readFileSync(join(home, '.local/share/cmod/instances/demo/address-server.json'), 'utf8')) as ProgramInstance
+  while (!existsSync(record)) await instanceChanged()
+  const instance = JSON.parse(readFileSync(record, 'utf8')) as ProgramInstance
 
   expect([held.exitCode, held.stdout]).toEqual([0, 'held\n'])
-  expect(Date.now() - startedAt).toBeLessThan(15_000)
   expect(instance).toEqual({ address: `unix:${home}/${instance.pid}.sock`, pid: instance.pid, started: await startTime(instance.pid) })
 })
 

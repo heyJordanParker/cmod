@@ -158,6 +158,7 @@ export function serveConversations({
   report,
   clear,
   keepsConnecting = true,
+  random,
   sessionCode = () => [],
   provider,
   tell: toldBy,
@@ -170,6 +171,7 @@ export function serveConversations({
   readonly report: (id: string, message: string, error: unknown) => void
   readonly clear: (id: string) => void
   readonly keepsConnecting?: boolean
+  readonly random?: () => number
   readonly sessionCode?: (name: string) => readonly string[]
   readonly provider?: ProviderIdentity
   readonly tell?: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
@@ -564,6 +566,7 @@ export function serveConversations({
       },
       clock: claude.clock,
       keepsConnecting,
+      ...(random === undefined ? {} : { random }),
     }),
   }
   held.followProviders(local.client)

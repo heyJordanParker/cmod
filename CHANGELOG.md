@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.2] - 2026-12-14
+
+### Fixed
+
+- A mod's service, `cmod serve` included, is no longer removed by a session whose start found its program restarting. A session now applies the service and goes on, and the service's own holder removes a service only when its program fails to start 5 times within 60 seconds, a run that exits before it is ready or within 10 seconds counting as a failed start, and writes that failure to the Log. One session's 15-second wait removed the `cmod serve` every session shares 26 times in 19 minutes, and every session lost cmod serve each time.
+- A session that loses `cmod serve` tries again after 1, 2, 4, 8, 16, then at most 30 seconds, each at a random point below that bound, so 30 sessions no longer reconnect together every 2 seconds.
+- `cmod serve` writes why it exits, a signal, a newer cmod, or its parent ending, to its log.
+
 ## [20.18.1] - 2026-12-14
 
 ### Fixed
