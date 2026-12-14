@@ -313,6 +313,7 @@ export const cmodPlugin = defineMod({
     let isLinkedCheckDue = false
     let linkedWait: Timer | undefined
     let isReloadDue = false
+    let isPressed = false
     let reloadWait: Timer | undefined
     const reloadAfter = (ms: number, readsRecord = false) => {
       reloadWait?.stop()
@@ -329,12 +330,18 @@ export const cmodPlugin = defineMod({
       reloading = reloading
         .then(async () => {
           if (!isReloadDue || isWorking) return
-          if (readsRecord && (await isBusyByRecord().catch((error: unknown) => (claude.ui.warn('reload:status', `cmod: read no status of this session, so Reload runs now: ${messageOf(error)}`), false)))) {
+          const isBusy = readsRecord ? await isBusyByRecord().catch((error: unknown) => (claude.ui.warn('reload:status', `cmod: read no status of this session, so Reload waits for the next idle check: ${messageOf(error)}`), undefined)) : false
+          if (isBusy === undefined && !isPressed) {
+            isReloadDue = false
+            return waitForIdle()
+          }
+          if (isBusy) {
             isWorking = true
             offer('Reloads when this turn ends.', false)
             return
           }
           isReloadDue = false
+          isPressed = false
           await reload()
         })
         .catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true }))
@@ -382,6 +389,7 @@ export const cmodPlugin = defineMod({
     }
     const pressReload = () => {
       isReloadDue = true
+      isPressed = true
       if (isWorking) offer('Reloads when this turn ends.', false)
       reloadAfter(1, true)
     }

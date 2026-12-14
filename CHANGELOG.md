@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.7] - 2026-12-15
+
+### Fixed
+
+- A widget whose draw its mod did not answer in time keeps its last drawing and draws its new state at the next frame. It kept the old drawing until the mod changed it again, so a progress row could stay empty.
+- An idle session that cannot read its status from cmod serve waits for the next idle check instead of reloading its plugins at once. A pressed Reload still runs at once.
+- `settle` in the test kit waits until the cmod plugin heard each widget, view, and page whose drawing a state change changed.
+
 ## [20.21.6] - 2026-12-14
 
 ### Fixed
