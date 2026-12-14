@@ -234,7 +234,11 @@ test("cmod sessions release records the end reason release with the caller once 
   })
   await plugin.request('$/registerSession', { session: 'owned', project: home, cwd: join(home, 'work') })
   await plugin.request('$/status', { session: 'owned', status: 'busy' })
-  const stopped = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
+  const changes = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
+  const stopped = async (): Promise<void> => {
+    await changes()
+    if ((endOf(home, 'owned') as { readonly endReason: string | null }).endReason === null) return stopped()
+  }
 
   await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'planner' }, 'sessions', 'release', 'owned')
   const before = endOf(home, 'owned')
