@@ -182,11 +182,18 @@ connect(): Promise<Connection>
 
 type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
-  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: { readonly matcher?: Readonly<Record<string, unknown>> }): Subscription
+  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: ConnectionListen): Subscription
   tell(name: string, event: string, payload: unknown): void
   ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
   readonly views: ComputerViews
+}
+
+type ConnectionListen = {
+  readonly matcher?: Readonly<Record<string, unknown>>
+  readonly initial?: Readonly<Record<string, unknown>>
+  readonly onMissed?: () => unknown
+  readonly onSynced?: () => unknown
 }
 ```
 
@@ -198,6 +205,8 @@ type Connection = {
 - `call` and `listen` reach an interface without picking a provider: `cmod serve` answers `cmod/Sessions` and `cmod/UI` itself, sends any other interface to its one provider, on this computer or a device it reaches, and refuses when no program or several provide it. `providers` picks one.
 - `call` rejects with `<interface>.<method> passed its 30 s deadline` when the provider has not answered after 30 seconds, such as a provider on a device that went to sleep mid-call. It then sends `$/cancelRequest`, so the provider's handler sees its signal abort.
 - `options.matcher` is the matcher an `onChange` takes, and `cmod serve` tells the listener only the payloads it matches. A `cmod/Sessions` listener whose matcher names parts gets each `Change`'s payload, `data` or `status`, so it applies each `Change` with no read of the session ([session.md](session.md), the `Change` paragraph).
+- `options.initial` asks for the listener's starting set in its own stream, as a Kubernetes watch with `sendInitialEvents` does. For `cmod/Sessions` it is the scope a `sessions()` call takes, such as `{ running: true, everyProject: true }`: `cmod serve` tells a `running` `Change` with `data` for each session that scope lists, then calls `onSynced`, then tells every later `Change`, including each that came while it read the list, so no `Change` falls between the list and the listen and the newest one is applied last. The starting set goes to that listener alone.
+- When `connect` reaches a new `cmod serve`, or one that dropped the `Change`s since the listener's last one past the 500 it keeps, a listener with `initial` gets `onMissed`, then its starting set again, then `onSynced`: it starts a fresh set in `onMissed` and drops each session the fresh set lacks in `onSynced`. A listener without `initial` hears only what `cmod serve` still keeps.
 - `close` ends the connection, and `cmod serve` drops the program's providers with it.
 - `views.add` draws a computer view, which the browser app shows with no session running ([ui.md](ui.md#computer-views-draw-with-no-session)).
 - A program that only provides prints no address, so its job's `ready()` rejects once it runs. Its mod waits with the job's `provider(name)` instead, which resolves with that program's provider of `name` once the program provides it ([jobs.md](jobs.md#program)).

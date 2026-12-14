@@ -3,7 +3,7 @@ import { bind, importsOnly } from './runtime/bound.js'
 import { connectServe } from './runtime/bun.js'
 import { cmodPluginName } from './runtime/dependencies.js'
 import { computerViews, type ComputerViews } from './runtime/computer.js'
-import { createProviders, interfaceListeners, interfaceMethods, programConnection, serveProviders, type Connection as ServeConnection } from './runtime/interfaces.js'
+import { createProviders, interfaceListeners, interfaceMethods, programConnection, serveProviders, type Connection as ServeConnection, type ConnectionListen } from './runtime/interfaces.js'
 import { RpcError, rpcCodes } from './runtime/rpc.js'
 import { messageOf } from './utils/text.js'
 
@@ -16,6 +16,8 @@ declare function clearTimeout(timer: unknown): void
 export type { ComputerView, ComputerViewInit, ComputerViewProps, ComputerViews } from './runtime/computer.js'
 
 export type Connection = ServeConnection & { readonly views: ComputerViews }
+
+export type { ConnectionListen }
 
 export class NotHeld extends Error {
   constructor(id: string, kind = 'session') {

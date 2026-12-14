@@ -1545,6 +1545,38 @@ test("a new session started from another session's shell records that session as
   expect(await startedRow(fromTerminal)).toEqual([undefined])
 })
 
+test("a new session an agent started through a tmux server lists under that agent from the agent's id in its exec environment, unless the agent ended, a person typed it into an interactive shell, or the id is its own", async () => {
+  const parentOf = async ({ environment = 'claude --model sonnet TERM=xterm-256color CLAUDE_CODE_SESSION_ID=agent CLAUDE_PID=300 HOME=/test/home', parent = 'tmux -S /tmp/agent/tmux.sock new-session -d claude', descriptors = ['n/dev/ttys004', 'n/dev/ttys004'], isAgentRunning = true } = {}) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles(isAgentRunning ? { '/test/home/.claude/sessions/300.json': JSON.stringify({ pid: 300, sessionId: 'agent', procStart: 'Mon Dec  7 10:00:00 2026' }) } : {})
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '100' })
+    const processes = ['  100   200 Mon Dec  7 11:00:00 2026', '  200     1 Mon Dec  7 10:30:00 2026', '  300     1 Mon Dec  7 10:00:00 2026'].join('\n')
+    const answers: Readonly<Record<string, string>> = { '/bin/ps -A': processes, '/bin/ps -E': environment, '/bin/ps -o': parent, '/usr/sbin/lsof -a': ['p200', 'f0', descriptors[0], 'f2', descriptors[1]].join('\n') }
+    fake.fakes.process.run = async (argv) => {
+      const answer = answers[argv.slice(0, 2).join(' ')]
+      return (answer === undefined ? { exitCode: 1, stdout: '', stderr: `no ${argv.join(' ')}` } : { exitCode: 0, stdout: `${answer}\n`, stderr: '' }) as never
+    }
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'probe', source: 'startup' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text))?.parent)[0]
+  }
+  const agent = SessionId.parse('agent')
+
+  expect(await parentOf()).toEqual(agent)
+  expect(await parentOf({ isAgentRunning: false })).toBeUndefined()
+  expect(await parentOf({ parent: '/bin/zsh -l' })).toBeUndefined()
+  expect(await parentOf({ parent: '/bin/zsh' })).toBeUndefined()
+  expect(await parentOf({ parent: '-/bin/zsh' })).toBeUndefined()
+  expect(await parentOf({ parent: '/bin/zsh -i -c claude' })).toBeUndefined()
+  expect(await parentOf({ parent: '/bin/zsh -c claude', descriptors: ['n/dev/null', 'npipe'] })).toEqual(agent)
+  expect(await parentOf({ parent: '/bin/zsh', descriptors: ['n/dev/null', 'n/dev/ttys004'] })).toEqual(agent)
+  expect(await parentOf({ environment: 'claude TERM=xterm-256color CLAUDE_CODE_SESSION_ID=probe CLAUDE_PID=100' })).toBeUndefined()
+})
+
 test("a session Claude Code forks from another records its own start, so it never lists with the copied session's parent, metadata, or headless run", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()

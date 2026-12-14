@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -3678,6 +3678,176 @@ test('a program that listens with a matcher naming status hears each status Chan
 
   expect(heard).toEqual([{ session: 's1', part: 'status', sequence: expect.any(String), status: { process } }])
   expect(computer.reported).toEqual([])
+})
+
+const listedSession = (id: string, title: string): SessionData => ({ id: SessionId.parse(id), title, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-12-14T07:00:00.000Z', lastAt: '2026-12-14T07:00:00.000Z', isRunning: true })
+
+function heardProgram(computer: ReturnType<typeof servedComputer>) {
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const told: unknown[] = []
+  const waiting: { readonly count: number; readonly resolve: () => void }[] = []
+  const tell = (each: unknown) => {
+    told.push(each)
+    for (const wait of waiting.filter(({ count }) => told.length >= count)) wait.resolve()
+  }
+  const toldTimes = (count: number) => new Promise<void>((resolve) => (told.length >= count ? resolve() : waiting.push({ count, resolve })))
+  return { caller, connection, told, tell, toldTimes }
+}
+
+test('a program that listens with initial sessions hears each listed session as a running Change with its data, then synced, then each later Change', async () => {
+  const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, sessions: () => [listedSession('s1', 'app'), listedSession('s2', 'api')], status: () => ({ process }) } })
+  const program = heardProgram(computer)
+  const registering = program.connection.listen('cmod/Sessions', 'Change', (payload) => program.tell(payload), { matcher: { part: ['running', 'status'] }, initial: { running: true }, onSynced: () => program.tell('synced') }) as Registering
+  await registering.ready
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await program.toldTimes(4)
+  await program.caller.client.close()
+  computer.serve.close()
+
+  expect(program.told).toEqual([
+    { session: 's1', part: 'running', sequence: expect.any(String), data: expect.objectContaining({ id: 's1', title: 'app' }) },
+    { session: 's2', part: 'running', sequence: expect.any(String), data: expect.objectContaining({ id: 's2', title: 'api' }) },
+    'synced',
+    { session: 's1', part: 'status', sequence: expect.any(String), status: { process } },
+  ])
+  expect(computer.reported).toEqual([])
+})
+
+test('a second program listener with initial sessions that opens after the first one synced hears its own initial sessions and synced, and the first hears no repeat', async () => {
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, sessions: () => [listedSession('s1', 'app')] } })
+  const program = heardProgram(computer)
+  const first = program.connection.listen('cmod/Sessions', 'Change', (payload) => program.tell(['first', payload]), { matcher: { part: 'running' }, initial: {}, onSynced: () => program.tell(['first', 'synced']) }) as Registering
+  await first.ready
+  await program.toldTimes(2)
+  const second = program.connection.listen('cmod/Sessions', 'Change', (payload) => program.tell(['second', payload]), { matcher: { part: 'running' }, initial: {}, onSynced: () => program.tell(['second', 'synced']) }) as Registering
+  await second.ready
+  await program.toldTimes(4)
+  await program.caller.client.close()
+  computer.serve.close()
+
+  const s1 = { session: 's1', part: 'running', sequence: expect.any(String), data: expect.objectContaining({ id: 's1' }) }
+  expect(program.told).toEqual([['first', s1], ['first', 'synced'], ['second', s1], ['second', 'synced']])
+  expect(computer.reported).toEqual([])
+})
+
+test("another cmod/Sessions provider's Change with data reaches a session mod's listener on it with that data, and cmod serve reads no session for it", async () => {
+  let reads = 0
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => void (reads += 1) } })
+  const program = computer.connect('anyhost', { mod: 'anyhost', program: 'anyhost' })
+  const session = computer.connect('inbox')
+  const held = program.served.provide('cmod/Sessions', {})
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const listed = (await session.mod.providers('cmod/Sessions')) as unknown as readonly { readonly mod: string; onChange(matcher: unknown, listener: (change: unknown) => void): unknown }[]
+  const heard: unknown[] = []
+  let heardChange: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardChange = resolve))
+  listed.find(({ mod }) => mod === 'anyhost')?.onChange({ part: 'running' }, (change) => {
+    heard.push(change)
+    heardChange()
+  })
+  await session.client.request('$/providers', { interface: 'cmod/Sessions' })
+
+  held.tell('Change', { session: 'devbox-1', part: 'running', data: listedSession('devbox-1', 'devbox') })
+  await isHeard
+  for (const each of [program, session]) await each.client.close()
+  computer.serve.close()
+
+  expect(heard).toEqual([{ session: 'devbox-1', part: 'running', data: listedSession('devbox-1', 'devbox') }])
+  expect(reads).toBe(0)
+  expect(computer.reported).toEqual([])
+})
+
+function listenedServer(initial: () => Promise<readonly Initial[]> = async () => []) {
+  const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial() })
+  const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown }[] = []
+  const connection = { request: async <Result>() => null as Result, notify: (method: string, params?: unknown) => void told.push({ method, ...(params as { readonly id: unknown }) }) }
+  const listen = (params: Readonly<Record<string, unknown>>) => server.handler(connection)(listenMethod, { interface: 'demo/Echo', event: 'Change', kind: 'on', ...params }, new AbortController().signal)
+  const emit = (count: number) => {
+    for (let each = 1; each <= count; each += 1) server.emit('demo/Echo', 'Change', { text: `change ${each}` })
+  }
+  return { server, told, listen, emit }
+}
+
+test("a Change told while cmod serve reads a listener's initial set reaches that listener after the initial set and synced, so the newer Change wins", async () => {
+  let entered: () => void = () => undefined
+  const isEntered = new Promise<void>((resolve) => (entered = resolve))
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  const { server, told, listen } = listenedServer(async () => {
+    entered()
+    await gate
+    return [{ args: [], payload: { session: 's1', title: 'old' } }]
+  })
+
+  const listening = listen({ id: '1', initial: {} })
+  await isEntered
+  server.emit('demo/Echo', 'Change', { session: 's1', title: 'new' })
+  release()
+  await listening
+
+  expect(told).toEqual([
+    { method: onMethod, id: '1', payload: { session: 's1', title: 'old' } },
+    { method: syncedMethod, id: '1', cursor: expect.stringMatching(/^\w+:0$/) },
+    { method: onMethod, id: '1', payload: { session: 's1', title: 'new' }, cursor: expect.stringMatching(/^\w+:1$/) },
+  ])
+})
+
+test('a listener with initial whose cursor names an earlier cmod serve hears missed, its initial set, and synced, and none of the kept Changes', async () => {
+  const { told, listen, emit } = listenedServer(async () => [{ args: [], payload: { text: 'now' } }])
+  emit(2)
+
+  await listen({ id: '1', initial: {}, after: 'deadbeef:3' })
+
+  expect(told).toEqual([
+    { method: missedMethod, id: '1' },
+    { method: onMethod, id: '1', payload: { text: 'now' } },
+    { method: syncedMethod, id: '1', cursor: expect.stringMatching(/^\w+:2$/) },
+  ])
+})
+
+test('a listener with initial whose cursor is older than the 500 kept Changes hears missed, its initial set, and synced, while one at the newest cursor hears nothing', async () => {
+  const { told, listen, emit } = listenedServer(async () => [{ args: [], payload: { text: 'now' } }])
+  await listen({ id: 'early', initial: {} })
+  emit(1)
+  const first = told.at(-1)?.cursor
+  emit(599)
+  const newest = told.at(-1)?.cursor
+  told.length = 0
+
+  await listen({ id: 'behind', initial: {}, after: first })
+  await listen({ id: 'current', initial: {}, after: newest })
+
+  expect([first, newest]).toEqual([expect.stringMatching(/^\w+:1$/), expect.stringMatching(/^\w+:600$/)])
+  expect(told).toEqual([
+    { method: missedMethod, id: 'behind' },
+    { method: onMethod, id: 'behind', payload: { text: 'now' } },
+    { method: syncedMethod, id: 'behind', cursor: expect.stringMatching(/^\w+:600$/) },
+  ])
+})
+
+test("a released client's bare cursor replays the kept Changes after it as before, and a cursor cmod serve cannot read replays nothing and fails nothing", async () => {
+  const { told, listen, emit } = listenedServer()
+  emit(5)
+
+  await listen({ id: 'released', after: '3' })
+  await listen({ id: 'unreadable', after: 'x:y' })
+
+  expect(told).toEqual([
+    { method: onMethod, id: 'released', payload: { text: 'change 4' }, cursor: '4' },
+    { method: onMethod, id: 'released', payload: { text: 'change 5' }, cursor: '5' },
+  ])
+})
+
+test("a listener without initial hears none of another listener's initial set, and both hear the next Change", async () => {
+  const { server, told, listen } = listenedServer(async () => [{ args: [], payload: { text: 'listed' } }])
+  await listen({ id: 'plain' })
+  await listen({ id: 'synced', initial: {} })
+  server.emit('demo/Echo', 'Change', { text: 'next' })
+
+  expect(told.filter(({ id }) => id === 'plain')).toEqual([{ method: onMethod, id: 'plain', payload: { text: 'next' }, cursor: '1' }])
+  expect(told.filter(({ id }) => id === 'synced').map(({ method, payload }) => [method, payload ?? null])).toEqual([[onMethod, { text: 'listed' }], [syncedMethod, null], [onMethod, { text: 'next' }]])
 })
 
 const testComputer = { id: testDevice.id, name: testDevice.name }

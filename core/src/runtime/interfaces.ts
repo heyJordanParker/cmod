@@ -32,6 +32,10 @@ export const onMethod = '$/on'
 
 export const beforeMethod = '$/before'
 
+export const missedMethod = '$/missed'
+
+export const syncedMethod = '$/synced'
+
 export const sessionsInterface = 'cmod/Sessions'
 
 export const harnessInterface = 'cmod/Harness'
@@ -146,10 +150,15 @@ export type Listening = {
   readonly timeoutMs?: number
   readonly onFailure?: 'pass' | 'refuse'
   readonly after?: string
+  readonly initial?: Readonly<Record<string, unknown>>
   readonly provider?: ProviderIdentity
 }
 
 export type Heard = { readonly id: string; readonly payload: unknown; readonly cursor?: string }
+
+export type Initial = { readonly args: readonly unknown[]; readonly payload: unknown }
+
+export type Synced = { readonly onMissed?: () => unknown; readonly onSynced?: () => unknown }
 
 export type ListenOptions = { readonly timeoutMs?: number; readonly onFailure?: 'pass' | 'refuse' }
 
@@ -261,6 +270,7 @@ export function interfaceServer({
   extraMethod,
   hears = () => true,
   onCall = () => undefined,
+  initialOf = async () => [],
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
@@ -268,9 +278,14 @@ export function interfaceServer({
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening, payload: unknown) => boolean
   readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => void
+  readonly initialOf?: (listening: Listening) => Promise<readonly Initial[]>
 }): InterfaceServer {
+  type Kept = { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }
   const held = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Listening>>()
-  const recent = new Map<string, { cursor: number; readonly kept: { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }[] }>()
+  const recent = new Map<string, { cursor: number; readonly kept: Kept[] }>()
+  const syncing = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Kept[]>>()
+  const epoch = globalThis.crypto.randomUUID().slice(0, 8)
+  const cursorOf = (listening: Pick<Listening, 'initial'>, count: number) => (listening.initial === undefined ? String(count) : `${epoch}:${count}`)
 
   const keyOf = (name: string, event: string) => `${name}\n${event}`
 
@@ -282,12 +297,58 @@ export function interfaceServer({
     return params as Listening
   }
 
-  const replay = (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => {
-    if (listening.kind !== 'on' || listening.after === undefined) return
-    const after = Number(listening.after)
+  const positionOf = (after: string | undefined): { readonly count: number; readonly isOwn: boolean } | 'none' | 'gone' => {
+    if (after === undefined) return 'none'
+    if (/^\d+$/.test(after)) return { count: Number(after), isOwn: false }
+    const [at, count, ...rest] = after.split(':')
+    if (count === undefined || rest.length > 0 || !/^\d+$/.test(count)) return 'none'
+    return at === epoch ? { count: Number(count), isOwn: true } : 'gone'
+  }
+
+  const replay = (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, after: number) => {
     for (const each of recent.get(keyOf(listening.interface, listening.event))?.kept ?? []) {
-      if (each.cursor > after && isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: String(each.cursor) } satisfies Heard)
+      if (each.cursor > after && isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
     }
+  }
+
+  const isKept = (listening: Listening, count: number) => {
+    const log = recent.get(keyOf(listening.interface, listening.event))
+    const latest = log?.cursor ?? 0
+    return count <= latest && count >= (log?.kept[0]?.cursor ?? latest + 1) - 1
+  }
+
+  const sync = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => {
+    const buffered: Kept[] = []
+    const list = syncing.get(connection) ?? new Map<string, Kept[]>()
+    list.set(listening.id, buffered)
+    syncing.set(connection, list)
+    const at = recent.get(keyOf(listening.interface, listening.event))?.cursor ?? 0
+    try {
+      for (const each of await initialOf(listening)) if (isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload } satisfies Heard)
+    } catch (error) {
+      held.get(connection)?.delete(listening.id)
+      throw error
+    } finally {
+      list.delete(listening.id)
+    }
+    connection.notify(syncedMethod, { id: listening.id, cursor: cursorOf(listening, at) })
+    for (const each of buffered) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+  }
+
+  const resume = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, isRepeat: boolean) => {
+    if (listening.kind !== 'on') return
+    const position = positionOf(listening.after)
+    if (listening.initial === undefined) {
+      if (typeof position === 'object') replay(connection, listening, position.count)
+      return
+    }
+    if (typeof position === 'object' && position.isOwn && isKept(listening, position.count)) {
+      replay(connection, listening, position.count)
+      return
+    }
+    if (isRepeat) return
+    if (listening.after !== undefined) connection.notify(missedMethod, { id: listening.id })
+    await sync(connection, listening)
   }
 
   const server: InterfaceServer = {
@@ -297,9 +358,10 @@ export function interfaceServer({
         const listening = listeningOf(params)
         await onListen?.(connection, listening)
         const list = held.get(connection) ?? new Map<string, Listening>()
+        const isRepeat = list.has(listening.id)
         list.set(listening.id, listening)
         held.set(connection, list)
-        replay(connection, listening)
+        await resume(connection, listening, isRepeat)
         await onHeld(listening)
         return {}
       }
@@ -320,16 +382,21 @@ export function interfaceServer({
       const key = keyOf(name, event)
       const log = recent.get(key) ?? { cursor: 0, kept: [] }
       log.cursor += 1
-      log.kept.push({ cursor: log.cursor, args, payload })
+      const kept = { cursor: log.cursor, args, payload }
+      log.kept.push(kept)
       if (log.kept.length > keptEvents) log.kept.shift()
       recent.set(key, log)
       for (const listening of server.listeners(name, event)) {
-        if (isHeard(listening, args, payload)) listening.connection.notify(onMethod, { id: listening.id, payload, cursor: String(log.cursor) } satisfies Heard)
+        if (!isHeard(listening, args, payload)) continue
+        const buffered = syncing.get(listening.connection)?.get(listening.id)
+        if (buffered === undefined) listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) } satisfies Heard)
+        else buffered.push(kept)
       }
     },
     listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
     closed(connection) {
       held.delete(connection)
+      syncing.delete(connection)
     },
   }
   return server
@@ -337,12 +404,12 @@ export function interfaceServer({
 
 export type Listener = (payload: never, signal: AbortSignal) => unknown
 
-type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; cursor: string | undefined; isPending: boolean; sending: Promise<void> }
+type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; readonly synced: Synced; cursor: string | undefined; isPending: boolean; sending: Promise<void> }
 
 export type Registering = Subscription & { readonly ready: Promise<void> }
 
 export type InterfaceListeners = {
-  listen(request: Pick<Peer, 'request'>, listening: Omit<Listening, 'id'>, listener: Listener): Registering
+  listen(request: Pick<Peer, 'request'>, listening: Omit<Listening, 'id'>, listener: Listener, synced?: Synced): Registering
   handler(method: string, params: unknown, signal: AbortSignal): { readonly result: unknown } | undefined | Promise<{ readonly result: unknown }>
   replay(request: Pick<Peer, 'request'>): Promise<void>
   followProviders(request: Pick<Peer, 'request'>): Subscription
@@ -367,9 +434,9 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
     )
 
   const listeners: InterfaceListeners = {
-    listen(request, listening, listener) {
-      const key = listening.kind === 'on' ? sharedKey(listening) : undefined
-      const each: Registered = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${(next += 1)}` }, joined: new Set(), cursor: undefined, isPending: false, sending: Promise.resolve() }
+    listen(request, listening, listener, synced = {}) {
+      const key = listening.kind === 'on' && listening.initial === undefined ? sharedKey(listening) : undefined
+      const each: Registered = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${(next += 1)}` }, joined: new Set(), synced, cursor: undefined, isPending: false, sending: Promise.resolve() }
       const mine = { listener }
       each.joined.add(mine)
       if (!registered.has(each.listening.id)) {
@@ -388,6 +455,14 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
       }
     },
     handler(method, params, signal) {
+      if (method === missedMethod || method === syncedMethod) {
+        const told = isObject(params) ? params : {}
+        const each = typeof told['id'] === 'string' ? registered.get(told['id']) : undefined
+        if (each === undefined) return undefined
+        if (method === syncedMethod && typeof told['cursor'] === 'string') each.cursor = told['cursor']
+        void (async () => (method === missedMethod ? each.synced.onMissed?.() : each.synced.onSynced?.()))().catch(report)
+        return undefined
+      }
       if (method !== onMethod && method !== beforeMethod) return undefined
       const heard = params as Heard
       const each = registered.get(heard.id)
@@ -1611,14 +1686,16 @@ export function routeSessions({
     return { ...listed, ...process, ...(waitingFor === undefined ? {} : { waitingFor }), ...(told.contextPercent === undefined ? {} : { contextPercent: told.contextPercent }), ...(told.lastTurn === undefined ? {} : { lastTurn: told.lastTurn }), ...(told.openCall === undefined || settled === 'ready' ? {} : { openCall: told.openCall }) }
   }
 
+  const listSessions = async (scope: Readonly<Record<string, unknown>> = {}) => {
+    const listed = await computer.sessions(scope, registeredSession, toldAt())
+    const parents = await waitingParents()
+    const rows = await keptRows()
+    const views = listed.map((each) => withTask(restoreOf(withStatus(each, registrationOf(each.id), parents), rows)))
+    return held.size === 0 ? views : Promise.all(views)
+  }
+
   const implementation: Implementation = {
-    sessions: async (scope: Readonly<Record<string, unknown>> = {}) => {
-      const listed = await computer.sessions(scope, registeredSession, toldAt())
-      const parents = await waitingParents()
-      const rows = await keptRows()
-      const views = listed.map((each) => withTask(restoreOf(withStatus(each, registrationOf(each.id), parents), rows)))
-      return held.size === 0 ? views : Promise.all(views)
-    },
+    sessions: listSessions,
     session: async (session: SessionId) => {
       const found = await computer.session(session, registeredSession, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -1773,6 +1850,8 @@ export function routeSessions({
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
+    initialOf: async (listening) =>
+      names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
@@ -2879,9 +2958,11 @@ export function serveProviders({
   }
 }
 
+export type ConnectionListen = Synced & { readonly matcher?: Readonly<Record<string, unknown>>; readonly initial?: Readonly<Record<string, unknown>> }
+
 export type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
-  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: { readonly matcher?: Readonly<Record<string, unknown>> }): Subscription
+  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: ConnectionListen): Subscription
   tell(name: string, event: string, payload: unknown): void
   ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
@@ -2893,7 +2974,7 @@ export function programConnection({ client, listeners, served, after }: { readon
       const called = methodName(name, method)
       return beforeDeadline({ after }, callDeadline, called, (signal) => client.request(called, params, signal))
     },
-    listen: (name, event, listener, options) => listeners.listen(client, listeningOf(name, 'on', event, [], options?.matcher), listener),
+    listen: (name, event, listener, { matcher, initial, onMissed, onSynced } = {}) => listeners.listen(client, { ...listeningOf(name, 'on', event, [], matcher), ...(initial === undefined ? {} : { initial }) }, listener, { ...(onMissed === undefined ? {} : { onMissed }), ...(onSynced === undefined ? {} : { onSynced }) }),
     tell: (name, event, payload) => served.tell(name, event, payload),
     ask: (name, event, payload) => served.ask(name, event, payload),
     close: () => client.close(),
