@@ -2268,11 +2268,14 @@ async function pressInBand(tested: ReturnType<typeof testMod>, label: string) {
   await (button['onPress'] as () => Promise<void>)()
 }
 
+const idleRecord = { id: SessionId.parse('test-session'), title: 'Release', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 1, startedAt: '', status: 'ready', hasBackgroundWork: false } } as const
+
 async function idleSession() {
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true })
   const reloads: string[] = []
   tested.fakes.command.run = async ({ command }) => (reloads.push(command), {})
   tested.fakes.session.messages = async () => []
+  tested.fakes.serve.sessions = () => [idleRecord]
   const { tick, advance } = watchedStore(tested)
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   await tick()
@@ -2327,6 +2330,45 @@ test('an idle session reloads by itself two minutes after a plugin update, once 
   await tick()
 
   expect(afterTyping).toEqual([])
+  expect(reloads).toEqual(['reload-plugins'])
+})
+
+test('an idle session that reads no status from cmod serve keeps its Reload offer, and reloads at the next idle check that reads it idle, as Windows Update restarts only in known idle time', async () => {
+  const { tested, reloads, tick, advance } = await idleSession()
+  let isServeReached = false
+  tested.fakes.serve.sessions = () => {
+    if (!isServeReached) throw new Error('The connection closed: cmod serve restarted')
+    return [idleRecord]
+  }
+
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+  await tick()
+  await advance(121_000)
+  await tick()
+  await tick()
+  const unreached = [...reloads]
+  isServeReached = true
+  await advance(121_000)
+  await tick()
+  await tick()
+
+  expect(unreached).toEqual([])
+  expect(reloads).toEqual(['reload-plugins'])
+})
+
+test('Reload pressed while cmod serve cannot say whether the session is busy reloads at once, because the person asked for it', async () => {
+  const { tested, reloads, tick } = await idleSession()
+  tested.fakes.serve.sessions = () => {
+    throw new Error('The connection closed: cmod serve restarted')
+  }
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+
+  await pressInBand(tested, 'Reload')
+  await tick()
+  await tick()
+
   expect(reloads).toEqual(['reload-plugins'])
 })
 
