@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.18.10";
+var coreVersion = "20.18.11";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1234,6 +1234,7 @@ var device = {
 var clipboard = {
   write: (text) => bound().clipboard.write(text)
 };
+var providers = (name) => bound().providers(name);
 function defineMod(definition) {
   if (definition.name.trim() === "")
     throw new Error("defineMod: the mod needs a name, such as the name in .claude-plugin/plugin.json.");
@@ -12158,7 +12159,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12598,7 +12599,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12656,7 +12657,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12968,7 +12969,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13041,7 +13042,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13322,7 +13323,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13475,7 +13476,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13600,7 +13601,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13669,7 +13670,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13859,7 +13860,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -13876,6 +13877,8 @@ var bodyPadding = 2;
 var tabText = ({ label, hotkey }) => hotkey === undefined ? label : `${hotkey}: ${label}`;
 var closeGlyph = " × ";
 var tabColumns = (each) => [...tabText(each)].length + 2 + (each.onClose === undefined ? 0 : 1 + [...closeGlyph].length);
+var computerPrefix = "computer:";
+var computerPanelTitle = "This computer";
 var sidebarSession = { tabs: [], shown: dashboardTab };
 var keyOf2 = ({ mod, id }) => `${mod}/${id}`;
 function sidebar(mod, settings, history, openInBrowser) {
@@ -13896,6 +13899,62 @@ function sidebar(mod, settings, history, openInBrowser) {
       return `Install ${open.mod}`;
     const declared = declaredOf(open.mod);
     return [...declared?.views ?? [], ...declared?.pages ?? []].find((each) => each.id === open.id)?.title ?? open.id;
+  };
+  let computerViews = [];
+  let computerHeard = [];
+  let relisting = Promise.resolve();
+  const computerDrawn = new Map;
+  const computerDrawing = new Map;
+  const invalidate = () => engineOf(mod).claude.ui.invalidate("ui.render");
+  const warn = (id, text, error) => engineOf(mod).claude.ui.warn(id, `cmod: ${text}: ${error instanceof Error ? error.message : String(error)}`);
+  const computerOf = (key) => computerViews.find((each) => each.key === key);
+  const redrawComputer = (key) => {
+    const drawn = computerDrawn.get(key);
+    if (drawn !== undefined)
+      computerDrawn.set(key, { ...drawn, request: "" });
+    invalidate();
+  };
+  const relistComputers = () => relisting = relisting.then(async () => {
+    const everywhere = await providers("cmod/ComputerViews");
+    const own = everywhere.length === 0 ? undefined : (await device.read()).id;
+    const found = everywhere.filter((each) => each.device.id === own);
+    const listed = (await Promise.all(found.map((provider) => provider.views().then((views) => views.map(({ id, title }) => ({ key: `${computerPrefix}${provider.mod}/${id}`, id, title, mod: provider.mod, provider })), (error) => (warn(`computer-views:${provider.mod}`, `${provider.mod} lists no computer views`, error), []))))).flat();
+    for (const each of computerHeard)
+      each.remove();
+    computerHeard = found.flatMap((provider) => [
+      provider.onRedraw(({ id }) => redrawComputer(`${computerPrefix}${provider.mod}/${id}`)),
+      provider.onChange(() => void relistComputers())
+    ]);
+    for (const key of computerDrawn.keys())
+      if (!listed.some((each) => each.key === key))
+        computerDrawn.delete(key);
+    computerViews = listed;
+    if (!listed.some((each) => each.key === mod.state.session.shown) && mod.state.session.shown.startsWith(computerPrefix))
+      mod.state.session.shown = dashboardTab;
+    invalidate();
+  }).catch((error) => warn("computer-views", "could not list the computer views", error));
+  const drawComputer = (view, columns, surface) => {
+    const request = `${columns}:${surface}`;
+    const drawn = computerDrawn.get(view.key);
+    if (drawn?.request !== request && computerDrawing.get(view.key) !== request) {
+      computerDrawing.set(view.key, request);
+      view.provider.draw(view.id, { columns, surface }).then((tree) => void computerDrawn.set(view.key, { tree, request }), (error) => warn(`computer-view:${view.key}`, `${view.title} drew nothing`, error)).finally(() => {
+        computerDrawing.delete(view.key);
+        invalidate();
+      });
+    }
+    if (drawn === undefined)
+      return Text({ dimColor: true, children: `Drawing ${view.title}…` });
+    const press = (handler, args) => {
+      const pressed = args.at(-1);
+      const value = typeof args[0] === "string" ? args[0] : pressed?.value;
+      const input = { surface, ...pressed?.element === undefined || pressed.element === "" ? {} : { key: pressed.element }, ...pressed?.kind === undefined ? {} : { kind: pressed.kind }, ...value === undefined ? {} : { value }, ...pressed?.link === undefined ? {} : { link: pressed.link } };
+      view.provider.press(handler, input).catch((error) => {
+        warn(`computer-press:${view.key}`, `${view.title} ran no press`, error);
+        redrawComputer(view.key);
+      });
+    };
+    return elementOf(drawn.tree, `${view.key}:`, press);
   };
   const tell = () => {
     const shown = mod.state.session.shown;
@@ -13978,6 +14037,9 @@ function sidebar(mod, settings, history, openInBrowser) {
   const bodyOf = (tab, columns, isFocused, surface) => {
     if (tab === settingsTab)
       return view.draw(columns, isFocused, surface);
+    const computer = computerOf(tab);
+    if (computer !== undefined)
+      return Panel({ title: `${computerPanelTitle} · ${computer.mod}`, children: drawComputer(computer, columns - panelColumns2, surface) });
     const open = openTabOf(tab);
     if (open === undefined)
       return drawDashboard(columns, surface);
@@ -13994,7 +14056,8 @@ function sidebar(mod, settings, history, openInBrowser) {
       ...mod.state.session.tabs.map((each, index) => {
         const key = keyOf2(each);
         return { key, label: titleOf(each), hotkey: index < tabHotkeys ? `${index + 1}` : undefined, isShown: key === shownTab, onClose: () => void closeTab(key) };
-      })
+      }),
+      ...computerViews.map((each) => ({ key: each.key, label: each.title, hotkey: undefined, isShown: each.key === shownTab, onClose: undefined }))
     ],
     right: { key: settingsTab, label: "Settings", hotkey: "9", isShown: shownTab === settingsTab, onClose: undefined }
   });
@@ -14004,7 +14067,7 @@ function sidebar(mod, settings, history, openInBrowser) {
     closeOnEscape: true,
     render(current, { bodyColumns, isFocused, placement, scroll, surface }) {
       const { tabs: open, shown } = current.state.session;
-      const isTabShown = open.some((each) => keyOf2(each) === shown);
+      const isTabShown = open.some((each) => keyOf2(each) === shown) || computerOf(shown) !== undefined;
       const shownTab = shown === settingsTab || isTabShown ? shown : dashboardTab;
       const { left, right } = tabViews(shownTab);
       const shownOpen = openTabOf(shownTab);
@@ -14092,6 +14155,8 @@ function sidebar(mod, settings, history, openInBrowser) {
     }
     tell();
   };
+  providers("cmod/Providers").then((listed) => listed.map((each) => each.onChange({ interface: "cmod/ComputerViews" }, () => void relistComputers())), (error) => warn("computer-views", "could not hear the computer views change", error));
+  relistComputers();
   parts.apply(apply);
   parts.onOpen(async (name, id, isOpen) => {
     if (isFixedTab(name, id))
@@ -14117,6 +14182,7 @@ function sidebar(mod, settings, history, openInBrowser) {
     pane,
     refreshSettings: () => view.refresh(),
     async toggle() {
+      relistComputers();
       await pane.toggle({ focus: true });
       tell();
     },
@@ -14145,7 +14211,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14175,7 +14241,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14816,7 +14882,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-rfZv64/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-1hHClT/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
