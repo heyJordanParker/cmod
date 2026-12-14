@@ -3759,6 +3759,66 @@ test("another cmod/Sessions provider's Change with data reaches a session mod's 
   expect(computer.reported).toEqual([])
 })
 
+async function relayedChanges(session: (id: string) => unknown, matcher: Readonly<Record<string, unknown>>, told: Readonly<Record<string, unknown>>) {
+  let computerReads = 0
+  let providerReads = 0
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => void (computerReads += 1) } })
+  const program = computer.connect('anyhost', { mod: 'anyhost', program: 'anyhost' })
+  const held = program.served.provide('cmod/Sessions', {
+    session: (id: string) => {
+      providerReads += 1
+      return session(id)
+    },
+  })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const heard: unknown[][] = [[], []]
+  let heardBoth: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardBoth = resolve))
+  const mods = ['inbox', 'notes'].map((name) => computer.connect(name))
+  for (const [index, mod] of mods.entries()) {
+    const listed = (await mod.mod.providers('cmod/Sessions')) as unknown as readonly { readonly mod: string; onChange(matcher: unknown, listener: (change: unknown) => void): unknown }[]
+    listed.find(({ mod: name }) => name === 'anyhost')?.onChange(matcher, (change) => {
+      heard[index]?.push(change)
+      if (heard.every((each) => each.length > 0)) heardBoth()
+    })
+    await mod.client.request('$/providers', { interface: 'cmod/Sessions' })
+  }
+  held.tell('Change', told)
+  await isHeard
+  for (const each of [program, ...mods]) await each.client.close()
+  computer.serve.close()
+  return { heard, computerReads, providerReads, reported: computer.reported }
+}
+
+test("another provider's running Change with no data reaches each listener naming running with the provider's session as data, read once from that provider", async () => {
+  const relayed = await relayedChanges((id) => listedSession(id, 'devbox'), { part: 'running' }, { session: 'devbox-1', part: 'running' })
+
+  const filled = { session: 'devbox-1', part: 'running', data: listedSession('devbox-1', 'devbox') }
+  expect(relayed).toEqual({ heard: [[filled], [filled]], computerReads: 0, providerReads: 1, reported: [] })
+})
+
+test("another provider's status Change with no status reaches each listener naming status with the status fields of the provider's session", async () => {
+  const process = { pid: 7, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
+  const relayed = await relayedChanges((id) => ({ ...listedSession(id, 'devbox'), process, contextPercent: 12 }), { part: 'status' }, { session: 'devbox-1', part: 'status' })
+
+  const filled = { session: 'devbox-1', part: 'status', status: { process, contextPercent: 12 } }
+  expect(relayed).toEqual({ heard: [[filled], [filled]], computerReads: 0, providerReads: 1, reported: [] })
+})
+
+test("another provider's Change of a part that carries no payload reaches each listener as it was told, and asks the provider nothing", async () => {
+  const relayed = await relayedChanges((id) => listedSession(id, 'devbox'), { part: 'mail' }, { session: 'devbox-1', part: 'mail' })
+
+  expect(relayed).toEqual({ heard: [[{ session: 'devbox-1', part: 'mail' }], [{ session: 'devbox-1', part: 'mail' }]], computerReads: 0, providerReads: 0, reported: [] })
+})
+
+test("another provider's Change for a session it no longer holds reaches each listener without data, and the Log gets nothing", async () => {
+  const relayed = await relayedChanges((id) => {
+    throw new RpcError(rpcCodes.notHeld, new NotHeld(id).message)
+  }, { part: 'running' }, { session: 'devbox-1', part: 'running' })
+
+  expect(relayed).toEqual({ heard: [[{ session: 'devbox-1', part: 'running' }], [{ session: 'devbox-1', part: 'running' }]], computerReads: 0, providerReads: 1, reported: [] })
+})
+
 function listenedServer(initial: () => Promise<readonly Initial[]> = async () => []) {
   const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial() })
   const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown }[] = []

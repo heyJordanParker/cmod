@@ -2554,13 +2554,41 @@ export function routeProviders({
     return {}
   }
 
+  const filling = new WeakMap<object, Promise<unknown>>()
+  const filledOf = (payload: unknown, listening: Omit<Listening, 'id'>, link: Pick<Peer, 'request'>): Promise<unknown> => {
+    if (listening.interface !== sessionsInterface || listening.event !== 'Change' || !isObject(payload)) return Promise.resolve(payload)
+    const { session, part } = payload
+    if (typeof session !== 'string' || !payloadParts.includes(part as SessionPart) || payload['data'] !== undefined || payload['status'] !== undefined || !wantsPart(listening, part as SessionPart)) return Promise.resolve(payload)
+    const known = filling.get(payload)
+    if (known !== undefined) return known
+    const read = link.request<unknown>(methodName(sessionsInterface, 'session'), [session]).then(
+      (data) => (!isObject(data) ? payload : part === 'status' ? { ...payload, status: statusDataOf(data as SessionStatusData) } : { ...payload, data }),
+      (error: unknown) => {
+        if (!isNotHeld(error)) report(error)
+        return payload
+      },
+    )
+    filling.set(payload, read)
+    return read
+  }
+
   const listen = async (caller: RpcConnection, { id, provider, ...listening }: Listening, signal: AbortSignal) => {
     const target = await targetOf(listening.interface, provider)
     if (target === undefined) return own(caller)(listenMethod, { ...listening, id }, signal)
     const mine = forwarded.get(caller) ?? new Map<string, Subscription>()
     mine.get(id)?.remove()
     const sent = target.provider === undefined ? listening : { ...listening, provider: target.provider }
-    mine.set(id, target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? caller.notify(onMethod, { id, payload } satisfies Heard) : caller.request(beforeMethod, { id, payload } satisfies Heard, heard))))
+    let relayed = Promise.resolve()
+    const relay = (payload: unknown) => {
+      const filled = filledOf(payload, sent, target.link)
+      relayed = relayed
+        .then(async () => caller.notify(onMethod, { id, payload: await filled } satisfies Heard))
+        .catch((error: unknown) => {
+          if (!isConnectionGone(error)) report(error)
+        })
+      return relayed
+    }
+    mine.set(id, target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : caller.request(beforeMethod, { id, payload } satisfies Heard, heard))))
     forwarded.set(caller, mine)
     return {}
   }

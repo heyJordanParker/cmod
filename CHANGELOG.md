@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.20.1] - 2026-12-14
+
+### Changed
+
+- A `cmod/Sessions` `Change` another provider, such as anyhost, tells without its `data` or `status` now reaches every listener that names its part with the payload, which `cmod serve` reads once from that provider, so a burst of such Changes no longer makes every session read each session back.
+- `cmod serve`'s calls line in its log ends with every caller's calls totaled by method, so a method many callers make is never cut from it.
+
 ## [20.20.0] - 2026-12-14
 
 ### Added

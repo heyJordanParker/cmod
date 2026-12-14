@@ -211,6 +211,8 @@ type ConnectionListen = {
 - `views.add` draws a computer view, which the browser app shows with no session running ([ui.md](ui.md#computer-views-draw-with-no-session)).
 - A program that only provides prints no address, so its job's `ready()` rejects once it runs. Its mod waits with the job's `provider(name)` instead, which resolves with that program's provider of `name` once the program provides it ([jobs.md](jobs.md#program)).
 
+A `cmod/Sessions` provider tells each `Change` with its payload, `data` for `running`, `title`, `metadata`, `visit`, `indexed`, and `release`, and `status` for `status`, as a Kubernetes watch event carries its object. When it tells one without, and some listener's matcher names that part, `cmod serve` reads the session from that provider once with `session(id)` and relays the `Change` with the payload to every listener, so no listener reads it back. A `NotHeld` from that read, or any other failure, relays the `Change` as it was told.
+
 A `cmod/Sessions` provider answers every method its type in the cmod plugin's types file names. Each method on one session takes the session's id first. For a session the provider does not hold, the method throws `NotHeld`, imported from `rpc.js`, so cmod asks the next provider, as a VS Code `FileSystemProvider` throws `FileSystemError.FileNotFound`. Its message is `This provider holds no session <id>.`, which the caller reads when no provider holds the session. A `cmod/Board` provider names what it lacks as the second argument, as `new NotHeld(id, 'thread')`, whose message is `This provider holds no thread <id>.` Any other error ends the call with its message, and cmod asks no further provider:
 
 ```ts

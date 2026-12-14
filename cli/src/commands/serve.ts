@@ -152,6 +152,16 @@ function serveLog(store: string): (doing: string, error: unknown, level?: LogLev
 
 const keptCallers = 15
 
+function byMethod(callers: readonly { readonly key: string; readonly count: number }[]): string {
+  const methods = new Map<string, { count: number; callers: number }>()
+  for (const { key, count } of callers) {
+    const method = /(\S+)(?: \([^)]*\))?$/.exec(key)?.[1] ?? key
+    const held = methods.get(method) ?? { count: 0, callers: 0 }
+    methods.set(method, { count: held.count + count, callers: held.callers + 1 })
+  }
+  return [...methods].toSorted(([, first], [, second]) => second.count - first.count).map(([method, { count, callers: from }]) => `${method} ${count}× from ${from}`).join(', ')
+}
+
 export async function serve(): Promise<number> {
   const harnesses = harnessesOf(process.env['CMOD_HARNESSES'])
   const store = storeFolder(process.env)
@@ -172,7 +182,7 @@ export async function serve(): Promise<number> {
     const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built, runMs: built.ms }])]
     if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms, runMs }) => `${method} ${calls}× ${Math.round(ms)} ms, ${Math.round(runMs)} ms running`).join(', ')}\n`)
     const callers = sessions.callWork()
-    if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}\n`)
+    if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}; by method: ${byMethod(callers)}\n`)
   }, workLogMs)
   const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
