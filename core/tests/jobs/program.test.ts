@@ -388,6 +388,17 @@ test("a following session waits for a holder that has not written its instance f
   expect(await address).toEqual({ url: 'http://localhost', socketPath: '/tmp/held.sock' })
 })
 
+test('a following session checks its holder\'s lease once a minute, because each check costs Claude Code a timer and three $ calls in every session', async () => {
+  const periods: number[] = []
+  const { tested, ready } = preview(() => written([{ stream: 'stdout', text: 'held\n' }], true), true, heldCopy)
+  tested.fakes.clock.now = async () => 14_999
+  tested.fakes.clock.every = (ms) => (periods.push(ms), { cancel: () => undefined })
+
+  await (await ready()).ready()
+
+  expect(periods).toEqual([60_000])
+})
+
 test("a following session reads no missing instance file on its lease ticks, and reads the file once a tick finds it, so a cmod/Programs Change cmod serve missed still lands", async () => {
   const lock = { [`${instanceFile}.lock/4242`]: 'Mon Nov  2 09:00:00 2026' }
   const { tested, ready } = preview(() => written([{ stream: 'stdout', text: 'held\n' }], true), true, lock)

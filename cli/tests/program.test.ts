@@ -4,6 +4,7 @@ import { chmod, mkdir, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
+import { version } from '../package.json'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -588,8 +589,8 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
 
   const logged = readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n')
   expect(new Set(logged.filter((line) => !line.startsWith('cmod program: ')))).toEqual(new Set(['boom']))
-  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it failed to start 5 times within 60 seconds`])
-  expect((await cmod(home, 'log')).stdout).toContain('The fake-server service of demo failed to start 5 times within 60 seconds, so cmod removed it')
+  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it failed to start 5 times in a row`])
+  expect((await cmod(home, 'log')).stdout).toContain('The fake-server service of demo failed to start 5 times in a row, so cmod removed it')
 })
 
 test.concurrent.skipIf(!isMac)('a service whose program exits after 8 seconds at every restart is removed by its holder at the fifth failed start, because a run under 10 seconds is a failed start', async () => {
@@ -599,7 +600,41 @@ test.concurrent.skipIf(!isMac)('a service whose program exits after 8 seconds at
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await changedTo(home, () => !existsSync(unitOf(home, 'demo')))
 
-  expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label('demo')}: it failed to start 5 times within 60 seconds`)
+  expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label('demo')}: it failed to start 5 times in a row`)
+})
+
+const lockingHolder = `const lock = \`\${process.env.HOME}/.local/share/cmod/instances/demo/\${process.argv[2]}.json.lock\`
+const { mkdirSync, renameSync, writeFileSync } = require('node:fs')
+mkdirSync(lock, { recursive: true })
+const started = Bun.spawnSync(['/bin/ps', '-o', 'lstart=', '-p', String(process.pid)], { env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' } }).stdout.toString().trim()
+writeFileSync(\`\${lock}/\${process.pid}.tmp\`, started)
+renameSync(\`\${lock}/\${process.pid}.tmp\`, \`\${lock}/\${process.pid}\`)
+console.log('locked')
+setInterval(() => undefined, 60_000)
+`
+
+test.concurrent('a newly installed cmod stops each holder on an older cmod whose copy never wrote its instance record, and leaves a holder on its own cmod', async () => {
+  const home = await serviceHome()
+  await writeExecutables(home, { '.local/share/cmod/bin/cmod/1.0.0/cmod': lockingHolder, [`.local/share/cmod/bin/cmod/${version}/cmod`]: lockingHolder })
+  const older = spawned([process.execPath, join(home, '.local/share/cmod/bin/cmod/1.0.0/cmod'), 'old-server'], { env: { ...process.env, HOME: home } })
+  const current = spawned([process.execPath, join(home, `.local/share/cmod/bin/cmod/${version}/cmod`), 'new-server'], { env: { ...process.env, HOME: home } })
+  await Promise.all([older, current].map(async (holder) => holder.stdout.getReader().read()))
+
+  expect((await cmodWith(home, { CMOD_INSTALLED_VERSION: version }, '--version')).exitCode).toBe(0)
+
+  expect(await Promise.race([older.exited.then(() => 'stopped'), current.exited.then(() => 'current stopped')])).toBe('stopped')
+  expect(current.exitCode).toBeNull()
+  current.kill('SIGKILL')
+})
+
+test.concurrent('a holder stops a copy that is neither listening nor providing when its start timeout passes, as systemd TimeoutStartSec stops a unit that never sent READY=1', async () => {
+  const home = await serviceHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/silent-server': '#!/bin/sh\nexec tail -f /dev/null\n' })
+
+  const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--start-timeout', '1', '--', 'silent-server')
+
+  expect([exitCode, stderr]).toEqual([expect.any(Number), expect.stringMatching(/stops silent-server, because it was not ready 1 seconds after its start\n/)])
+  expect(existsSync(join(home, '.local/share/cmod/instances/demo/silent-server.json'))).toBe(false)
 })
 
 test.concurrent.skipIf(!isMac)('a service whose program fails four times and then runs keeps its service', async () => {
@@ -928,6 +963,22 @@ test.concurrent('cmod list shows the programs a mod runs as a service of this co
 
   expect(listed.stdout).toMatch(/\ndemo@market +0\.1\.0 +ready, runs fake-server as a service of this computer\n/)
   expect((JSON.parse(json.stdout) as { name: string }[]).find(({ name }) => name === 'demo@market')).toMatchObject({ services: ['fake-server'] })
+})
+
+test.concurrent.skipIf(!isMac)('cmod list shows a service its holder removed as stopped, with the reason, until a session applies it again', async () => {
+  const home = await serviceHome()
+  const root = await createMod(home)
+  await writeFiles(home, { 'bin/claude': claudeAnswering([...cmodPluginListed, { id: 'demo@market', version: '0.1.0', scope: 'user', enabled: true, installPath: root }]) })
+  expect((await cmod(home, 'setup', root, '--events')).exitCode).toBe(0)
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\necho boom >&2\nexit 1\n' })
+  expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
+  await changedTo(home, () => !existsSync(join(servicesOf(home, 'demo'), 'fake-server.json')))
+
+  const listed = await cmod(home, 'list')
+  const json = await cmod(home, 'list', '--json')
+
+  expect(listed.stdout).toMatch(/\ndemo@market +0\.1\.0 +ready, stopped fake-server: it failed to start 5 times in a row\n/)
+  expect((JSON.parse(json.stdout) as { name: string }[]).find(({ name }) => name === 'demo@market')).toMatchObject({ stopped: [{ program: 'fake-server', reason: 'it failed to start 5 times in a row' }] })
 })
 
 test.concurrent('cmod program --service where the service manager refuses runs the copy itself, as --no-wait does, and leaves no unit or record', async () => {

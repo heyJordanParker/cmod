@@ -67,7 +67,9 @@ const ownArguments = argv.includes('--') ? argv.slice(0, argv.indexOf('--')) : a
 if (process.env['CMOD_INSTALLED_VERSION'] !== undefined) {
   delete process.env['CMOD_INSTALLED_VERSION']
   const { markStoreChanged } = await import('./store.js')
+  const { stopOlderUnreadyHolders } = await import('./program.js')
   await markStoreChanged('plugins')
+  await stopOlderUnreadyHolders(version)
 }
 
 if (name === '--version' || name === '-v') {

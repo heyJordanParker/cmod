@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.4] - 2026-12-14
+
+### Fixed
+
+- A mod's program that never becomes ready no longer waits for good. Its holder stops a copy that has not printed its address or provided an interface 90 seconds after its start, as systemd's start timeout does, and `cmod program --start-timeout <seconds>` sets another limit. A service counts that as a failed start.
+- A program that provides an interface while `cmod serve` restarts gets its instance record. The holder asks `cmod serve` every 5 seconds until the copy provides, where one failed ask left it unrecorded and every session waiting.
+- A newly installed cmod stops each holder an older cmod started whose program never got ready, so the next session starts the program again on the new cmod.
+- A service is removed after 5 failed starts in a row, and a run that ends ready starts the count again, so a service that fails now and then is no longer removed.
+- `cmod list` shows a service its holder removed as `stopped`, with the reason, until a session applies it again.
+- Each session checks the holder of each mod's program once a minute instead of every 5 seconds. Each check cost Claude Code about 3 ms in every session, and with six mods running programs that was most of an idle session's CPU.
+
 ## [20.18.3] - 2026-12-14
 
 ### Fixed

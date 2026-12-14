@@ -86,6 +86,17 @@ export async function serviceNames(mod: string): Promise<string[]> {
   return (await recordedServices(mod)).map(({ name }) => name)
 }
 
+export async function stoppedServices(mod: string): Promise<{ readonly program: string; readonly reason: string }[]> {
+  const folder = serviceFolder(storeFolder(process.env), mod)
+  const entries: string[] = await readdir(folder).catch(ifMissing([]))
+  const logs = entries.filter((entry) => entry.endsWith('.log') && !entries.includes(`${entry.slice(0, -'.log'.length)}.json`)).sort()
+  const read = await Promise.all(logs.map(async (entry) => ({ program: entry.slice(0, -'.log'.length), text: (await readText(join(folder, entry))) ?? '' })))
+  return read.flatMap(({ program, text }) => {
+    const removal = text.split('\n').findLast((line) => line.startsWith('cmod program: ') && line.includes(') removed '))
+    return removal === undefined ? [] : [{ program, reason: removal.slice(removal.indexOf(': ', removal.indexOf(') removed ')) + 2) }]
+  })
+}
+
 async function recordedServices(mod: string): Promise<(Service & { readonly name: string })[]> {
   const folder = serviceFolder(storeFolder(process.env), mod)
   const entries = (await readdir(folder).catch(ifMissing([]))).filter((entry) => entry.endsWith('.json')).sort()

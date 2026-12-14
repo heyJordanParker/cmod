@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdir, readdir, rename, rm, rmdir, stat, symlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { cacheFolder, dataFolder, developmentPath, developmentProgramPath, instancePath, isObject, linkedProgramPath, pluginName, programPath, storeFolder, type ProgramInstance, type RunnerEvent } from '@cmodjs/core/src/records.js'
+import { cacheFolder, dataFolder, developmentPath, developmentProgramPath, instancePath, isAtLeast, isObject, linkedProgramPath, pluginName, programPath, storeFolder, type ProgramInstance, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import { relativePath } from '@cmodjs/core/src/utils/paths.js'
 import { formatExit, messageOf } from '@cmodjs/core/src/utils/text.js'
 import { home, ifMissing, readJson, readLink, readText, tilde, writeAtomically } from './files.js'
@@ -9,7 +9,8 @@ import type { Plugin } from './plugin.js'
 import { capture, inLoginShell, isAlive, runStep } from './process.js'
 import type { Progress } from './progress.js'
 import { isLinked } from './settings.js'
-import { deleteSecrets, isHolding, isLockHeld, storePath, takeLock } from './store.js'
+import { deleteSecrets, isHolding, isLockHeld, lockHolder, storePath, takeLock } from './store.js'
+import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 
 export type Program = { name: string; folder: string; build: string; output: string }
 
@@ -315,6 +316,23 @@ export async function linkDownloaded(name: string, path: string, dataPath: strin
   await placeLink(dataPath, path)
   await placeLink(join(programsFolder(), name), path)
   await stopCopies(name)
+}
+
+export async function stopOlderUnreadyHolders(version: string): Promise<void> {
+  for (const mod of await readdir(storePath('instances')).catch(ifMissing([]))) {
+    if (!pluginName.test(mod)) continue
+    for (const entry of await readdir(storePath('instances', mod)).catch(ifMissing([]))) {
+      if (!entry.endsWith('.json.lock') || existsSync(join(storePath('instances', mod), entry.slice(0, -'.lock'.length)))) continue
+      const holder = await lockHolder(join(storePath('instances', mod), entry))
+      if (holder === undefined) continue
+      const pid = Number(holder.slice(0, holder.indexOf(' ')))
+      const started = holder.slice(holder.indexOf(' ') + 1)
+      const { stdout } = await capture(['/bin/ps', '-o', 'args=', '-p', String(pid)], { cwd: '/' })
+      const binFolder = `${storePath('bin', cmodPluginName)}/`
+      const holderVersion = stdout.includes(binFolder) ? stdout.slice(stdout.indexOf(binFolder) + binFolder.length).split('/')[0] : undefined
+      if (holderVersion !== undefined && !isAtLeast(holderVersion, version)) await stopCopy(pid, started)
+    }
+  }
 }
 
 export async function stopCopy(pid: number, started: string): Promise<NodeJS.Signals | undefined> {

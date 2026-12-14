@@ -18,7 +18,7 @@ type Address = Awaited<ReturnType<Program['ready']>>
 
 const backoffSeconds = [1, 2, 4, 8, 16] as const
 
-const leaseCheckMs = 5000
+const leaseCheckMs = 60_000
 
 const staleMs = 15_000
 

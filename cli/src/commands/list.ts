@@ -5,7 +5,7 @@ import { dataFolder, isAtLeast, readRecord, storeFolder } from '@cmodjs/core/src
 import { readPluginList } from '../claude.js'
 import { readText } from '../files.js'
 import { readPlugin, usesCmod, type Plugin } from '../plugin.js'
-import { serviceNames } from '../service.js'
+import { serviceNames, stoppedServices } from '../service.js'
 import { linkedFolders } from '../settings.js'
 import { recordNames } from '../store.js'
 
@@ -31,7 +31,7 @@ Options:
           the dependencies Claude Code turned each plugin off for, because they are
           older than the plugin needs`
 
-export type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; projectPath?: string; folder?: string; dataFolder?: string; services?: readonly string[] }
+export type Row = { name: string; version: string; state: string; unsatisfied: readonly string[]; projectPath?: string; folder?: string; dataFolder?: string; services?: readonly string[]; stopped?: readonly { readonly program: string; readonly reason: string }[] }
 
 export async function run(argv: string[]): Promise<number> {
   const { values } = parseArgs({ args: argv, allowPositionals: false, options: { json: { type: 'boolean', default: false } } })
@@ -76,7 +76,9 @@ export async function listRows(): Promise<Row[]> {
     const state = !installed.enabled ? `disabled${errors === '' ? '' : `: ${errors}`}` : errors !== '' ? `Claude Code turned it off: ${errors}` : mod === undefined ? 'enabled' : await setupState(mod)
     const services = mod === undefined ? [] : await serviceNames(mod.name)
     const serving = services.length === 0 ? '' : `, runs ${services.join(' and ')} as a service of this computer`
-    rows.push({ name: installed.id, version: mod?.version ?? installed.version, state: `${origin}${state}${serving}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }), ...foldersOf(root, mod), ...(services.length === 0 ? {} : { services }) })
+    const stopped = mod === undefined ? [] : await stoppedServices(mod.name)
+    const stopping = stopped.map(({ program, reason }) => `, stopped ${program}: ${reason}`).join('')
+    rows.push({ name: installed.id, version: mod?.version ?? installed.version, state: `${origin}${state}${serving}${stopping}`, unsatisfied: installed.unsatisfied, ...(installed.projectPath === undefined ? {} : { projectPath: installed.projectPath }), ...foldersOf(root, mod), ...(services.length === 0 ? {} : { services }), ...(stopped.length === 0 ? {} : { stopped }) })
   }
   for (const folder of await linkedFolders()) {
     if (!existsSync(`${folder}/.claude-plugin/plugin.json`)) {

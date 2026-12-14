@@ -19,7 +19,7 @@ import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnv
 
 export const summary = "Run one copy of a mod's program for every session."
 
-export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service [--reason <text>]] -- <command…>
+export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--start-timeout <seconds>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service [--reason <text>]] -- <command…>
 
 ${summary}
 
@@ -76,14 +76,22 @@ is not loaded, prints held, and exits 0, so every session applies the same servi
 and none removes one that starts slowly. The session then follows the instance
 file. The service's own holder judges the program: a run that exits before it
 printed its address or provided an interface, or within 10 seconds of its start,
-is a failed start, which it records in instances/<mod>/<program>.starts. At the
-5th failed start within 60 seconds, the holder writes a failure to the Log and
-removes the service as cmod remove does, keeping the log. When the computer does not take the service,
+is a failed start, which it records in instances/<mod>/<program>.starts, and a
+run that ends ready clears. At the 5th failed start in a row, the holder writes a
+failure to the Log and removes the service as cmod remove does, keeping the log,
+and cmod list shows it stopped with the reason until a session applies it
+again. When the computer does not take the service,
 it deletes the service's file and record and runs as --no-wait does. When the
 computer took the service and could not start it, it stops, disables, and
 deletes the service and its record, as cmod remove does, and fails with the
 error. Both failures keep the log and name it, or the journalctl command on
 Linux.
+
+Every holder stops a copy that has not printed its address or provided an
+interface within its start timeout, 90 seconds or --start-timeout <seconds>, as
+systemd's TimeoutStartSec does, and counts a failed start. Until the copy is
+ready, it asks cmod serve every 5 seconds whether the copy provided an
+interface.
 
 With --remove-service and --reason <text>, the removal line in the service's log
 gives that reason, and the log stays.
@@ -116,9 +124,9 @@ const tailscaleCheckMs = 60_000
 
 const failedRunMs = 10_000
 
-const failedStartsWindowMs = 60_000
-
 const failedStartsMax = 5
+
+const defaultStartTimeout = 90
 
 const logBytes = 1_048_576
 
@@ -140,9 +148,12 @@ export async function run(argv: string[]): Promise<number> {
       'web-app': { type: 'boolean', default: false },
       provides: { type: 'string', multiple: true, default: [] },
       'process-type': { type: 'string' },
+      'start-timeout': { type: 'string' },
       development: { type: 'string' },
     },
   })
+  const startTimeout = values['start-timeout'] === undefined ? undefined : Number(values['start-timeout'])
+  if (startTimeout !== undefined && !(Number.isInteger(startTimeout) && startTimeout > 0)) throw new Error(`cmod program --start-timeout takes a whole number of seconds, not ${values['start-timeout']}.`)
   const unnamed = values.provides.find((name) => !interfaceName.test(name))
   if (unnamed !== undefined) throw new Error(`cmod program --provides takes an interface name, <mod>/<Name>, such as cmod/Sessions, not ${unnamed}.`)
   const processType = values['process-type']
@@ -150,7 +161,7 @@ export async function run(argv: string[]): Promise<number> {
   if (processType !== undefined && !values.service) throw new Error('cmod program --process-type names the launchd class of a service, so it goes with --service.')
   const development = values.development
   if (development !== undefined && values.service) throw new Error('cmod program --development runs a copy for one session, so it takes no --service.')
-  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name])]
+  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
@@ -192,7 +203,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, startTimeoutMs: (startTimeout ?? defaultStartTimeout) * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tellPrograms({ mod, program: basename(executable) })
@@ -229,7 +240,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly startTimeoutMs: number }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -239,8 +250,8 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   await trimLog(log)
   const tailnet = isWebApp ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
   const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
   const startedAtMs = Date.now()
   const run = { isReady: false }
   const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit' })
@@ -251,6 +262,11 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   ending.addEventListener('abort', stopping)
   if (ending.aborted) stopping()
   const touching = setInterval(() => void touchHolders(`${file}.lock`), checkMs)
+  const startLimit = setTimeout(() => {
+    if (run.isReady) return
+    process.stderr.write(`cmod program: ${new Date().toISOString()} stops ${executable}, because it was not ready ${startTimeoutMs / 1000} seconds after its start\n`)
+    stopping()
+  }, startTimeoutMs)
   const checkTailnet = (isDueForTailscale: boolean) => {
     if (tailnet === undefined) return
     hasTailnetChanged(tailnet, isDueForTailscale).then(
@@ -304,6 +320,7 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     asking.abort()
     await Promise.allSettled([provided])
     clearInterval(touching)
+    clearTimeout(startLimit)
     clearInterval(tailscale)
     await preferences?.close()
     ending.removeEventListener('abort', stopping)
@@ -319,14 +336,14 @@ async function judgeRun(mod: string, file: string, log: string, executable: stri
     return
   }
   const now = Date.now()
-  const recent = [...((await readText(starts)) ?? '').split('\n').flatMap((line) => (/^\d+$/.test(line) ? [Number(line)] : [])).filter((at) => now - at < failedStartsWindowMs), now]
-  await writeAtomically(starts, `${recent.join('\n')}\n`)
-  if (recent.length < failedStartsMax) return
+  const failed = [...((await readText(starts)) ?? '').split('\n').flatMap((line) => (/^\d+$/.test(line) ? [Number(line)] : [])), now]
+  await writeAtomically(starts, `${failed.join('\n')}\n`)
+  if (failed.length < failedStartsMax) return
   await rm(starts, { force: true })
   const program = basename(executable)
-  const reason = `it failed to start ${failedStartsMax} times within ${failedStartsWindowMs / 1000} seconds`
+  const reason = `it failed to start ${failedStartsMax} times in a row`
   const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
-  const entry = { mod, id: `service:${program}`, level: 'error' as const, message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times within ${failedStartsWindowMs / 1000} seconds, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() }
+  const entry = { mod, id: `service:${program}`, level: 'error' as const, message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times in a row, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() }
   await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
   spawnDetached(join(programsFolder(), 'cmod'), ['program', mod, '--remove-service', '--reason', reason, '--', executable], { detached: true, stdio: 'ignore' }).unref()
 }
@@ -351,8 +368,8 @@ async function isProvidedOnServe(mod: string, program: string, signal: AbortSign
       const isProvided = await serve.request(providerActs.provider, { mod, program }, signal).then(
         () => true,
         (error: unknown) => {
-          if (signal.aborted || isConnectionGone(error)) return false
-          throw error
+          if (!signal.aborted && !isConnectionGone(error)) process.stderr.write(`cmod program: cmod serve did not yet tell whether ${program} provides an interface, so it asks again in ${checkMs / 1000} seconds: ${messageOf(error)}\n`)
+          return false
         },
       )
       if (isProvided) return true
