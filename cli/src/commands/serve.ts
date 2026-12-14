@@ -161,6 +161,10 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
+  const workLog = setInterval(() => {
+    const work = index.work()
+    if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms }) => `${method} ${calls}× ${Math.round(ms)} ms`).join(', ')}\n`)
+  }, workLogMs)
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
@@ -235,6 +239,7 @@ export async function serve(): Promise<number> {
     return 0
   } finally {
     stopParentCheck()
+    clearInterval(workLog)
     sessions.interfaces.closed(own)
     await web.stop()
     if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
@@ -256,6 +261,8 @@ async function isAnswering(socket: string): Promise<boolean> {
 }
 
 const answerWaitMs = 2000
+
+const workLogMs = 60_000
 
 const harnessWaitMs = 15_000
 

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.9] - 2026-12-14
+
+### Added
+
+- `cmod serve` writes the conversation index's work to its log once a minute, each kind of call with its count and time, and nothing in a minute with no work. So a person who sees cmod serve busy can read what kept it busy.
+
 ## [20.18.8] - 2026-12-14
 
 ### Fixed

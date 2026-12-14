@@ -153,7 +153,9 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+
+export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -196,9 +198,22 @@ const sweepStepMs = 200
 const refreshWaitMs = 2000
 
 export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number } = {}): HistoryIndex {
-  const reads = startIndexWorker()
-  const scans = startIndexWorker()
-  const writes = startIndexWorker()
+  let work = new Map<string, IndexWork>()
+  const counted = (worker: IndexWorker): IndexWorker => ({
+    ask: async (method, args) => {
+      const startedAt = performance.now()
+      try {
+        return await worker.ask(method, args)
+      } finally {
+        const done = work.get(method) ?? { method, calls: 0, ms: 0 }
+        work.set(method, { method, calls: done.calls + 1, ms: done.ms + performance.now() - startedAt })
+      }
+    },
+    close: () => worker.close(),
+  })
+  const reads = counted(startIndexWorker())
+  const scans = counted(startIndexWorker())
+  const writes = counted(startIndexWorker())
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
   const told = (sessions: readonly SessionId[]): SessionId[] => {
@@ -281,6 +296,11 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     readGoal: read('readGoal', reads, fresh),
     readState: read('readState', reads),
     removeSession: written('removeSession'),
+    work() {
+      const done = [...work.values()].toSorted((first, second) => second.ms - first.ms)
+      work = new Map()
+      return done
+    },
     async close() {
       await Promise.all([reads.close(), scans.close(), writes.close()])
     },

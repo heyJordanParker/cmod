@@ -1483,3 +1483,29 @@ test("a deleted subagent transcript leaves the index in the pass its session's c
     else process.env['CLAUDE_CONFIG_DIR'] = configRoot
   }
 })
+
+test('the index answers which work it did since it last answered, with its calls and time, and nothing when it did none', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  try {
+    await index.indexSessions([s1])
+    await index.indexSessions([s1])
+    await index.listSessions({ project, everyProject: false, since: undefined })
+
+    const work = index.work()
+
+    expect(work.map(({ method, calls }) => [method, calls]).toSorted()).toEqual([['indexSessions', 2], ['listSessions', 1]])
+    expect(work.every(({ ms }) => ms > 0)).toBe(true)
+    expect(index.work()).toEqual([])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
