@@ -1484,6 +1484,61 @@ test("a deleted subagent transcript leaves the index in the pass its session's c
   }
 })
 
+test("a pass that names the files a change touched reads only those, and leaves an append to an unnamed file for the next whole pass", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const subagents = join(home, `${projectFolder(project)}/s1/subagents`)
+  await writeFiles(home, { [`${projectFolder(project)}/s1/subagents/agent-a8.jsonl`]: lines([{ type: 'user', uuid: 'z1', timestamp: at(2), message: { role: 'user', content: 'count the panes' } }]) })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const db = openHistory({ isInMemory: true })
+    indexSessions(db)
+    await appendFile(join(subagents, 'agent-a7.jsonl'), lines([{ type: 'user', uuid: 'a7-2', timestamp: at(3), message: { role: 'user', content: 'named append' } }]))
+    await appendFile(join(subagents, 'agent-a8.jsonl'), lines([{ type: 'user', uuid: 'a8-2', timestamp: at(3), message: { role: 'user', content: 'unnamed append' } }]))
+    const behind = () =>
+      db.catalog
+        .query<{ path: string; offset: number }, []>("select path, offset from files where path like '%agent-a%'")
+        .all()
+        .flatMap(({ path, offset }) => (offset < statSync(path).size ? [basename(path)] : []))
+
+    indexSessions(db, [s1], { [s1]: [join(subagents, 'agent-a7.jsonl')] })
+    const afterNamed = behind()
+    indexSessions(db, [s1])
+    const afterWhole = behind()
+
+    expect([afterNamed, afterWhole]).toEqual([['agent-a8.jsonl'], []])
+    db.close()
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+})
+
+test("a named transcript deleted while its session is marked leaves the index in that pass, and another session's deleted file waits for its own change", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await writeFiles(home, { [`${projectFolder(project)}/s0/subagents/agent-b2.jsonl`]: lines([{ type: 'user', uuid: 'y1', timestamp: at(2), message: { role: 'user', content: 'find the other pane' } }]) })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const db = openHistory({ isInMemory: true })
+    indexSessions(db)
+    const named = join(home, `${projectFolder(project)}/s1/subagents/agent-a7.jsonl`)
+    await rm(named)
+    await rm(join(home, `${projectFolder(project)}/s0/subagents/agent-b2.jsonl`))
+
+    indexSessions(db, [s1], { [s1]: [named] })
+    const files = db.catalog.query<{ path: string }, []>('select path from files').all().map(({ path }) => basename(path)).toSorted()
+
+    expect(files).toEqual(['agent-b2.jsonl', 's0.jsonl', 's1.jsonl', 's9.jsonl'])
+    db.close()
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+})
+
 test('the index answers which work it did since it last answered, with its calls and time, and nothing when it did none', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

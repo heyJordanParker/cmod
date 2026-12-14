@@ -260,7 +260,7 @@ test('a launch refuses a permission mode Claude Code does not have, naming the o
   expect(() => launch({ kind: 'start', native: session, cwd: '/work/shop', options: { permissionMode: 'yolo' } })).toThrow('Claude Code takes permissionMode as one of default, acceptEdits, plan, auto, dontAsk, bypassPermissions, not yolo.')
 })
 
-test('the claude-code adapter tells when a session starts, when its status changes, when its transcript grows, and when it ends', async () => {
+test('the claude-code adapter tells when a session starts, when its status changes, when its transcript grows, naming the transcript, and when it ends', async () => {
   const home = await temporaryHome()
   const before = process.env['CLAUDE_CONFIG_DIR']
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
@@ -284,12 +284,15 @@ test('the claude-code adapter tells when a session starts, when its status chang
     await heard('discovered')
     await writeFiles(home, { '.claude/sessions/1.json': record('waiting') })
     await heard('status')
-    await writeFiles(home, { [`.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`]: row('u1', cwd, 'Fix the cart') })
+    const transcript = `.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`
+    await writeFiles(home, { [transcript]: row('u1', cwd, 'Fix the cart') })
     await heard('messages')
+    const grew = told.find((change) => change.part === 'messages')
     await rm(join(home, '.claude/sessions/1.json'))
     await heard('ended')
 
     expect([...new Set(told.map((change) => `${change.native} ${change.part}`))]).toEqual([`${session} discovered`, `${session} status`, `${session} messages`, `${session} ended`])
+    expect(grew?.paths).toEqual([join(home, transcript)])
   } finally {
     following.close()
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']

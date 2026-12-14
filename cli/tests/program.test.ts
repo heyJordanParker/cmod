@@ -523,6 +523,55 @@ test.concurrent("cmod program --service --process-type Interactive gives the lau
   expect(unit.includes('<key>ProcessType</key>\n  <string>Interactive</string>')).toBe(isMac)
 })
 
+test.concurrent('a service with a socket writes Sockets into its launchd plist and a .socket unit beside its systemd service, and removing it removes both', async () => {
+  const home = await serviceHome()
+  const socket = join(home, '.local/share/cmod/demo.sock')
+  const socketUnit = unitOf(home, 'demo').replace(/\.service$/, '.socket')
+
+  expect((await cmod(home, 'program', 'demo', '--service', '--socket', socket, '--', 'fake-server')).exitCode).toBe(0)
+
+  if (isMac) {
+    expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(`  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockPathName</key>
+      <string>${socket}</string>
+      <key>SockPathMode</key>
+      <integer>384</integer>
+    </dict>
+  </dict>
+`)
+  } else {
+    expect(readFileSync(socketUnit, 'utf8')).toContain(`[Socket]\nListenStream=${socket}\nSocketMode=0600\n`)
+    expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(`"--socket" "${socket}"`)
+  }
+
+  expect((await cmod(home, 'program', 'demo', '--remove-service', '--', 'fake-server')).exitCode).toBe(0)
+
+  expect([existsSync(unitOf(home, 'demo')), existsSync(socketUnit)]).toEqual([false, false])
+})
+
+test.concurrent('a holder whose socket path no longer names its socket starts cmod serve on its own socket, logs why, and calls are answered', async () => {
+  const home = await temporaryHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  const store = join(home, '.local/share/cmod')
+  const instance = join(store, 'instances/cmod/cmod.json')
+  const socket = join(store, 'serve.sock')
+  const copy = () => (existsSync(instance) ? (JSON.parse(readFileSync(instance, 'utf8')) as { pid: number }).pid : undefined)
+
+  expect((await cmod(home, 'program', 'cmod', '--service', '--socket', socket, '--', 'cmod', 'serve')).exitCode).toBe(0)
+  await until(() => copy() !== undefined)
+  const first = copy() as number
+  await rm(socket)
+  process.kill(first, 'SIGTERM')
+  await until(() => copy() !== undefined && copy() !== first)
+  const listed = await cmod(home, 'sessions', 'list')
+
+  expect(listed.exitCode).toBe(0)
+  expect(JSON.parse(readFileSync(join(store, 'data/cmod/log/program-cmod-cmod.json'), 'utf8'))).toMatchObject([{ id: 'service:cmod:socket', level: 'warning', message: expect.stringContaining('serve.sock no longer names the socket') }])
+})
+
 test.concurrent('cmod program refuses a process type launchd has no class for, a process type without --service, and a provided name that is no interface name', async () => {
   const home = await serviceHome()
 

@@ -33,8 +33,9 @@ export function program(options: {
   readonly isService?: boolean
   readonly isWebApp?: boolean
   readonly processType?: ProcessType
+  readonly socket?: string
 }): Job<Program> {
-  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType } = options
+  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType, socket } = options
   return ({ mod, announce, reserveName }) => {
     const { claude, report, spawnCmod, isInstalledCopy, interfaces } = engineOf(mod)
     const [executable] = command
@@ -45,8 +46,9 @@ export function program(options: {
     if (isWebApp && !isElected) throw new Error(`${mod.name}: the web app ${executable} runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.`)
     if (processType !== undefined && !(processTypes as readonly string[]).includes(processType)) throw new Error(`${mod.name}: ${executable}'s processType is ${String(processType)}. Give ${processTypes.join(' or ')}.`)
     if (processType !== undefined && !isService) throw new Error(`${mod.name}: ${executable}'s processType names the launchd class of a service. Add isService: true.`)
+    if (socket !== undefined && !isService) throw new Error(`${mod.name}: ${executable}'s socket is held by a service manager. Add isService: true.`)
     const holderFlags = isWebApp ? ['--web-app'] : []
-    const serviceClass = processType === undefined ? [] : ['--process-type', processType]
+    const serviceClass = [...(processType === undefined ? [] : ['--process-type', processType]), ...(socket === undefined ? [] : ['--socket', socket])]
     const request = { argv: command, env: { CMOD_DATA: mod.dataFolder, CMOD_CACHE: mod.cacheFolder, ...environment } }
     let state: Program['state'] = 'stopped'
     let address: Address | undefined

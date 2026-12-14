@@ -3343,6 +3343,20 @@ test("two connections' before listeners on another device's provider stay two li
   await devices.close()
 })
 
+test("cmod serve counts each call by its caller and method, and starts the count again each time it answers", async () => {
+  const { serve, fetch } = servedComputer()
+  const client = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
+  await client.client.request('cmod/Sessions.sessions', [{}])
+  await client.client.request('cmod/Sessions.sessions', [{}])
+
+  const counted = serve.callWork()
+
+  expect(counted.find(({ key }) => key === 'client cmod/Sessions.sessions')?.count).toBe(2)
+  expect(serve.callWork()).toEqual([])
+  await client.client.close()
+  serve.close()
+})
+
 test("a running Change carries the session as get answers it when a listener wants running, and none when no listener does", async () => {
   const app = { id: SessionId.parse('s1'), title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => (session === 's1' ? app : undefined) } })

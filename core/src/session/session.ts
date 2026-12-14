@@ -254,7 +254,7 @@ export type LaunchIntent = {
 
 export type LaunchSpec = { readonly program: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd: string; readonly isDetached?: boolean }
 
-export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running' }
+export type HarnessChange = { readonly harness: HarnessId; readonly native: NativeId; readonly part: 'discovered' | 'messages' | 'status' | 'ended' | 'running'; readonly paths?: readonly string[] }
 
 export type HarnessRunning = {
   readonly native: HarnessRef

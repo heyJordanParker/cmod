@@ -543,6 +543,7 @@ export type SessionRouting = {
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
   changeWork(): { readonly calls: number; readonly ms: number }
+  callWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
 }
 
@@ -1881,10 +1882,22 @@ export function routeSessions({
 
   const providers = routeProviders({ isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
+  const calls = new Map<string, number>()
+  const callingOf = (connection: RpcConnection) => {
+    const session = registrations.get(connection)?.session
+    if (session !== undefined) return `session ${session.slice(0, 8)}`
+    const provider = providers.providerOn(connection)
+    return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
+  }
   const routes = rpcRoutes({
     handle: (connection) => {
       const own = interfaces.handler(connection)
-      return (method, params, signal) => providers.handler(connection, method, params, signal) ?? own(method, params, signal)
+      return (method, params, signal) => {
+        const caller = callingOf(connection)
+        const key = `${caller} ${method}`
+        calls.set(key, (calls.get(key) ?? 0) + 1)
+        return providers.handler(connection, method, params, signal) ?? own(method, params, signal)
+      }
     },
     onClose: (connection) => {
       forget(connection)
@@ -1911,6 +1924,11 @@ export function routeSessions({
     restore,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
+    callWork: () => {
+      const counted = [...calls].map(([key, count]) => ({ key, count })).sort((first, second) => second.count - first.count)
+      calls.clear()
+      return counted
+    },
     changeWork: () => {
       const work = { ...building }
       building.calls = 0
@@ -2040,6 +2058,7 @@ export type ProviderRouting = {
   call(called: ProvidedCall, signal?: AbortSignal): Promise<unknown>
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
+  providerOn(connection: RpcConnection): ProviderIdentity | undefined
   programChanged(mod: string, program: string): Promise<void>
   closed(connection: RpcConnection): void
   close(): Promise<void>
@@ -2429,6 +2448,7 @@ export function routeProviders({
   }
 
   return {
+    providerOn: (connection) => [...ends.values()].find((end) => end.connection === connection)?.identity,
     handler(connection, method, params, signal) {
       if (method === providerActs.provide) return new Promise((resolve) => resolve(provide(connection, params)))
       if (method === providerActs.unprovide) return Promise.resolve(unprovide(connection, params))

@@ -769,15 +769,26 @@ const exitCheckMs = 1000
 
 export function followClaudeCode(tell: (change: HarnessChange) => void, report: (error: unknown) => void): { close(): void } {
   const pending = new Map<NativeId, Set<HarnessChange['part']>>()
+  const pendingPaths = new Map<NativeId, Set<string> | undefined>()
   let flush: ReturnType<typeof setTimeout> | undefined
-  const told = (given: string, part: HarnessChange['part']) => {
+  const told = (given: string, part: HarnessChange['part'], path?: string) => {
     if (!NativeId.is(given)) return
     pending.set(given, (pending.get(given) ?? new Set()).add(part))
+    if (part === 'messages') {
+      const known = pendingPaths.has(given) ? pendingPaths.get(given) : new Set<string>()
+      pendingPaths.set(given, path === undefined || known === undefined ? undefined : known.add(path))
+    }
     flush ??= setTimeout(() => {
       flush = undefined
       const changes = [...pending]
+      const paths = new Map(pendingPaths)
       pending.clear()
-      for (const [each, parts] of changes) for (const changed of parts) tell({ harness: claudeCodeHarness, native: each, part: changed })
+      pendingPaths.clear()
+      for (const [each, parts] of changes)
+        for (const changed of parts) {
+          const named = changed === 'messages' ? paths.get(each) : undefined
+          tell({ harness: claudeCodeHarness, native: each, part: changed, ...(named === undefined ? {} : { paths: [...named] }) })
+        }
     }, tellMs)
   }
   const recordsOf = () => new Map(runningEntries().map((entry) => [entry.session, { status: JSON.stringify([entry.status, entry.waitingFor, entry.name]), cwd: entry.cwd, pid: entry.pid }]))
@@ -830,7 +841,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       for (const path of changed.keys()) {
         const session = watched.get(path)
         if (session === undefined) continue
-        told(session, 'messages')
+        told(session, 'messages', path)
         if (!path.endsWith(`${sep}${session}.jsonl`) || Date.now() - (followedAt.get(session) ?? 0) < followTranscriptMs) continue
         followedAt.set(session, Date.now())
         void serialized(session, () => followTranscript(session, path)).catch(report)
@@ -857,7 +868,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       for (const folder of changed.keys()) {
         const now = transcriptNames(folder)
         const before = listed.get(folder) ?? new Set()
-        for (const name of now) if (!before.has(name)) told(name.slice(0, -'.jsonl'.length), 'messages')
+        for (const name of now) if (!before.has(name)) told(name.slice(0, -'.jsonl'.length), 'messages', join(folder, name))
         listed.set(folder, now)
       }
     },
@@ -872,7 +883,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
       }
       const [, file] = name === null ? [] : name.split(sep)
       const session = file?.endsWith('.jsonl') === true ? file.slice(0, -'.jsonl'.length) : file
-      if (session !== undefined && session !== '') told(session, 'messages')
+      if (session !== undefined && session !== '') told(session, 'messages', name?.endsWith('.jsonl') === true ? join(projects, name) : undefined)
     },
     report,
   )

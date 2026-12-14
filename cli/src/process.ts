@@ -3,7 +3,7 @@ import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
 
 type Line = { stream: 'stdout' | 'stderr'; text: string }
 
-export type RunOptions = { cwd?: string; env?: Record<string, string | undefined>; stdin?: 'inherit' | 'ignore' | { readonly text: string }; signal?: AbortSignal }
+export type RunOptions = { cwd?: string; env?: Record<string, string | undefined>; stdin?: 'inherit' | 'ignore' | { readonly text: string }; signal?: AbortSignal; socket?: number }
 
 export async function runStep(argv: string[], cwd: string, env: Record<string, string | undefined>, emit: (event: Extract<RunnerEvent, { type: 'progress' | 'log' }>) => void): Promise<{ exitCode: number; lastError: string }> {
   let lastError = ''
@@ -74,14 +74,13 @@ export function bunArgv(...args: string[]): { argv: string[]; env: Record<string
 }
 
 export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pipe' | 'inherit' | 'ignore' = Out>(argv: string[], options: RunOptions & { stdout: Out; stderr: Err }) {
+  const stdin = typeof options.stdin === 'object' ? new TextEncoder().encode(options.stdin.text) : (options.stdin ?? 'ignore')
   try {
     return Bun.spawn(argv, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       env: options.env ?? process.env,
-      stdin: typeof options.stdin === 'object' ? new TextEncoder().encode(options.stdin.text) : (options.stdin ?? 'ignore'),
-      stdout: options.stdout,
-      stderr: options.stderr,
+      ...(options.socket === undefined ? { stdin, stdout: options.stdout, stderr: options.stderr } : { stdio: [stdin, options.stdout, options.stderr, options.socket] as never }),
     })
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${argv[0]} is not on PATH. Install it, then run the command again.`, { cause: error })

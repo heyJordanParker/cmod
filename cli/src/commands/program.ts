@@ -4,11 +4,12 @@ import { mkdir, open, readdir, rm, utimes } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as after } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { countedLog, developmentProgramPath, instancePath, interfaceName, logEntriesOf, logFolder, processTypes, serviceLogPath, storeFolder, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
+import { countedLog, developmentProgramPath, instancePath, interfaceName, logEntriesOf, logFolder, processTypes, serveSocketPath, serviceLogPath, storeFolder, type LogEntry, type ProcessType, type ProgramInstance } from '@cmodjs/core/src/records.js'
 import { connectServe, hearServe, tellServe } from '@cmodjs/core/src/runtime/bun.js'
 import { listeningOf, methodName, programsInterface, providerActs, storeInterface, type ProgramsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { namesSocket, takeSocket } from '../activation.js'
 import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.js'
 import { observe, type Observer } from '../observer.js'
 import { readLines, spawn, whenParentEnds } from '../process.js'
@@ -19,7 +20,7 @@ import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnv
 
 export const summary = "Run one copy of a mod's program for every session."
 
-export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--start-timeout <seconds>] [--no-wait | --service [--env <name>]... [--process-type <type>] | --remove-service [--reason <text>]] -- <command…>
+export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--start-timeout <seconds>] [--no-wait | --service [--env <name>]... [--process-type <type>] [--socket <path>] | --remove-service [--reason <text>]] -- <command…>
 
 ${summary}
 
@@ -110,6 +111,17 @@ the tailnet. The holder takes the mapping off when the copy exits, and stops
 the copy, so it starts again, when servesTailnet changes or, checked every
 minute, Tailscale becomes ready. cmod teardown takes every mapping of the mod off.
 
+With --socket <path>, which a session passes for a program job with socket
+beside --service, the service manager holds that unix socket for every run of
+the service: a launchd agent's Sockets key on macOS, and a systemd .socket unit
+beside the service on Linux, as socket activation does. The holder takes the
+socket once it starts, with launch_activate_socket on macOS or LISTEN_FDS on
+Linux, and gives it to its copy as file descriptor 3 with LISTEN_FDS=1 and
+LISTEN_PID, its own pid, so a call made while the copy restarts waits in the
+socket's backlog and the next copy answers it. When the path is gone or names
+another socket, the holder starts its copy without the socket and writes a
+warning to the Log, and the copy binds as it did before.
+
 With --process-type, which a session passes for a program job with
 processType, the launchd agent carries that ProcessType: Interactive runs the
 program at the priority of an app, where launchd throttles a service with
@@ -149,6 +161,7 @@ export async function run(argv: string[]): Promise<number> {
       'web-app': { type: 'boolean', default: false },
       provides: { type: 'string', multiple: true, default: [] },
       'process-type': { type: 'string' },
+      socket: { type: 'string' },
       'start-timeout': { type: 'string' },
       development: { type: 'string' },
     },
@@ -162,7 +175,7 @@ export async function run(argv: string[]): Promise<number> {
   if (processType !== undefined && !values.service) throw new Error('cmod program --process-type names the launchd class of a service, so it goes with --service.')
   const development = values.development
   if (development !== undefined && values.service) throw new Error('cmod program --development runs a copy for one session, so it takes no --service.')
-  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
+  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(values.socket === undefined ? [] : ['--socket', values.socket]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
@@ -177,7 +190,7 @@ export async function run(argv: string[]): Promise<number> {
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
     const lock = await takeLock(modLock(mod))
-    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined).finally(() => lock[Symbol.asyncDispose]())
+    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, values.socket).finally(() => lock[Symbol.asyncDispose]())
     if (service !== undefined) {
       process.stdout.write('held\n')
       return 0
@@ -189,6 +202,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   const isNoWait = values['no-wait'] || values.service
+  const tellsGone = values.socket === serveSocketPath(storeFolder(process.env)) ? () => Promise.resolve() : tellPrograms
   const ending = new AbortController()
   let wake = () => undefined as void
   const end = () => {
@@ -204,10 +218,10 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket: values.socket, tellsGone, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
-          await tellPrograms({ mod, program: basename(executable) })
+          await tellsGone({ mod, program: basename(executable) })
         }
       }
       if (isNoWait) {
@@ -241,21 +255,22 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, socket, tellsGone, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tellsGone: (change: ProgramsChange) => Promise<void>; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
     await stopCopy(left.pid, left.started)
-    await forget(file, change)
+    await forget(file, change, tellsGone)
   }
   await trimLog(log)
+  const inherited = socket === undefined ? undefined : await heldSocket(mod, basename(executable), socket)
   const tailnet = isWebApp ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
   const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)) }
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited === undefined ? {} : { LISTEN_FDS: '1', LISTEN_PID: String(process.pid) }) }
   const startedAtMs = Date.now()
   const run = { isReady: false }
-  const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit' })
+  const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit', ...(inherited === undefined ? {} : { socket: inherited }) })
   const stopping = () => {
     child.kill('SIGTERM')
     setTimeout(() => child.kill('SIGKILL'), killMs).unref()
@@ -346,15 +361,25 @@ async function judgeRun(mod: string, file: string, log: string, executable: stri
   await rm(starts, { force: true })
   const program = basename(executable)
   const reason = `it failed to start ${failedStartsMax} times in a row`
-  const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
-  const entry = { mod, id: `service:${program}`, level: 'error' as const, message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times in a row, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() }
-  await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
+  await writeProgramLog(mod, program, { mod, id: `service:${program}`, level: 'error', message: `The ${program} service of ${mod} failed to start ${failedStartsMax} times in a row, so cmod removed it`, details: `${tilde(log)} shows why.`, at: new Date(now).toISOString() })
   spawnDetached(join(programsFolder(), 'cmod'), ['program', mod, '--remove-service', '--reason', reason, '--', executable], { detached: true, stdio: 'ignore' }).unref()
 }
 
-async function forget(file: string, change: ProgramsChange): Promise<void> {
+async function heldSocket(mod: string, program: string, path: string): Promise<number | undefined> {
+  const fd = takeSocket()
+  if (fd === undefined || (await namesSocket(path))) return fd
+  await writeProgramLog(mod, program, { mod, id: `service:${program}:socket`, level: 'warning', message: `${basename(path)} no longer names the socket ${process.platform === 'darwin' ? 'launchd' : 'systemd'} holds, so the ${program} program binds its own until the service is written again`, details: `${tilde(path)} is gone or names another socket. Writing the service again binds it.`, at: new Date().toISOString() })
+  return undefined
+}
+
+async function writeProgramLog(mod: string, program: string, entry: LogEntry): Promise<void> {
+  const logFile = join(logFolder(storeFolder(process.env)), `program-${mod}-${program}.json`)
+  await writeAtomically(logFile, `${JSON.stringify(countedLog(logEntriesOf(await readText(logFile)), entry), null, 2)}\n`)
+}
+
+async function forget(file: string, change: ProgramsChange, tell: (change: ProgramsChange) => Promise<void>): Promise<void> {
   await rm(file, { force: true })
-  await tellPrograms(change)
+  await tell(change)
 }
 
 async function tellPrograms({ mod, program }: ProgramsChange): Promise<void> {

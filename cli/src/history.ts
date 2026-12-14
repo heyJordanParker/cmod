@@ -153,7 +153,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[]): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number }
 
@@ -221,7 +221,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     if (changed.length > 0) for (const listener of listeners) listener(changed)
     return changed
   }
-  const indexed = async (sessions: readonly SessionId[]) => told(await written('indexSessions')(sessions))
+  const indexed = async (sessions: readonly SessionId[], changed?: ChangedFiles) => told(await written('indexSessions')(sessions, changed))
   const refreshing = new Map<SessionId, { readonly isHeld: Promise<boolean>; readonly refreshed: Promise<void> }>()
   const refreshOf = (session: SessionId, project: string) => {
     const running = refreshing.get(session)
@@ -277,8 +277,8 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   }
   const readGetSession = read('getSession', reads)
   return {
-    async indexSessions(sessions) {
-      if (sessions !== undefined) return indexed(sessions)
+    async indexSessions(sessions, files) {
+      if (sessions !== undefined) return indexed(sessions, files)
       const changed: SessionId[] = []
       for (let step = await sweep(sweepStepMs); ; step = await sweep(sweepStepMs)) {
         changed.push(...step.changed)
@@ -416,10 +416,40 @@ export function readFolders(history: History, folders: readonly string[], fully:
   return [...(only === undefined ? forgetDeleted(history) : []), ...readTranscripts(history, folders, fully, fullSessions, only)]
 }
 
-export function indexSessions(history: History, sessions?: readonly SessionId[]): SessionId[] {
+export type ChangedFiles = Readonly<Record<string, readonly string[]>>
+
+export function indexSessions(history: History, sessions?: readonly SessionId[], changed: ChangedFiles = {}): SessionId[] {
   if (sessions === undefined) return [...new Set(readFolders(history, foldersIn({ project: '', everyProject: true }), true))]
-  const indexed = history.catalog.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
-  return indexPaths(history, [...new Set([...indexed.map((file) => file.path), ...sessions.flatMap((session) => transcriptPaths(session, ''))])])
+  const named = sessions.flatMap((session) => {
+    const paths = changed[session]
+    const transcripts = paths === undefined ? undefined : namedTranscripts(history, session, paths)
+    return transcripts === undefined ? [] : [{ session, paths: paths ?? [], transcripts }]
+  })
+  const whole = sessions.filter((session) => !named.some((each) => each.session === session))
+  const indexed = whole.length === 0 ? [] : history.catalog.query<{ path: string }, string[]>(`select path from files where session in (${foldersMarks(whole.length)})`).all(...whole)
+  const read = whole.length === 0 ? [] : indexPaths(history, [...new Set([...indexed.map((file) => file.path), ...whole.flatMap((session) => transcriptPaths(session, ''))])])
+  const gone = named.flatMap(({ paths }) => paths.filter((path) => !existsSync(path)))
+  const forgotten = gone.length === 0 ? [] : forgetDeleted(history, gone)
+  const readNamed = named.flatMap(({ session, transcripts }) => (readSession(history, transcripts) ? [session] : []))
+  return [...new Set([...read, ...forgotten, ...readNamed])]
+}
+
+function namedTranscripts(history: History, session: SessionId, paths: readonly string[]): Transcript[] | undefined {
+  const row = history.catalog.query<{ folder: string; indexed_by: number; is_rebuilding: number }, [string]>('select folder, indexed_by, is_rebuilding from sessions where id = ?').get(session)
+  if (row === null || row.indexed_by < parseVersion || row.is_rebuilding === 1) return undefined
+  const main = { path: join(row.folder, `${session}.jsonl`), folder: row.folder, session, task: undefined }
+  const offset = history.catalog.query<{ offset: number }, [string]>('select offset from files where path = ?').get(main.path)?.offset
+  if (offset === undefined || !existsSync(main.path) || offset > sizeOf(main.path)) return undefined
+  const subagents = join(row.folder, session, 'subagents')
+  const tasks = paths
+    .flatMap((path) => {
+      const task = dirname(path) === subagents ? /^agent-(.+)\.jsonl$/.exec(basename(path))?.[1] : undefined
+      const stat = AgentId.is(task) ? statSync(path, { throwIfNoEntry: false }) : undefined
+      return stat === undefined || !AgentId.is(task) ? [] : [{ transcript: { path, folder: row.folder, session, task }, born: stat.birthtimeMs }]
+    })
+    .sort((first, second) => first.born - second.born)
+    .map(({ transcript }) => transcript)
+  return [main, ...tasks]
 }
 
 export function indexPaths(history: History, paths: readonly string[]): SessionId[] {

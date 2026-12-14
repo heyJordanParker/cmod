@@ -1058,6 +1058,24 @@ test('a view open the Sidebar delays stays pending until the test lets it go', a
   expect(tested.shown.view.id).toBe('inbox')
 })
 
+test('a view open sent while another update waits to go out also waits until the test lets the delayed open go', async () => {
+  const mod: { view?: { open(): Promise<void> } } = {}
+  const tested = testMod(inboxView(mod))
+  await tested.start()
+  let letGo: () => void = () => undefined
+  tested.fakes.ui.openPart = () => new Promise((resolve) => (letGo = () => resolve({ isHeld: false })))
+  let isSettled = false
+
+  const first = mod.view?.open()
+  const second = mod.view?.open().then(() => (isSettled = true))
+  await tested.settle()
+
+  expect(isSettled).toBe(false)
+  letGo()
+  await Promise.all([first, second])
+  expect([isSettled, tested.shown.view.id]).toEqual([true, 'inbox'])
+})
+
 test('a view open the Sidebar holds back resolves and leaves the view unshown', async () => {
   const mod: { view?: { open(): Promise<void> } } = {}
   const tested = testMod(inboxView(mod))

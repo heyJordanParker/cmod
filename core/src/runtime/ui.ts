@@ -285,6 +285,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let pressLeft: Promise<void> | undefined
   let queued: PartsUpdate[] | undefined
   let isCooling = false
+  let queuedWaiters: (() => void)[] = []
 
   const partList = (): PartList => {
     const provides = [...provided(), ...(markdownRenders.size > 0 ? [styleInterface] : [])]
@@ -353,7 +354,9 @@ export function createUi<State extends object>({ name, claude, router, report, a
 
   const tellQueued = async () => {
     const needed = withChangedParts(merged(queued ?? []))
+    const waiting = queuedWaiters
     queued = undefined
+    queuedWaiters = []
     if (needed.changed !== undefined) {
       isCooling = true
       claude.clock.after(tellGapMs, () => {
@@ -361,16 +364,24 @@ export function createUi<State extends object>({ name, claude, router, report, a
         if (queued !== undefined) void tellQueued()
       })
     }
-    await tell(needed, false)
+    try {
+      await tell(needed, false)
+    } finally {
+      for (const resolve of waiting) resolve()
+    }
   }
 
   const send = (update: PartsUpdate) => {
     if (collected !== undefined) return void collected.push(update)
     if (beforeStart !== undefined) return void beforeStart.push(update)
     if (askedDepth === 0) {
-      if (queued !== undefined) return void queued.push(update)
-      queued = [update]
-      return isCooling ? undefined : Promise.resolve().then(tellQueued)
+      const told = new Promise<void>((resolve) => queuedWaiters.push(resolve))
+      if (queued !== undefined) queued.push(update)
+      else {
+        queued = [update]
+        if (!isCooling) void Promise.resolve().then(tellQueued)
+      }
+      return told
     }
     const told = tell(withChangedParts(update), true).finally(() => askedCalls.delete(told))
     askedCalls.add(told)

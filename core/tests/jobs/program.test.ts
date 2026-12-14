@@ -469,6 +469,25 @@ test('two isService programs with one executable in a mod throw at mod.use, so t
   await expect(tested.start()).rejects.toThrow('demo: the service preview-server is already added. Give each isService program its own executable.')
 })
 
+test('an isService program with socket asks cmod program --service --socket, so the service manager holds that socket for every restart of its copy', async () => {
+  const spawned: (readonly string[])[] = []
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(program({ command: ['preview-server', '--port', '0'], isService: true, socket: '/srv/preview.sock' })) }))
+  tested.fakes.process.spawn = (request) => {
+    spawned.push(request.argv)
+    return written([{ stream: 'stdout', text: 'held\n' }], true)
+  }
+  await tested.start()
+
+  expect(spawned).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--service', '--socket', '/srv/preview.sock', '--', 'preview-server', '--port', '0']])
+})
+
+test('a program with socket and no isService fails at its declaration, because only a service has a service manager to hold the socket', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(program({ command: ['preview-server'], singleInstance: true, socket: '/srv/preview.sock' })) }))
+  tested.fakes.process.spawn = () => written([], false)
+
+  await expect(tested.start()).rejects.toThrow("demo: preview-server's socket is held by a service manager. Add isService: true.")
+})
+
 function webApp(options: { readonly singleInstance?: boolean; readonly isService?: boolean }, files: Record<string, string>, spawn: (request: ProcessSpawnRequest) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>) {
   let handle: Program | undefined
   const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'], ...options, isWebApp: true }))) }), { files })

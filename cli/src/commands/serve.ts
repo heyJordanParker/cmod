@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { connect, type Socket } from 'node:net'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { isActivatedFor } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
 import { placeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
@@ -148,12 +150,15 @@ function serveLog(store: string): (doing: string, error: unknown, level?: LogLev
   }
 }
 
+const keptCallers = 15
+
 export async function serve(): Promise<number> {
   const harnesses = harnessesOf(process.env['CMOD_HARNESSES'])
   const store = storeFolder(process.env)
   const socket = serveSocketPath(store)
   const report = serveLog(store)
-  if (await isAnswering(socket)) {
+  const isInherited = isActivatedFor(process.ppid)
+  if (!isInherited && (await isAnswering(socket))) {
     process.stderr.write(`cmod serve: another cmod serve already answers on ${socket}, and one serves every session of this computer.\n`)
     return 1
   }
@@ -166,6 +171,8 @@ export async function serve(): Promise<number> {
     const built = sessions.changeWork()
     const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built }])]
     if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms }) => `${method} ${calls}× ${Math.round(ms)} ms`).join(', ')}\n`)
+    const callers = sessions.callWork()
+    if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}\n`)
   }, workLogMs)
   const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
@@ -179,8 +186,9 @@ export async function serve(): Promise<number> {
     ...({ idleTimeout: heldRequestSeconds } as object),
   })
   await chmod(bound, 0o600)
-  await rename(bound, socket)
-  const ownSocket = (await stat(socket)).ino
+  if (!isInherited) await rename(bound, socket)
+  const ownSocket = isInherited ? undefined : (await stat(socket)).ino
+  const passing = isInherited ? passConnections(bound) : undefined
   sessions.startAdapters()
   const apps = serveApps(sessions.routes, await serveToken(), report)
   let api: string | undefined
@@ -246,12 +254,45 @@ export async function serve(): Promise<number> {
     if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
     sessions.close()
+    passing?.stop(true)
     await server.stop(true)
     await apps.stop()
-    if ((await stat(socket).catch(ifMissing(undefined)))?.ino === ownSocket) await rm(socket, { force: true })
+    if (isInherited) await rm(bound, { force: true })
+    else if ((await stat(socket).catch(ifMissing(undefined)))?.ino === ownSocket) await rm(socket, { force: true })
     if (parseServeApps(await readJson(serveAppsPath(store)), serveAppsPath(store))?.url === apps.url) await rm(serveAppsPath(store), { force: true })
     await index.close()
   }
+}
+
+type Passed = { upstream: Socket; pending: Uint8Array; isDone: boolean }
+
+function passConnections(to: string) {
+  const flush = (client: Bun.Socket<Passed>) => {
+    const passed = client.data
+    if (passed.pending.length > 0) passed.pending = passed.pending.subarray(client.write(passed.pending))
+    if (passed.isDone && passed.pending.length === 0) client.end()
+  }
+  const close = (client: Bun.Socket<Passed>) => void client.data.upstream.destroy()
+  const socket: Bun.SocketHandler<Passed> = {
+    open(client) {
+      const upstream = connect(to)
+      client.data = { upstream, pending: new Uint8Array(), isDone: false }
+      upstream.on('data', (chunk: Buffer) => {
+        client.data.pending = Buffer.concat([client.data.pending, chunk])
+        flush(client)
+      })
+      upstream.on('close', () => {
+        client.data.isDone = true
+        flush(client)
+      })
+      upstream.on('error', () => undefined)
+    },
+    data: (client, chunk) => void client.data.upstream.write(chunk),
+    drain: flush,
+    close,
+    error: close,
+  }
+  return Bun.listen<Passed>({ fd: 3, socket } as never)
 }
 
 async function isAnswering(socket: string): Promise<boolean> {

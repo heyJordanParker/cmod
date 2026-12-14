@@ -98,8 +98,32 @@ const env = Object.fromEntries(pairs.flatMap((value, index) => (index % 2 === 0 
 const errorPath = text.match(/<key>StandardErrorPath<\\/key>\\s*<string>(.*)<\\/string>/)?.[1]
 if (errorPath !== undefined) fs.mkdirSync(require("node:path").dirname(xml(errorPath)), { recursive: true })
 const stderr = errorPath === undefined ? "inherit" : fs.openSync(xml(errorPath), "a")
+const socketUnit = process.argv[1].replace(/\\.service$/, ".socket")
+const listens = text.match(/<key>SockPathName<\\/key>\\s*<string>(.*)<\\/string>/)?.[1] ?? (fs.existsSync(socketUnit) ? fs.readFileSync(socketUnit, "utf8").match(/^ListenStream=(.*)$/m)?.[1] : undefined)
+let held
+if (listens !== undefined) {
+  const { dlopen, FFIType, ptr } = require("bun:ffi")
+  const isMac = process.platform === "darwin"
+  const lib = dlopen(isMac ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+    socket: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+    bind: { args: [FFIType.i32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    listen: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  })
+  const path = xml(listens).replaceAll("%%", "%")
+  const address = Buffer.alloc(isMac ? 106 : 110)
+  if (isMac) address[0] = 106
+  address[isMac ? 1 : 0] = 1
+  address.write(path, 2)
+  fs.mkdirSync(require("node:path").dirname(path), { recursive: true })
+  fs.rmSync(path, { force: true })
+  held = lib.symbols.socket(1, 1, 0)
+  lib.symbols.bind(held, ptr(address), address.length)
+  lib.symbols.listen(held, 128)
+  fs.chmodSync(path, 0o600)
+}
+const activated = ["/bin/sh", "-c", "export LISTEN_FDS=1 LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]
 while (true) {
-  require("node:child_process").spawnSync(argv[0], argv.slice(1), { env, stdio: ["inherit", "inherit", stderr] })
+  Bun.spawnSync(held === undefined ? argv : [...activated, ...argv], { env, stdio: ["inherit", "inherit", stderr, ...(held === undefined ? [] : [held])] })
   Bun.sleepSync(1000)
 }`
 
@@ -120,6 +144,7 @@ case "$(basename "$0") $*" in
   "launchctl bootstrap "*)
     if [ -e "$HOME/service-loaded" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
     start "$3" ;;
+  "systemctl --user start "*.socket|"systemctl --user restart "*.socket) ;;
   "systemctl --user start "*|"systemctl --user restart "*)
     if [ -e "$HOME/service-fails" ]; then echo "Job for $3 failed because start of the service was attempted too often." >&2; exit 1; fi
     start "$units/$3" ;;

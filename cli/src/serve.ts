@@ -661,11 +661,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const indexing = indexTranscripts({ index, report: (error) => report('kept the conversation index as it was', error) })
   const harnessChanged = (payload: unknown) => {
     if (!isObject(payload) || !HarnessId.is(payload['harness']) || !NativeId.is(payload['native'])) return
-    const { harness, native, part } = payload as HarnessChange
+    const { harness, native, part, paths } = payload as HarnessChange
     const session = sessionOfNative({ harness, id: native })
     if (part !== 'messages') return refreshSoon()
     routing.changed({ session, part: 'messages' })
-    indexing.mark(session)
+    indexing.mark(session, paths)
   }
   let heard: readonly Subscription[] = []
   let started = () => undefined as void
@@ -937,8 +937,8 @@ const indexLatestMs = 5_000
 
 const indexSweepMs = 300_000
 
-function indexTranscripts({ index, report }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void }): { mark(session: SessionId): void; sweep(): void; close(): void } {
-  const changed = new Set<SessionId>()
+function indexTranscripts({ index, report }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void }): { mark(session: SessionId, paths?: readonly string[]): void; sweep(): void; close(): void } {
+  const changed = new Map<SessionId, Set<string> | undefined>()
   let isSweep = true
   let isClosed = false
   let quiet: Timer | undefined
@@ -948,10 +948,11 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
     clearTimeout(quiet)
     clearTimeout(latest)
     quiet = latest = undefined
-    const sessions = isSweep ? undefined : [...changed]
+    const sessions = isSweep ? undefined : [...changed.keys()]
+    const files = Object.fromEntries([...changed].flatMap(([session, paths]) => (paths === undefined ? [] : [[session, [...paths]]])))
     isSweep = false
     changed.clear()
-    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions))).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
+    passes = passes.then(() => (isClosed ? [] : index.indexSessions(sessions, files))).then(undefined, (error: unknown) => (isClosed ? undefined : report(error)))
   }
   const sweep = () => {
     isSweep = true
@@ -960,8 +961,9 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
   const sweeps = setInterval(sweep, indexSweepMs)
   return {
     sweep,
-    mark: (session) => {
-      changed.add(session)
+    mark: (session, paths) => {
+      const known = changed.has(session) ? changed.get(session) : new Set<string>()
+      changed.set(session, paths === undefined || known === undefined ? undefined : new Set([...known, ...paths]))
       clearTimeout(quiet)
       quiet = setTimeout(pass, indexQuietMs)
       latest ??= setTimeout(pass, indexLatestMs)

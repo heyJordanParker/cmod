@@ -1,13 +1,14 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { appendFile, rename, utimes } from 'node:fs/promises'
+import { appendFile, chmod, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { fakePrograms } from './fake-programs.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -881,4 +882,87 @@ test('the build compiles each worker the cmod program starts, because a compiled
 
   expect(workers).toContain('history-worker.ts')
   for (const worker of workers) expect(scripts.build).toContain(` src/${worker} `)
+})
+
+const storeOf = (home: string) => join(home, '.local/share/cmod')
+
+const instanceOf = (home: string) => join(storeOf(home), 'instances/cmod/cmod.json')
+
+const copyOf = (home: string) => (existsSync(instanceOf(home)) ? (JSON.parse(readFileSync(instanceOf(home), 'utf8')) as { pid: number }).pid : undefined)
+
+async function serviceServing(home: string, programs: Record<string, string> = {}): Promise<number> {
+  const executables = { cmod: cmodExecutable, ...programs }
+  await writeFiles(home, Object.fromEntries(Object.entries(executables).map(([name, text]) => [`.local/share/cmod/programs/${name}`, text])))
+  for (const name of Object.keys(executables)) await chmod(join(storeOf(home), 'programs', name), 0o755)
+  expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
+  await until(() => copyOf(home) !== undefined)
+  return copyOf(home) as number
+}
+
+async function restartedCopy(home: string): Promise<void> {
+  const first = await serviceServing(home)
+  process.kill(first, 'SIGTERM')
+  await until(() => copyOf(home) === undefined)
+}
+
+test.concurrent("a call made while the service restarts cmod serve waits and is answered, with no 'there is no socket'", async () => {
+  const home = await temporaryHome()
+  await restartedCopy(home)
+
+  const { exitCode, stderr } = await cmod(home, 'sessions', 'list')
+
+  expect([exitCode, stderr]).toEqual([0, ''])
+})
+
+test.concurrent('30 calls made at once while the service restarts cmod serve are all answered', async () => {
+  const home = await temporaryHome()
+  await restartedCopy(home)
+
+  const calls = await Promise.all(Array.from({ length: 30 }, () => cmod(home, 'sessions', 'list')))
+
+  expect(calls.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual(Array.from({ length: 30 }, () => [0, '']))
+})
+
+test.concurrent('a cmod serve started by hand while the service holds the socket exits without binding, and serve.sock still reaches the service', async () => {
+  const home = await temporaryHome()
+  const copy = await serviceServing(home)
+  const socket = join(storeOf(home), 'serve.sock')
+  const inode = (await stat(socket)).ino
+
+  const byHand = await cmod(home, 'serve')
+  const listed = await cmod(home, 'sessions', 'list')
+
+  expect([byHand.exitCode, byHand.stdout, byHand.stderr]).toEqual([1, '', `cmod serve: another cmod serve already answers on ${socket}, and one serves every session of this computer.\n`])
+  expect([listed.exitCode, (await stat(socket)).ino, copyOf(home)]).toEqual([0, inode, copy])
+})
+
+test.concurrent('cmod serve with no inherited socket binds and renames its own, and removes it at exit, as before', async () => {
+  const home = await temporaryHome()
+  const socket = join(storeOf(home), 'serve.sock')
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+
+  const isBound = existsSync(socket)
+  serving.child.kill()
+  await serving.done
+
+  expect([isBound, existsSync(socket)]).toEqual([true, false])
+})
+
+test.concurrent("cmod serve takes fd 3 only from its parent's LISTEN_PID, and nothing it starts inherits LISTEN_FDS", async () => {
+  const strange = await temporaryHome()
+  const stranger = startCmodWith(strange, { LISTEN_FDS: '1', LISTEN_PID: '1' }, 'serve')
+  await stranger.waitForOutput('unix:')
+  const strangerAnswer = await cmod(strange, 'sessions', 'list')
+  stranger.child.kill()
+
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { 'hc-run-effect': 'printf "%s\\n" "$(env | grep -c ^LISTEN_)" "$([ -e /dev/fd/3 ] && echo open || echo closed)" > "$HOME/child-state"' })
+  await cmod(home, 'sessions', 'index')
+  await serviceServing(home, { hc: fakePrograms['hc'] as string, claude: backgroundClaude })
+  await serveChanges(home).tell('cmod/Sessions', 'send', ['ended', { type: 'prompt', text: 'Run it again' }, { project: project(home) }])
+  await until(() => existsSync(join(home, 'child-state')))
+
+  expect([strangerAnswer.exitCode, strangerAnswer.stderr]).toEqual([0, ''])
+  expect(readFileSync(join(home, 'child-state'), 'utf8')).toBe('0\nclosed\n')
 })
