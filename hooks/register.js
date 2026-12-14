@@ -452,7 +452,8 @@ function parsePreferences(value, path) {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== "boolean")))
     throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`);
   const saved = isObject(value) ? value : {};
-  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesWebUi: saved["servesWebUi"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true };
+  const until = saved["profileServeUntil"];
+  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesWebUi: saved["servesWebUi"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true, ...typeof until === "string" && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {} };
 }
 function tailnetFolder(store, mod) {
   return `${store}/tailnet/${checkedName(mod)}`;
@@ -545,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.20.1";
+var coreVersion = "20.21.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4952,16 +4953,39 @@ function argumentsOf(run, params, signal) {
   return [...given.slice(0, own), ...Array(Math.max(own - given.length, 0)), signal];
 }
 var keptEvents = 500;
+var cursorBlock = 1e4;
 function interfaceServer({ implementations, onListen, onHeld = () => {
   return;
 }, extraMethod, hears = () => true, onCall = () => {
   return;
-}, initialOf = async () => [] }) {
+}, initialOf = async () => [], cursors }) {
   const held = new Map;
   const recent = new Map;
   const syncing = new Map;
   const epoch = globalThis.crypto.randomUUID().slice(0, 8);
   const cursorOf = (listening, count) => listening.initial === undefined ? String(count) : `${epoch}:${count}`;
+  const queued = [];
+  let start = 0;
+  let counter = 0;
+  let ceiling = Number.POSITIVE_INFINITY;
+  let isBlocked = cursors !== undefined;
+  const flush = async () => {
+    while (queued.length > 0) {
+      if (counter >= ceiling) {
+        const next = ceiling + cursorBlock;
+        await cursors?.write(next);
+        ceiling = next;
+      }
+      queued.shift()?.();
+    }
+    isBlocked = false;
+  };
+  let flushing = cursors === undefined ? Promise.resolve() : (async () => {
+    start = counter = await cursors.read() ?? 0;
+    await cursors.write(counter + cursorBlock);
+    ceiling = counter + cursorBlock;
+    await flush();
+  })();
   const keyOf = (name, event) => `${name}
 ${event}`;
   const isHeard = (listening, args, payload) => listening.kind === "on" && isHeardAt(listening, args, payload) && hears(listening, payload);
@@ -4990,8 +5014,7 @@ ${event}`;
   };
   const isKept = (listening, count) => {
     const log = recent.get(keyOf(listening.interface, listening.event));
-    const latest = log?.cursor ?? 0;
-    return count <= latest && count >= (log?.kept[0]?.cursor ?? latest + 1) - 1;
+    return count <= (log?.cursor ?? 0) && count >= (log?.dropped ?? 0);
   };
   const sync = async (connection, listening) => {
     const buffered = [];
@@ -5018,8 +5041,12 @@ ${event}`;
       return;
     const position = positionOf(listening.after);
     if (listening.initial === undefined) {
-      if (typeof position === "object")
-        replay(connection, listening, position.count);
+      if (typeof position !== "object")
+        return;
+      const isGone = position.count <= start || position.count < (recent.get(keyOf(listening.interface, listening.event))?.dropped ?? 0);
+      if (isGone)
+        connection.notify(missedMethod, { id: listening.id });
+      replay(connection, listening, isGone ? -1 : position.count);
       return;
     }
     if (typeof position === "object" && position.isOwn && isKept(listening, position.count)) {
@@ -5037,6 +5064,7 @@ ${event}`;
       onCall(connection, method, params);
       if (method === listenMethod) {
         const listening = listeningOf(params);
+        await flushing;
         await onListen?.(connection, listening);
         const list = held.get(connection) ?? new Map;
         const isRepeat = list.has(listening.id);
@@ -5063,22 +5091,32 @@ ${event}`;
       return run(...argumentsOf(run, params, signal));
     },
     emit(name, event, payload, args = []) {
-      const key = keyOf(name, event);
-      const log = recent.get(key) ?? { cursor: 0, kept: [] };
-      log.cursor += 1;
-      const kept = { cursor: log.cursor, args, payload };
-      log.kept.push(kept);
-      if (log.kept.length > keptEvents)
-        log.kept.shift();
-      recent.set(key, log);
-      for (const listening of server.listeners(name, event)) {
-        if (!isHeard(listening, args, payload))
-          continue;
-        const buffered = syncing.get(listening.connection)?.get(listening.id);
-        if (buffered === undefined)
-          listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) });
-        else
-          buffered.push(kept);
+      const give = () => {
+        const key = keyOf(name, event);
+        const log = recent.get(key) ?? { cursor: 0, dropped: 0, kept: [] };
+        counter += 1;
+        log.cursor = counter;
+        const kept = { cursor: log.cursor, args, payload };
+        log.kept.push(kept);
+        if (log.kept.length > keptEvents)
+          log.dropped = log.kept.shift()?.cursor ?? log.dropped;
+        recent.set(key, log);
+        for (const listening of server.listeners(name, event)) {
+          if (!isHeard(listening, args, payload))
+            continue;
+          const buffered = syncing.get(listening.connection)?.get(listening.id);
+          if (buffered === undefined)
+            listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) });
+          else
+            buffered.push(kept);
+        }
+      };
+      if (!isBlocked && counter < ceiling)
+        return give();
+      queued.push(give);
+      if (!isBlocked) {
+        isBlocked = true;
+        flushing = flush();
       }
     },
     listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
@@ -12313,7 +12351,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12753,7 +12791,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12811,7 +12849,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13123,7 +13161,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13196,7 +13234,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13476,7 +13514,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13629,7 +13667,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13754,7 +13792,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13823,7 +13861,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14013,7 +14051,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14364,7 +14402,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14394,7 +14432,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15059,7 +15097,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-yVvO9X/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-FnoQk2/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
