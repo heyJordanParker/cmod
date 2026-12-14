@@ -58,8 +58,6 @@ const toneWords: Readonly<Record<Tone, readonly string[]>> = {
   info: [],
 }
 
-const nbsp = ' '
-
 const wordIcons: Readonly<Record<string, string>> = {
   failed: 'x', failing: 'x', fail: 'x', error: 'x', rejected: 'x', blocked: 'ban', broken: 'chain-broken', unsafe: 'shield', down: 'arrow-down', 'costs money': 'dollar', destructive: 'trash', irreversible: 'lock',
   'needs you': 'user', decision: 'branch', unverified: 'question', partial: 'adjust', skipped: 'forward', 'in progress': 'spinner', pending: 'clock', waiting: 'clock', 'at risk': 'warning', review: 'eye', todo: 'tasks', stale: 'history', draft: 'pencil-square-o',
@@ -110,18 +108,18 @@ function progressOf(attributes: string): JSX.Element {
   return Progress({ value: percent, width: progressCells, ...(named === undefined ? {} : { tone: progressTones[named] }) })
 }
 
-const chip = (text: string) => `${nbsp}${text.trim().replaceAll(' ', nbsp)}${nbsp}`
+const chip = (text: string) => ` ${text.trim()} `
 
-function unbroken(segments: readonly Segment[]): Segment[] {
+function trimmedEnds(segments: readonly Segment[]): Segment[] {
   return segments.map((segment, index) => {
     if (segment.element !== undefined || segment.look.backgroundColor !== undefined) return segment
     const trimmed = index === 0 ? segment.text.trimStart() : segment.text
-    return { ...segment, text: (index === segments.length - 1 ? trimmed.trimEnd() : trimmed).replaceAll(' ', nbsp) }
+    return { ...segment, text: index === segments.length - 1 ? trimmed.trimEnd() : trimmed }
   })
 }
 
 function framed(nodes: readonly Node[], look: Look, frame: Look): Segment[] {
-  return unbroken(segmentsOf(nodes, look, { isBare: true })).map((segment) => (segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment))
+  return trimmedEnds(segmentsOf(nodes, look, { isBare: true })).map((segment) => (segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment))
 }
 
 function badgeOf(inside: readonly Node[], attributes: string, look: Look): Segment[] {
@@ -131,14 +129,14 @@ function badgeOf(inside: readonly Node[], attributes: string, look: Look): Segme
   const first = inside[0]
   const hasOwnIcon = first?.type === 'html' && iconTag.test(first.value ?? '')
   const wordIcon = drawnIn().hasNerdFont && !hasOwnIcon ? wordIconOf(label) : undefined
-  const body = [...(wordIcon === undefined ? [] : [{ text: `${wordIcon}${nbsp}`, look: frame }]), ...framed(inside, look, frame)]
+  const body = [...(wordIcon === undefined ? [] : [{ text: `${wordIcon} `, look: frame }]), ...framed(inside, look, frame)]
   if (drawnIn().hasNerdFont) return [{ text: '', look: { color } }, ...body, { text: '', look: { color } }]
-  return [{ text: nbsp, look: frame }, ...body, { text: nbsp, look: frame }]
+  return [{ text: ' ', look: frame }, ...body, { text: ' ', look: frame }]
 }
 
 function keyOf(inside: readonly Node[], look: Look): Segment[] {
   const frame: Look = { bold: true, backgroundColor: 'subtle' }
-  return [{ text: nbsp, look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: nbsp, look: { ...look, ...frame } }]
+  return [{ text: ' ', look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: ' ', look: { ...look, ...frame } }]
 }
 
 function mentionsOf(text: string, look: Look): Segment[] {

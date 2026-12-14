@@ -2107,7 +2107,7 @@ export function routeProviders({
   report,
   channel,
   programs,
-  changed,
+  changed: toldChanged,
 }: {
   readonly isOwn: (name: string) => boolean
   readonly listsSelf: (name: string) => boolean
@@ -2127,6 +2127,11 @@ export function routeProviders({
   let following: Promise<void> = Promise.resolve()
   const keyOf = ({ mod, program, session }: ProviderIdentity) => `${mod}\n${program ?? ''}\n${session ?? ''}`
   const named = ({ mod, program }: ProviderIdentity) => `${mod}'s ${program ?? mod} program`
+  const deviceWaiters = new Set<() => void>()
+  const changed: ChangedProviders = (name, changedDevice) => {
+    toldChanged(name, changedDevice)
+    for (const wake of deviceWaiters) wake()
+  }
 
   const closeIfExited = async (end: ProviderEnd, connection: RpcConnection) => {
     if (programs === undefined) return
@@ -2397,8 +2402,44 @@ export function routeProviders({
     return {}
   }
 
+  const listedOn = async (id: DeviceId, name: string, asked: ProviderIdentity): Promise<boolean> => {
+    const each = devices.get(id)
+    if (each === undefined || !isReached(each)) return false
+    const found = await providersOn(id, each, name).catch((error: unknown) => {
+      if (isConnectionGone(error)) return []
+      throw error
+    })
+    return found.some((identity) => keyOf(identity) === keyOf(asked))
+  }
+
+  const providedOn = async (id: DeviceId, name: string, asked: ProviderIdentity, signal: AbortSignal): Promise<void> => {
+    while (!(await listedOn(id, name, asked))) {
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          deviceWaiters.delete(wake)
+          signal.removeEventListener('abort', stop)
+          resolve()
+        }
+        const stop = () => {
+          deviceWaiters.delete(wake)
+          reject(signal.reason)
+        }
+        if (signal.aborted) return stop()
+        deviceWaiters.add(wake)
+        signal.addEventListener('abort', stop, { once: true })
+      })
+    }
+  }
+
   const provider = async (params: unknown, signal: AbortSignal): Promise<ProviderIdentity> => {
     if (!isObject(params) || (params['interface'] !== undefined && typeof params['interface'] !== 'string') || typeof params['mod'] !== 'string' || typeof params['program'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${providerActs.provider} takes { interface, mod, program }, or { mod, program } for any interface.`)
+    const elsewhere = isObject(params['device']) && DeviceId.is(params['device']['id']) && params['device']['id'] !== (await device()).id ? { id: params['device']['id'], name: String(params['device']['name'] ?? params['device']['id']) } : undefined
+    if (elsewhere !== undefined) {
+      const asked = { mod: params['mod'], program: params['program'], ...(typeof params['session'] === 'string' ? { session: params['session'] } : {}) }
+      if (typeof params['interface'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${providerActs.provider} of a program on another device takes the interface it waits for.`)
+      await providedOn(elsewhere.id, params['interface'], asked, signal)
+      return { ...asked, device: elsewhere }
+    }
     const name = params['interface']
     const end = endOf({ mod: params['mod'], program: params['program'], ...(typeof params['session'] === 'string' ? { session: params['session'] } : {}) })
     if (end.connection === undefined || (name === undefined ? end.names.size === 0 : !end.names.has(name))) {

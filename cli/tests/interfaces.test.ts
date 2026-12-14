@@ -15,7 +15,7 @@ import { calledAnswer } from '@cmodjs/core/src/testing/fake-claude.js'
 import { retriesAtOnce } from '@cmodjs/core/src/testing/fake-serve.js'
 import { answered } from '../src/serve.js'
 import { startTime } from '../src/store.js'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawned, spawningTestLimitMs, startCmod, serveChanges, temporaryHome, writeFiles } from './cmod.js'
+import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, spawned, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, temporaryHome, until, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 
@@ -562,7 +562,7 @@ case "$1" in
 esac
 `
 
-type DeviceHome = { readonly home: string; readonly device: { readonly id: DeviceId; readonly name: string }; readonly address: string }
+type DeviceHome = { readonly home: string; readonly device: { readonly id: DeviceId; readonly name: string }; readonly address: string; readonly serving: ReturnType<typeof startCmod> }
 
 async function deviceHome(name: string, platform: string, files: (home: string) => Record<string, string> = () => ({})): Promise<DeviceHome> {
   const home = await temporaryHome()
@@ -576,9 +576,10 @@ async function deviceHome(name: string, platform: string, files: (home: string) 
     'bin/devices-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/devices.ts"\n`,
     ...files(home),
   })
-  await startCmod(home, 'serve').firstLine()
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
   const { id } = JSON.parse((await cmod(home, 'device', '--json')).stdout) as { readonly id: string }
-  return { home, device: { id: DeviceId.parse(id), name }, address: join(home, '.local/share/cmod/serve.sock') }
+  return { home, device: { id: DeviceId.parse(id), name }, address: join(home, '.local/share/cmod/serve.sock'), serving }
 }
 
 async function startProgram(home: string, program: string) {
@@ -600,6 +601,36 @@ const transcript = (session: string, folder: string) =>
   ]
     .map((row) => `${JSON.stringify(row)}\n`)
     .join('')
+
+const elsewhereProgram = (home: string) => `import { existsSync, writeFileSync } from 'node:fs'
+import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+const asked = '${home}/elsewhere-asked'
+provide('cmod/Sessions', {
+  sessions: () => {
+    if (existsSync(asked)) return [{ id: 'devbox-elsewhere', title: 'Elsewhere', project: '/work/app', model: '', cwd: '/work/app', isRunning: false, startedAt: '', lastAt: '' }]
+    writeFileSync(asked, '')
+    return new Promise(() => undefined)
+  },
+})
+`
+
+test("a list made while this computer's cmod serve restarts still lists a sessions provider on another device, once that device links again", async () => {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222', (home) => ({ 'elsewhere.ts': elsewhereProgram(home), 'bin/elsewhere-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/elsewhere.ts"\n` }))
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  await startProgram(devbox.home, 'elsewhere-provider')
+  await listsDevices(mac, devbox)
+  const listing = startCmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  await until(() => existsSync(join(devbox.home, 'elsewhere-asked')))
+
+  mac.serving.child.kill('SIGTERM')
+  await mac.serving.done
+  await startCmod(mac.home, 'serve').firstLine()
+  const listed = await listing.done
+
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout || '[]') as readonly { readonly id: string }[]).map(({ id }) => id)]).toEqual([0, '', ['devbox-elsewhere']])
+})
 
 const endedOn = (home: string) => ({ 'bin/claude': devboxClaude, 'work/app/.keep': '', [`.claude/projects/${join(home, 'work/app').replace(/[^A-Za-z0-9]/g, '-')}/devbox-1.jsonl`]: transcript('devbox-1', join(home, 'work/app')) })
 

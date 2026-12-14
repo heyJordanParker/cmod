@@ -3077,7 +3077,6 @@ test("a sender cmod finds no agent for draws with no badge, and the person's own
   expect((await tested.lines(Prompt, { text: 'Ship it', origin: { kind: 'composer' }, isExpanded: false } as never))[0]).toBe('UserMessage')
 })
 
-const nbsp = ' '
 
 const agentFiles = {
   '/test/home/.claude/agents/team/lead.md': '---\nname: cto\ndescription: Leads.\ncolor: orange\nicon: crown\n---\nYou lead.',
@@ -3130,12 +3129,21 @@ test("a message's badge carries its agent's icon, and an icon name cmod does not
   expect(await tested.lines(Prompt, from('Worker') as never)).toEqual([' pstack:poteto-agent  Worker · Ready.'])
 })
 
+test('a code span and a status pill copy back as written: their spaces are spaces, never no-break spaces', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+
+  const lines = await tested.lines(Reply, { text: 'Run `ssh root@5.161.76.71 rm /home/web/.git-credentials` when it is <mark>Needs you</mark>.' } as never)
+
+  expect(lines.join('\n')).not.toContain('\u00a0')
+  expect(lines).toContain('Run  ssh root@5.161.76.71 rm /home/web/.git-credentials  when it is  Needs you .')
+})
+
 test('a reply paragraph draws <mark> as a pill, <kbd> as a key, and <ins>, <del>, and <small> as their text, with the markdown around them kept', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
   expect(await tested.lines(Reply, { text: 'The deploy is <mark>Done</mark>. Press <kbd>ctrl o</kbd> for **all** of it: <ins>new</ins>, <del>old</del>, <small>an aside</small>.' } as never)).toEqual([
     '',
-    `The deploy is ${nbsp}Done${nbsp}. Press ${nbsp}ctrl${nbsp}o${nbsp} for all of it: new, old, an aside.`,
+    `The deploy is  Done . Press  ctrl o  for all of it: new, old, an aside.`,
   ])
 })
 
@@ -3150,9 +3158,9 @@ test('a list draws each item with its tags, and a tag inside a code span stays a
 
   expect(await tested.lines(Reply, { text: '- Parser <mark>Fixed</mark>\n- Docs <mark>Stale</mark>\n  - Write `<mark>Done</mark>` for a pill' } as never)).toEqual([
     '',
-    `– Parser ${nbsp}Fixed`,
-    `– Docs ${nbsp}Stale`,
-    `  └── Write ${nbsp}<mark>Done</mark>${nbsp} for a pill`,
+    `– Parser  Fixed`,
+    `– Docs  Stale`,
+    `  └── Write  <mark>Done</mark>  for a pill`,
   ])
 })
 
@@ -3173,7 +3181,7 @@ test("a task list draws Nerd Font circles and a bullet the same set's dash, in a
 test('a paragraph with a link and inline code draws the link as a link and the code as a chip', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
-  expect(await tested.lines(Reply, { text: 'Run `cmod sessions list` from [the docs](https://claudemodmanager.com).' } as never)).toEqual(['', `Run ${nbsp}cmod${nbsp}sessions${nbsp}list${nbsp} from the docs.`])
+  expect(await tested.lines(Reply, { text: 'Run `cmod sessions list` from [the docs](https://claudemodmanager.com).' } as never)).toEqual(['', `Run  cmod sessions list  from the docs.`])
 })
 
 test('a <header> takes its banner color from its style, one of a few dim HTML colors', async () => {
@@ -3302,7 +3310,7 @@ test('a callout, a quote, and a list item draw the blocks inside them with every
     '',
     '╭──────────────────────────────────────────────────────────────────────────────╮',
     '│ ℹ Deploy                                                                     │',
-    '│ The old site keeps serving. \u00a0Verified\u00a0                                       │',
+    '│ The old site keeps serving.  Verified                                        │',
     '│                                                                              │',
     '│ ☑ settings load                                                              │',
     '│ ☐ switch                                                                     │',
@@ -3383,7 +3391,7 @@ test('every inline mark draws styled inside every block that holds text', async 
   const failures: string[] = []
   for (const holder of inlineHolders) {
     for (const mark of inlineMarks) {
-      const drawn = (await tested.lines(Reply, { text: holder.of(mark.source) } as never)).join('\n').replaceAll('\u00a0', ' ')
+      const drawn = (await tested.lines(Reply, { text: holder.of(mark.source) } as never)).join('\n')
       const raw = mark.raw.filter((text) => drawn.includes(text))
       if (raw.length > 0 || !drawn.includes(mark.shown)) failures.push(`${mark.source} in ${holder.name}: ${raw.length > 0 ? `draws ${raw.join(' ')}` : `lacks ${mark.shown}`}`)
     }
@@ -3395,7 +3403,7 @@ test('every block draws inside every block that holds blocks, and the chain nest
   const tested = testMod(cmodPlugin, { state: bound })
   const failures: string[] = []
   const check = async (name: string, text: string, shown: readonly string[], raw: readonly string[]) => {
-    const drawn = (await tested.lines(Reply, { text } as never)).join('\n').replaceAll('\u00a0', ' ')
+    const drawn = (await tested.lines(Reply, { text } as never)).join('\n')
     const left = raw.filter((each) => drawn.includes(each))
     const missing = shown.filter((each) => !drawn.includes(each))
     if (left.length > 0 || missing.length > 0) failures.push(`${name}: ${[...left.map((each) => `draws ${each}`), ...missing.map((each) => `lacks ${each}`)].join(', ')}`)
@@ -3465,15 +3473,15 @@ async function inNerdFont() {
 test('a badge with a Nerd Font draws round caps and its word\'s icon, and code and a key inside a badge keep their own chips', async () => {
   const tested = await inNerdFont()
 
-  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark>, odd <mark>Bananas</mark>' } as never)).toEqual(['', `Parser ${nbsp}Done, deploy ${nbsp}Needs${nbsp}you, odd Bananas`])
-  expect(await tested.lines(Reply, { text: '<mark><icon name="star"/> Passed `12` <kbd>ctrl o</kbd> **all**</mark>' } as never)).toEqual(['', `${nbsp}Passed${nbsp}${nbsp}12${nbsp}${nbsp}${nbsp}ctrl${nbsp}o${nbsp}${nbsp}all`])
+  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark>, odd <mark>Bananas</mark>' } as never)).toEqual(['', `Parser  Done, deploy  Needs you, odd Bananas`])
+  expect(await tested.lines(Reply, { text: '<mark><icon name="star"/> Passed `12` <kbd>ctrl o</kbd> **all**</mark>' } as never)).toEqual(['', ` Passed  12   ctrl o  all`])
   const texts = await drawnTexts(tested, 'Parser <mark>Done</mark>')
   expect(texts).toContainEqual({ color: 'success', children: '' })
   expect(texts).toContainEqual({ color: 'success', children: '' })
-  expect(texts).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: `${nbsp}` })
+  expect(texts).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: ` ` })
   expect(texts).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: 'Done' })
   const composite = await drawnTexts(tested, '<mark>Failed `x` <kbd>ctrl</kbd> <del>old</del></mark>')
-  expect(composite).toContainEqual({ color: 'permission', backgroundColor: 'userMessageBackground', children: `${nbsp}x${nbsp}` })
+  expect(composite).toContainEqual({ color: 'permission', backgroundColor: 'userMessageBackground', children: ` x ` })
   expect(composite).toContainEqual({ bold: true, backgroundColor: 'subtle', children: 'ctrl' })
   expect(composite).toContainEqual(expect.objectContaining({ color: 'inverseText', backgroundColor: 'error', strikethrough: true, children: 'old' }))
 })
@@ -3481,8 +3489,8 @@ test('a badge with a Nerd Font draws round caps and its word\'s icon, and code a
 test('a badge without a Nerd Font draws as a square chip with no icon, and still draws what it holds', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
-  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark> now' } as never)).toEqual(['', `Parser ${nbsp}Done${nbsp}, deploy ${nbsp}Needs${nbsp}you${nbsp} now`])
-  expect(await tested.lines(Reply, { text: '<mark>Failed `x` <icon name="x"/> <kbd>ctrl</kbd></mark> now' } as never)).toEqual(['', `${nbsp}Failed${nbsp}${nbsp}x${nbsp}${nbsp}✗${nbsp}${nbsp}ctrl${nbsp}${nbsp} now`])
+  expect(await tested.lines(Reply, { text: 'Parser <mark>Done</mark>, deploy <mark>Needs you</mark> now' } as never)).toEqual(['', `Parser  Done , deploy  Needs you  now`])
+  expect(await tested.lines(Reply, { text: '<mark>Failed `x` <icon name="x"/> <kbd>ctrl</kbd></mark> now' } as never)).toEqual(['', ` Failed  x  ✗  ctrl   now`])
 })
 
 test('<icon name> draws its Nerd Font glyph, its plain symbol without a Nerd Font, and an unknown name as typed', async () => {
@@ -3515,13 +3523,13 @@ test('a details summary draws its badges', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const reply = { text: 'Done.\n\n<details>\n<summary><mark>Verified</mark> Evidence</summary>\n\n- a\n</details>\n\nNext.' }
 
-  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸ \u00a0Verified\u00a0 Evidence', 'AssistantMessage', '  text: "Next."'])
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▸  Verified  Evidence', 'AssistantMessage', '  text: "Next."'])
   const texts = spyOn(elements, 'Text')
   await tested.lines(Reply, reply as never, 'msg_1')
   expect(texts.mock.calls.map(([props]) => props)).toContainEqual({ bold: true, color: 'inverseText', backgroundColor: 'success', children: 'Verified' } as never)
   texts.mockRestore()
   await pressDetails(tested, reply, '▸ Verified Evidence')
-  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾ \u00a0Verified\u00a0 Evidence', '  – a', 'AssistantMessage', '  text: "Next."'])
+  expect(await tested.lines(Reply, reply as never, 'msg_1')).toEqual(['AssistantMessage', '  text: "Done."', '', '▾  Verified  Evidence', '  – a', 'AssistantMessage', '  text: "Next."'])
 })
 
 test('a table whose cells hold badges draws them as badges, and a table wider than the reply draws through Claude Code', async () => {
@@ -3533,9 +3541,9 @@ test('a table whose cells hold badges draws them as badges, and a table wider th
     '┌────────┬───────────┐',
     '│  Step  │   State   │',
     '├────────┼───────────┤',
-    `│ Build  │ ${nbsp}Done${nbsp}    │`,
+    `│ Build  │  Done     │`,
     '├────────┼───────────┤',
-    `│ Deploy │ ${nbsp}Blocked${nbsp} │`,
+    `│ Deploy │  Blocked  │`,
     '└────────┴───────────┘',
   ])
   expect((await drawnTexts(tested, table)).filter(({ children }) => children === 'Done' || children === 'Blocked').map(({ backgroundColor, children }) => [backgroundColor, children])).toEqual([

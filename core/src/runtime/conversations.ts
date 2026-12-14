@@ -639,7 +639,7 @@ export function serveConversations({
   const listAll = async (scope: Request): Promise<SessionData[]> => {
     if (typeof scope['device'] === 'string') return listDevice(scope['device'], scope)
     const listedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope])
-    const providedAgain = ({ mod, program, session }: ProviderIdentity) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { mod, program: program ?? mod, ...(session === undefined ? {} : { session }) }, signal))
+    const providedAgain = ({ mod, program, session, device }: ProviderIdentity) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { interface: sessionsInterface, mod, program: program ?? mod, ...(session === undefined ? {} : { session }), ...(device === undefined ? {} : { device }) }, signal))
     const others = await againOnReconnect(otherProviders)
     const lists = await Promise.all([
       againOnReconnect(() => listedBy(local.client)),
