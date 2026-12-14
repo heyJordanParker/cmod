@@ -99,7 +99,7 @@ async function startMod($: EngineInterface, eventInput: Frozen<Args<'session.sta
       append: (args) => $.session.append(args),
       send: (args) => $.session.send(args),
     },
-    prompt: { submit: (args) => $.prompt.submit(args) },
+    prompt: { submit: (args) => $.prompt.submit(args), read: () => $.prompt.read() },
     turn: { abort: (args) => $.turn.abort(args) },
     model: { complete: (request, options) => $.model.complete(request, options) },
     command: { register: (command) => $.command.register(command), list: () => $.command.list(), run: (args) => $.command.run(args) },

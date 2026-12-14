@@ -27,7 +27,7 @@ export type Fakes = {
   command: { list?: Claude['command']['list']; run?: Claude['command']['run'] }
   ui: { ask?: Claude['ui']['ask']; open?: Claude['ui']['open']; openPart?: (request: Extract<PartRequest, { readonly open: string }>) => Promise<{ readonly isHeld: boolean }>; scroll?: Claude['ui']['scroll']; copy?: Claude['ui']['copy']; focus?: Claude['ui']['focus'] }
   session: { messages?: Claude['session']['messages']; append?: Claude['session']['append']; send?: Claude['session']['send']; surfaces?: Claude['session']['surfaces']; isInteractive?: Claude['session']['isInteractive']; usage?: Claude['session']['usage']; info?: Claude['session']['info'] }
-  prompt: { submit?: Claude['prompt']['submit'] }
+  prompt: { submit?: Claude['prompt']['submit']; read?: Claude['prompt']['read'] }
   model: { complete?: Claude['model']['complete'] }
   agent: { list?: Claude['agent']['list']; spawn?: Claude['agent']['spawn'] }
   clock: { now?: Claude['clock']['now']; after?: Claude['clock']['after']; every?: Claude['clock']['every'] }
@@ -257,7 +257,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       append: rejected('session.append', () => fakes.session.append ?? appendNote),
       send: rejected('session.send', () => fakes.session.send ?? (async () => ({ isDelivered: true as const }))),
     },
-    prompt: { submit: rejected('prompt.submit', () => fakes.prompt.submit ?? submitPrompt) },
+    prompt: { submit: rejected('prompt.submit', () => fakes.prompt.submit ?? submitPrompt), read: rejected('prompt.read', () => fakes.prompt.read ?? (async () => ({ text: '', cursor: 0 }))) },
     turn: { abort: rejected('turn.abort', () => async () => undefined) },
     model: { complete: rejected('model.complete', () => fakes.model.complete) },
     command: {

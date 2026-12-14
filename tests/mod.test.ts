@@ -2309,6 +2309,27 @@ test('a plugin change in an idle session shows the Reload offer and sends no /re
   expect(shownToasts(tested)).toEqual([])
 })
 
+test('an idle session reloads by itself two minutes after a plugin update, once nothing was typed in its prompt box and no turn ran in those two minutes', async () => {
+  const { tested, reloads, tick, advance } = await idleSession()
+  let draft = ''
+  tested.fakes.prompt.read = async () => ({ text: draft, cursor: draft.length })
+
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+  await tick()
+  await advance(60_000)
+  draft = 'half a th'
+  await advance(60_000)
+  await tick()
+  const afterTyping = [...reloads]
+  await advance(121_000)
+  await tick()
+  await tick()
+
+  expect(afterTyping).toEqual([])
+  expect(reloads).toEqual(['reload-plugins'])
+})
+
 test('Reload pressed while Claude works says the session reloads when the turn ends, and runs /reload-plugins only then', async () => {
   const { tested, reloads, tick } = await idleSession()
   await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')

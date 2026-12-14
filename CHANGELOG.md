@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.18] - 2026-12-14
+
+### Changed
+
+- A session reloads its plugins by itself once an update lands and it has been idle for two minutes: no turn ran and nothing changed in its prompt box. A session that works or has text being typed keeps its `Plugins changed` offer until it goes quiet, and a half-typed prompt stays across the reload.
+
 ## [20.18.17] - 2026-12-14
 
 ### Fixed
