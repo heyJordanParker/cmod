@@ -371,7 +371,7 @@ async function judgeRun(mod: string, file: string, log: string, executable: stri
 
 async function heldSocket(mod: string, program: string, path: string): Promise<number | undefined> {
   const fd = takeSocket()
-  if (fd === undefined || (await namesSocket(path))) return fd
+  if (fd === undefined || (await namesSocket(path, fd))) return fd
   await writeProgramLog(mod, program, { mod, id: `service:${program}:socket`, level: 'warning', message: `${basename(path)} no longer names the socket ${process.platform === 'darwin' ? 'launchd' : 'systemd'} holds, so the ${program} program binds its own until the service is written again`, details: `${tilde(path)} is gone or names another socket. Writing the service again binds it.`, at: new Date().toISOString() })
   return undefined
 }

@@ -34,11 +34,11 @@ function launchdSocket(): number | undefined {
   return read.i32(Number(fds[0]), 0)
 }
 
-export async function namesSocket(path: string): Promise<boolean> {
+export async function namesSocket(path: string, held: number): Promise<boolean> {
   const client = connect(path)
   try {
     await once(client, 'connect', { signal: AbortSignal.timeout(probeMs) })
-    return peerNameOf((client as unknown as { _handle: { fd: number } })._handle.fd) === path
+    return addressOf('getpeername', (client as unknown as { _handle: { fd: number } })._handle.fd) === addressOf('getsockname', held)
   } catch (error) {
     return (error as NodeJS.ErrnoException).name === 'TimeoutError' || (error as NodeJS.ErrnoException).code === 'ECONNREFUSED'
   } finally {
@@ -46,12 +46,13 @@ export async function namesSocket(path: string): Promise<boolean> {
   }
 }
 
-function peerNameOf(fd: number): string | undefined {
+function addressOf(call: 'getpeername' | 'getsockname', fd: number): string | undefined {
   const isMac = process.platform === 'darwin'
-  const { symbols } = dlopen(isMac ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', { getpeername: { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 } })
+  const named = { args: [FFIType.i32, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 } as const
+  const { symbols } = dlopen(isMac ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6', { getpeername: named, getsockname: named })
   const addressBytes = isMac ? 106 : 110
-  const peer = Buffer.alloc(addressBytes)
+  const address = Buffer.alloc(addressBytes)
   const length = new Uint32Array([addressBytes])
-  if (symbols.getpeername(fd, ptr(peer), ptr(length)) !== 0) return undefined
-  return peer.subarray(2, peer.indexOf(0, 2)).toString()
+  if (symbols[call](fd, ptr(address), ptr(length)) !== 0) return undefined
+  return address.subarray(2, address.indexOf(0, 2)).toString()
 }

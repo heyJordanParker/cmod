@@ -110,15 +110,17 @@ if (listens !== undefined) {
     listen: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
   })
   const path = xml(listens).replaceAll("%%", "%")
+  const bound = text.startsWith("<?xml") ? require("node:path").join(require("node:path").dirname(path), "L") : path
   const address = Buffer.alloc(isMac ? 106 : 110)
   if (isMac) address[0] = 106
   address[isMac ? 1 : 0] = 1
-  address.write(path, 2)
+  address.write(bound, 2)
   fs.mkdirSync(require("node:path").dirname(path), { recursive: true })
   fs.rmSync(path, { force: true })
   held = lib.symbols.socket(1, 1, 0)
   lib.symbols.bind(held, ptr(address), address.length)
   lib.symbols.listen(held, 128)
+  if (bound !== path) fs.renameSync(bound, path)
   fs.chmodSync(path, 0o600)
 }
 const activated = ["/bin/sh", "-c", "export LISTEN_FDS=1 LISTEN_PID=$$; exec \\"$0\\" \\"$@\\""]

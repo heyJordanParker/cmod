@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.15] - 2026-12-14
+
+### Fixed
+
+- `cmod serve` starts again on macOS. launchd binds a service's socket at its own path and renames it onto `serve.sock`, so 20.18.14's check that `serve.sock` still named the held socket always failed there, each start of `cmod serve` exited, and the service was removed after five. The check now compares the path with the held socket's own name.
+
 ## [20.18.14] - 2026-12-14
 
 ### Fixed
