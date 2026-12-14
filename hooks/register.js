@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.18.17";
+var coreVersion = "20.18.18";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -11703,7 +11703,7 @@ async function startMod($, eventInput, passOn) {
       append: (args) => $.session.append(args),
       send: (args) => $.session.send(args)
     },
-    prompt: { submit: (args) => $.prompt.submit(args) },
+    prompt: { submit: (args) => $.prompt.submit(args), read: () => $.prompt.read() },
     turn: { abort: (args) => $.turn.abort(args) },
     model: { complete: (request, options) => $.model.complete(request, options) },
     command: { register: (command) => $.command.register(command), list: () => $.command.list(), run: (args) => $.command.run(args) },
@@ -12189,7 +12189,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12629,7 +12629,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12687,7 +12687,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12999,7 +12999,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13072,7 +13072,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13352,7 +13352,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13505,7 +13505,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13630,7 +13630,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13699,7 +13699,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13889,7 +13889,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14240,7 +14240,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14270,7 +14270,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14294,6 +14294,7 @@ var isLoaded = async (name) => {
 var newestMessages = 8;
 var reloadDelayMs = 500;
 var linkedWaitMs = 35000;
+var idleReloadMs = 120000;
 var linkedAfterTurnMs = 5000;
 var watchCheckMs = 1e4;
 var watchStaleMs = 15000;
@@ -14540,8 +14541,24 @@ var cmodPlugin = defineMod({
       offered = description;
       mod.toast.info("Plugins changed", { id: reloadToast, description, ...hasButton ? { action: { label: "Reload", onClick: pressReload } } : {}, duration: Infinity });
     };
+    let idleWait;
+    let idleDraft;
+    const waitForIdle = async () => {
+      idleWait?.stop();
+      idleDraft = (await claude.prompt.read()).text;
+      idleWait = mod.after(idleReloadMs, () => void reloadIfStillIdle().catch((error) => report({ id: reloadToast, message: "Could not reload the plugins", error, retry: reload, isCritical: true })));
+    };
+    const reloadIfStillIdle = async () => {
+      if (offered === undefined || isWorking || isReloadDue)
+        return;
+      if ((await claude.prompt.read()).text !== idleDraft)
+        return waitForIdle();
+      isReloadDue = true;
+      reloadAfter(1, true);
+    };
     const withdrawOffer = () => {
       offered = undefined;
+      idleWait?.stop();
       mod.toast.dismiss(reloadToast);
     };
     const changesOf = async (linked) => {
@@ -14556,9 +14573,13 @@ var cmodPlugin = defineMod({
     };
     const offerReload = async (linked) => {
       const changes = await changesOf(linked);
+      const wasOffered = offered;
       if (changes.length === 0)
-        return offer("Reload to use the changes in this session.", true);
-      offer(`${changes.length > shownChanges ? `${changes.length} plugins changed` : changes.join(", ")}. Reload to use them in this session.`, true);
+        offer("Reload to use the changes in this session.", true);
+      else
+        offer(`${changes.length > shownChanges ? `${changes.length} plugins changed` : changes.join(", ")}. Reload to use them in this session.`, true);
+      if (offered !== wasOffered && !isWorking)
+        await waitForIdle();
     };
     const pressReload = () => {
       isReloadDue = true;
@@ -14619,6 +14640,8 @@ var cmodPlugin = defineMod({
     engineOf(mod).onReloadPlugins(reloadNow);
     const stopWorking = () => {
       isWorking = false;
+      if (offered !== undefined && !isReloadDue)
+        waitForIdle().catch((error) => report({ id: reloadToast, message: "Could not read the prompt box", error }));
       if (isReloadDue && reloadWait?.isRunning !== true)
         reloadAfter(reloadDelayMs);
       if (isLinkedCheckDue)
@@ -14631,6 +14654,7 @@ var cmodPlugin = defineMod({
     router.add("turn.start", async (e, next) => {
       if (e.agentId === undefined) {
         isWorking = true;
+        idleWait?.stop();
         readCommands();
       }
       return next(e);
@@ -14911,7 +14935,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-T9gycr/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
