@@ -205,7 +205,8 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   const isNoWait = values['no-wait'] || values.service
-  const tellsGone = socket === serveSocketPath(storeFolder(process.env)) ? () => Promise.resolve() : tellPrograms
+  const isServeItself = socket === serveSocketPath(storeFolder(process.env))
+  const tells = isServeItself ? () => Promise.resolve() : tellPrograms
   const ending = new AbortController()
   let wake = () => undefined as void
   const end = () => {
@@ -221,10 +222,10 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket, tellsGone, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket, tells, asksServe: !isServeItself, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
-          await tellsGone({ mod, program: basename(executable) })
+          await tells({ mod, program: basename(executable) })
         }
       }
       if (isNoWait) {
@@ -258,12 +259,12 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, socket, tellsGone, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tellsGone: (change: ProgramsChange) => Promise<void>; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, socket, tells, asksServe, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
     await stopCopy(left.pid, left.started)
-    await forget(file, change, tellsGone)
+    await forget(file, change, tells)
   }
   await trimLog(log)
   const inherited = socket === undefined ? undefined : await heldSocket(mod, basename(executable), socket)
@@ -306,9 +307,9 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     const record = (instance: ProgramInstance) => (recorded = recorded.then(async () => {
       run.isReady = true
       await writeAtomically(file, `${JSON.stringify(instance)}\n`)
-      await tellPrograms(change)
+      await tells(change)
     }))
-    provided = isProvidedOnServe(mod, basename(executable), asking.signal)
+    provided = (asksServe ? isProvidedOnServe(mod, basename(executable), asking.signal) : Promise.resolve(false))
       .catch((error: unknown) => {
         process.stderr.write(`cmod program: cmod serve did not tell whether ${executable} provides an interface: ${messageOf(error)}\n`)
         return false

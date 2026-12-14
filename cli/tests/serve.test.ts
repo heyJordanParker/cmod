@@ -914,6 +914,21 @@ test.concurrent("a call made while the service restarts cmod serve waits and is 
   expect([exitCode, stderr]).toEqual([0, ''])
 })
 
+test.concurrent('a copy of cmod serve that exits right after it names its address is started again, and a call made meanwhile is answered', async () => {
+  const home = await temporaryHome()
+  const diesOnce = `#!/bin/sh
+if [ "$1" = serve ] && [ ! -e "$HOME/died-once" ]; then touch "$HOME/died-once"; echo "unix:$HOME/gone.sock"; exit 0; fi
+${cmodExecutable.split('\n').slice(1).join('\n')}`
+  await writeFiles(home, { '.local/share/cmod/programs/cmod': diesOnce })
+  await chmod(join(storeOf(home), 'programs/cmod'), 0o755)
+  expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
+  await until(() => existsSync(join(home, 'died-once')))
+
+  const { exitCode, stderr } = await cmod(home, 'sessions', 'list')
+
+  expect([exitCode, stderr]).toEqual([0, ''])
+})
+
 test.concurrent('30 calls made at once while the service restarts cmod serve are all answered', async () => {
   const home = await temporaryHome()
   await restartedCopy(home)
