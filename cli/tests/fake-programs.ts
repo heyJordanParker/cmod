@@ -110,10 +110,10 @@ units="\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 running() { [ -e "$HOME/service-pid" ] && kill -0 "$(cat "$HOME/service-pid")" 2>/dev/null; }
 start() {
   touch "$HOME/service-loaded"
-  if ! running; then "${process.execPath}" -e '${runUnit}' "$1" >> "$HOME/service-log" 2>&1 & echo $! > "$HOME/service-pid"; fi
+  if ! running; then set -m; "${process.execPath}" -e '${runUnit}' "$1" >> "$HOME/service-log" 2>&1 & echo $! > "$HOME/service-pid"; set +m; fi
 }
 stop() {
-  if running; then pkill -TERM -P "$(cat "$HOME/service-pid")"; kill -TERM "$(cat "$HOME/service-pid")"; fi
+  if running; then kill -KILL "$(cat "$HOME/service-pid")"; kill -TERM -- "-$(cat "$HOME/service-pid")" 2>/dev/null; fi
 }
 case "$(basename "$0") $*" in
   "launchctl print "*) [ -e "$HOME/service-loaded" ] ;;

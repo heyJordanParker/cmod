@@ -684,9 +684,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let pluginsCheck: Promise<void> | undefined
   let isPluginsCheckDue = false
   const pluginsCheckIsDue = () => isPluginsCheckDue && !isClosed
+  const updating = new AbortController()
   const updated = async (name: string) => {
-    const { exitCode, stdout, stderr } = await capture([...cmodArgv(), 'update', name])
-    if (exitCode !== 0) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
+    if (updating.signal.aborted) return
+    const { exitCode, stdout, stderr } = await capture([...cmodArgv(), 'update', name], { signal: updating.signal })
+    if (exitCode !== 0 && !isClosed) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
   }
   const checkPlugins = () => {
     if (pluginsCheck !== undefined) return void (isPluginsCheckDue = true)
@@ -828,6 +830,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     close: () => {
       isClosed = true
+      updating.abort()
       clearInterval(releasing)
       stopHearingIndex()
       for (const each of supervised.values()) each.close()

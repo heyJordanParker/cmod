@@ -274,7 +274,7 @@ html,body{height:100%}
 body{margin:0;background:var(--background);color:var(--text);font:13px/var(--row) ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 #status{position:fixed;right:1ch;bottom:calc(var(--row)/2);color:var(--inactive)}
 #status:empty{display:none}
-[data-key="quick"]{display:none}
+.b[data-key="quick"]{display:none}
 #quickopen{position:fixed;top:15vh;left:50%;transform:translateX(-50%);width:min(80ch,90vw);max-height:60vh;display:flex;flex-direction:column;background:var(--background);border:1px solid var(--promptBorder);padding:calc(var(--row)/2) 1ch;z-index:2}
 #quickopen input{font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--subtle);outline:none;padding-bottom:calc(var(--row)/4)}
 #quickopen ol{list-style:none;margin:0;padding:0;overflow:auto}

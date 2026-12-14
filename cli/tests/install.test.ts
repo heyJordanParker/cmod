@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, watch } from 'node:fs'
 import { readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
@@ -53,6 +53,7 @@ case "$*" in
   "plugin enable "*" --json"|"plugin disable "*" --json") echo '{"command":"'"$2"'","outcome":"ok"}' ;;
   "plugin configure "*" --values-stdin --json") cat > "$HOME/configured-$3" && echo '{"outcome":"ok"}' ;;
   "plugin update "*" --json")
+    if [ -e "$HOME/claude-update-hangs" ]; then echo "$PPID" > "$HOME/claude-update-parent"; exec sleep 30; fi
     if cp "$HOME/available/$3" "$HOME/installed/$3" 2>/dev/null; then echo '{"outcome":"ok"}'; else echo '{"outcome":"error","message":"'"$3"' is in no marketplace Claude Code has"}'; exit 1; fi ;;
   *) exit 1 ;;
 esac
@@ -68,6 +69,18 @@ async function claudeCalls(home: string): Promise<string> {
 }
 
 const storeOf = (home: string) => join(home, '.local/share/cmod')
+
+function updateStarted(home: string): Promise<void> {
+  const isStarted = () => existsSync(join(home, 'claude-update-parent')) && readFileSync(join(home, 'claude-update-parent'), 'utf8').endsWith('\n')
+  return new Promise((resolve) => {
+    if (isStarted()) return resolve()
+    const watcher = watch(home, () => {
+      if (!isStarted()) return
+      watcher.close()
+      resolve()
+    })
+  })
+}
 
 const bootstrap = '#!/bin/sh\necho "$0" >> "$HOME/bootstraps"\necho "progress 1 2 Linking cmod"\necho "progress 2 2 cmod 0.1.0 is installed"\n'
 
@@ -411,6 +424,33 @@ test('cmod update <name> of a plain plugin updates it through Claude Code, nothi
   expect(result.stdout).toContain('✔ Updated plain@market through Claude Code\n')
   expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update plain@market --json\nplugin list --json\n')
   expect(existsSync(storeOf(home))).toBe(false)
+})
+
+test('a cmod serve that stops while it updates a plugin for the mods that need it exits at once, and stops the update, as a systemd unit in ExecStop starts no new work', async () => {
+  const home = await marketplaceHome({})
+  const copy = (id: string, version: string) => JSON.stringify({ id, version, scope: 'user', enabled: true, installPath: join(home, id) })
+  await writeFiles(home, {
+    'claude-update-hangs': '',
+    '.claude/plugins/installed_plugins.json': '{}',
+    'plain@market/.claude-plugin/plugin.json': JSON.stringify({ name: 'plain', version: '0.1.0' }),
+    'plain@other/.claude-plugin/plugin.json': JSON.stringify({ name: 'plain', version: '0.2.0' }),
+    'available/plain@market': copy('plain@market', '0.1.0'),
+    'installed/plain@market': copy('plain@market', '0.1.0'),
+    'available/plain@other': copy('plain@other', '0.2.0'),
+    'installed/plain@other': copy('plain@other', '0.2.0'),
+  })
+  const { serving } = await servedChanges(home)
+  await updateStarted(home)
+
+  const stoppedAt = Date.now()
+  serving.child.kill('SIGTERM')
+  const { exitCode, stderr } = await serving.done
+
+  const updater = Number(readFileSync(join(home, 'claude-update-parent'), 'utf8'))
+  const isUpdaterRunning = Bun.spawnSync(['/bin/kill', '-0', String(updater)]).exitCode === 0
+
+  expect([exitCode, Date.now() - stoppedAt < 5000, isUpdaterRunning]).toEqual([0, true, false])
+  expect(stderr).not.toContain('did not update plain')
 })
 
 test('one cmod serve updates a plugin two marketplaces hold at different versions once, and records for every session which mods stay off, so no session lists the plugins itself', async () => {
