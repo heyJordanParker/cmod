@@ -530,14 +530,14 @@ esac
   expect([found.process?.runner, found.process?.isOwned]).toEqual([{ kind: 'terminal', terminal: 't4' }, false])
 })
 
-test.concurrent('a second cmod serve exits with the reason while another answers on serve.sock, and the first keeps serving, as a second postgres refuses the socket a live one holds', async () => {
+test.concurrent('a second cmod serve exits naming the process that serves the store, and the first keeps serving, as a second postgres refuses a data folder whose postmaster.pid is live', async () => {
   const { home, client, stop } = await servedHome()
 
   const second = await cmod(home, 'serve')
   const listed = (await client.request('cmod/Sessions.sessions', [{ project: project(home), everyProject: true }])) as readonly unknown[]
   stop()
 
-  expect({ exitCode: second.exitCode, stderr: second.stderr.trim(), isServing: listed.length > 0 }).toEqual({ exitCode: 1, stderr: `cmod serve: another cmod serve already answers on ${join(home, '.local/share/cmod/serve.sock')}, and one serves every session of this computer.`, isServing: true })
+  expect({ exitCode: second.exitCode, stderr: second.stderr.trim().replace(/process \d+/, 'process <pid>'), isServing: listed.length > 0 }).toEqual({ exitCode: 1, stderr: `cmod serve: process <pid> already serves ${join(home, '.local/share/cmod')}, and one cmod serve serves every session of this computer.`, isServing: true })
 })
 
 test.concurrent('cmod serve takes over the serve.sock a killed cmod serve left, since no process answers on it', async () => {
@@ -986,6 +986,23 @@ test.concurrent('30 calls made at once while the service restarts cmod serve are
   expect(calls.map(({ exitCode, stderr }) => [exitCode, stderr])).toEqual(Array.from({ length: 30 }, () => [0, '']))
 })
 
+test.concurrent("a cmod serve the service starts while a cmod serve started by hand serves the store exits and names that one's process, as a second postgres refuses a data folder whose postmaster.pid is live", async () => {
+  const home = await temporaryHome()
+  const byHand = startCmod(home, 'serve')
+  await byHand.waitForOutput('unix:')
+  const logged = () => ['service-log', '.local/share/cmod/services/cmod/cmod.log'].map((file) => (existsSync(join(home, file)) ? readFileSync(join(home, file), 'utf8') : '')).join('')
+  const refusal = `cmod serve: process ${byHand.child.pid} already serves ${storeOf(home)}, and one cmod serve serves every session of this computer.`
+
+  await writeFiles(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  await chmod(join(storeOf(home), 'programs', 'cmod'), 0o755)
+  expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')
+  await Promise.race([until(() => logged().includes(refusal)), Bun.sleep(20_000)])
+  const log = logged()
+  byHand.child.kill()
+
+  expect(log).toContain(refusal)
+})
+
 test.concurrent('a cmod serve started by hand while the service holds the socket exits without binding, and serve.sock still reaches the service', async () => {
   const home = await temporaryHome()
   const copy = await serviceServing(home)
@@ -995,7 +1012,7 @@ test.concurrent('a cmod serve started by hand while the service holds the socket
   const byHand = await cmod(home, 'serve')
   const listed = await cmod(home, 'sessions', 'list')
 
-  expect([byHand.exitCode, byHand.stdout, byHand.stderr]).toEqual([1, '', `cmod serve: another cmod serve already answers on ${socket}, and one serves every session of this computer.\n`])
+  expect([byHand.exitCode, byHand.stdout, byHand.stderr]).toEqual([1, '', `cmod serve: process ${copy} already serves ${storeOf(home)}, and one cmod serve serves every session of this computer.\n`])
   expect([listed.exitCode, (await stat(socket)).ino, copyOf(home)]).toEqual([0, inode, copy])
 })
 

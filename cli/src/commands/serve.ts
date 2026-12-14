@@ -13,7 +13,7 @@ import { placeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
-import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret } from '../store.js'
+import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 import { webApp } from '../web.js'
 
@@ -190,8 +190,10 @@ export async function serve(): Promise<number> {
   const socket = serveSocketPath(store)
   const report = serveLog(store)
   const isInherited = isActivatedFor(process.ppid)
-  if (!isInherited && (await isAnswering(socket))) {
-    process.stderr.write(`cmod serve: another cmod serve already answers on ${socket}, and one serves every session of this computer.\n`)
+  const lock = join(store, 'serve.lock')
+  await using held = await takeLock(lock, AbortSignal.abort())
+  if (held === undefined) {
+    process.stderr.write(`cmod serve: process ${(await readdir(lock).catch(ifMissing([]))).join(', ')} already serves ${store}, and one cmod serve serves every session of this computer.\n`)
     return 1
   }
   await keepReadMarks(store)
@@ -351,15 +353,6 @@ function passConnections(to: string) {
   }
   return Bun.listen<Passed>({ fd: 3, socket } as never)
 }
-
-async function isAnswering(socket: string): Promise<boolean> {
-  return fetch('http://localhost/', { unix: socket, signal: AbortSignal.timeout(answerWaitMs) }).then(
-    async (answer) => (await answer.body?.cancel(), true),
-    (error: unknown) => !['ECONNREFUSED', 'ENOENT', 'ENOTSOCK'].includes(String((error as { code?: unknown }).code)),
-  )
-}
-
-const answerWaitMs = 2000
 
 const workLogMs = 60_000
 
