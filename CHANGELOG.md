@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.3] - 2026-12-14
+
+### Fixed
+
+- `cmod ui open` and `cmod ui close` now show and hide the view as a mod's own request does, and `cmod ui open` answers `{ isPlaced }` instead of `null`, where it added a tab nobody saw.
+- `cmod serve` builds each interface's listener list once and again only when a listener comes or goes, where it built it anew for every event and every file scan.
+
+### Changed
+
+- A message from another session now draws its sender as one badge, in its agent type's color and icon with the session's own title, or a neutral badge when it has no known type, where it drew the type as a badge before the title and a session with no type drew only the title.
+
 ## [20.21.2] - 2026-12-14
 
 ### Fixed
