@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.12] - 2026-12-14
+
+### Added
+
+- A `cmod/Sessions` `Change` now carries what changed to a listener whose matcher names its part: `data`, the session as `get` answers it, for `running`, `title`, `metadata`, `visit`, and `indexed`, and `status`, its five status fields, for `status`. A mod that shows sessions applies each Change with no `get` and no list, so 20 sessions running the same mod cost `cmod serve` one read per change instead of 20.
+- `testMod` can delay or hold back a view's or page's `open()` with `fakes.ui.openPart`, so a test sees what its mod does while the Sidebar is slow or keeps the view hidden.
+
+### Changed
+
+- The browser app redraws a session's status and details from each Change, with no read of the session.
+- `cmod serve`'s work log names the session payloads it built as `changeData`.
+
 ## [20.18.11] - 2026-12-14
 
 ### Added
