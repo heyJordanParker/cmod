@@ -148,13 +148,17 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let engine: LocalBoard
   let inbox: Inbox
   let scheduler: Scheduler
+  let hasScheduler = false
+  const closing = new AbortController()
   const opened = (async () => {
     engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, onWrite: heard })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
+    hasScheduler = true
     for (const left of olderBoardFiles) await rm(join(store, 'board', left), { force: true })
     await engine.open()
     await inbox.open()
+    if (closing.signal.aborted) return
     await scheduler.open()
   })()
 
@@ -526,8 +530,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     openSession,
     close: async () => {
-      await opened
-      await scheduler.close()
+      closing.abort()
+      if (hasScheduler) await scheduler.close()
     },
   }
 }

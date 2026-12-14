@@ -247,7 +247,7 @@ export async function serve(): Promise<number> {
     process.stderr.write(`cmod serve: ${new Date().toISOString()} exits, because ${String(ending.signal.reason)}\n`)
     return 0
   } finally {
-    await sessions.closeBoard()
+    await sessions.closeBoard().catch((error: unknown) => report('stopped the Board\'s schedules', error))
     stopParentCheck()
     clearInterval(workLog)
     sessions.interfaces.closed(own)
