@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.17] - 2026-12-14
+
+### Fixed
+
+- A command copied from a code span in a reply pastes as the words it shows. Code spans and status pills drew their spaces as no-break spaces, so a shell read a pasted command as one word.
+- A session list made while `cmod serve` restarts waits for a sessions provider on another device to link again, where 20.18.16 waited 30 seconds and then left it out.
+
 ## [20.18.16] - 2026-12-14
 
 ### Fixed

@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.18.16";
+var coreVersion = "20.18.17";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6194,7 +6194,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     if (typeof scope["device"] === "string")
       return listDevice(scope["device"], scope);
     const listedBy = (peer) => peer.request(`${sessionsInterface}.sessions`, [scope]);
-    const providedAgain = ({ mod, program, session }) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { mod, program: program ?? mod, ...session === undefined ? {} : { session } }, signal));
+    const providedAgain = ({ mod, program, session, device }) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { interface: sessionsInterface, mod, program: program ?? mod, ...session === undefined ? {} : { session }, ...device === undefined ? {} : { device } }, signal));
     const others = await againOnReconnect(otherProviders);
     const lists = await Promise.all([
       againOnReconnect(() => listedBy(local.client)),
@@ -12189,7 +12189,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12629,7 +12629,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12687,7 +12687,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12999,7 +12999,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13072,7 +13072,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13099,7 +13099,6 @@ var toneWords = {
   success: ["done", "passed", "pass", "fixed", "verified", "observed", "shipped", "live", "ready", "merged", "approved", "safe", "healthy", "complete", "completed", "ok"],
   info: []
 };
-var nbsp = " ";
 var wordIcons = {
   failed: "x",
   failing: "x",
@@ -13186,17 +13185,17 @@ function progressOf2(attributes) {
   const percent = max > 0 ? Math.min(Math.max(value / max * 100, 0), 100) : 0;
   return Progress({ value: percent, width: progressCells, ...named === undefined ? {} : { tone: progressTones[named] } });
 }
-var chip = (text) => `${nbsp}${text.trim().replaceAll(" ", nbsp)}${nbsp}`;
-function unbroken(segments) {
+var chip = (text) => ` ${text.trim()} `;
+function trimmedEnds(segments) {
   return segments.map((segment, index) => {
     if (segment.element !== undefined || segment.look.backgroundColor !== undefined)
       return segment;
     const trimmed = index === 0 ? segment.text.trimStart() : segment.text;
-    return { ...segment, text: (index === segments.length - 1 ? trimmed.trimEnd() : trimmed).replaceAll(" ", nbsp) };
+    return { ...segment, text: index === segments.length - 1 ? trimmed.trimEnd() : trimmed };
   });
 }
 function framed(nodes, look, frame) {
-  return unbroken(segmentsOf(nodes, look, { isBare: true })).map((segment) => segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment);
+  return trimmedEnds(segmentsOf(nodes, look, { isBare: true })).map((segment) => segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment);
 }
 function badgeOf(inside, attributes, look) {
   const label = inside.map(plainOf).join("");
@@ -13205,14 +13204,14 @@ function badgeOf(inside, attributes, look) {
   const first = inside[0];
   const hasOwnIcon = first?.type === "html" && iconTag.test(first.value ?? "");
   const wordIcon = drawnIn().hasNerdFont && !hasOwnIcon ? wordIconOf(label) : undefined;
-  const body = [...wordIcon === undefined ? [] : [{ text: `${wordIcon}${nbsp}`, look: frame }], ...framed(inside, look, frame)];
+  const body = [...wordIcon === undefined ? [] : [{ text: `${wordIcon} `, look: frame }], ...framed(inside, look, frame)];
   if (drawnIn().hasNerdFont)
     return [{ text: "", look: { color } }, ...body, { text: "", look: { color } }];
-  return [{ text: nbsp, look: frame }, ...body, { text: nbsp, look: frame }];
+  return [{ text: " ", look: frame }, ...body, { text: " ", look: frame }];
 }
 function keyOf(inside, look) {
   const frame = { bold: true, backgroundColor: "subtle" };
-  return [{ text: nbsp, look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: nbsp, look: { ...look, ...frame } }];
+  return [{ text: " ", look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: " ", look: { ...look, ...frame } }];
 }
 function mentionsOf(text, look) {
   const segments = [];
@@ -13353,7 +13352,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13506,7 +13505,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13631,7 +13630,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13700,7 +13699,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13890,7 +13889,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14241,7 +14240,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14271,7 +14270,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14912,7 +14911,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Higtun/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-u8vF9Z/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
