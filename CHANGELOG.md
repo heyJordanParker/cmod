@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.8] - 2026-12-14
+
+### Fixed
+
+- `cmod serve` spends a seventh of the CPU it did keeping the conversation index current. A pass over a session with a thousand subagent transcripts compared each indexed file with each of them, about 250 ms a pass on this Mac, and now takes about 40 ms.
+
 ## [20.18.7] - 2026-12-14
 
 ### Fixed

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rename, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, type History } from '../src/history.js'
@@ -1459,4 +1459,27 @@ test('a resume moves the transcript in the folder Claude Code resumes it from, t
   expect(await readFile(join(home, projectFolder(project), 's1.jsonl'), 'utf8')).toBe(lines(rows.slice(1)))
   expect(await readFile(join(home, projectFolder(project), 's1/summarized/1.jsonl'), 'utf8')).toBe(lines(rows))
   expect(await readFile(join(home, projectFolder(older), 's1.jsonl'), 'utf8')).toBe(copy)
+})
+
+test("a deleted subagent transcript leaves the index in the pass its session's change starts, and another session's subagent stays", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await writeFiles(home, { [`${projectFolder(project)}/s0/subagents/agent-b2.jsonl`]: lines([{ type: 'user', uuid: 'y1', timestamp: at(2), message: { role: 'user', content: 'find the other pane' } }]) })
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const db = openHistory({ isInMemory: true })
+    indexSessions(db)
+    await rm(join(home, `${projectFolder(project)}/s1/subagents/agent-a7.jsonl`))
+    await rm(join(home, `${projectFolder(project)}/s0/subagents/agent-b2.jsonl`))
+
+    indexSessions(db, [s1])
+    const files = db.catalog.query<{ path: string }, []>('select path from files order by path').all().map(({ path }) => basename(path)).toSorted()
+
+    expect(files).toEqual(['agent-b2.jsonl', 's0.jsonl', 's1.jsonl', 's9.jsonl'])
+    db.close()
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
 })

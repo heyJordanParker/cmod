@@ -967,7 +967,9 @@ function summarize(db: Database, main: Transcript, size: number): boolean {
 
 function forgetDeleted(history: History, under?: readonly string[]): SessionId[] {
   const { catalog } = history
-  const isUnder = (path: string) => under === undefined || under.some((each) => path === each || path.startsWith(`${each}${sep}`))
+  const given = new Set(under)
+  const isGivenOrInside = (path: string): boolean => given.has(path) || (dirname(path) !== path && isGivenOrInside(dirname(path)))
+  const isUnder = (path: string) => under === undefined || isGivenOrInside(path)
   const files = catalog.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
   const sessions = catalog.query<{ id: string; folder: string }, []>('select id, folder from sessions').all().filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
   const listings = new Map<string, ReadonlySet<string>>()
