@@ -198,7 +198,7 @@ export function appScreen(screen: Screen, actions: ScreenActions, on: On): Eleme
     flexDirection: 'column',
     children: (screen.quick ?? []).map((entry) => Button({ plain: true, key: `quick:${entry.place}:${entry.tab}`, label: entry.label, onPress: on(`quick:${entry.place}:${entry.tab}`, () => actions.jump(entry.place, entry.tab)) })),
   })
-  return Box({ flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
+  return Box({ key: screen.focus === 'row' ? 'shows:list' : 'shows:open', flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
 }
 
 function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: On): ElementData {
@@ -240,6 +240,7 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
     paddingX: 1,
     rowGap: 1,
     children: [
+      Button({ plain: true, key: 'back', label: '‹ Sessions', dimColor: true, onPress: on('back', () => actions.move(0)) }),
       Box({ flexDirection: 'column', children: [Text({ size: 'heading', children: row.title }), Text({ dimColor: true, children: facts.join(' · ') })] }),
       tabs,
       screen.tab === conversationTab ? feed : page,
@@ -289,7 +290,8 @@ body{margin:0;background:var(--background);color:var(--text);font:13px/var(--row
 [data-key^="row:"]{align-self:stretch;width:100%}
 [data-key^="row:"]:focus-visible{outline:1px solid var(--claude)}
 [data-key^="prompt:"]{flex:1}
-@media (max-width:700px){#app>.b{flex-direction:column}[data-key="list"]{width:auto!important;border-right:0}}
+.button[data-key="back"]{display:none}
+@media (max-width:700px){[data-key="list"]{width:auto!important;flex:1 1 0;min-width:0;border-right:0}[data-key="shows:open"]>[data-key="list"],[data-key="shows:list"]>[data-key^="open:"]{display:none}.button[data-key="back"]{display:inline-block}}
 .b{display:flex;flex-direction:row;flex-shrink:1;min-width:0;position:relative}
 .t{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
 .t .t{display:inline}

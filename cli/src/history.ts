@@ -337,7 +337,7 @@ export function leadingJson(text: string): unknown {
 
 function mainTranscripts(folder: string, only?: ReadonlySet<string>): { readonly main: Transcript; readonly stat: Stats }[] {
   if (!existsSync(folder)) return []
-  return readdirSync(folder)
+  return (only === undefined ? readdirSync(folder) : [...only].map((session) => `${session}.jsonl`).filter((name) => existsSync(join(folder, name))))
     .flatMap((name) => {
       const session = name.endsWith('.jsonl') ? name.slice(0, -'.jsonl'.length) : undefined
       if (!SessionId.is(session) || (only !== undefined && !only.has(session))) return []
@@ -458,7 +458,7 @@ function startSweep(history: History): Sweep {
 }
 
 function readTranscripts(history: History, folders: readonly string[], fully: boolean, fullSessions: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): SessionId[] {
-  const offsets = offsetsOf(history.catalog)
+  const offsets = offsetsOf(history.catalog, only === undefined ? undefined : [...only])
   const mains = folders.flatMap((folder) => mainTranscripts(folder, only))
   const changed = mains
     .sort((first, second) => second.stat.mtimeMs - first.stat.mtimeMs)
@@ -466,8 +466,9 @@ function readTranscripts(history: History, folders: readonly string[], fully: bo
   return folders.length > 0 ? [...changed, ...checkForks(history, folders)] : changed
 }
 
-function offsetsOf(db: Database): Map<string, number> {
-  return new Map(db.query<{ path: string; offset: number }, []>('select path, offset from files').all().map((file) => [file.path, file.offset]))
+function offsetsOf(db: Database, sessions?: readonly string[]): Map<string, number> {
+  const rows = sessions === undefined ? db.query<{ path: string; offset: number }, []>('select path, offset from files').all() : db.query<{ path: string; offset: number }, string[]>(`select path, offset from files where session in (${foldersMarks(sessions.length)})`).all(...sessions)
+  return new Map(rows.map((file) => [file.path, file.offset]))
 }
 
 function sizeOf(path: string): number {
@@ -591,7 +592,7 @@ export function transcriptText(path: string): string {
 
 type Rebuild = { readonly indexed_by: number; readonly is_rebuilding: number }
 
-export function readSession(history: History, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(history.catalog)): boolean {
+export function readSession(history: History, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(history.catalog, transcripts.slice(0, 1).map(({ session }) => session))): boolean {
   const { catalog } = history
   const [main] = transcripts
   if (main === undefined) return false
@@ -607,7 +608,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
       for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(main.session)
       catalog.query('update sessions set state = null, indexed_by = ?, is_rebuilding = 1 where id = ?').run(parseVersion, main.session)
     }
-    const offsets = offsetsOf(catalog)
+    const offsets = offsetsOf(catalog, [main.session])
     const rewritten = transcripts.filter((transcript) => (offsets.get(transcript.path) ?? 0) > sizeOf(transcript.path))
     if (rewritten.some((transcript) => transcript.task === undefined)) forgetSession(history, main.session, writes)
     else for (const transcript of rewritten) forgetTask(history, main.session, transcript.task ?? '', writes)
@@ -646,7 +647,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
       save()
       commit()
       catalog.exec('begin immediate')
-      const now = offsetsOf(catalog)
+      const now = offsetsOf(catalog, [main.session])
       return [...reached].every(([path, offset]) => now.get(path) === resting(path, offset))
     })
     if (ended === undefined) {
@@ -990,8 +991,17 @@ function forgetDeleted(history: History, under?: readonly string[]): SessionId[]
   const given = new Set(under)
   const isGivenOrInside = (path: string): boolean => given.has(path) || (dirname(path) !== path && isGivenOrInside(dirname(path)))
   const isUnder = (path: string) => under === undefined || isGivenOrInside(path)
-  const files = catalog.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all().filter((file) => isUnder(file.path))
-  const sessions = catalog.query<{ id: string; folder: string }, []>('select id, folder from sessions').all().filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
+  const named = under === undefined ? undefined : { files: under.filter((path) => path.endsWith('.jsonl')), folders: under.filter((path) => !path.endsWith('.jsonl')) }
+  const fileRows = named === undefined ? catalog.query<{ id: number; path: string; session: string }, []>('select id, path, session from files').all() : [
+    ...catalog.query<{ id: number; path: string; session: string }, [string]>('select id, path, session from files where path in (select value from json_each(?))').all(JSON.stringify(named.files)),
+    ...named.folders.flatMap((folder) => catalog.query<{ id: number; path: string; session: string }, [string, string]>('select id, path, session from files where path > ? and path < ?').all(`${folder}${sep}`, `${folder}${String.fromCharCode(sep.charCodeAt(0) + 1)}`)),
+  ]
+  const sessionRows = named === undefined ? catalog.query<{ id: string; folder: string }, []>('select id, folder from sessions').all() : [
+    ...catalog.query<{ id: string; folder: string }, [string]>('select id, folder from sessions where id in (select value from json_each(?))').all(JSON.stringify(named.files.map((path) => basename(path, '.jsonl')))),
+    ...named.folders.flatMap((folder) => catalog.query<{ id: string; folder: string }, [string, string, string]>('select id, folder from sessions where folder = ? or (folder > ? and folder < ?)').all(folder, `${folder}${sep}`, `${folder}${String.fromCharCode(sep.charCodeAt(0) + 1)}`)),
+  ]
+  const files = [...new Map(fileRows.map((file) => [file.id, file])).values()].filter((file) => isUnder(file.path))
+  const sessions = [...new Map(sessionRows.map((session) => [session.id, session])).values()].filter((session) => isUnder(join(session.folder, `${session.id}.jsonl`)))
   const listings = new Map<string, ReadonlySet<string>>()
   const exists = (path: string) => {
     const folder = dirname(path)

@@ -1095,7 +1095,7 @@ test("an app that asks for the views of a session whose cmod plugin predates cmo
 })
 
 test("an app that asks for the views of a session that runs on this computer with no cmod plugin holding it hears to reload it, and one for a session that runs nowhere here hears that it runs nowhere here", async () => {
-  const running: Computer = { ...noSessions, sessions: (scope) => (scope['running'] === true ? [{ id: SessionId.parse('s1'), title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }] : []) }
+  const running: Computer = { ...noSessions, session: (session) => (session === 's1' ? { id: SessionId.parse('s1'), title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true } : undefined) }
   const { serve, fetch } = servedComputer({}, {}, { computer: running })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 

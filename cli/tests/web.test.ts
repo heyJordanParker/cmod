@@ -880,3 +880,20 @@ test('a service program that draws computer views on this computer lists under T
     else process.env['CLAUDE_CONFIG_DIR'] = before
   }
 })
+
+test.concurrent('a session opened from the list shows alone with a way back to the list, so a phone shows one of them at a time', async () => {
+  const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.' } })
+  const { base, serving } = await served(home)
+  const browser = await browsed(base, serving.printed)
+  const listed = await browser.showing('data-key="row:s1"')
+  await browser.press(listed, 'row:s1', 'data-press', { kind: 'press' })
+  const opened = await browser.showing('data-key="shows:open"')
+  await browser.press(opened, 'back', 'data-press', { kind: 'press' })
+  const back = await browser.showing('data-key="shows:list"')
+  browser.close()
+  serving.child.kill()
+  await serving.done
+
+  expect(opened.html).toContain('data-key="back"')
+  expect(back.html).toContain('data-key="row:s1"')
+})

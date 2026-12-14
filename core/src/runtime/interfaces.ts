@@ -1611,7 +1611,7 @@ export function routeSessions({
   const showing = async (session: string) => {
     const registration = registrationOf(session)
     if (registration !== undefined) return registration.connection
-    const isRunning = (await computer.sessions({ running: true }, registeredSession, new Map())).some((listed) => listed.id === session)
+    const isRunning = (await computer.session(SessionId.parse(session), registeredSession, new Map()))?.isRunning === true
     throw new RpcError(rpcCodes.notHeld, isRunning ? `Session ${session} runs here, but no cmod plugin of 7.0.0 or later in it reaches cmod serve, so its views show only in Claude Code. Run /reload-plugins in it to show them here.` : `No session ${session} runs on this computer, so it shows no UI.`)
   }
 

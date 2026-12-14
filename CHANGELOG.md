@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.10] - 2026-12-14
+
+### Fixed
+
+- The browser app works on a phone. A narrow screen shows the list of sessions or the open session, with a `‹ Sessions` button back to the list, where it used to draw the page seven screens wide with the open session off to the right.
+- `cmod serve` reads only the rows of the sessions an index pass names, and finds a named session's transcript without listing its whole project folder, so a pass over the busiest sessions takes about 26 ms instead of 38 ms.
+- An app that asks for the views of a session no cmod plugin holds gets its answer from one lookup, where `cmod serve` used to list every running session to word the refusal.
+
 ## [20.18.9] - 2026-12-14
 
 ### Added
