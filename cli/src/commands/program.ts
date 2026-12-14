@@ -88,11 +88,12 @@ deletes the service and its record, as cmod remove does, and fails with the
 error. Both failures keep the log and name it, or the journalctl command on
 Linux.
 
-Every holder stops a copy that has not printed its address or provided an
-interface within its start timeout, 90 seconds or --start-timeout <seconds>, as
-systemd's TimeoutStartSec does, and counts a failed start. Until the copy is
-ready, it asks cmod serve every 5 seconds whether the copy provided an
-interface.
+With --start-timeout <seconds>, the holder stops a copy that has not printed
+its address or provided an interface within that time, as systemd's
+TimeoutStartSec does, and a service's holder counts a failed start. Without it,
+a copy may wait as long as it needs before it serves, such as a program that
+serves only on the computer that holds its data. Until the copy is ready, the
+holder asks cmod serve every 5 seconds whether the copy provided an interface.
 
 With --remove-service and --reason <text>, the removal line in the service's log
 gives that reason, and the log stays.
@@ -127,7 +128,6 @@ const failedRunMs = 10_000
 
 const failedStartsMax = 5
 
-const defaultStartTimeout = 90
 
 const logBytes = 1_048_576
 
@@ -204,7 +204,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, startTimeoutMs: (startTimeout ?? defaultStartTimeout) * 1000 }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tellPrograms({ mod, program: basename(executable) })
@@ -241,7 +241,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly startTimeoutMs: number }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -263,11 +263,14 @@ async function hold(mod: string, file: string, log: string, executable: string, 
   ending.addEventListener('abort', stopping)
   if (ending.aborted) stopping()
   const touching = setInterval(() => void touchHolders(`${file}.lock`), checkMs)
-  const startLimit = setTimeout(() => {
-    if (run.isReady) return
-    process.stderr.write(`cmod program: ${new Date().toISOString()} stops ${executable}, because it was not ready ${startTimeoutMs / 1000} seconds after its start\n`)
-    stopping()
-  }, startTimeoutMs)
+  const startLimit =
+    startTimeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          if (run.isReady) return
+          process.stderr.write(`cmod program: ${new Date().toISOString()} stops ${executable}, because it was not ready ${startTimeoutMs / 1000} seconds after its start\n`)
+          stopping()
+        }, startTimeoutMs)
   const checkTailnet = (isDueForTailscale: boolean) => {
     if (tailnet === undefined) return
     hasTailnetChanged(tailnet, isDueForTailscale).then(

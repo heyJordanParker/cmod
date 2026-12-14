@@ -821,7 +821,8 @@ test('a sessions provider whose first listener failed is followed again at the n
     call: () => Promise.reject(new Error('The test takes no session action.')),
     visits: () => Promise.resolve({}),
     running: () => [],
-  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>
+    computerViewMods: () => Promise.resolve([]),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
   const web = webApp({ sessions, report: () => undefined })
   try {
     const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
@@ -835,6 +836,44 @@ test('a sessions provider whose first listener failed is followed again at the n
 
     expect(working.html).toContain('Bash: bun run deploy</span>')
     expect(listedOn).toEqual([store, store])
+  } finally {
+    await web.stop()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
+test('a service program that draws computer views on this computer lists under This computer, with its views as tabs and no conversation', async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const interfaces = interfaceServer({
+    implementations: {
+      'cmod/Sessions': { sessions: () => [] },
+      'cmod/Providers': {},
+      'cmod/UI': { views: () => [{ mod: 'proofviews', id: 'counter', title: 'Counter' }], pages: () => [], draw: () => ({ $cmodElement: 'Text', props: { children: 'Pressed 0 times' } }), show: () => null },
+    },
+  })
+  const sessions = {
+    interfaces,
+    providers: {
+      list: () => Promise.resolve([]),
+      hear: () => Promise.resolve({ remove: () => undefined }),
+      call: () => Promise.resolve([]),
+    },
+    call: () => Promise.reject(new Error('The test takes no session action.')),
+    visits: () => Promise.resolve({}),
+    running: () => [],
+    computerViewMods: () => Promise.resolve(['proofviews']),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
+  const web = webApp({ sessions, report: () => undefined })
+  try {
+    const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
+    const listed = await browser.showing('This computer', 'proofviews', 'Pressed 0 times')
+    browser.close()
+
+    expect(listed.html).toContain('>This computer 1</span>')
+    expect(listed.html).not.toContain('data-key="tab:conversation"')
   } finally {
     await web.stop()
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']

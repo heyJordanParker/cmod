@@ -522,6 +522,7 @@ export type SessionRouting = {
   readonly providers: Pick<ProviderRouting, 'list' | 'call' | 'hear'>
   registeredSession: RegisteredSessionOf
   registeredSessions(): readonly RegisteredSession[]
+  computerViewMods(): Promise<readonly string[]>
   restore(): Promise<void>
   shownAt(session: SessionId): number | undefined
   read(session: SessionId): Promise<SessionData | undefined>
@@ -1615,8 +1616,7 @@ export function routeSessions({
   }
 
   const computerUi = async (mod: string, method: string, args: readonly unknown[]) => {
-    const own = (await device()).id
-    const provider = (await providers.list(computerViewsInterface)).find((identity) => identity.mod === mod && (identity.device === undefined || identity.device.id === own))
+    const provider = (await localComputerViews()).find((identity) => identity.mod === mod)
     if (provider === undefined) throw new RpcError(rpcCodes.notProvided, `No program of ${mod} draws a computer view on this computer.`)
     const asked = (name: string, given: readonly unknown[]) => providers.call({ interface: computerViewsInterface, method: name, args: given, ...provider })
     if (method === 'views') return asked('views', [])
@@ -1795,10 +1795,13 @@ export function routeSessions({
 
   let computerHeard: readonly Subscription[] = []
   let hearingComputer = Promise.resolve()
+  const localComputerViews = async () => {
+    const own = (await device()).id
+    return (await providers.list(computerViewsInterface)).filter((identity) => identity.device === undefined || identity.device.id === own)
+  }
   const hearComputerViews = () =>
     (hearingComputer = hearingComputer.then(async () => {
-      const own = (await device()).id
-      const listed = (await providers.list(computerViewsInterface)).filter((identity) => identity.device === undefined || identity.device.id === own)
+      const listed = await localComputerViews()
       const replaced = computerHeard
       computerHeard = await Promise.all(
         listed.flatMap((identity) => {
@@ -1849,6 +1852,7 @@ export function routeSessions({
     providers,
     registeredSession,
     registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
+    computerViewMods: async () => [...new Set((await localComputerViews()).map(({ mod }) => mod))],
     shownAt: (session) => shownAt.get(session),
     read: async (session) => {
       const found = await computer.session(session, registeredSession, toldAt())

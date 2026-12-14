@@ -83,7 +83,7 @@ async function stopFakeService(home: string): Promise<void> {
   await Bun.spawn([join(home, 'bin', 'launchctl'), 'bootout', 'tests'], { env: { ...process.env, HOME: home } }).exited
   const deadline = Date.now() + 10_000
   while ((await Bun.spawn(['pgrep', '-f', home], { stdout: 'ignore' }).exited) === 0) {
-    if (Date.now() > deadline) throw new Error(`The fake service in ${home} still runs 10 seconds after cmod's tests stopped it.`)
+    if (Date.now() > deadline) throw new Error(`The fake service in ${home} still runs 10 seconds after cmod's tests stopped it:\n${Bun.spawnSync(['/bin/sh', '-c', `ps -o pid,ppid,lstart,args -p "$(pgrep -d, -f '${home}')"; ls ${home}; cat ${home}/service-pid`]).stdout.toString()}`)
     await Bun.sleep(100)
   }
 }

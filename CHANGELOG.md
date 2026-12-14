@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.6] - 2026-12-14
+
+### Fixed
+
+- A program that waits on purpose before it serves runs again, such as totalrecall's, which serves only on the computer that holds its pool. 20.18.4 stopped any copy not ready 90 seconds after its start, and removed such a service after 5 tries. The start timeout now applies only when `cmod program --start-timeout <seconds>` asks for it.
+- The browser app lists a service program's computer views under This computer. 20.18.5 looked for them among providers that name no computer, and every provider names one.
+
 ## [20.18.5] - 2026-12-14
 
 ### Added

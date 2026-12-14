@@ -100,7 +100,7 @@ const feedChanges = { part: 'messages' }
 
 const unitKey = ({ mod, id }: Pick<UiUnit, 'mod' | 'id'>) => `${mod}/${id}`
 
-export function webApp({ sessions, report }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running'>; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): WebApp {
+export function webApp({ sessions, report }: { readonly sessions: Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): WebApp {
   const agents = new Map<SessionId, Agent>()
   const streams = new Map<string, Stream>()
   const fetched = new Map<string, Fetched>()
@@ -707,7 +707,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     if (part !== 'running' && agent !== undefined && agent.store === undefined && agent.computer === undefined) readSessionSoon(agent)
   }
   const followComputersSoon = oneAtATime('kept the computer views it listed last', async () => {
-    const mods = new Set((await sessions.providers.list(computerViewsInterface)).filter((identity) => identity.device === undefined).map(({ mod }) => mod))
+    const mods = new Set(await sessions.computerViewMods())
     if (watched === undefined) return
     for (const [id, agent] of agents) if (agent.computer !== undefined && !mods.has(agent.computer)) forget(id)
     for (const mod of mods) {
