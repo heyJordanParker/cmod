@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.20] - 2026-12-14
+
+### Fixed
+
+- A Board schedule that comes due while `cmod serve` shuts down no longer posts without waking its session. `cmod serve` stops the Board's schedules before anything else, and the next `cmod serve` sends the missed slot once and wakes the session.
+
 ## [20.18.19] - 2026-12-14
 
 ### Fixed
