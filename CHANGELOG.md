@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.4] - 2026-12-14
+
+### Added
+
+- `cmod sessions list` and `cmod sessions search` take `--timeout <duration>`. A device that has not answered by then is left out and named on stderr, so a hook with a short limit gets this computer's sessions in time.
+
+### Fixed
+
+- A session list or search no longer waits for a device whose link is down. It leaves that device out at once, where it waited up to 30 seconds while the device relinked.
+- cmod serve uses less CPU while idle. It keeps the open tasks in memory instead of reading them for every status change. Its files watch checks only the files it already knows every 400 ms, and lists every watched folder only at its start, when the folders change, on a new file, and every 30 seconds.
+- A one-shot `cmod` command, such as `cmod sessions list`, leaves no listener in cmod serve.
+- cmod serve's log names each `cmod` command that calls it by its command, process, and version, and counts its files watch each minute.
+
 ## [20.21.3] - 2026-12-14
 
 ### Fixed
