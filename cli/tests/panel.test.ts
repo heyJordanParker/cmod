@@ -173,7 +173,7 @@ test('a lost connection keeps the drawing with a problem, tries again later each
   expect(run.screen()).toMatchObject({ kind: 'ready', problem: 'cmod serve stopped' })
   run.send({ type: 'connected' })
   expect(run.pending('cmod/UI.views', 'valid')).toHaveLength(2)
-  expect(run.calls('$/listen').map((effect) => (effect.params as { readonly event: string }).event)).toEqual(['Change', 'Redraw', 'Open', 'Close', 'Change', 'Redraw', 'Open', 'Close'])
+  expect(run.calls('$/listen').map((effect) => (effect.params as { readonly event: string }).event)).toEqual(['Change', 'Redraw', 'Open', 'Close', 'Change', 'Change', 'Redraw', 'Open', 'Close', 'Change'])
 })
 
 test('a draw on its way when the connection drops ends with the connection, and the part draws once the panel reconnects, so a view that never drew never stays blank', () => {

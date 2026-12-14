@@ -378,7 +378,7 @@ test("cmod's Herdr mod reaches cmod serve over the one WebSocket serve.json name
   const herdr = await runsShown()
   const root = herdr.render()
 
-  expect(calledWith(herdr, '$/listen').map((params) => (params as { readonly event: string }).event)).toEqual(['Change', 'Redraw', 'Open', 'Close'])
+  expect(calledWith(herdr, '$/listen').map((params) => (params as { readonly event: string }).event)).toEqual(['Change', 'Redraw', 'Open', 'Close', 'Change'])
   expect(calledWith(herdr, 'cmod/UI.draw')).toEqual([['worker', { mod: 'demo', id: 'runs' }, { columns: 40, surface: 'herdr' }]])
   expect(labelled(root)).toEqual([
     ['Tabs', 'Views'],
@@ -510,6 +510,46 @@ test("the dock of cmod's Herdr mod keeps its tabs on one row that scrolls, and l
   expect(found(root, (each) => each.kind === 'Tab').every((each) => each.calls['flex_none'] !== undefined)).toBe(true)
   expect(labelled(root).filter(([kind]) => kind === 'Button')).toEqual([['Button', 'Log, opens in its own tab']])
   expect(herdr.commands).toEqual([['tab.new', { name: 'Log', mod: 'cmod', props: { show: 'page', session: 'worker', mod: 'demo', id: 'log', title: 'Log' } }]])
+})
+
+const computerViews = (draw: (params: readonly unknown[]) => unknown): Answer => {
+  const own = named
+  return (method, params) => {
+    if (method === '$/providers') return [{ mod: 'proofviews', program: 'views', device: { id: 'mac-id', name: 'mac' } }]
+    if (params[0] === 'computer:proofviews') {
+      if (method === 'cmod/UI.views') return [{ mod: 'proofviews', id: 'counter', title: 'Counter' }]
+      if (method === 'cmod/UI.draw') return draw(params)
+      return null
+    }
+    return own(method, params)
+  }
+}
+
+test("the dock of cmod's Herdr mod lists each mod that draws computer views as a place beside the session, and draws that place's views as it draws a session's", async () => {
+  const herdr = await herdrWith({}, computerViews((params) => ({ $cmodElement: 'Text', props: { children: `${params[0]}: 0 presses` } })))
+  const places = () => found(herdr.render(), (each) => each.kind === 'Button' && String(each.args[0]).startsWith('cmod-place-')).map((each) => each.args[0])
+
+  expect(places()).toEqual(['cmod-place-session', 'cmod-place-computer:proofviews'])
+  expect(calledWith(herdr, '$/providers')).toEqual([{ interface: 'cmod/ComputerViews' }])
+
+  clicked(herdr.render(), (each) => each.args[0] === 'cmod-place-computer:proofviews', herdr.cx)
+  await herdr.settled()
+  const root = herdr.render()
+
+  expect(tabsOf(herdr)).toEqual([['cmod-tab-proofviews/counter', true, ['Counter']]])
+  expect(found(root, (each) => each.nodes.includes('computer:proofviews: 0 presses')).length).toBe(1)
+  expect(calledWith(herdr, 'cmod/UI.draw').at(-1)).toEqual(['computer:proofviews', { mod: 'proofviews', id: 'counter' }, { columns: 40, surface: 'herdr' }])
+
+  clicked(herdr.render(), (each) => each.args[0] === 'cmod-place-session', herdr.cx)
+  await herdr.settled()
+
+  expect(tabsOf(herdr).map(([key]) => key)).toEqual(['cmod-tab-cmod/dashboard', 'cmod-tab-demo/runs'])
+})
+
+test("the dock of cmod's Herdr mod draws no place strip when no program draws a computer view", async () => {
+  const herdr = await herdrWith({}, named)
+
+  expect(found(herdr.render(), (each) => String(each.args[0]).startsWith('cmod-place-'))).toEqual([])
 })
 
 const tabsOf = (herdr: Herdr) => found(herdr.render(), (each) => each.kind === 'Tab').map((each) => [each.args[0], each.calls['selected']?.[0], each.nodes])

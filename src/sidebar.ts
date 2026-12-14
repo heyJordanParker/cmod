@@ -1,10 +1,10 @@
-import { Dashboard, type Mod, type Pane, type Surface, type View } from '../node_modules/@cmodjs/core/mod.js'
+import { Dashboard, device, providers, type InterfaceProvider, type Mod, type Pane, type Surface, type View } from '../node_modules/@cmodjs/core/mod.js'
 import { filledButton } from '../node_modules/@cmodjs/core/runtime/buttons.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
 import { installView } from '../node_modules/@cmodjs/core/runtime/installer.js'
 import type { PartRequest, SettingsTab } from '../node_modules/@cmodjs/core/runtime/ui.js'
 import { Panel } from '../node_modules/@cmodjs/core/ui/components.js'
-import { Box, Button, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
+import { Box, Button, elementOf, Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import type { HistoryView } from './history.js'
 
 export type OpenTab = { readonly mod: string; readonly id: string; readonly params: unknown }
@@ -41,6 +41,14 @@ const closeGlyph = ' × '
 
 const tabColumns = (each: TabView) => [...tabText(each)].length + 2 + (each.onClose === undefined ? 0 : 1 + [...closeGlyph].length)
 
+type ComputerView = { readonly key: string; readonly id: string; readonly title: string; readonly mod: string; readonly provider: InterfaceProvider<'cmod/ComputerViews'> }
+
+type ComputerDrawing = { readonly tree: unknown; readonly request: string }
+
+const computerPrefix = 'computer:'
+
+const computerPanelTitle = 'This computer'
+
 export const sidebarSession: SidebarState['session'] = { tabs: [], shown: dashboardTab }
 
 export type SettingsView = {
@@ -70,6 +78,76 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     if (open.id === installView) return `Install ${open.mod}`
     const declared = declaredOf(open.mod)
     return [...(declared?.views ?? []), ...(declared?.pages ?? [])].find((each) => each.id === open.id)?.title ?? open.id
+  }
+
+  let computerViews: readonly ComputerView[] = []
+  let computerHeard: readonly { remove(): void }[] = []
+  let relisting: Promise<void> = Promise.resolve()
+  const computerDrawn = new Map<string, ComputerDrawing>()
+  const computerDrawing = new Map<string, string>()
+  const invalidate = () => engineOf(mod).claude.ui.invalidate('ui.render')
+  const warn = (id: string, text: string, error: unknown) => engineOf(mod).claude.ui.warn(id, `cmod: ${text}: ${error instanceof Error ? error.message : String(error)}`)
+  const computerOf = (key: string) => computerViews.find((each) => each.key === key)
+
+  const redrawComputer = (key: string) => {
+    const drawn = computerDrawn.get(key)
+    if (drawn !== undefined) computerDrawn.set(key, { ...drawn, request: '' })
+    invalidate()
+  }
+
+  const relistComputers = () =>
+    (relisting = relisting.then(async () => {
+      const everywhere = await providers('cmod/ComputerViews')
+      const own = everywhere.length === 0 ? undefined : (await device.read()).id
+      const found = everywhere.filter((each) => each.device.id === own)
+      const listed = (
+        await Promise.all(
+          found.map((provider) =>
+            provider.views().then(
+              (views) => views.map(({ id, title }): ComputerView => ({ key: `${computerPrefix}${provider.mod}/${id}`, id, title, mod: provider.mod, provider })),
+              (error: unknown) => (warn(`computer-views:${provider.mod}`, `${provider.mod} lists no computer views`, error), []),
+            ),
+          ),
+        )
+      ).flat()
+      for (const each of computerHeard) each.remove()
+      computerHeard = found.flatMap((provider) => [
+        provider.onRedraw(({ id }) => redrawComputer(`${computerPrefix}${provider.mod}/${id}`)),
+        provider.onChange(() => void relistComputers()),
+      ])
+      for (const key of computerDrawn.keys()) if (!listed.some((each) => each.key === key)) computerDrawn.delete(key)
+      computerViews = listed
+      if (!listed.some((each) => each.key === mod.state.session.shown) && mod.state.session.shown.startsWith(computerPrefix)) mod.state.session.shown = dashboardTab
+      invalidate()
+    }).catch((error: unknown) => warn('computer-views', 'could not list the computer views', error)))
+
+  const drawComputer = (view: ComputerView, columns: number, surface: Surface): JSX.Element => {
+    const request = `${columns}:${surface}`
+    const drawn = computerDrawn.get(view.key)
+    if (drawn?.request !== request && computerDrawing.get(view.key) !== request) {
+      computerDrawing.set(view.key, request)
+      void view.provider
+        .draw(view.id, { columns, surface })
+        .then(
+          (tree) => void computerDrawn.set(view.key, { tree, request }),
+          (error: unknown) => warn(`computer-view:${view.key}`, `${view.title} drew nothing`, error),
+        )
+        .finally(() => {
+          computerDrawing.delete(view.key)
+          invalidate()
+        })
+    }
+    if (drawn === undefined) return Text({ dimColor: true, children: `Drawing ${view.title}…` })
+    const press = (handler: number, args: readonly unknown[]) => {
+      const pressed = args.at(-1) as { readonly element?: string; readonly kind?: 'change' | 'submit'; readonly value?: string; readonly link?: { readonly href: string } } | undefined
+      const value = typeof args[0] === 'string' ? args[0] : pressed?.value
+      const input = { surface, ...(pressed?.element === undefined || pressed.element === '' ? {} : { key: pressed.element }), ...(pressed?.kind === undefined ? {} : { kind: pressed.kind }), ...(value === undefined ? {} : { value }), ...(pressed?.link === undefined ? {} : { link: pressed.link }) }
+      void view.provider.press(handler, input).catch((error: unknown) => {
+        warn(`computer-press:${view.key}`, `${view.title} ran no press`, error)
+        redrawComputer(view.key)
+      })
+    }
+    return elementOf(drawn.tree, `${view.key}:`, press) as JSX.Element
   }
 
   const tell = () => {
@@ -158,6 +236,8 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
 
   const bodyOf = (tab: string, columns: number, isFocused: boolean, surface: Surface): JSX.Element => {
     if (tab === settingsTab) return view.draw(columns, isFocused, surface)
+    const computer = computerOf(tab)
+    if (computer !== undefined) return Panel({ title: `${computerPanelTitle} · ${computer.mod}`, children: drawComputer(computer, columns - panelColumns, surface) })
     const open = openTabOf(tab)
     if (open === undefined) return drawDashboard(columns, surface)
     if (isHistory(open)) return drawHistory()
@@ -173,6 +253,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         const key = keyOf(each)
         return { key, label: titleOf(each), hotkey: index < tabHotkeys ? `${index + 1}` : undefined, isShown: key === shownTab, onClose: () => void closeTab(key) }
       }),
+      ...computerViews.map((each): TabView => ({ key: each.key, label: each.title, hotkey: undefined, isShown: each.key === shownTab, onClose: undefined })),
     ],
     right: { key: settingsTab, label: 'Settings', hotkey: '9', isShown: shownTab === settingsTab, onClose: undefined },
   })
@@ -183,7 +264,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     closeOnEscape: true,
     render(current, { bodyColumns, isFocused, placement, scroll, surface }) {
       const { tabs: open, shown } = current.state.session
-      const isTabShown = open.some((each) => keyOf(each) === shown)
+      const isTabShown = open.some((each) => keyOf(each) === shown) || computerOf(shown) !== undefined
       const shownTab = shown === settingsTab || isTabShown ? shown : dashboardTab
       const { left, right } = tabViews(shownTab)
       const shownOpen = openTabOf(shownTab)
@@ -270,6 +351,11 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     }
     tell()
   }
+  void providers('cmod/Providers').then(
+    (listed) => listed.map((each) => each.onChange({ interface: 'cmod/ComputerViews' }, () => void relistComputers())),
+    (error: unknown) => warn('computer-views', 'could not hear the computer views change', error),
+  )
+  void relistComputers()
   parts.apply(apply)
   parts.onOpen(async (name, id, isOpen) => {
     if (isFixedTab(name, id)) return
@@ -294,6 +380,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     pane,
     refreshSettings: () => view.refresh(),
     async toggle() {
+      void relistComputers()
       await pane.toggle({ focus: true })
       tell()
     },

@@ -345,6 +345,14 @@ declare module 'claude-code' {
       methods: {}
       events: { Change: { readonly interface: string; readonly device: { id: string; name: string } } }
     }
+    'cmod/ComputerViews': {
+      methods: {
+        views(): { mod: string; id: string; title: string }[]
+        draw(id: string, at: { columns: number; surface: 'terminal' | 'desktop' | 'mobile' | 'vscode' | 'browser' | 'herdr' }): unknown
+        press(handler: number, input: { surface: 'terminal' | 'desktop' | 'mobile' | 'vscode' | 'browser' | 'herdr'; key?: string; value?: string; kind?: 'change' | 'submit'; link?: { href: string } }): void
+      }
+      events: { Redraw: { readonly id: string }; Notify: { readonly id: string; readonly title: string; readonly text: string }; Change: Record<never, never> }
+    }
     'cmod/UI': {
       methods: {
         widgets(session: string): { mod: string; id: string; areas: ('abovePrompt' | 'belowPrompt' | 'working' | 'turnEnd' | 'dashboard')[] }[]
@@ -356,7 +364,7 @@ declare module 'claude-code' {
         close(session: string, part: { mod: string; id: string }): void
         show(session: string, client: string, parts: { mod: string; id: string }[], options?: { isHost?: boolean }): void
       }
-      events: { Change: { readonly session: string; readonly part: 'widgets' | 'views' | 'pages' }; Redraw: { readonly session: string; readonly mod: string; readonly id: string }; Open: { readonly session: string; readonly mod: string; readonly id: string; readonly isAsked?: true }; Close: { readonly session: string; readonly mod: string; readonly id: string } }
+      events: { Change: { readonly session: string; readonly part: 'widgets' | 'views' | 'pages' }; Redraw: { readonly session: string; readonly mod: string; readonly id: string }; Open: { readonly session: string; readonly mod: string; readonly id: string; readonly isAsked?: true }; Close: { readonly session: string; readonly mod: string; readonly id: string }; Notify: { readonly session: string; readonly mod: string; readonly id: string; readonly title: string; readonly text: string } }
     }
   }
 }

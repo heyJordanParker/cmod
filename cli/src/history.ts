@@ -265,7 +265,16 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     (...args: Parameters<Asked<IndexReads>[Method]>) =>
       healed(() => worker.ask(method, args), isFresh(...args)) as ReturnType<Asked<IndexReads>[Method]>
   const fresh = (request: { readonly session: SessionId; readonly project: string }) => ({ session: request.session, project: request.project })
-  const listSessions = read('listSessions', reads)
+  const readList = read('listSessions', reads)
+  const lists = new Map<string, ReturnType<Asked<IndexReads>['listSessions']>>()
+  const listSessions: Asked<IndexReads>['listSessions'] = (...args) => {
+    const key = JSON.stringify(args)
+    const reading = lists.get(key)
+    if (reading !== undefined) return reading
+    const listed = readList(...args).finally(() => lists.delete(key))
+    lists.set(key, listed)
+    return listed
+  }
   const readGetSession = read('getSession', reads)
   return {
     async indexSessions(sessions) {

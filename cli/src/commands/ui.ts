@@ -55,9 +55,9 @@ person asked for, so the place shows itself. A show with --host and no parts
 keeps the host. --visible says the place shows the session's screen with no
 view or page, so cmod holds off releasing the session.
 
-follow prints the next batch of Change, Redraw, Open, and Close events of the
-sessions named, or of every session, as { cursor, events, missed }, and exits:
-at once when events came after the --after cursor, else on the next event,
+follow prints the next batch of Change, Redraw, Open, Close, and Notify events
+of the sessions named, or of every session, as { cursor, events, missed }, and
+exits: at once when events came after the --after cursor, else on the next event,
 else after 8 seconds, the time cmod serve answers each poll within. Each event
 is { event: "Change", session, part }, { event: "Redraw", session, mod, id }, or
 { event: "Open" or "Close", session, mod, id } for a view or page its mod
@@ -134,7 +134,7 @@ function cursorOf(value: string | undefined): { readonly started: string; readon
   if (value === undefined) return undefined
   const [started, ...given] = value.split(':')
   const counts = given.map(Number)
-  if (started === undefined || started === '' || counts.length !== uiEvents.length || counts.some((count) => !Number.isInteger(count) || count < 0)) throw new Error(`--after takes the cursor cmod ui follow printed, such as 1795170983554:12:40:1:0, not ${value}.`)
+  if (started === undefined || started === '' || counts.length === 0 || counts.length > uiEvents.length || counts.some((count) => !Number.isInteger(count) || count < 0)) throw new Error(`--after takes the cursor cmod ui follow printed, such as 1795170983554:12:40:1:0:0, not ${value}.`)
   return { started, counts }
 }
 

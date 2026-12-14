@@ -16,12 +16,13 @@ export type ComputerViewInit = {
 export type ComputerView = {
   readonly id: string
   redraw(): void
+  notify(text: string): void
   remove(): void
 }
 
 export type ComputerViews = { add(view: ComputerViewInit): ComputerView }
 
-export type ComputerViewsEvent = { readonly Redraw: { readonly id: string }; readonly Change: Record<never, never> }
+export type ComputerViewsEvent = { readonly Redraw: { readonly id: string }; readonly Notify: { readonly id: string; readonly title: string; readonly text: string }; readonly Change: Record<never, never> }
 
 const keptDraws = 2
 
@@ -74,6 +75,7 @@ export function computerViews({ mod, isService, provide }: { readonly mod: strin
       return {
         id: view.id,
         redraw: () => provided?.tell('Redraw', { id: view.id }),
+        notify: (text) => provided?.tell('Notify', { id: view.id, title: view.title, text }),
         remove: () => {
           if (views.get(view.id) !== view) return
           views.delete(view.id)

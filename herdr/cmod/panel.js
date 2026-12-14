@@ -1,6 +1,9 @@
 export const SURFACE = "herdr";
 export const DASHBOARD = "dashboard";
 export const UI = "cmod/UI";
+export const PROVIDERS = "cmod/Providers";
+export const COMPUTER_VIEWS = "cmod/ComputerViews";
+export const COMPUTER = "computer:";
 export const EVENTS = ["Change", "Redraw", "Open", "Close"];
 export const KEPT_SESSIONS = 12;
 export const QUIET_LOADING_MS = 400;
@@ -18,6 +21,9 @@ export function init({ show = "views", area = DASHBOARD, page = null, session = 
     isHost: show === "views",
     connection: { status: "connecting", attempt: 0, error: null },
     target: show === "page" ? session : null,
+    followed: null,
+    place: null,
+    computers: [],
     sessions: {},
     recent: [],
     tab: null,
@@ -151,6 +157,10 @@ const then = (model, ...steps) => {
   return [next, effects];
 };
 
+const askedComputers = () => call("$/providers", { interface: COMPUTER_VIEWS }, { type: "computers" }, null);
+
+const placed = (model, session) => then(remembered({ ...withEntry(model, session, (entry) => entry), target: session }, session), (each) => refreshed(each, session), telling);
+
 const drawLive = (session) => (model) => drawing(model, session, liveParts(model, session));
 const drawUndrawn = (session) => (model) =>
   drawing(
@@ -170,8 +180,9 @@ export function update(model, message) {
     case "connected": {
       const open = { ...at, connection: { status: "open", attempt: 0, error: null }, told: { session: null, parts: [] } };
       const listen = EVENTS.map((event) => call("$/listen", { id: event, interface: UI, event, kind: "on" }, null, null));
+      const computers = at.show !== "views" ? [] : [call("$/listen", { id: "Computers", interface: PROVIDERS, event: "Change", kind: "on", matcher: { interface: COMPUTER_VIEWS } }, null, null), askedComputers()];
       const [next, effects] = then(open, (each) => refreshed(each, each.target), telling);
-      return [next, [...listen, ...effects]];
+      return [next, [...listen, ...computers, ...effects]];
     }
     case "disconnected": {
       const attempt = at.connection.attempt + 1;
@@ -180,9 +191,21 @@ export function update(model, message) {
     }
     case "focused": {
       const session = message.session;
-      if (session === null || session === at.target) return [at, []];
-      const focused = remembered({ ...withEntry(at, session, (entry) => entry), target: session }, session);
-      return then(focused, (each) => refreshed(each, session), telling);
+      if (session === null) return [at, []];
+      const followed = { ...at, followed: session };
+      if (at.place !== null || session === at.target) return [followed, []];
+      return placed(followed, session);
+    }
+    case "place": {
+      const session = message.session ?? at.followed;
+      if (message.session === at.place || session === null) return [at, []];
+      return placed({ ...at, place: message.session }, session);
+    }
+    case "computers": {
+      const computers = [...new Set((message.result ?? []).map((identity) => identity.mod))].sort();
+      const model = { ...at, computers };
+      if (model.place === null || computers.includes(model.place.slice(COMPUTER.length))) return [model, []];
+      return update(model, { type: "place", session: null, now: model.now });
     }
     case "listed": {
       const entry = entryOf(at, message.session);
@@ -248,6 +271,7 @@ export function update(model, message) {
 }
 
 function heard(model, event, payload) {
+  if (event === "Computers") return [model, [askedComputers()]];
   const session = payload.session;
   if (typeof session !== "string") return [model, []];
   const entry = entryOf(model, session);

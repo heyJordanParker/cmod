@@ -104,6 +104,7 @@ const showingLimitMs = 45_000
 
 async function browsed(base: string, printed: () => string = () => '') {
   const screens: { readonly draw: number; readonly html: string }[] = []
+  const notices: unknown[] = []
   const shown = new Set<() => void>()
   const browsing = new AbortController()
   const stream = 'test-browser'
@@ -117,13 +118,15 @@ async function browsed(base: string, printed: () => string = () => '') {
       for (const block of blocks) {
         const data = /^data: (.*)$/m.exec(block)?.[1]
         if (block.includes('event: screen') && data !== undefined) screens.push(JSON.parse(data) as (typeof screens)[number])
+        if (block.includes('event: notify') && data !== undefined) notices.push(JSON.parse(data))
       }
       for (const each of shown) each()
     }
   })().catch((error: unknown) => {
     if (!(error instanceof Error && error.name === 'AbortError')) throw error
   })
-  const showing = (...texts: readonly string[]) =>
+  const showing = (...texts: readonly string[]) => showingAfter(-1, ...texts)
+  const showingAfter = (draw: number, ...texts: readonly string[]) =>
     new Promise<(typeof screens)[number]>((resolve, reject) => {
       const late = setTimeout(() => {
         shown.delete(check)
@@ -131,7 +134,7 @@ async function browsed(base: string, printed: () => string = () => '') {
       }, showingLimitMs)
       const check = () => {
         const last = screens.at(-1)
-        if (last === undefined || !texts.every((text) => last.html.includes(text))) return
+        if (last === undefined || last.draw <= draw || !texts.every((text) => last.html.includes(text))) return
         clearTimeout(late)
         shown.delete(check)
         resolve(last)
@@ -144,7 +147,17 @@ async function browsed(base: string, printed: () => string = () => '') {
     if (handler === undefined) throw new Error(`the screen draws no ${attribute} on ${key}:\n${screen.html}`)
     return fetch(`${base}/api/press`, { method: 'POST', headers: { origin: base, 'content-type': 'application/json' }, body: JSON.stringify({ stream, handler: Number(handler), key, ...input }) })
   }
-  return { screens, showing, press, close: () => browsing.abort() }
+  const noticed = () =>
+    new Promise<unknown>((resolve) => {
+      const check = () => {
+        if (notices.length === 0) return
+        shown.delete(check)
+        resolve(notices[0])
+      }
+      shown.add(check)
+      check()
+    })
+  return { screens, noticed, showing, showingAfter, press, close: () => browsing.abort() }
 }
 
 test.concurrent("loading / shows the browser app at once, with no sign-in, and the page refuses another host, a change from another page or none, and a session's call", async () => {
@@ -881,6 +894,45 @@ test('a service program that draws computer views on this computer lists under T
   }
 })
 
+test("a computer view's notify reaches every open browser page as a notice with the view's title", async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const interfaces = interfaceServer({
+    implementations: {
+      'cmod/Sessions': { sessions: () => [] },
+      'cmod/Providers': {},
+      'cmod/UI': { views: () => [{ mod: 'proofviews', id: 'counter', title: 'Counter' }], pages: () => [], draw: () => ({ $cmodElement: 'Text', props: { children: 'Pressed 0 times' } }), show: () => null },
+    },
+  })
+  const sessions = {
+    interfaces,
+    providers: {
+      list: () => Promise.resolve([]),
+      hear: () => Promise.resolve({ remove: () => undefined }),
+      call: () => Promise.resolve([]),
+    },
+    call: () => Promise.reject(new Error('The test takes no session action.')),
+    visits: () => Promise.resolve({}),
+    running: () => [],
+    computerViewMods: () => Promise.resolve(['proofviews']),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
+  const web = webApp({ sessions, report: () => undefined })
+  try {
+    const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
+    await browser.showing('This computer', 'proofviews')
+    interfaces.emit('cmod/UI', 'Notify', { session: 'computer:proofviews', mod: 'proofviews', id: 'counter', title: 'Counter', text: 'Pressed 3 times' }, ['computer:proofviews'])
+    const notice = await browser.noticed()
+    browser.close()
+
+    expect(notice).toEqual({ place: 'computer:proofviews', title: 'Counter', text: 'Pressed 3 times' })
+  } finally {
+    await web.stop()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
 test.concurrent('a session opened from the list shows alone with a way back to the list, so a phone shows one of them at a time', async () => {
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.' } })
   const { base, serving } = await served(home)
@@ -888,7 +940,9 @@ test.concurrent('a session opened from the list shows alone with a way back to t
   const listed = await browser.showing('data-key="row:s1"')
   await browser.press(listed, 'row:s1', 'data-press', { kind: 'press' })
   const opened = await browser.showing('data-key="shows:open"')
-  await browser.press(opened, 'back', 'data-press', { kind: 'press' })
+  const redrawn = await browser.showingAfter(opened.draw, 'data-key="back"')
+  expect(redrawn.html).toContain('data-key="shows:open"')
+  await browser.press(redrawn, 'back', 'data-press', { kind: 'press' })
   const back = await browser.showing('data-key="shows:list"')
   browser.close()
   serving.child.kill()

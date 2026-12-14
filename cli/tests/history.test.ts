@@ -1509,3 +1509,32 @@ test('the index answers which work it did since it last answered, with its calls
     }
   }
 })
+
+test('identical session lists asked while one is being read share that read, and a list asked after it answered reads again', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  const asked = { project, everyProject: false, since: undefined }
+  const listCalls = () => index.work().find(({ method }) => method === 'listSessions')?.calls ?? 0
+  try {
+    await index.indexSessions([s1])
+    index.work()
+
+    const [first, second] = await Promise.all([index.listSessions(asked), index.listSessions(asked)])
+    const shared = listCalls()
+    const later = await index.listSessions(asked)
+
+    expect([shared, listCalls()]).toEqual([1, 1])
+    expect(second).toEqual(first)
+    expect(later).toEqual(first)
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})

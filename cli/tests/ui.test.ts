@@ -145,7 +145,7 @@ test.concurrent('cmod ui draws for every surface an app is', async () => {
   expect(asked.map((call) => (call[3] as { readonly surface: string }).surface)).toEqual(every)
 })
 
-test.concurrent('cmod ui follow prints the Redraw, Change, Open, and Close events after its cursor, waits for the next one, and counts every earlier one as missed on its first run', async () => {
+test.concurrent('cmod ui follow prints the Redraw, Change, Open, Close, and Notify events after its cursor, waits for the next one, and counts every earlier one as missed on its first run', async () => {
   const { home, tell, stop } = await servedSession({})
 
   const first = await followed(home)
@@ -162,12 +162,12 @@ test.concurrent('cmod ui follow prints the Redraw, Change, Open, and Close event
   expect([first.events, first.missed]).toEqual([[], true])
   expect([replayed.events, replayed.missed]).toEqual([[{ event: 'Redraw', session: 'worker', mod: 'demo', id: 'runs' }], false])
   expect([told.events, told.missed]).toEqual([[{ event: 'Change', session: 'worker', part: 'views' }], false])
-  expect(told.cursor.split(':').slice(1)).toEqual(['4', '1', '0', '0'])
+  expect(told.cursor.split(':').slice(1)).toEqual(['4', '1', '0', '0', '0'])
   expect(opened.events).toEqual([
     { event: 'Open', session: 'worker', mod: 'demo', id: 'log' },
     { event: 'Close', session: 'worker', mod: 'demo', id: 'log' },
   ])
-  expect([opened.missed, opened.cursor.split(':').slice(1)]).toEqual([false, ['4', '1', '1', '1']])
+  expect([opened.missed, opened.cursor.split(':').slice(1)]).toEqual([false, ['4', '1', '1', '1', '0']])
 })
 
 test.concurrent('cmod ui follow counts the events as missed once cmod serve started again since its cursor', async () => {

@@ -48,7 +48,7 @@ export const computerPlace = 'computer:'
 
 export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'markdown', 'press', 'open', 'close'] as const
 
-export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close']
+export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close', 'Notify']
 
 export const uiParts = ['widgets', 'views', 'pages'] as const
 
@@ -1710,7 +1710,7 @@ export function routeSessions({
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
     onListen: (_connection, listening) => {
       if (listening.interface === uiInterface) {
-        if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, and Close.`)
+        if (!uiEvents.includes(listening.event)) throw new RpcError(rpcCodes.methodNotFound, `${uiInterface} tells only Change, Redraw, Open, Close, and Notify.`)
         return
       }
       if (listening.interface === terminalInterface) {
@@ -1808,6 +1808,7 @@ export function routeSessions({
           const session = `${computerPlace}${identity.mod}`
           return [
             providers.hear(listeningOf(computerViewsInterface, 'on', 'Redraw', [], undefined), identity, (payload) => interfaces.emit(uiInterface, 'Redraw', { ...(isObject(payload) ? payload : {}), mod: identity.mod, session }, [session])),
+            providers.hear(listeningOf(computerViewsInterface, 'on', 'Notify', [], undefined), identity, (payload) => interfaces.emit(uiInterface, 'Notify', { ...(isObject(payload) ? payload : {}), mod: identity.mod, session }, [session])),
             providers.hear(listeningOf(computerViewsInterface, 'on', 'Change', [], undefined), identity, () => interfaces.emit(uiInterface, 'Change', { session, part: 'views' }, [session])),
           ]
         }),
