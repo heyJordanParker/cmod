@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.2] - 2026-12-14
+
+### Fixed
+
+- A program that provides an interface `cmod serve` itself listens to, such as `cmod/Board`, now hears its `provide` answered only once `cmod serve` hears its events, so a Board event the program tells right after it starts reaches every listener, where `cmod serve` could still be subscribing and drop it.
+- `cmod sessions list` lists a session another session started, with its parent, even when nobody typed in it, where a session whose only prompts were `cmod sessions send` mail, or that got none, vanished from the list once it ended and listed with no parent while it ran.
+
 ## [20.21.1] - 2026-12-14
 
 ### Fixed

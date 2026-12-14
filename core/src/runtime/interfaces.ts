@@ -75,7 +75,7 @@ export const providersInterface = 'cmod/Providers'
 
 export type ProvidersChange = { readonly interface: string; readonly device: Pick<Device, 'id' | 'name'> }
 
-type ChangedProviders = (name: string | undefined, device: Pick<Device, 'id' | 'name'> | undefined) => void
+type ChangedProviders = (name: string | undefined, device: Pick<Device, 'id' | 'name'> | undefined) => Promise<void>
 
 export type TerminalPlace = 'focus' | 'peek' | 'tab' | 'right' | 'down' | 'hide'
 
@@ -728,7 +728,7 @@ export function routeSessions({
   readonly terminals?: SessionTerminals
   readonly files?: Implementation
   readonly board?: Implementation
-  readonly onProvidersChange?: (name: string) => void
+  readonly onProvidersChange?: (name: string) => void | Promise<void>
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
@@ -2042,13 +2042,13 @@ export function routeSessions({
 
   const toldNames = new Set<string>()
   const providersChanged: ChangedProviders = (name, from) =>
-    void (async () => {
+    (async () => {
       const at = from ?? (await device())
       const listened = interfaces.listeners(providersInterface, 'Change').map(({ matcher }) => (isObject(matcher) ? (matcher as Readonly<Record<string, unknown>>)['interface'] : undefined))
       for (const each of name === undefined ? new Set([...toldNames, ...listened.filter((named): named is string => typeof named === 'string')]) : [name]) {
         toldNames.add(each)
         interfaces.emit(providersInterface, 'Change', { interface: each, device: at } satisfies ProvidersChange)
-        onProvidersChange(each)
+        await onProvidersChange(each)
         if (each === sessionsInterface) void followTasksOn(at.id, from !== undefined).catch(report)
         if (each === computerViewsInterface && from === undefined) void hearComputerViews().catch(report)
       }
@@ -2287,9 +2287,9 @@ export function routeProviders({
   const keyOf = ({ mod, program, session }: ProviderIdentity) => `${mod}\n${program ?? ''}\n${session ?? ''}`
   const named = ({ mod, program }: ProviderIdentity) => `${mod}'s ${program ?? mod} program`
   const deviceWaiters = new Set<() => void>()
-  const changed: ChangedProviders = (name, changedDevice) => {
-    toldChanged(name, changedDevice)
+  const changed: ChangedProviders = async (name, changedDevice) => {
     for (const wake of deviceWaiters) wake()
+    await toldChanged(name, changedDevice)
   }
 
   const closeIfExited = async (end: ProviderEnd, connection: RpcConnection) => {
@@ -2401,14 +2401,14 @@ export function routeProviders({
     listenersOf(id).listen(peer, listeningOf(providersInterface, 'on', 'Change', [], { device: { id } }), (told: unknown) => {
       if (!isObject(told) || typeof told['interface'] !== 'string' || !isObject(told['device'])) return
       deviceProviders.get(id)?.delete(told['interface'])
-      changed(told['interface'], { id, name: String(told['device']['name']) })
+      void changed(told['interface'], { id, name: String(told['device']['name']) })
     })
   }
 
   const drop = (id: DeviceId, each: DeviceServe) => {
     devices.delete(id)
     deviceProviders.delete(id)
-    changed(undefined, { id, name: each.name })
+    void changed(undefined, { id, name: each.name })
     if (!isLinked(each)) return each.client.close()
     each.link.close(new Error(`cmod serve dropped ${each.name}`))
     return undefined
@@ -2430,7 +2430,7 @@ export function routeProviders({
     forward(id, peerOf(each))
     link.notify(providerActs.link, { link: link.id, ...(theirs === undefined ? {} : { answers: theirs }) } satisfies Hello)
     if (theirs === undefined) return
-    changed(undefined, { id, name })
+    void changed(undefined, { id, name })
     void each.listeners.replay(peerOf(each))
   }
 
@@ -2443,7 +2443,7 @@ export function routeProviders({
     if (known.theirs === hello.link) return
     known.theirs = hello.link
     if (hello.answers !== known.link.id) known.link.notify(providerActs.link, { link: known.link.id, answers: hello.link } satisfies Hello)
-    changed(undefined, { id, name: known.name })
+    void changed(undefined, { id, name: known.name })
     void known.listeners.replay(peerOf(known))
   }
 
@@ -2468,7 +2468,7 @@ export function routeProviders({
       handle: heardBy(listeners, `the cmod serve of ${name}`),
       onConnect: async (connected) => {
         deviceProviders.delete(id)
-        changed(undefined, { id, name })
+        void changed(undefined, { id, name })
         await listeners.replay(connected)
       },
       clock: reach.clock,
@@ -2544,7 +2544,7 @@ export function routeProviders({
     return end
   }
 
-  const provide = (connection: RpcConnection, params: unknown) => {
+  const provide = async (connection: RpcConnection, params: unknown) => {
     if (!isObject(params) || typeof params['interface'] !== 'string' || typeof params['mod'] !== 'string' || (params['program'] !== undefined && typeof params['program'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${providerActs.provide} takes { interface, mod, program }.`)
     checkInterfaceName(params['interface'])
     const end = endOf({ mod: params['mod'], ...(typeof params['program'] === 'string' ? { program: params['program'] } : {}), ...(typeof params['session'] === 'string' ? { session: params['session'] } : {}) })
@@ -2555,7 +2555,7 @@ export function routeProviders({
       void end.listeners.replay(end.link)
     }
     end.names.add(params['interface'])
-    if (isNew) changed(params['interface'], undefined)
+    if (isNew) await changed(params['interface'], undefined)
     for (const each of end.awaited) if (each.name === undefined || each.name === params['interface']) each.provided()
     if (params['interface'] === devicesInterface) follow(end)
     return {}
@@ -2626,7 +2626,7 @@ export function routeProviders({
 
   const unprovide = (connection: RpcConnection, params: unknown) => {
     const name = isObject(params) ? params['interface'] : undefined
-    for (const end of ends.values()) if (end.connection === connection && typeof name === 'string' && end.names.delete(name)) changed(name, undefined)
+    for (const end of ends.values()) if (end.connection === connection && typeof name === 'string' && end.names.delete(name)) void changed(name, undefined)
     if (name === devicesInterface) followDevices()
     return {}
   }
@@ -2727,7 +2727,7 @@ export function routeProviders({
     async programChanged(mod, program) {
       const key = keyOf({ mod, program })
       await instanceNamesOf(mod, program).then((named) => {
-        for (const name of new Set([...(instanceNames.get(key) ?? []), ...named])) changed(name, undefined)
+        for (const name of new Set([...(instanceNames.get(key) ?? []), ...named])) void changed(name, undefined)
         if (named.length === 0) instanceNames.delete(key)
         else instanceNames.set(key, named)
       }, report)
@@ -2739,7 +2739,7 @@ export function routeProviders({
       for (const end of ends.values()) {
         if (end.connection !== connection) continue
         listedDevices ||= end.names.has(devicesInterface)
-        for (const name of end.names) changed(name, undefined)
+        for (const name of end.names) void changed(name, undefined)
         end.connection = undefined
         end.names = new Set()
         stopped.add(end)

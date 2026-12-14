@@ -1246,6 +1246,47 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
 
 const metadataRow = (uuid: string, second: number, project: string, metadata: SessionMetadata) => ({ type: 'system', subtype: 'informational', uuid, timestamp: at(second), cwd: project, content: sessionMetadataText(metadata), isMeta: false, level: 'info' })
 
+test('a session an agent started empty and then sent mail lists with its parent, as one a person prompted does', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const mail = '<cmod-message id="7" from="planner">\nReply OK.\n</cmod-message>'
+  const mailRow = { type: 'attachment', uuid: 'n1', timestamp: at(2), cwd: project, attachment: { type: 'plugin_note', plugin: 'cmod', content: [{ type: 'text', text: mail }] } }
+  await writeFiles(home, { [`${projectFolder(project)}/s7.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: false, metadata: {} }), mailRow]) })
+  await indexed(home)
+
+  const listed = (await json(home, 'list', '--project', project)) as { id: string; parent?: string }[]
+
+  expect(listed.map(({ id, parent }) => ({ id, parent }))).toEqual([{ id: 's7', parent: 'planner' }])
+})
+
+test('a session nobody started whose only prompt is mail from another session lists', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const mail = '<cmod-message id="7" from="planner">\nReply OK.\n</cmod-message>'
+  const mailRow = { type: 'attachment', uuid: 'n1', timestamp: at(2), cwd: project, attachment: { type: 'plugin_note', plugin: 'cmod', content: [{ type: 'text', text: mail }] } }
+  await writeFiles(home, { [`${projectFolder(project)}/s6.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, isHeadless: false, metadata: {} }), mailRow]) })
+  await indexed(home)
+
+  const listed = (await json(home, 'list', '--project', project)) as { id: string; parent?: string }[]
+
+  expect(listed.map(({ id, parent }) => ({ id, parent }))).toEqual([{ id: 's6', parent: undefined }])
+})
+
+test('a session an agent started that never got a prompt lists with its parent, and one nobody started or prompted does not list', async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const noteRow = (uuid: string) => ({ type: 'attachment', uuid, timestamp: at(2), cwd: project, attachment: { type: 'hook_additional_context', hookName: 'SessionStart', content: ['<demo_mod>\nStarted.\n</demo_mod>'] } })
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s8.jsonl`]: lines([metadataRow('m1', 1, project, { harness: claudeCodeHarness, parent: SessionId.parse('planner'), isHeadless: false, metadata: {} }), noteRow('h1')]),
+    [`${projectFolder(project)}/s9.jsonl`]: lines([metadataRow('m2', 1, project, { harness: claudeCodeHarness, isHeadless: false, metadata: {} }), noteRow('h2')]),
+  })
+  await indexed(home)
+
+  const listed = (await json(home, 'list', '--project', project)) as { id: string; parent?: string }[]
+
+  expect(listed.map(({ id, parent }) => ({ id, parent }))).toEqual([{ id: 's8', parent: 'planner' }])
+})
+
 test("the index reads each session's harness, parent, headless run, and metadata from its newest metadata row, and cmod/Sessions.sessions with metadata answers only the sessions whose entries hold it", async () => {
   const home = await temporaryHome()
   const { project, other } = await writeHistory(home)

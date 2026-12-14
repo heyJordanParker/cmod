@@ -63,7 +63,7 @@ const indexFile = 'history.sqlite'
 
 const indexVersion = 24
 
-const parseVersion = 1
+const parseVersion = 2
 
 const storedChars = 1024
 
@@ -971,9 +971,9 @@ function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
   if (typeof forked === 'string' && forked !== session) summary.forkedFrom = forked
   const row = rowOfLine(raw)
   if (row?.model !== undefined && row.type === 'assistant') summary.model = row.model
-  if (row?.type !== 'user') return
+  if (row === undefined) return
   for (const message of messagesOf(row, false)) {
-    if (message.type === Command && message.name !== '') {
+    if (message.type === Command && message.name !== '' && row.type === 'user') {
       summary.isPrompted = 1
       if (summary.title === '') summary.title = `${message.name} ${message.args}`.trim()
     }
@@ -1170,7 +1170,7 @@ export function listSessions(history: History, scope: Scope): IndexedSession[] {
   const inFolder = scope.everyProject ? '' : 'folder = ? and'
   const wanted = scope.metadata ?? {}
   const rows = catalog
-    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null) order by last_at desc`)
+    .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null or json_extract(metadata, '$.parent') is not null) order by last_at desc`)
     .all(...folders, scope.since ?? '')
     .filter((row) => (scope.running !== true || running.has(row.id)) && (Object.keys(wanted).length === 0 || holdsMetadata(metadataOfRow(row.metadata).metadata, wanted)))
   const lastTurns = answeredTurnsOf(history, rows.flatMap((row) => (unheld.has(row.id) ? [row.id] : [])))

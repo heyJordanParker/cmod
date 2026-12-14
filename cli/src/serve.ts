@@ -377,9 +377,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     },
     board: board.implementation,
     onFilesWatched: () => filesWatch.look(),
-    onProvidersChange: (name) => {
+    onProvidersChange: async (name) => {
       if (name === harnessInterface) void hearHarnesses()
-      if (name === boardInterface || name === sessionsInterface) void hearBoards()
+      if (name === sessionsInterface) void hearBoards()
+      if (name === boardInterface) await hearBoards()
     },
     device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),

@@ -85,7 +85,7 @@ function manualClock() {
   }
 }
 
-function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, board, hasExited = async () => false }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited'] } = {}) {
+function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, instances: Readonly<Record<string, string>> = {}, { device = { id: DeviceId.parse('mac-id'), name: 'mac' }, computer: given = noSessions, terminals, board, hasExited = async () => false, onProvidersChange }: { readonly device?: { readonly id: DeviceId; readonly name: string }; readonly computer?: Computer; readonly terminals?: SessionTerminals; readonly board?: Implementation; readonly hasExited?: ProgramReach['hasExited']; readonly onProvidersChange?: (name: string) => Promise<void> } = {}) {
   const computer: SessionComputer = { ...memoryMail(), ...given }
   const files = {
     list: async (path: string) => {
@@ -104,7 +104,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -5067,4 +5067,25 @@ test("a mod's call to a provider reaches it only after the listener the mod adde
   await checked
 
   expect(reached).toEqual([interfaceMethods.listen, 'call check'])
+})
+
+test("a program's provide answers only once cmod serve's own work for that interface, such as hearing a Board provider's events, is done", async () => {
+  const order: string[] = []
+  let heard: () => void = () => undefined
+  const computer = servedComputer({}, {}, {
+    onProvidersChange: async (name) => {
+      if (name !== 'demo/Echo') return
+      await new Promise<void>((resolve) => (heard = resolve))
+      order.push('cmod serve hears it')
+    },
+  })
+  const program = computer.connect('demo', { mod: 'demo', program: 'echo' })
+
+  const provided = program.client.request(providerActs.provide, { interface: 'demo/Echo', mod: 'demo', program: 'echo' }).then(() => order.push('provided'))
+  setTimeout(() => heard(), 0)
+  await provided
+  await program.client.close()
+  computer.serve.close()
+
+  expect(order).toEqual(['cmod serve hears it', 'provided'])
 })
