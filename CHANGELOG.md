@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.16] - 2026-12-14
+
+### Fixed
+
+- A session list made while `cmod serve` restarts lists every sessions provider. A provider's answer lost in the restart is asked for again once the provider is back, where 20.18.15 skipped that provider with a warning and returned a short list.
+
 ## [20.18.15] - 2026-12-14
 
 ### Fixed
