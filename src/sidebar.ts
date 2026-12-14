@@ -323,17 +323,25 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
     mod.state.session.tabs = open.some((each) => keyOf(each) === keyOf(opened)) ? open.map((each) => (keyOf(each) === keyOf(opened) ? opened : each)) : [...open, opened]
   }
 
+  const place = async (options: { readonly focus?: true }) => {
+    if (parts.isHosted()) return true
+    await pane.open(options)
+    return pane.isShown
+  }
+
   const apply = async (name: string, requests: readonly PartRequest[]) => {
+    let isPlaced = false
     for (const request of requests) {
       if ('open' in request && placeOf(name, request.open) === 'settings') {
         show(settingsTab)
-        if (!parts.isHosted()) await pane.open({ focus: true })
+        isPlaced = await place({ focus: true })
         await view.show(name, `view:${request.open}`, request.params)
       } else if ('open' in request) {
         const opened: OpenTab = { mod: name, id: request.open, params: request.params }
-        addTab(opened)
-        show(keyOf(opened))
-        if (!parts.isHosted()) await pane.open(request.focus === true ? { focus: true } : {})
+        const isFixed = isFixedTab(name, request.open)
+        if (!isFixed) addTab(opened)
+        show(isFixed ? request.open : keyOf(opened))
+        isPlaced = await place(request.focus === true ? { focus: true } : {})
       } else if ('close' in request) {
         if (!view.closeView(name, request.close)) await closeTab(keyOf({ mod: name, id: request.close }))
       } else if ('scroll' in request) {
@@ -343,13 +351,14 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         await pane.focus(`${name}/${request.focus}:${request.key}`)
       } else if ('settings' in request) {
         show(settingsTab)
-        if (!parts.isHosted()) await pane.open({ focus: true })
+        isPlaced = await place({ focus: true })
         await view.show(name, request.tab)
       } else {
         engineOf(mod).claude.ui.warn(`page-request:${name}`, `cmod: ${name} sent a request this cmod does not know, so it skips it: ${JSON.stringify(request)}`)
       }
     }
     tell()
+    return { isPlaced }
   }
   void providers('cmod/Providers').then(
     (listed) => listed.map((each) => each.onChange({ interface: 'cmod/ComputerViews' }, () => void relistComputers())),
@@ -357,12 +366,6 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
   )
   void relistComputers()
   parts.apply(apply)
-  parts.onOpen(async (name, id, isOpen) => {
-    if (isFixedTab(name, id)) return
-    if (isOpen) addTab({ mod: name, id, params: openTabOf(keyOf({ mod: name, id }))?.params ?? null })
-    else await closeTab(keyOf({ mod: name, id }))
-    tell()
-  })
 
   const reveal = async (id: string) => {
     if (!parts.revealed(mod.name, id)) await pane.open({ focus: true })

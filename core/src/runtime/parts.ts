@@ -169,9 +169,7 @@ const keptUiDraws = 2
 
 export type ModParts = { readonly mod: string; readonly widgets: readonly WidgetDeclaration[]; readonly views: readonly ViewDeclaration[]; readonly pages: readonly PageDeclaration[] }
 
-export type PartApply = (mod: string, requests: readonly PartRequest[]) => Promise<void>
-
-export type PartOpen = (mod: string, id: string, isOpen: boolean) => Promise<void>
+export type PartApply = (mod: string, requests: readonly PartRequest[]) => Promise<{ readonly isPlaced: boolean }>
 
 type UiPart = { readonly mod: string; readonly id: string }
 
@@ -196,7 +194,6 @@ export type Parts = {
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
   apply(listener: PartApply): void
-  onOpen(listener: PartOpen): void
   onStart(listener: (mod: string) => void): void
   onDeclare(listener: (mod: string) => void): void
   turnClosed(turn: TurnData): void
@@ -262,8 +259,7 @@ export function serveParts({
   const pressing = new Set<Promise<void>>()
   let waiting: { readonly mod: string; readonly requests: readonly PartRequest[] }[] = []
   let inputDepth = 0
-  let applyTo: PartApply = async () => undefined
-  let openIn: PartOpen = async () => undefined
+  let applyTo: PartApply = async () => ({ isPlaced: false })
   let started: (mod: string) => void = () => undefined
   let declaredChanged: (mod: string) => void = () => undefined
 
@@ -384,6 +380,11 @@ export function serveParts({
     if (inputDepth > 0) return true
     claude.clock.after(askedWaitMs, () => void takeWaiting())
     return false
+  }
+
+  const requested = (mod: string, request: PartRequest) => {
+    if (isHosted) tellRequested(mod, [request], false)
+    return applyTo(mod, [request])
   }
 
   const press = (mod: string, input: PartPress) => {
@@ -513,11 +514,10 @@ export function serveParts({
     },
     async open(_session: string, part: UiPart) {
       if (viewOrPage(part) === undefined) throw new Error(`${part.mod} has no view or page ${part.id} in this session.`)
-      await openIn(part.mod, part.id, true)
-      return null
+      return requested(part.mod, { open: part.id })
     },
     async close(_session: string, part: UiPart) {
-      await openIn(part.mod, part.id, false)
+      await requested(part.mod, { close: part.id })
       return null
     },
     shown(_session: string, listed: readonly UiPart[], hosted?: boolean) {
@@ -546,9 +546,6 @@ export function serveParts({
     },
     apply(listener) {
       applyTo = listener
-    },
-    onOpen(listener) {
-      openIn = listener
     },
     onStart(listener) {
       started = listener

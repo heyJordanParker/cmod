@@ -371,7 +371,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const widgetsOf = () => (widgets ??= servedWidgets())
   const cmodBeneath = createRouter()
   const servedParts = serveParts({ claude: cmodClaude, router: cmodBeneath, report: reportPart, tellRefusedPress, widgets: { update: (mod, update) => void widgetsOf().then((served) => served.update(mod, update)) }, parts, tellStylers: () => undefined, tellUi: () => undefined, tellProviders: (names) => void Promise.all(names.map((named) => served.providersChanged(named))).catch(report) })
-  servedParts.apply((_mod, requests) => applyRequests(requests))
+  servedParts.apply(async (_mod, requests) => (await applyRequests(requests), { isPlaced: true }))
   const after: Claude['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
   const replies = createReplies(after, (_mod, replyTo) => void asCmodPlugin(() => callMod(conversationMethods.cancel, { replyTo })).catch(report))
   const report = (error: unknown) => reportPart('interfaces', 'A provider listener failed', error)

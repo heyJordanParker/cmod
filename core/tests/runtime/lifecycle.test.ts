@@ -765,7 +765,7 @@ test('the cmod plugin opens a page a mod before it in the chain asked for, and e
   const router = createRouter()
   const opened: unknown[] = []
   const served = serveParts({ claude: fake.claude, router, report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts: drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined }), tellStylers: () => undefined, tellUi: () => undefined })
-  served.apply(async (mod, requests) => void opened.push({ mod, requests }))
+  served.apply(async (mod, requests) => (opened.push({ mod, requests }), { isPlaced: true }))
 
   const isHeld = served.update('other', { requests: [{ open: 'runs' }], isAsked: true })
   const passedOn: string[] = []
