@@ -582,7 +582,7 @@ test.concurrent('a holder whose socket path no longer names its socket starts cm
   await until(() => copy() !== undefined && copy() !== first)
   const listed = await cmod(home, 'sessions', 'list')
 
-  expect(listed.exitCode).toBe(0)
+  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
   expect(JSON.parse(readFileSync(join(store, 'data/cmod/log/program-cmod-cmod.json'), 'utf8'))).toMatchObject([{ id: 'service:cmod:socket', level: 'warning', message: expect.stringContaining('serve.sock no longer names the socket') }])
 })
 
@@ -656,15 +656,21 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
   expect((await cmod(home, 'log')).stdout).toContain('The fake-server service of demo failed to start 5 times in a row, so cmod removed it')
 })
 
+const failedStarts = 5
+
+const eightSecondRunMs = 8_000
+
+const restartMs = 1_000
+
 test.concurrent.skipIf(!isMac)('a service whose program exits after 8 seconds at every restart is removed by its holder at the fifth failed start, because a run under 10 seconds is a failed start', async () => {
   const home = await serviceHome()
-  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': '#!/bin/sh\nsleep 8\necho boom >&2\nexit 1\n' })
+  await writeExecutables(home, { '.local/share/cmod/programs/fake-server': `#!/bin/sh\nsleep ${eightSecondRunMs / 1000}\necho boom >&2\nexit 1\n` })
 
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await changedTo(home, () => !existsSync(unitOf(home, 'demo')))
 
   expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label(home, 'demo')}: it failed to start 5 times in a row`)
-})
+}, failedStarts * (eightSecondRunMs + restartMs) + spawningTestLimitMs)
 
 const lockingHolder = `const lock = \`\${process.env.HOME}/.local/share/cmod/instances/demo/\${process.argv[2]}.json.lock\`
 const { mkdirSync, renameSync, writeFileSync } = require('node:fs')

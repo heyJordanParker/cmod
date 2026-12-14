@@ -500,6 +500,7 @@ test.concurrent('cmod sessions wait --condition ready exits 0 and prints the ses
   const { home, stop } = await servedSessions({}, { isFake: true })
   const record = (status: string) => ({ pid: process.pid, cwd: home, status, startedAt: '2026-12-09T10:00:00.000Z' })
   await fakeRunning(home, { worker: record('running') })
+  expect((await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'running', '--timeout', '30s')).exitCode).toBe(0)
 
   const timedOut = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '1s')
   const waiting = startCmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'ready', '--timeout', '5s')
