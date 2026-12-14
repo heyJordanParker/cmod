@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.19.1] - 2026-12-14
+
+### Added
+
+- A program's `connect()` `listen` takes `{ matcher }` as a fourth argument, so a program that listens to `cmod/Sessions` `Change` with a matcher naming parts hears each `Change` with its `data` or `status` payload and reads no session after it.
+
 ## [20.19.0] - 2026-12-14
 
 ### Added

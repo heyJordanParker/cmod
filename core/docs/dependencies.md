@@ -182,7 +182,7 @@ connect(): Promise<Connection>
 
 type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
-  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown): Subscription
+  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: { readonly matcher?: Readonly<Record<string, unknown>> }): Subscription
   tell(name: string, event: string, payload: unknown): void
   ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
@@ -197,6 +197,7 @@ type Connection = {
 - `ask` is what `Provided`'s `ask` runs: it asks every `beforeE` listener on this program's provider of `name`, in a session or a program, on this computer or a device `cmod serve` reaches.
 - `call` and `listen` reach an interface without picking a provider: `cmod serve` answers `cmod/Sessions` and `cmod/UI` itself, sends any other interface to its one provider, on this computer or a device it reaches, and refuses when no program or several provide it. `providers` picks one.
 - `call` rejects with `<interface>.<method> passed its 30 s deadline` when the provider has not answered after 30 seconds, such as a provider on a device that went to sleep mid-call. It then sends `$/cancelRequest`, so the provider's handler sees its signal abort.
+- `options.matcher` is the matcher an `onChange` takes, and `cmod serve` tells the listener only the payloads it matches. A `cmod/Sessions` listener whose matcher names parts gets each `Change`'s payload, `data` or `status`, so it applies each `Change` with no read of the session ([session.md](session.md), the `Change` paragraph).
 - `close` ends the connection, and `cmod serve` drops the program's providers with it.
 - `views.add` draws a computer view, which the browser app shows with no session running ([ui.md](ui.md#computer-views-draw-with-no-session)).
 - A program that only provides prints no address, so its job's `ready()` rejects once it runs. Its mod waits with the job's `provider(name)` instead, which resolves with that program's provider of `name` once the program provides it ([jobs.md](jobs.md#program)).

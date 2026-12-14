@@ -2881,7 +2881,7 @@ export function serveProviders({
 
 export type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
-  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown): Subscription
+  listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: { readonly matcher?: Readonly<Record<string, unknown>> }): Subscription
   tell(name: string, event: string, payload: unknown): void
   ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
@@ -2893,7 +2893,7 @@ export function programConnection({ client, listeners, served, after }: { readon
       const called = methodName(name, method)
       return beforeDeadline({ after }, callDeadline, called, (signal) => client.request(called, params, signal))
     },
-    listen: (name, event, listener) => listeners.listen(client, listeningOf(name, 'on', event, [], undefined), listener),
+    listen: (name, event, listener, options) => listeners.listen(client, listeningOf(name, 'on', event, [], options?.matcher), listener),
     tell: (name, event, payload) => served.tell(name, event, payload),
     ask: (name, event, payload) => served.ask(name, event, payload),
     close: () => client.close(),

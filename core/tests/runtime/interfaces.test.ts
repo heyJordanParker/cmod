@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, uiInterface, unlistenMethod, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -3654,6 +3654,29 @@ test("the cmod plugin's call to a program's provider for a session mod rejects o
   computer.serve.close()
 
   expect(passed).toEqual({ isReached: true, isSettled: true, isCancelled: true, message: 'demo/Echo.echo passed its 30 s deadline' })
+  expect(computer.reported).toEqual([])
+})
+
+test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
+  const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const heard: unknown[] = []
+  let heardStatus: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardStatus = resolve))
+  const registering = connection.listen('cmod/Sessions', 'Change', (payload) => {
+    heard.push(payload)
+    heardStatus()
+  }, { matcher: { part: 'status' } }) as Registering
+  await registering.ready
+
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await isHeard
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(heard).toEqual([{ session: 's1', part: 'status', sequence: expect.any(String), status: { process } }])
   expect(computer.reported).toEqual([])
 })
 

@@ -417,7 +417,7 @@ while :; do cmod list --json > /dev/null 2>> "$HOME/listing-errors" & wait $!; e
 `
 
 function listings(home: string): string[] {
-  return existsSync(join(home, 'listings')) ? readFileSync(join(home, 'listings'), 'utf8').trim().split('\n') : []
+  return existsSync(join(home, 'listings')) ? readFileSync(join(home, 'listings'), 'utf8').split('\n').filter((line) => line !== '') : []
 }
 
 async function versionedServerHome(install = '#!/bin/sh\n'): Promise<{ home: string; root: string; instance: string }> {
