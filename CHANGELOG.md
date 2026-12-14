@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.19.0] - 2026-12-14
+
+### Added
+
+- A `cmod/Sessions` listener whose matcher names `release` hears a `release` Change carrying the session's `data` each time `update({ release })` changes its release policy, so a client keeps a session's release current with no read.
+- `cmod serve`'s per-minute call log names the mod that asked for each session read, and its index work log gives each method's running time beside its time in the queue.
+
+### Changed
+
+- `cmod options get <mod>` with no `--project` skips a project inside `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library/Mobile Documents`, or `/Volumes`, names it in the new `unread` field of `--json` and on stderr, and reads it only when `--project` names it.
+
+### Fixed
+
+- macOS no longer asks to access a session's folder, such as Downloads, when a session ends or resumes, because cmod reads the folder Claude Code recorded as it is.
+
 ## [20.18.20] - 2026-12-14
 
 ### Fixed
