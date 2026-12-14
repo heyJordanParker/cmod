@@ -437,7 +437,7 @@ test.concurrent('cmod program --service with no cmod serve prints held once the 
   const home = await serviceHome()
 
   const { exitCode, stdout } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server', '--port', '0')
-  await changedTo(join(home, '.local/share/cmod/instances/demo'), () => existsSync(join(home, '.local/share/cmod/instances/demo/fake-server.json')))
+  await changedTo(home, () => existsSync(join(home, '.local/share/cmod/instances/demo/fake-server.json')))
 
   expect([exitCode, stdout]).toEqual([0, 'held\n'])
 })
@@ -673,6 +673,7 @@ test.concurrent('a second cmod program --service of the same mod and program, fr
   const loaded = serviceCalls(home).length
 
   expect(await cmodWith(home, { PATH: `${join(home, 'bin')}:${join(home, 'project/.venv/bin')}:${process.env['PATH']}` }, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
+  await changedTo(home, () => serverIds(home, 'start').length > 0)
 
   await Bun.sleep(1000)
   expect(serverIds(home, 'start')).toHaveLength(1)
@@ -770,6 +771,7 @@ test.concurrent("cmod setup of a new version of a mod calls no service manager, 
   const { home, root, instance } = await versionedServerHome()
   expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
   await until(() => serverIds(home, 'start').length === 1)
+  await changedTo(home, () => existsSync(instance))
   const [old] = serverIds(home, 'start')
   const loaded = serviceCalls(home).length
 
@@ -826,6 +828,7 @@ test.concurrent("a build of a linked checkout that changes a service's program r
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'linked-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await until(() => serverIds(home, 'start').length === 1)
+  await changedTo(home, () => existsSync(instance))
   const [old] = serverIds(home, 'start')
 
   await writeFiles(home, { 'server-build': fakeServer.replace('.sock', '-rebuilt.sock') })
