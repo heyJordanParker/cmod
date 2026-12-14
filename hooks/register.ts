@@ -5,9 +5,15 @@ import type { PartsRedrawn } from '../node_modules/@cmodjs/core/runtime/widgets.
 import { cmodPlugin, isLoaded } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
 
-const partsDrawn = { plugin: 'cmod', key: 'partsDrawn' } as const
+const abovePromptDrawn = { plugin: 'cmod', key: 'abovePromptDrawn' } as const
+
+const promptHintDrawn = { plugin: 'cmod', key: 'promptHintDrawn' } as const
+
+const spinnerDrawn = { plugin: 'cmod', key: 'spinnerDrawn' } as const
 
 const turnsDrawn = { plugin: 'cmod', key: 'turnsDrawn' } as const
+
+const paneDrawn = { plugin: 'cmod', key: 'paneDrawn' } as const
 
 let drawnAgain: ((redrawn: PartsRedrawn) => Promise<void>) | undefined
 
@@ -27,15 +33,18 @@ export function register(addHook: AddHook, options: PluginOptions): void {
     return { ...built, cmod }
   })
   addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'Spinner', 'TurnDuration', 'Pane'] }, async ($, eventInput, passOn) => {
-    drawnAgain ??= async ({ isTurns }) => {
-      const { version } = await $.state.get(partsDrawn)
-      await $.state.set(partsDrawn, version + 1)
-      if (!isTurns) return
-      const turns = await $.state.get(turnsDrawn)
-      await $.state.set(turnsDrawn, turns.version + 1)
+    drawnAgain ??= async ({ components }) => {
+      if (components.includes('AbovePrompt')) await $.state.set(abovePromptDrawn, (await $.state.get(abovePromptDrawn)).version + 1)
+      if (components.includes('PromptHint')) await $.state.set(promptHintDrawn, (await $.state.get(promptHintDrawn)).version + 1)
+      if (components.includes('Spinner')) await $.state.set(spinnerDrawn, (await $.state.get(spinnerDrawn)).version + 1)
+      if (components.includes('TurnDuration')) await $.state.set(turnsDrawn, (await $.state.get(turnsDrawn)).version + 1)
+      if (components.includes('Pane')) await $.state.set(paneDrawn, (await $.state.get(paneDrawn)).version + 1)
     }
+    if (eventInput.component === 'AbovePrompt') await $.state.get(abovePromptDrawn)
+    if (eventInput.component === 'PromptHint') await $.state.get(promptHintDrawn)
+    if (eventInput.component === 'Spinner') await $.state.get(spinnerDrawn)
     if (eventInput.component === 'TurnDuration') await $.state.get(turnsDrawn)
-    else await $.state.get(partsDrawn)
+    if (eventInput.component === 'Pane') await $.state.get(paneDrawn)
     return passOn(eventInput)
   })
   registerCmodPlugin(addHook, cmodPlugin, options, { redrawParts })
