@@ -76,9 +76,10 @@ function glyphOf(icon: string | undefined): string | undefined {
   return iconName.test(icon) ? iconNamed(icon) : icon
 }
 
-export function agentBadge(look: AgentLook): JSX.Element {
+export function agentBadge(look: AgentLook | null, name: string = look?.name ?? ''): JSX.Element {
+  if (look === null) return Badge({ children: name })
   const glyph = glyphOf(look.icon)
-  return Badge({ color: look.color, children: glyph === undefined ? look.name : `${glyph} ${look.name}` })
+  return Badge({ color: look.color, children: glyph === undefined ? name : `${glyph} ${name}` })
 }
 
 export function agentWidget<State extends AgentState>(mod: Mod<State>): void {

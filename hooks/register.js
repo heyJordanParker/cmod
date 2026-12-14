@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.21.2";
+var coreVersion = "20.21.3";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4960,6 +4960,7 @@ function interfaceServer({ implementations, onListen, onHeld = () => {
   return;
 }, initialOf = async () => [], replayed, cursors }) {
   const held = new Map;
+  const listed = new Map;
   const recent = new Map;
   const syncing = new Map;
   const epoch = globalThis.crypto.randomUUID().slice(0, 8);
@@ -5038,7 +5039,8 @@ ${event}`;
         if (isHeard(listening, each.args, each.payload))
           connection.notify(onMethod, { id: listening.id, payload: each.payload });
     } catch (error) {
-      held.get(connection)?.delete(listening.id);
+      if (held.get(connection)?.delete(listening.id) === true)
+        listed.clear();
       throw error;
     } finally {
       list.delete(listening.id);
@@ -5081,6 +5083,7 @@ ${event}`;
         const previous = list.get(listening.id);
         list.set(listening.id, listening);
         held.set(connection, list);
+        listed.clear();
         if (previous?.after !== listening.after || previous === undefined)
           await resume(connection, listening, previous !== undefined);
         await onHeld(listening);
@@ -5088,8 +5091,8 @@ ${event}`;
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params["id"] : undefined;
-        if (typeof id === "string")
-          held.get(connection)?.delete(id);
+        if (typeof id === "string" && held.get(connection)?.delete(id) === true)
+          listed.clear();
         return {};
       }
       const extra = await extraMethod?.(connection, method, params, signal);
@@ -5131,9 +5134,19 @@ ${event}`;
         flushing = flush();
       }
     },
-    listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
+    listeners: (name, event) => {
+      const key = `${name}
+${event ?? ""}`;
+      const known = listed.get(key);
+      if (known !== undefined)
+        return known;
+      const found = [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection })));
+      listed.set(key, found);
+      return found;
+    },
     closed(connection) {
-      held.delete(connection);
+      if (held.delete(connection))
+        listed.clear();
       syncing.delete(connection);
     }
   };
@@ -9979,12 +9992,7 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
   const pressing = new Set;
   let waiting = [];
   let inputDepth = 0;
-  let applyTo = async () => {
-    return;
-  };
-  let openIn = async () => {
-    return;
-  };
+  let applyTo = async () => ({ isPlaced: false });
   let started = () => {
     return;
   };
@@ -10108,6 +10116,11 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       return true;
     claude.clock.after(askedWaitMs, () => void takeWaiting());
     return false;
+  };
+  const requested = (mod, request) => {
+    if (isHosted)
+      tellRequested(mod, [request], false);
+    return applyTo(mod, [request]);
   };
   const press = (mod, input) => {
     const pending = claude.cmod.call({ to: mod, method: partMethods.press, input }).then((answer) => void update(mod, isObject(answer) ? answer : {}), (error) => {
@@ -10235,11 +10248,10 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     async open(_session, part) {
       if (viewOrPage(part) === undefined)
         throw new Error(`${part.mod} has no view or page ${part.id} in this session.`);
-      await openIn(part.mod, part.id, true);
-      return null;
+      return requested(part.mod, { open: part.id });
     },
     async close(_session, part) {
-      await openIn(part.mod, part.id, false);
+      await requested(part.mod, { close: part.id });
       return null;
     },
     shown(_session, listed, hosted) {
@@ -10269,9 +10281,6 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
     },
     apply(listener) {
       applyTo = listener;
-    },
-    onOpen(listener) {
-      openIn = listener;
     },
     onStart(listener) {
       started = listener;
@@ -12371,7 +12380,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12811,7 +12820,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12869,7 +12878,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -12923,9 +12932,11 @@ function glyphOf(icon) {
     return;
   return iconName.test(icon) ? iconNamed(icon) : icon;
 }
-function agentBadge(look) {
+function agentBadge(look, name = look?.name ?? "") {
+  if (look === null)
+    return Badge({ children: name });
   const glyph = glyphOf(look.icon);
-  return Badge({ color: look.color, children: glyph === undefined ? look.name : `${glyph} ${look.name}` });
+  return Badge({ color: look.color, children: glyph === undefined ? name : `${glyph} ${name}` });
 }
 function agentWidget(mod) {
   let reading;
@@ -13181,7 +13192,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13254,7 +13265,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13534,7 +13545,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13687,7 +13698,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13812,7 +13823,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13859,10 +13870,9 @@ function messageRows(mod) {
     const badge = Badge({ ...look.color === undefined ? {} : { color: look.color }, children: glyph === undefined ? name : `${glyph} ${name}` });
     return Text({ wrap: "truncate-end", children: [badge, ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
   };
-  const row = (name, snippet) => {
-    const sender = senderOf(name);
-    const badge = sender === null ? [] : [agentBadge(sender), Text({ children: " " })];
-    return Text({ wrap: "truncate-end", children: [...badge, Text({ bold: true, children: name }), ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
+  const row = (name, snippet, isSender = true) => {
+    const shown = isSender ? agentBadge(senderOf(name), name) : Text({ children: name });
+    return Text({ wrap: "truncate-end", children: [shown, ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
   };
   mod.styles.add({
     kind: Prompt,
@@ -13870,8 +13880,10 @@ function messageRows(mod) {
       if (isExpanded)
         return Default({});
       const mail = origin.kind === "plugin" && origin.name === cmodPluginName ? mailLine.exec(text) : null;
-      if (mail !== null)
-        return row(mail[2] ?? mail[3] ?? `Message ${mail[1] ?? ""}`, mail[4] ?? "");
+      if (mail !== null) {
+        const sender = mail[2] ?? mail[3];
+        return sender === undefined ? row(`Message ${mail[1] ?? ""}`, mail[4] ?? "", false) : row(sender, mail[4] ?? "");
+      }
       if (origin.kind === "plugin" && origin.name !== cmodPluginName)
         return modRow(origin.name, snippetOf(text));
       if (from === undefined || !peerKinds.has(origin.kind))
@@ -13881,7 +13893,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14071,7 +14083,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14334,19 +14346,26 @@ function sidebar(mod, settings, history, openInBrowser) {
     const open = mod.state.session.tabs;
     mod.state.session.tabs = open.some((each) => keyOf2(each) === keyOf2(opened)) ? open.map((each) => keyOf2(each) === keyOf2(opened) ? opened : each) : [...open, opened];
   };
+  const place = async (options) => {
+    if (parts.isHosted())
+      return true;
+    await pane.open(options);
+    return pane.isShown;
+  };
   const apply = async (name, requests) => {
+    let isPlaced = false;
     for (const request of requests) {
       if ("open" in request && placeOf(name, request.open) === "settings") {
         show(settingsTab);
-        if (!parts.isHosted())
-          await pane.open({ focus: true });
+        isPlaced = await place({ focus: true });
         await view.show(name, `view:${request.open}`, request.params);
       } else if ("open" in request) {
         const opened = { mod: name, id: request.open, params: request.params };
-        addTab(opened);
-        show(keyOf2(opened));
-        if (!parts.isHosted())
-          await pane.open(request.focus === true ? { focus: true } : {});
+        const isFixed = isFixedTab(name, request.open);
+        if (!isFixed)
+          addTab(opened);
+        show(isFixed ? request.open : keyOf2(opened));
+        isPlaced = await place(request.focus === true ? { focus: true } : {});
       } else if ("close" in request) {
         if (!view.closeView(name, request.close))
           await closeTab(keyOf2({ mod: name, id: request.close }));
@@ -14357,27 +14376,18 @@ function sidebar(mod, settings, history, openInBrowser) {
         await pane.focus(`${name}/${request.focus}:${request.key}`);
       } else if ("settings" in request) {
         show(settingsTab);
-        if (!parts.isHosted())
-          await pane.open({ focus: true });
+        isPlaced = await place({ focus: true });
         await view.show(name, request.tab);
       } else {
         engineOf(mod).claude.ui.warn(`page-request:${name}`, `cmod: ${name} sent a request this cmod does not know, so it skips it: ${JSON.stringify(request)}`);
       }
     }
     tell();
+    return { isPlaced };
   };
   providers("cmod/Providers").then((listed) => listed.map((each) => each.onChange({ interface: "cmod/ComputerViews" }, () => void relistComputers())), (error) => warn("computer-views", "could not hear the computer views change", error));
   relistComputers();
   parts.apply(apply);
-  parts.onOpen(async (name, id, isOpen) => {
-    if (isFixedTab(name, id))
-      return;
-    if (isOpen)
-      addTab({ mod: name, id, params: openTabOf(keyOf2({ mod: name, id }))?.params ?? null });
-    else
-      await closeTab(keyOf2({ mod: name, id }));
-    tell();
-  });
   const reveal = async (id) => {
     if (!parts.revealed(mod.name, id))
       await pane.open({ focus: true });
@@ -14422,7 +14432,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14452,7 +14462,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15117,7 +15127,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-KADtTs/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-i3uIod/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
