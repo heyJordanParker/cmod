@@ -100,7 +100,7 @@ export function agentWidget<State extends AgentState>(mod: Mod<State>): void {
     areas: [BelowPrompt, AbovePrompt],
     render: () => {
       const { agent } = mod.state.memory
-      return agent === null ? undefined : Text({ wrap: 'truncate-end', children: ['agent: ', agentBadge(agent)] })
+      return agent === null ? undefined : Text({ wrap: 'truncate-end', children: [Text({ dimColor: true, children: 'agent ' }), agentBadge(agent)] })
     },
   })
   sessions.current.onSessionStart(readAgent)

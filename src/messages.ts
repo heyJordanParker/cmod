@@ -13,8 +13,6 @@ export type MessagesState = { readonly memory: { senders: Readonly<Record<string
 
 export const messagesMemory: MessagesState['memory'] = { senders: {}, mods: {} }
 
-const peerKinds: ReadonlySet<string> = new Set(['peer', 'peer-send-message'])
-
 const mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/
 
 function snippetOf(body: string): string {
@@ -78,7 +76,7 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
         return sender === undefined ? row(`Message ${mail[1] ?? ''}`, mail[4] ?? '', false) : row(sender, mail[4] ?? '')
       }
       if (origin.kind === 'plugin' && origin.name !== cmodPluginName) return modRow(origin.name, snippetOf(text))
-      if (from === undefined || !peerKinds.has(origin.kind)) return Default({})
+      if (from === undefined) return Default({})
       return row(from.name, snippetOf(text))
     },
   })
