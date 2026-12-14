@@ -203,6 +203,8 @@ export async function serve(): Promise<number> {
     const built = sessions.changeWork()
     const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built, runMs: built.ms }])]
     if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms, runMs }) => `${method} ${calls}× ${Math.round(ms)} ms, ${Math.round(runMs)} ms running`).join(', ')}\n`)
+    const files = sessions.filesWork()
+    if (files.looks > 0) process.stderr.write(`cmod serve: files watch in the last ${workLogMs / 1000} s: ${files.looks} looks, ${files.lists} of them listed every root, ${files.files} files each look\n`)
     const callers = sessions.callWork()
     if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}; by method: ${byMethod(callers)}\n`)
   }, workLogMs)

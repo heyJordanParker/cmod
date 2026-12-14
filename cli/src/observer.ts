@@ -1,12 +1,15 @@
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { ifMissing } from './files.js'
 
 export type Stamp = { readonly modifiedMs: number; readonly size: number }
 
 export type Observed = ReadonlyMap<string, (Stamp & { readonly isNew: boolean }) | undefined>
 
-export type Observer = { look(): Promise<void>; close(): void }
+export type ObserverWork = { readonly looks: number; readonly lists: number; readonly files: number }
+
+export type Observer = { look(): Promise<void>; work(): ObserverWork; close(): void }
 
 export const busyScanMs = 400
 
@@ -31,6 +34,11 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   let scanning: Promise<void> | undefined
   let due: Promise<void> | undefined
   let isClosed = false
+  let isFullDue = true
+  let fullAt = 0
+  const named = new Set<string>()
+  let looks = 0
+  let lists = 0
 
   const hint = () => {
     const wanted = new Map<string, { readonly folder: string; readonly recursive: boolean }>([...shallowFolders().map((folder) => [`shallow:${folder}`, { folder, recursive: false }] as const), ...folders().map((folder) => [`${isRecursive ? 'recursive' : 'shallow'}:${folder}`, { folder, recursive: isRecursive }] as const)])
@@ -42,7 +50,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
     for (const [key, { folder, recursive }] of wanted) {
       if (watchers.has(key) || !existsSync(folder)) continue
       try {
-        const watcher = watch(folder, { recursive }, () => void observer.look())
+        const watcher = watch(folder, { recursive }, (_event, filename) => void look(filename === null ? undefined : join(folder, String(filename))))
         watcher.on('error', () => {
           watcher.close()
           watchers.delete(key)
@@ -55,8 +63,17 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   }
 
   const scan = async () => {
-    hint()
-    const listed = await list()
+    const known = stamps
+    const isFull = isFullDue || known === undefined || Date.now() - fullAt >= quietScanMs || [...named].some((path) => !known.has(path))
+    isFullDue = false
+    named.clear()
+    looks += 1
+    if (isFull) {
+      hint()
+      fullAt = Date.now()
+      lists += 1
+    }
+    const listed = isFull ? await list() : [...known.keys()]
     const found = new Map((await Promise.all(listed.map(async (path) => [path, await stat(path).catch(ifMissing(undefined))] as const))).flatMap(([path, info]) => (info === undefined ? [] : [[path, { modifiedMs: Math.trunc(info.mtimeMs), size: info.size }] as const])))
     const before = stamps
     stamps = found
@@ -75,15 +92,17 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   const next = () => {
     clearTimeout(timer)
     if (isClosed) return
-    timer = setTimeout(() => void observer.look(), Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs)
+    timer = setTimeout(() => void look(null), Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs)
   }
 
-  const look = (): Promise<void> => {
+  const look = (path?: string | null): Promise<void> => {
+    if (path === undefined) isFullDue = true
+    else if (path !== null) named.add(path)
     if (isClosed) return Promise.resolve()
     if (scanning !== undefined)
       return (due ??= scanning.then(() => {
         due = undefined
-        return look()
+        return look(null)
       }))
     clearTimeout(timer)
     scanning = scan()
@@ -96,7 +115,13 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   }
 
   const observer: Observer = {
-    look,
+    look: () => look(),
+    work() {
+      const done = { looks, lists, files: stamps?.size ?? 0 }
+      looks = 0
+      lists = 0
+      return done
+    },
     close() {
       isClosed = true
       clearTimeout(timer)

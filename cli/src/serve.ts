@@ -32,11 +32,11 @@ import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTermi
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
-import { observe } from './observer.js'
+import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
+export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -843,6 +843,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
 
   return {
     ...routing,
+    filesWork: () => filesWatch.work(),
     visits: readVisits,
     harnessesStarted,
     running: () => running,
