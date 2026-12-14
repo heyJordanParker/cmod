@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.5] - 2026-12-14
+
+### Fixed
+
+- A message from another session draws its sender's badge whatever kind of delivery Claude Code stamped on it. A message Claude Code marked as unclassified, relayed, or a coordinator's drew the sender as plain bold text.
+- The agent widget's label reads `agent` in the same dim color as the other widgets' labels, with no colon.
+
 ## [20.21.4] - 2026-12-14
 
 ### Added
