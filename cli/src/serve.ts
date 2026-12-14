@@ -348,6 +348,21 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         for (const provider of devices) board.heard(deviceKeyOf(provider.device?.id ?? ''))
       })
       .catch(reportBoard))
+  const listings = new Map<string, Promise<readonly SessionData[]>>()
+  const listSessions = async (scope: Readonly<Record<string, unknown>>, told: ToldAt): Promise<readonly SessionData[]> => {
+    if (scope['device'] !== undefined && (await deviceNamedBy(scope)) === undefined) throw new RpcError(rpcCodes.notHeld, `This cmod serve runs on another device than ${String(scope['device'])}.`)
+    await settled()
+    const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
+    const project = typeof scope['project'] === 'string' ? scope['project'] : undefined
+    const records = new Map(running.map((each) => [each.session, each]))
+    const everyProject = scope['everyProject'] === true || project === undefined
+    const since = typeof scope['since'] === 'string' ? scope['since'] : ''
+    const metadata = metadataScopeOf(scope['metadata'])
+    const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
+    const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
+    const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
+    return sessionsData([...unindexed, ...listed], here, visits, records, told)
+  }
   const routing = routeSessions({
     board: board.implementation,
     onFilesWatched: () => filesWatch.look(),
@@ -376,19 +391,13 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       },
     },
     computer: {
-      async sessions(scope, _holding, told) {
-        if (scope['device'] !== undefined && (await deviceNamedBy(scope)) === undefined) throw new RpcError(rpcCodes.notHeld, `This cmod serve runs on another device than ${String(scope['device'])}.`)
-        await settled()
-        const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
-        const project = typeof scope['project'] === 'string' ? scope['project'] : undefined
-        const records = new Map(running.map((each) => [each.session, each]))
-        const everyProject = scope['everyProject'] === true || project === undefined
-        const since = typeof scope['since'] === 'string' ? scope['since'] : ''
-        const metadata = metadataScopeOf(scope['metadata'])
-        const listed = await index.listSessions({ project: project ?? '', everyProject, since, held: [...told.keys()], harnessRunning: runningSessions(), ...(typeof scope['running'] === 'boolean' ? { running: scope['running'] } : {}), ...(metadata === undefined ? {} : { metadata }) })
-        const isInScope = (session: IndexedSession | SessionData) => (everyProject || session.cwd === project || session.cwd.startsWith(`${project}${sep}`)) && session.startedAt >= since && holdsMetadata(session.metadata, metadata ?? {})
-        const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
-        return sessionsData([...unindexed, ...listed], here, visits, records, told)
+      sessions(...[scope, , told]: Parameters<SessionComputer['sessions']>) {
+        const key = JSON.stringify([scope, [...told]])
+        const listing = listings.get(key)
+        if (listing !== undefined) return listing
+        const listed = listSessions(scope, told).finally(() => listings.delete(key))
+        listings.set(key, listed)
+        return listed
       },
       async session(session, registeredSession, told) {
         await harnessesStarted

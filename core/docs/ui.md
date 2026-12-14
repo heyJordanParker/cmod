@@ -240,12 +240,13 @@ event Close { session, mod, id }
 - `markdown` draws a text, such as a reply, through the same styles, with each key starting with `key`, so the browser app draws a reply as the terminal does. A `Markdown` element in the answer is a part no style drew, which an app draws as plain Markdown.
 - `press` runs the handler with that number, with a `Press` whose `surface` is the one `input` gives, and `input`'s `key`, `kind`, `value`, and `link`. Its `component` is the one the part draws in within Claude Code: `'Pane'` for a view, a page, or a widget drawn for `Dashboard`, and for a widget drawn for another area, `'AbovePrompt'`, `'PromptHint'`, `'Spinner'`, or `'TurnDuration'`. A number from a drawing two draws back or older runs nothing and rejects.
 - `show` tells which views and pages one place an app draws in shows, as VS Code's workbench sets each view's visibility for the extension host, so each one counts as `isShown` in its mod. `client` names that place, a name the app picks, such as one browser tab. Each `show` replaces that client's last list for the session, and an empty list clears it. A list lapses 16 seconds after its client's last `show`, so an app sends it again before then, every 5 seconds as the browser does, and clears it when the place closes. `isHost: true` says the place hosts the session's views, as a panel beside the session's terminal does, even with no part in the list. While a place hosts the session, the cmod plugin opens Claude Code's own Sidebar for no view or page, and the place shows itself on each `Open` with `isAsked`. `isVisible: true` says the place shows the session's screen, such as a terminal tab, with no view or page, so the session counts as shown, and cmod holds off releasing its Claude Code, while its own UI stays as it is.
+- `Notify` tells that a computer view's program asked to tell the person something, with `mod`, `id`, `title`, and `text` ([computer views](#computer-views-draw-with-no-session)).
 - `Change` tells that a mod added or removed a widget, view, or page, and `Redraw` that a part of a mod may draw new data, after a state change the mod drew differently. A mod names only the parts whose drawing changed, at most once every 100 ms.
 - `Open` and `Close` tell that a mod opened or closed one of its views or pages itself, with `open()` or `close()` on it, from a press, a slash command, or a timer, as a VS Code extension's `reveal` asks the workbench to show its view. An app shows the part on `Open` and takes it away on `Close`. An app's own `open` and `close` tell neither. A view in Settings, and a request for Settings, tell `Open` of the cmod plugin's `settings` view. An `Open` the person asked for, from a slash command, a hotkey, or a press in Claude Code, carries `isAsked: true`, and so does the cmod plugin's own open of its History or Settings while a place hosts the session, as VS Code's `reveal` with focus brings a view's container forward.
 
 ### Computer views: draw with no session
 
-A view belongs to a session, so it goes away when every session ends. A program a `program` job runs with `isService` outlives every session, so it draws computer views, which the browser app shows under This computer even when no Claude Code runs, such as an inbox read from a phone on the tailnet:
+A view belongs to a session, so it goes away when every session ends. A program a `program` job runs with `isService` outlives every session, so it draws computer views, which the browser app shows under This computer even when no Claude Code runs, such as an inbox read from a phone on the tailnet. Claude Code's Sidebar lists each one as a tab and draws it in a This computer panel, and the Herdr dock lists each program's mod as a place beside the session:
 
 ```ts
 import { connect } from '@cmodjs/core/rpc.js'
@@ -263,12 +264,14 @@ const counter = connection.views.add({
 ```ts
 type ComputerViews = { add(view: ComputerViewInit): ComputerView }
 type ComputerViewInit = { readonly id: string; readonly title: string; render(props: { readonly columns: number; readonly surface: Surface }): JSX.Element }
-type ComputerView = { readonly id: string; redraw(): void; remove(): void }
+type ComputerView = { readonly id: string; redraw(): void; notify(text: string): void; remove(): void }
 ```
 
 - `add` throws `a computer view needs an isService program, because a singleInstance program ends with the session that started it` in any other program. `cmod program` sets `CMOD_SERVICE=1` for the service's own copy, which `connect()` reads.
 - The program provides `cmod/ComputerViews` for its views, and each app reaches them through `cmod/UI` at the place `computer:<mod>`, as it reaches a session's views: `views`, `draw`, and `press`.
+- The Sidebar of the cmod plugin reaches the same views through `providers('cmod/ComputerViews')`, on this computer only, and the Herdr dock through `cmod/UI` at `computer:<mod>`, after `$/providers` lists the mods. Both draw a view again on its `Redraw` and list again on `cmod/Providers` and `cmod/ComputerViews` `Change`.
 - A press runs the handler and draws the view again. `redraw()` draws it again after a change the program makes itself, and `remove()` takes it away.
+- `notify(text)` tells the person something while they may be looking elsewhere, such as a new item in an inbox, as a web page's `Notification` does. It reaches every app as a `cmod/UI` `Notify` of `computer:<mod>`, with the view's `title` and the `text`. The browser app shows it as a system notification titled with the view's title once the person allowed notifications, and until then writes it on its status line with an offer to allow them on the next click.
 - A handler stays pressable for the last two draws of its view, and an older one fails with `<mod>: that button drew before the last redraw. Press the one it shows now.`
 
 ### Herdr draws them through cmod/UI

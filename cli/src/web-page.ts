@@ -44,6 +44,7 @@ export type Screen = {
   readonly open?: OpenAgent
   readonly tab: string
   readonly isIdleOpen: boolean
+  readonly isPlaceShown: boolean
   readonly focus: 'row' | 'prompt'
   readonly sent: number
   readonly notice?: string
@@ -65,6 +66,7 @@ export type ScreenActions = {
   prompt(text: string): void
   stop(): void
   jump(place: string, tab: string): void
+  showList(): void
 }
 
 export const conversationTab = 'conversation'
@@ -198,7 +200,7 @@ export function appScreen(screen: Screen, actions: ScreenActions, on: On): Eleme
     flexDirection: 'column',
     children: (screen.quick ?? []).map((entry) => Button({ plain: true, key: `quick:${entry.place}:${entry.tab}`, label: entry.label, onPress: on(`quick:${entry.place}:${entry.tab}`, () => actions.jump(entry.place, entry.tab)) })),
   })
-  return Box({ key: screen.focus === 'row' ? 'shows:list' : 'shows:open', flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
+  return Box({ key: screen.isPlaceShown ? 'shows:open' : 'shows:list', flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
 }
 
 function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: On): ElementData {
@@ -240,7 +242,7 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
     paddingX: 1,
     rowGap: 1,
     children: [
-      Button({ plain: true, key: 'back', label: '‹ Sessions', dimColor: true, onPress: on('back', () => actions.move(0)) }),
+      Button({ plain: true, key: 'back', label: '‹ Sessions', dimColor: true, onPress: on('back', actions.showList) }),
       Box({ flexDirection: 'column', children: [Text({ size: 'heading', children: row.title }), Text({ dimColor: true, children: facts.join(' · ') })] }),
       tabs,
       screen.tab === conversationTab ? feed : page,
@@ -385,6 +387,8 @@ button.list-item:hover,button.list-item:focus-visible{background:var(--userMessa
 
 type Frame = { readonly draw: number; readonly html: string }
 
+type Notice = { readonly place: string; readonly title: string; readonly text: string }
+
 function client(): void {
   const app = document.getElementById('app') as HTMLElement
   const status = document.getElementById('status') as HTMLElement
@@ -405,6 +409,12 @@ function client(): void {
   const sent = new Map<string, string[]>()
 
   const say = (text: string) => void (status.textContent = text)
+  const notify = ({ title, text }: Notice) => {
+    if (!('Notification' in window) || Notification.permission === 'denied') return say(`${title}: ${text}`)
+    if (Notification.permission === 'granted') return void new Notification(title, { body: text, tag: title })
+    say(`${title}: ${text} · Click anywhere to allow notifications.`)
+    document.addEventListener('click', () => void Notification.requestPermission(), { once: true })
+  }
   const press = (body: object) => {
     void fetch('/api/press', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stream, ...body }) }).then(
       (answer) => {
@@ -611,6 +621,7 @@ function client(): void {
         buffered = buffered.slice(end + 2)
         const data = lines.find((line) => line.startsWith('data: '))?.slice('data: '.length)
         if (lines.includes('event: screen') && data !== undefined) drawScreen(JSON.parse(data) as Frame)
+        if (lines.includes('event: notify') && data !== undefined) notify(JSON.parse(data) as Notice)
       }
     }
   }

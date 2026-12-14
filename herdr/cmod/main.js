@@ -6,7 +6,7 @@ import { writeFile, readFile, mkdir, exists, readdir, unlink } from "fs/promises
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
 import { deflateSync } from "zlib";
-import { init, update, screen, entryOf, keyOf, QUIET_LOADING_MS } from "./panel.js";
+import { init, update, screen, entryOf, keyOf, COMPUTER, QUIET_LOADING_MS } from "./panel.js";
 
 const HOMES = 'printf "%s\\n%s" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${XDG_DATA_HOME:-$HOME/.local/share}/cmod"';
 const RESIZE_MS = 250;
@@ -529,6 +529,7 @@ export default class Cmod extends View {
     return v_flex().id("cmod-root").size_full().min_h(0).min_w(0).text_size(UI.text.body).text_color(t.foreground)
       .when(isCard, (el) => el.rounded(UI.radius.panel).overflow_hidden().bg(t.background).border_1().border_color(t.border))
       .on_size_change((size, cx) => this.resized(size, cx))
+      .when(this.model.show === "views" && this.model.computers.length > 0, (el) => el.child(this.places(t)))
       .when(now.kind === "ready" && this.model.show === "views" && now.views.length + now.pages.length > 0, (el) => el.child(this.header(now, t)))
       .child(this.body(now, t))
       .when(now.kind === "ready" && now.problem != null, (el) => el.child(this.problemBar(now.problem ?? "", t)));
@@ -593,6 +594,15 @@ export default class Cmod extends View {
     return el.flex().flex_none().items_center().gap(UI.space.xs).h(UI.height.control).px(UI.space.sm).rounded(UI.radius.control).text_size(UI.text.body).cursor_pointer()
       .when(isChosen, (e) => e.bg(t.selected).text_color(t.foreground).font_medium())
       .when(!isChosen, (e) => e.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+  }
+
+  places(t) {
+    const { computers, place } = this.model;
+    const choose = (key, label, session, tip) =>
+      this.choice(Button.new(`cmod-place-${key}`).accessibility_label(tip), place === session, t).on_click((_event, cx) => this.dispatch({ type: "place", session }, cx)).child(label);
+    return h_flex().id("cmod-places").flex_none().h(UI.height.header).px(UI.space.sm).items_center().gap(2).border_b(1).border_color(t.border).overflow_x_scroll()
+      .child(choose("session", "Session", null, "The focused session"))
+      .children(computers.map((mod) => choose(`${COMPUTER}${mod}`, titled(mod), `${COMPUTER}${mod}`, `${titled(mod)}, on this computer`)));
   }
 
   header(now, t) {

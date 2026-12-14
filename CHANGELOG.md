@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.11] - 2026-12-14
+
+### Added
+
+- Claude Code's Sidebar lists the computer views of the service programs on this computer as tabs, and draws and presses them, and the Herdr dock lists each program's mod as a place beside the session.
+- A computer view's `notify(text)` tells the person something with no session running. The browser app shows it as a system notification once the person allows notifications, and every app hears it as a `cmod/UI` `Notify`.
+
+### Fixed
+
+- On a phone, a session opened from the browser app's list stays open. 20.18.10 went back to the list on the next redraw.
+- `cmod serve` reads the session list once for identical asks that arrive while it reads it, such as one from each session's mod after a session starts, and answers them all from that read.
+
 ## [20.18.10] - 2026-12-14
 
 ### Fixed

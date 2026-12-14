@@ -394,6 +394,22 @@ test("a service program's computer view lists, draws, and presses through cmod/U
   serve.close()
 })
 
+test("a computer view's notify reaches every app as a cmod/UI Notify of its place, so an app can tell the person while no session runs", async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('demo', { mod: 'demo', program: 'demo' })
+  const app = connect('browser')
+  const view = computerViews({ mod: 'demo', isService: true, provide: (name, methods) => program.served.provide(name, methods) }).add({ id: 'items', title: 'Items', render: () => Box({}) })
+  await program.client.request('$/providers', { interface: 'cmod/ComputerViews' })
+  const heard = new Promise<unknown>((resolve) => void app.listeners.listen(app.client, listeningOf(uiInterface, 'on', 'Notify', ['computer:demo'], undefined), resolve))
+  await app.client.request(methodName(uiInterface, 'views'), ['computer:demo'])
+
+  view.notify('A new item: the deploy failed')
+
+  expect(await heard).toEqual({ id: 'items', mod: 'demo', session: 'computer:demo', title: 'Items', text: 'A new item: the deploy failed' })
+  for (const each of [program, app]) await each.client.close()
+  serve.close()
+})
+
 test('a computer view added from a program that is not a service throws, because the program ends with the session that started it', () => {
   const views = computerViews({ mod: 'demo', isService: false, provide: () => { throw new Error('nothing provides') } })
 

@@ -1,6 +1,7 @@
 # Capabilities
 
 - A person can show or hide the Sidebar, which holds the Dashboard, every mod's views, and the pages mods open (`meta+0`).
+- A person can open and press the computer views a service program draws, as tabs of the Sidebar under This computer (`computerViews` in `sidebar.ts`).
 - A person can open Settings, where they turn a mod off or on, remove it, and finish its setup (`/mods`, `meta+m`).
 - A person can read the Log of every mod's failures, and copy one, report it, or ask Claude to report it (`failuresLog` in `settings.ts`).
 - A person can choose to see toasts for errors from installed mods (`showsInstalledModErrors`).

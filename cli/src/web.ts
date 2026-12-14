@@ -64,6 +64,7 @@ type Stream = {
   cursor: SessionId | undefined
   tab: string
   isIdleOpen: boolean
+  isPlaceShown: boolean
   focus: Screen['focus']
   sent: number
   notice: string | undefined
@@ -400,6 +401,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       open(given) {
         const session = SessionId.parse(given)
         stream.cursor = session
+        stream.isPlaceShown = true
         stream.focus = 'prompt'
         stream.notice = undefined
         const agent = agents.get(session)
@@ -449,10 +451,15 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
         const agent = at()
         if (agent !== undefined) act(stream, agent, 'abort', {})
       },
+      showList() {
+        stream.isPlaceShown = false
+        stream.focus = 'row'
+      },
       jump(place, tab) {
         if (!agents.has(SessionId.parse(place))) return
         stream.cursor = SessionId.parse(place)
         stream.tab = tab
+        stream.isPlaceShown = true
         stream.focus = 'row'
         stream.notice = undefined
       },
@@ -473,7 +480,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const agent = stream.cursor === undefined ? undefined : agents.get(stream.cursor)
     if (agent === undefined) {
       showIn(stream, undefined)
-      return { rows: listed, quick, tab: stream.tab, isIdleOpen: stream.isIdleOpen, focus: stream.focus, sent: stream.sent, ...(stream.notice === undefined ? {} : { notice: stream.notice }) }
+      return { rows: listed, quick, tab: stream.tab, isIdleOpen: stream.isIdleOpen, isPlaceShown: false, focus: stream.focus, sent: stream.sent, ...(stream.notice === undefined ? {} : { notice: stream.notice }) }
     }
     const row = listed.find((each) => each.id === agent.entry.session) ?? rowOf(agent)
     const units = unitsOf(agent)
@@ -491,6 +498,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       cursor: agent.entry.session,
       tab: stream.tab,
       isIdleOpen: stream.isIdleOpen,
+      isPlaceShown: stream.isPlaceShown,
       focus: stream.focus,
       sent: stream.sent,
       ...(stream.notice === undefined ? {} : { notice: stream.notice }),
@@ -742,7 +750,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     if (!/^[\w-]{1,64}$/.test(id)) throw new Refusal(400, 'A stream names itself with ?stream=<id>.')
     const columns = Math.max(Math.floor(Number(url.searchParams.get('columns'))) || 0, listColumns + fewestColumns)
     const known = streams.get(id)
-    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), shown: undefined }
+    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), shown: undefined }
     clearTimeout(opened.expiry)
     opened.expiry = undefined
     opened.columns = columns
@@ -831,6 +839,9 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
         listen(uiInterface, 'Redraw', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => refetch(`${session}\ndraw\n${mod}/${id}\n`))
         listen(uiInterface, 'Open', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, true))
         listen(uiInterface, 'Close', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, false))
+        listen(uiInterface, 'Notify', ({ session, title, text }: { readonly session: string; readonly title: string; readonly text: string }) => {
+          for (const each of streams.values()) each.send?.('notify', { place: session, title, text })
+        })
       }
       if (server !== undefined) return server.port ?? port
       try {

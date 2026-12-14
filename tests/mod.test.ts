@@ -999,6 +999,53 @@ test('the Sidebar hotkey shows the Dashboard, and the Settings hotkey switches t
   expect(tested.shown.openPanes.has('sidebar')).toBe(false)
 })
 
+test("a computer view of a program shows as a Sidebar tab under This computer, draws in the Sidebar, and its Button reaches the program's press", async () => {
+  const pressed: unknown[] = []
+  const tested = testMod(cmodPlugin, {
+    state: bound,
+    files: { '/test/plugins/cmod/package.json': JSON.stringify({ cmod: { hotkeys: cmodPlugin.hotkeys } }) },
+    providers: [
+      {
+        name: 'cmod/ComputerViews',
+        mod: 'proofviews',
+        program: 'views',
+        methods: {
+          views: () => [{ mod: 'proofviews', id: 'counter', title: 'Counter' }],
+          draw: (id, at) => ({ $cmodElement: 'Box', props: { children: [{ $cmodElement: 'Text', props: { children: `${id} at ${at.surface}` } }, { $cmodElement: 'Button', props: { key: 'bump', label: 'Bump', onPress: { $cmodHandler: 7 } } }] } }),
+          press: (handler, input) => void pressed.push([handler, input.surface]),
+        },
+      },
+    ],
+  })
+
+  await tested.hotkey('sidebar')
+  await tested.settle()
+  const tabs = (await tested.shown.pane.lines()).join('\n')
+  await tested.shown.pane.press('tab:computer:proofviews/counter')
+  await tested.settle()
+  await tested.shown.pane.lines()
+  await tested.settle()
+  const drawn = (await tested.shown.pane.lines()).join('\n')
+  await tested.shown.pane.press('computer:proofviews/counter:bump')
+  await tested.settle()
+
+  expect(tabs).toContain('Counter')
+  expect(drawn).toContain('╭─ This computer')
+  expect(drawn).toContain('counter at terminal')
+  expect(pressed).toEqual([[7, 'terminal']])
+})
+
+test('a Sidebar with no computer views shows no tab for one', async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: { '/test/plugins/cmod/package.json': JSON.stringify({ cmod: { hotkeys: cmodPlugin.hotkeys } }) } })
+
+  await tested.hotkey('sidebar')
+  await tested.settle()
+  const lines = (await tested.shown.pane.lines()).join('\n')
+
+  expect(lines).not.toContain('Counter')
+  expect(lines).toContain('Nothing is on the Dashboard yet.')
+})
+
 test('after the person hides the Sidebar with Escape, one press of the Sidebar hotkey shows it again', async () => {
   const tested = testMod(cmodPlugin, { state: bound, files: { '/test/plugins/cmod/package.json': JSON.stringify({ cmod: { hotkeys: cmodPlugin.hotkeys } }) } })
   await tested.hotkey('sidebar')
