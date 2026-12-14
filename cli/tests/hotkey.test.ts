@@ -1,9 +1,11 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { lstat, readFile, symlink } from 'node:fs/promises'
+import { lstat, mkdir, readFile, symlink } from 'node:fs/promises'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { readRecord } from '@cmodjs/core/src/records.js'
 import { readText } from '../src/files.js'
+import { isAccountsOwn } from '../src/settings.js'
 import { cmod, cmodWith, deleteTemporaryHomes, hashOf, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering } from './fake-programs.js'
 
@@ -45,16 +47,25 @@ test('setup binds the mod hotkeys in the Chat bindings, keeps a combo the person
   expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:clearInput', 'alt+m': 'command:review' } }] })
 })
 
-test('setup of a mod Claude Code loads only from --plugin-dir binds none of its hotkeys, so a test copy leaves keybindings.json as it was', async () => {
+test('setup of a mod a test session loads only from --plugin-dir binds its hotkeys in the keybindings.json of that session\'s own config folder', async () => {
   const home = await temporaryHome()
   const root = await createHotkeysMod(home, { review })
-  const before = '{ "bindings": [{ "context": "Chat", "bindings": { "ctrl+k": "chat:clearInput" } }] }\n'
-  await writeFiles(home, { '.claude/keybindings.json': before, 'bin/claude': claudeAnswering([{ id: 'demo@inline', version: '0.1.0', scope: 'session', enabled: true, installPath: root }]) })
+  const config = join(home, 'test-config')
+  await writeFiles(home, { 'test-config/keybindings.json': '{ "bindings": [] }\n', 'bin/claude': claudeAnswering([{ id: 'demo@inline', version: '0.1.0', scope: 'session', enabled: true, installPath: root }]) })
 
-  const result = await cmod(home, 'setup', root, '--events')
+  const result = await cmodWith(home, { CLAUDE_CONFIG_DIR: config }, 'setup', root, '--events')
 
   expect(result.stdout).toBe('done demo 0.1.0\n')
-  expect(await readFile(keybindings(home), 'utf8')).toBe(before)
+  expect(JSON.parse(await readFile(join(config, 'keybindings.json'), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'alt+m': 'command:demo--review' } }] })
+})
+
+test("the account's own keybindings.json counts as the person's, reached by its path or through a link, and a test session's config folder does not, so a --plugin-dir copy never binds into the person's file", async () => {
+  const home = await temporaryHome()
+  const own = join(userInfo().homedir, '.claude/keybindings.json')
+  await mkdir(join(home, 'linked'), { recursive: true })
+  await symlink(own, join(home, 'linked/keybindings.json'))
+
+  expect([isAccountsOwn(own), isAccountsOwn(join(home, 'linked/keybindings.json')), isAccountsOwn(join(home, 'test-config/keybindings.json'))]).toEqual([true, true, false])
 })
 
 test('setup of a folder Claude Code does not list binds none of its hotkeys, because no session loads it', async () => {

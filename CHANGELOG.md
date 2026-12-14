@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.19] - 2026-12-14
+
+### Fixed
+
+- A mod a test session loads from `--plugin-dir` binds its hotkeys again when that session reads its own config folder, such as a temporary `CLAUDE_CONFIG_DIR` or `HOME`. Only the person's own `~/.claude/keybindings.json`, which every session reads, stays untouched by a `--plugin-dir` copy.
+
 ## [20.18.18] - 2026-12-14
 
 ### Changed

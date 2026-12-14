@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
+import { userInfo } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { isObject, linkedCheckoutsOf, settingPaths, updatesToTurnOn } from '@cmodjs/core/src/records.js'
 import { applyEdits, modify, parse, type FormattingOptions } from 'jsonc-parser'
@@ -21,6 +22,11 @@ export function settingsPath(): string {
 
 export function keybindingsPath(): string {
   return join(configRoot(), 'keybindings.json')
+}
+
+export function isAccountsOwn(path: string): boolean {
+  const real = (each: string): string => (existsSync(each) ? realpathSync(each) : join(existsSync(dirname(each)) ? realpathSync(dirname(each)) : dirname(each), basename(each)))
+  return real(path) === real(join(userInfo().homedir, '.claude', basename(path)))
 }
 
 export function configRoot(): string {

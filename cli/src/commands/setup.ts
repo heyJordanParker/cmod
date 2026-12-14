@@ -11,7 +11,7 @@ import { runStep } from '../process.js'
 import { DownloadFailed, fetchProgram, folderEnvironment, moveDownloads, programOf, programsFolder, programSteps, refuseThisMachine, removeData, removeProgram, restoreProgram } from '../program.js'
 import { ifMissing, listFiles, readLink, readText, writeAtomically } from '../files.js'
 import { startProgress, type Progress } from '../progress.js'
-import { bindKeys, isLinked, modBindings, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../settings.js'
+import { bindKeys, isAccountsOwn, isLinked, keybindingsPath, modBindings, turnOnUpdates, unbindKeys, updatesToTurnOnFor } from '../settings.js'
 import { approvals, approve, modLock, revokeApprovals, storePath, takeLock } from '../store.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
@@ -81,7 +81,8 @@ async function copyToSetUp(folder: string): Promise<Plugin> {
   const copies = await listPlugins()
   const root = installedOf(copies, given.name)
   if (root !== undefined) return readPlugin(root)
-  return given.steps.hotkeys === undefined ? given : { ...given, steps: { ...given.steps, hotkeys: {} } }
+  const bindsForSession = copies.some((copy) => copy.name === given.name && copy.scope === 'session') && !isAccountsOwn(keybindingsPath())
+  return given.steps.hotkeys === undefined || bindsForSession ? given : { ...given, steps: { ...given.steps, hotkeys: {} } }
 }
 
 export async function installedCopyOf(name: string): Promise<string | undefined> {
