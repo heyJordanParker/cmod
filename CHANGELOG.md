@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.20.0] - 2026-12-14
+
+### Added
+
+- A program's `connect().listen` takes `initial`, `onMissed`, and `onSynced`. With `initial`, `cmod serve` tells a `running` `Change` with `data` for each session the scope lists, then `onSynced`, then every later `Change`, so a program keeps a list of sessions current from one stream with no read per change. After a `cmod serve` restart, or once more than 500 `Change`s passed while it was away, the listener gets `onMissed` and its starting set again, where before it silently missed those changes.
+
+### Fixed
+
+- A session an agent starts through tmux, tuistory, or another program that holds no session lists under that agent, where it had no parent. A `claude` a person types into a terminal still lists with none, even when that terminal inherited an agent's environment.
+
 ## [20.19.1] - 2026-12-14
 
 ### Added

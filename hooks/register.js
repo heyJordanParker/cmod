@@ -545,7 +545,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.19.1";
+var coreVersion = "20.20.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4903,6 +4903,8 @@ var listenMethod = "$/listen";
 var unlistenMethod = "$/unlisten";
 var onMethod = "$/on";
 var beforeMethod = "$/before";
+var missedMethod = "$/missed";
+var syncedMethod = "$/synced";
 var sessionsInterface = "cmod/Sessions";
 var styleInterface = "cmod/Style";
 var uiInterface = "cmod/UI";
@@ -4954,9 +4956,12 @@ function interfaceServer({ implementations, onListen, onHeld = () => {
   return;
 }, extraMethod, hears = () => true, onCall = () => {
   return;
-} }) {
+}, initialOf = async () => [] }) {
   const held = new Map;
   const recent = new Map;
+  const syncing = new Map;
+  const epoch = globalThis.crypto.randomUUID().slice(0, 8);
+  const cursorOf = (listening, count) => listening.initial === undefined ? String(count) : `${epoch}:${count}`;
   const keyOf = (name, event) => `${name}
 ${event}`;
   const isHeard = (listening, args, payload) => listening.kind === "on" && isHeardAt(listening, args, payload) && hears(listening, payload);
@@ -4967,14 +4972,65 @@ ${event}`;
       throw new RpcError(rpcCodes.methodNotFound, `This program provides no ${params["interface"]}.`);
     return params;
   };
-  const replay = (connection, listening) => {
-    if (listening.kind !== "on" || listening.after === undefined)
-      return;
-    const after = Number(listening.after);
+  const positionOf = (after) => {
+    if (after === undefined)
+      return "none";
+    if (/^\d+$/.test(after))
+      return { count: Number(after), isOwn: false };
+    const [at, count, ...rest] = after.split(":");
+    if (count === undefined || rest.length > 0 || !/^\d+$/.test(count))
+      return "none";
+    return at === epoch ? { count: Number(count), isOwn: true } : "gone";
+  };
+  const replay = (connection, listening, after) => {
     for (const each of recent.get(keyOf(listening.interface, listening.event))?.kept ?? []) {
       if (each.cursor > after && isHeard(listening, each.args, each.payload))
-        connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: String(each.cursor) });
+        connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) });
     }
+  };
+  const isKept = (listening, count) => {
+    const log = recent.get(keyOf(listening.interface, listening.event));
+    const latest = log?.cursor ?? 0;
+    return count <= latest && count >= (log?.kept[0]?.cursor ?? latest + 1) - 1;
+  };
+  const sync = async (connection, listening) => {
+    const buffered = [];
+    const list = syncing.get(connection) ?? new Map;
+    list.set(listening.id, buffered);
+    syncing.set(connection, list);
+    const at = recent.get(keyOf(listening.interface, listening.event))?.cursor ?? 0;
+    try {
+      for (const each of await initialOf(listening))
+        if (isHeard(listening, each.args, each.payload))
+          connection.notify(onMethod, { id: listening.id, payload: each.payload });
+    } catch (error) {
+      held.get(connection)?.delete(listening.id);
+      throw error;
+    } finally {
+      list.delete(listening.id);
+    }
+    connection.notify(syncedMethod, { id: listening.id, cursor: cursorOf(listening, at) });
+    for (const each of buffered)
+      connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) });
+  };
+  const resume = async (connection, listening, isRepeat) => {
+    if (listening.kind !== "on")
+      return;
+    const position = positionOf(listening.after);
+    if (listening.initial === undefined) {
+      if (typeof position === "object")
+        replay(connection, listening, position.count);
+      return;
+    }
+    if (typeof position === "object" && position.isOwn && isKept(listening, position.count)) {
+      replay(connection, listening, position.count);
+      return;
+    }
+    if (isRepeat)
+      return;
+    if (listening.after !== undefined)
+      connection.notify(missedMethod, { id: listening.id });
+    await sync(connection, listening);
   };
   const server = {
     handler: (connection) => async (method, params, signal) => {
@@ -4983,9 +5039,10 @@ ${event}`;
         const listening = listeningOf(params);
         await onListen?.(connection, listening);
         const list = held.get(connection) ?? new Map;
+        const isRepeat = list.has(listening.id);
         list.set(listening.id, listening);
         held.set(connection, list);
-        replay(connection, listening);
+        await resume(connection, listening, isRepeat);
         await onHeld(listening);
         return {};
       }
@@ -5009,18 +5066,25 @@ ${event}`;
       const key = keyOf(name, event);
       const log = recent.get(key) ?? { cursor: 0, kept: [] };
       log.cursor += 1;
-      log.kept.push({ cursor: log.cursor, args, payload });
+      const kept = { cursor: log.cursor, args, payload };
+      log.kept.push(kept);
       if (log.kept.length > keptEvents)
         log.kept.shift();
       recent.set(key, log);
       for (const listening of server.listeners(name, event)) {
-        if (isHeard(listening, args, payload))
-          listening.connection.notify(onMethod, { id: listening.id, payload, cursor: String(log.cursor) });
+        if (!isHeard(listening, args, payload))
+          continue;
+        const buffered = syncing.get(listening.connection)?.get(listening.id);
+        if (buffered === undefined)
+          listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) });
+        else
+          buffered.push(kept);
       }
     },
     listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
     closed(connection) {
       held.delete(connection);
+      syncing.delete(connection);
     }
   };
   return server;
@@ -5040,9 +5104,9 @@ function interfaceListeners({ report: reportAll }) {
       report(error);
   });
   const listeners = {
-    listen(request, listening, listener) {
-      const key = listening.kind === "on" ? sharedKey(listening) : undefined;
-      const each = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${next += 1}` }, joined: new Set, cursor: undefined, isPending: false, sending: Promise.resolve() };
+    listen(request, listening, listener, synced = {}) {
+      const key = listening.kind === "on" && listening.initial === undefined ? sharedKey(listening) : undefined;
+      const each = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${next += 1}` }, joined: new Set, synced, cursor: undefined, isPending: false, sending: Promise.resolve() };
       const mine = { listener };
       each.joined.add(mine);
       if (!registered.has(each.listening.id)) {
@@ -5064,6 +5128,16 @@ function interfaceListeners({ report: reportAll }) {
       };
     },
     handler(method, params, signal) {
+      if (method === missedMethod || method === syncedMethod) {
+        const told = isObject(params) ? params : {};
+        const each = typeof told["id"] === "string" ? registered.get(told["id"]) : undefined;
+        if (each === undefined)
+          return;
+        if (method === syncedMethod && typeof told["cursor"] === "string")
+          each.cursor = told["cursor"];
+        (async () => method === missedMethod ? each.synced.onMissed?.() : each.synced.onSynced?.())().catch(report);
+        return;
+      }
       if (method !== onMethod && method !== beforeMethod)
         return;
       const heard = params;
@@ -5642,6 +5716,7 @@ var relayKinds = new Set(["act", "goal", "taskEnd"]);
 var isRelay = (value) => isObject(value) && relayKinds.has(value["kind"]);
 var bufferedTaskRows = 200;
 var describeWaitMs = 4000;
+var interactiveShells = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh"];
 var questionTool = "AskUserQuestion";
 var permissionPrompt = "permission prompt";
 var carryOn = "The conversation was compacted. Carry on with the work from before the compaction.";
@@ -6053,30 +6128,78 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const pid = Number(env["CLAUDE_PID"]);
     return Number.isInteger(pid) && pid > 0 ? pid : undefined;
   });
-  const shellParent = async () => {
-    const pid = await processId();
-    if (pid === undefined)
-      return;
+  const processTable = async () => {
     const listed = await claude.process.run(["/bin/ps", "-A", "-o", "pid=,ppid=,lstart="], { env: { TZ: "UTC", LC_ALL: "C" } });
     if (listed.exitCode !== 0) {
       claude.ui.warn("parent:ps", `cmod reads no parent of session ${session}, because ps exited ${listed.exitCode}: ${listed.stderr.trim()}`);
       return;
     }
-    const processes = new Map(listed.stdout.split(`
+    return new Map(listed.stdout.split(`
 `).flatMap((line) => {
       const [each, parent, ...started] = line.trim().split(/\s+/);
       return each === undefined || parent === undefined ? [] : [[Number(each), { parent: Number(parent), startedAt: started.join(" ") }]];
     }));
+  };
+  const recordedSession = async (pid, processes) => {
     const configRoot = await claude.env.configHome() ?? `${await claude.env.home()}/.claude`;
-    for (let each = processes.get(pid)?.parent, steps = 0;each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
-      const text = await claude.fs.read(`${configRoot}/sessions/${each}.json`).catch(ifMissing(undefined));
-      const record = text === undefined ? undefined : JSON.parse(text);
-      if (!isObject(record) || !SessionId.is(record["sessionId"]))
-        continue;
-      if (typeof record["procStart"] !== "string" || record["procStart"].replace(/\s+/g, " ") === processes.get(each)?.startedAt)
-        return record["sessionId"];
+    const text = await claude.fs.read(`${configRoot}/sessions/${pid}.json`).catch(ifMissing(undefined));
+    const record = text === undefined ? undefined : JSON.parse(text);
+    if (!isObject(record) || !SessionId.is(record["sessionId"]))
+      return;
+    return typeof record["procStart"] !== "string" || record["procStart"].replace(/\s+/g, " ") === processes.get(pid)?.startedAt ? record["sessionId"] : undefined;
+  };
+  const carrierOf = async (pid) => {
+    const environ = await claude.fs.read(`/proc/${pid}/environ`).catch(ifMissing(undefined));
+    const shown = environ === undefined ? await claude.process.run(["/bin/ps", "-E", "-ww", "-o", "command=", "-p", String(pid)]) : undefined;
+    if (shown !== undefined && shown.exitCode !== 0) {
+      claude.ui.warn("parent:env", `cmod reads no environment of session ${session}, because ps exited ${shown.exitCode}: ${shown.stderr.trim()}`);
+      return;
     }
-    return;
+    const text = environ ?? shown?.stdout ?? "";
+    const carried = /(?:^|[\s\0])CLAUDE_CODE_SESSION_ID=([^\s\0]+)/.exec(text)?.[1];
+    const carriedPid = Number(/(?:^|[\s\0])CLAUDE_PID=(\d+)(?=[\s\0]|$)/.exec(text)?.[1]);
+    return carried === undefined || !SessionId.is(carried) || !Number.isInteger(carriedPid) ? undefined : { session: carried, pid: carriedPid, isLinux: environ !== undefined };
+  };
+  const hasTerminals = async (pid, isLinux) => {
+    const listed = isLinux ? await claude.process.run(["readlink", `/proc/${pid}/fd/0`, `/proc/${pid}/fd/2`]) : await claude.process.run(["/usr/sbin/lsof", "-a", "-p", String(pid), "-d", "0,2", "-Fn"]);
+    const files = listed.stdout.split(`
+`).flatMap((line) => isLinux ? [line.trim()] : line.startsWith("n") ? [line.slice(1)] : []).filter((file) => file !== "");
+    return files.length === 2 && files.every((file) => /^\/dev\/(tty|pts\/)/.test(file));
+  };
+  const isTypedInto = async (pid, isLinux) => {
+    const shown = await claude.process.run(["/bin/ps", "-o", "args=", "-p", String(pid)]);
+    const [program = "", ...words] = shown.stdout.trim().split(/\s+/);
+    if (!interactiveShells.includes(program.replace(/^-/, "").split("/").at(-1) ?? ""))
+      return false;
+    const flags = words.filter((word) => /^-[a-zA-Z]+$/.test(word)).map((word) => word.slice(1));
+    if (flags.some((flag) => flag.includes("i")))
+      return true;
+    if (flags.some((flag) => flag.includes("c")) || words.some((word) => !word.startsWith("-") && !word.startsWith("+")))
+      return false;
+    return hasTerminals(pid, isLinux);
+  };
+  const carriedParent = async (id, pid, processes) => {
+    const carried = await carrierOf(pid);
+    if (carried === undefined || carried.session === id || carried.pid === pid)
+      return;
+    if (await recordedSession(carried.pid, processes) !== carried.session)
+      return;
+    const parent = processes.get(pid)?.parent;
+    return parent === undefined || await isTypedInto(parent, carried.isLinux) ? undefined : carried.session;
+  };
+  const parentOf = async (id) => {
+    const pid = await processId();
+    if (pid === undefined)
+      return;
+    const processes = await processTable();
+    if (processes === undefined)
+      return;
+    for (let each = processes.get(pid)?.parent, steps = 0;each !== undefined && each > 1 && steps < 64; each = processes.get(each)?.parent, steps += 1) {
+      const found = await recordedSession(each, processes);
+      if (found !== undefined)
+        return found;
+    }
+    return carriedParent(id, pid, processes);
   };
   const branching = new Set;
   const branchAway = (id, olderProcess) => {
@@ -6486,7 +6609,7 @@ ${target}`;
     const [{ env }, isInteractive] = await Promise.all([claude.settings.read(), claude.session.isInteractive()]);
     const started = startedMetadata(env, !isInteractive);
     if (isNew || started.forkedFrom !== undefined && (await heldMetadata()).forkedFrom !== started.forkedFrom) {
-      const parent = started.parent ?? await shellParent();
+      const parent = started.parent ?? await parentOf(id);
       if (session === id)
         await describe(() => ({ ...started, ...parent === undefined ? {} : { parent } }));
       const color = startedColor(env);
@@ -12190,7 +12313,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12630,7 +12753,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12688,7 +12811,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13000,7 +13123,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13073,7 +13196,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13353,7 +13476,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13506,7 +13629,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13631,7 +13754,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var peerKinds = new Set(["peer", "peer-send-message"]);
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
@@ -13700,7 +13823,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13890,7 +14013,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14241,7 +14364,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14271,7 +14394,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14936,7 +15059,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-QrekFt/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-8GZpNd/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
