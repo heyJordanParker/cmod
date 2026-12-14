@@ -105,7 +105,9 @@ export type SessionStatus = Told
 
 export type VisitedAt = Readonly<Record<string, string>>
 
-export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence }
+export type SessionStatusData = Pick<SessionData, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'>
+
+export type SessionsChange = { readonly session: SessionId; readonly part: SessionPart; readonly sequence?: Sequence; readonly data?: SessionData; readonly status?: SessionStatusData }
 
 export type SequencedChange = SessionsChange & { readonly sequence: Sequence }
 
@@ -212,6 +214,16 @@ export function isHeardAt(listening: Pick<Listening, 'args' | 'matcher'>, args: 
 }
 
 const namedOnlyParts: readonly unknown[] = ['messages', 'indexed'] satisfies SessionsChange['part'][]
+
+const payloadParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'visit', 'indexed', 'status']
+
+type StatusSource = Pick<SessionData, 'id' | 'process' | 'waitingFor'>
+
+const statusFields = ['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'] as const satisfies readonly (keyof SessionStatusData)[]
+
+function statusDataOf(viewed: SessionStatusData): SessionStatusData {
+  return Object.fromEntries(statusFields.flatMap((field) => (viewed[field] === undefined ? [] : [[field, viewed[field]]])))
+}
 
 export function wantsPart({ matcher }: Pick<Listening, 'matcher'>, wanted: SessionsChange['part']): boolean {
   const part = isObject(matcher) && 'part' in matcher ? matcher['part'] : undefined
@@ -449,6 +461,7 @@ const sweepMs = mailTtlMs / 10
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
   session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
+  status(session: SessionId, told: ToldAt): Pick<SessionData, 'process' | 'waitingFor'> | Promise<Pick<SessionData, 'process' | 'waitingFor'>>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   indexed(session: SessionId): Promise<void>
   read(session: SessionId, part: string, options: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf): unknown
@@ -529,6 +542,7 @@ export type SessionRouting = {
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
+  changeWork(): { readonly calls: number; readonly ms: number }
   close(): void
 }
 
@@ -608,12 +622,46 @@ export function routeSessions({
   const counts = new Map<string, number>()
   const kept = new Map<string, SequencedChange[]>()
 
+  const emitting = new Map<string, Promise<void>>()
+  const building = { calls: 0, ms: 0 }
+  const emitChange = (change: SequencedChange) => {
+    kept.set(change.session, [...(kept.get(change.session) ?? []), change].slice(-keptChanges))
+    for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
+  }
+  const isWanted = (change: SequencedChange) => payloadParts.includes(change.part) && names.some((name) => interfaces.listeners(name, 'Change').some((listening) => listening.kind === 'on' && isHeardAt(listening, [change.session], change) && wantsPart(listening, change.part)))
+  const payloadOf = async ({ session, part }: SequencedChange): Promise<Pick<SessionsChange, 'data' | 'status'>> => {
+    const startedAt = now()
+    try {
+      if (part === 'status') return { status: statusDataOf(withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session), await waitingParents(session))) }
+      const found = await computer.session(session, registeredSession, toldAt())
+      return found === undefined ? {} : { data: await viewOf(found) }
+    } finally {
+      building.calls += 1
+      building.ms += now() - startedAt
+    }
+  }
+  const afterPending = (session: string, emit: () => Promise<void> | void) => {
+    const next = (emitting.get(session) ?? Promise.resolve()).then(emit)
+    const done = next.finally(() => void (emitting.get(session) === done && emitting.delete(session)))
+    emitting.set(session, done)
+  }
+
   const changed = ({ session, part }: SessionsChange) => {
     const count = (counts.get(session) ?? 0) + 1
     counts.set(session, count)
     const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
-    kept.set(session, [...(kept.get(session) ?? []), change].slice(-keptChanges))
-    for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
+    if (isWanted(change))
+      afterPending(session, async () =>
+        emitChange({
+          ...change,
+          ...(await payloadOf(change).catch((error: unknown) => {
+            report(error)
+            return {}
+          })),
+        }),
+      )
+    else if (emitting.has(session)) afterPending(session, () => emitChange(change))
+    else emitChange(change)
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
     if (part === 'status' || part === 'running') void notified(session).catch(report)
     if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
@@ -1315,7 +1363,7 @@ export function routeSessions({
     changed({ session, part: 'status' })
   }
 
-  const awaitsTurn = (data: SessionData): boolean => {
+  const awaitsTurn = (data: Pick<SessionData, 'id' | 'process' | 'lastTurn'>): boolean => {
     const mark = prompted.get(data.id)
     if (mark === undefined) return false
     const process = data.process?.id
@@ -1537,13 +1585,13 @@ export function routeSessions({
 
   const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => new Set([...(await computer.tasks({ isOpen: true, ...(of === undefined ? {} : { of }) })), ...(await computer.tasks({ isOwed: true, ...(of === undefined ? {} : { of }) })).filter(owesWake)].map((task) => task.parent))
 
-  const withStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): SessionData => {
+  const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): Listed & SessionStatusData => {
     const told = toldStatus(listed, registration)
     const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}), ...(parents.has(listed.id) ? { hasBackgroundWork: true } : {}) }
     return process === undefined ? told : { ...told, process }
   }
 
-  const toldStatus = (listed: SessionData, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): SessionData => {
+  const toldStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
     if (registration === undefined) return listed
     const { told, toldAt: statusAt } = registration
     const recordedStatus = listed.process?.status
@@ -1863,6 +1911,12 @@ export function routeSessions({
     restore,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
+    changeWork: () => {
+      const work = { ...building }
+      building.calls = 0
+      building.ms = 0
+      return work
+    },
     close: () => {
       routes.close()
       void providers.close()

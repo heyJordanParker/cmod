@@ -5,7 +5,7 @@ import type { Claude } from '../runtime/claude.js'
 import { cmodPluginName } from '../runtime/dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { conversationMethods } from '../runtime/sessions.js'
-import { partMethods } from '../runtime/ui.js'
+import { partMethods, type PartRequest } from '../runtime/ui.js'
 import { untagged } from '../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
 import { fakeFiles } from './fake-files.js'
@@ -25,7 +25,7 @@ export type Fakes = {
   settings: { read?: Claude['settings']['read'] }
   config: { list?: Claude['config']['list'] }
   command: { list?: Claude['command']['list']; run?: Claude['command']['run'] }
-  ui: { ask?: Claude['ui']['ask']; open?: Claude['ui']['open']; scroll?: Claude['ui']['scroll']; copy?: Claude['ui']['copy']; focus?: Claude['ui']['focus'] }
+  ui: { ask?: Claude['ui']['ask']; open?: Claude['ui']['open']; openPart?: (request: Extract<PartRequest, { readonly open: string }>) => Promise<{ readonly isHeld: boolean }>; scroll?: Claude['ui']['scroll']; copy?: Claude['ui']['copy']; focus?: Claude['ui']['focus'] }
   session: { messages?: Claude['session']['messages']; append?: Claude['session']['append']; send?: Claude['session']['send']; surfaces?: Claude['session']['surfaces']; isInteractive?: Claude['session']['isInteractive']; usage?: Claude['session']['usage']; info?: Claude['session']['info'] }
   prompt: { submit?: Claude['prompt']['submit'] }
   model: { complete?: Claude['model']['complete'] }

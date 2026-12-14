@@ -466,6 +466,11 @@ export function testMod<State extends object, Declared extends Options = Options
     if (call.to === cmodPluginName && call.method === conversationMethods.currentSession) return { color: conversations.color(), metadata: conversations.metadata() }
     if (call.to !== cmodPluginName || call.method !== partMethods.changed) return dependencies(call)
     const { requests, isAsked, ...listing } = call.input as PartsUpdate
+    const opened = requests?.find((request) => 'open' in request)
+    if (opened !== undefined && fake.fakes.ui.openPart !== undefined && (await fake.fakes.ui.openPart(opened)).isHeld) {
+      await updated(listing)
+      return { isHeld: true }
+    }
     const isHeld = isAsked === true && requests !== undefined && servedParts.update(name, { requests, isAsked })
     await updated(isAsked === true ? listing : (call.input as PartsUpdate))
     return { isHeld }

@@ -1031,3 +1031,52 @@ function deferred<Value>() {
   })
   return { promise, resolve, reject }
 }
+
+const inboxView = (opened: { view?: { open(): Promise<void> } }) =>
+  defineMod({
+    name: 'demo',
+    setup(mod) {
+      opened.view = mod.views.add({ id: 'inbox', title: 'Inbox', render: () => Text({ children: 'Inbox' }) })
+    },
+  })
+
+test('a view open the Sidebar delays stays pending until the test lets it go', async () => {
+  const mod: { view?: { open(): Promise<void> } } = {}
+  const tested = testMod(inboxView(mod))
+  await tested.start()
+  let letGo: () => void = () => undefined
+  tested.fakes.ui.openPart = () => new Promise((resolve) => (letGo = () => resolve({ isHeld: false })))
+  let isSettled = false
+
+  const opening = mod.view?.open().then(() => (isSettled = true))
+  await tested.settle()
+
+  expect(isSettled).toBe(false)
+  expect(() => tested.shown.view.id).toThrow()
+  letGo()
+  await opening
+  expect(tested.shown.view.id).toBe('inbox')
+})
+
+test('a view open the Sidebar holds back resolves and leaves the view unshown', async () => {
+  const mod: { view?: { open(): Promise<void> } } = {}
+  const tested = testMod(inboxView(mod))
+  await tested.start()
+  tested.fakes.ui.openPart = async () => ({ isHeld: true })
+
+  await mod.view?.open()
+  await tested.settle()
+
+  expect(() => tested.shown.view.id).toThrow()
+})
+
+test('a view open a fake leaves alone shows the view, as before', async () => {
+  const mod: { view?: { open(): Promise<void> } } = {}
+  const tested = testMod(inboxView(mod))
+  await tested.start()
+
+  await mod.view?.open()
+  await tested.settle()
+
+  expect(tested.shown.view.id).toBe('inbox')
+})

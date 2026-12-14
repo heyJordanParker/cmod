@@ -161,11 +161,12 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
   const index = openIndex()
+  const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const workLog = setInterval(() => {
-    const work = index.work()
+    const built = sessions.changeWork()
+    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built }])]
     if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms }) => `${method} ${calls}× ${Math.round(ms)} ms`).join(', ')}\n`)
   }, workLogMs)
-  const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
   const bound = `${socket}.${process.pid}`

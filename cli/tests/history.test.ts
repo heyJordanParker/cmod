@@ -576,7 +576,7 @@ test('follow --running prints every row a session added since it started when it
   }
 })
 
-test('cmod serve indexes a transcript written while it runs, so list and search show it once cmod serve tells its Change, and a deleted one leaves them', async () => {
+test('cmod serve indexes a transcript written while it runs, so list and search show it once cmod serve tells its Change, which carries the session, and a deleted one leaves them', async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
   const path = join(home, `${projectFolder(project)}/s1.jsonl`)
@@ -585,11 +585,11 @@ test('cmod serve indexes a transcript written while it runs, so list and search 
   const indexed = await serve.listen('cmod/Sessions', { part: 'indexed' })
 
   await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([conversation(project)[0] as object]) })
-  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String) })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String), data: expect.objectContaining({ id: 's1', isRunning: false }) })
   expect(ids(await json(home, 'list', '--every-project'))).toEqual(['s1'])
 
   await appendFile(path, lines([{ type: 'user', uuid: 'u2', timestamp: at(9), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Add a search pane' } }]))
-  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String) })
+  expect(await indexed()).toEqual({ session: 's1', part: 'indexed', sequence: expect.any(String), data: expect.objectContaining({ id: 's1', isRunning: false }) })
   expect(ids(await json(home, 'search', 'search pane', '--every-project'))).toEqual(['u2', 'u1'])
 
   await rm(path)

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
-import { computerPlace, computerViewsInterface, findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import { computerPlace, computerViewsInterface, findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange, type SessionStatusData } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { highlighted } from './highlight.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
@@ -709,10 +709,14 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     redrawAll()
   })
 
-  const changedHere = ({ session, part }: SessionsChange) => {
+  const changedHere = ({ session, part, data, status }: SessionsChange) => {
     readRegistrySoon()
     const agent = agents.get(session)
-    if (part !== 'running' && agent !== undefined && agent.store === undefined && agent.computer === undefined) readSessionSoon(agent)
+    if (part === 'running' || agent === undefined || agent.store !== undefined || agent.computer !== undefined) return
+    if (data !== undefined) agent.summary = data
+    else if (status !== undefined && agent.summary !== undefined) agent.summary = { ...withoutStatus(agent.summary), ...status }
+    else return readSessionSoon(agent)
+    redrawAll()
   }
   const followComputersSoon = oneAtATime('kept the computer views it listed last', async () => {
     const mods = new Set(await sessions.computerViewMods())
@@ -874,6 +878,12 @@ function pressOf({ kind, key, value, href }: PressInput): object {
   if (kind === 'select') return { ...at, value: value ?? '' }
   if (kind === 'link') return { ...at, link: { href: href ?? '' } }
   return at
+}
+
+const statusKeys: ReadonlySet<string> = new Set(['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'] satisfies (keyof SessionStatusData)[])
+
+function withoutStatus(summary: SessionData): SessionData {
+  return Object.fromEntries(Object.entries(summary).filter(([key]) => !statusKeys.has(key))) as SessionData
 }
 
 function storedEntry(summary: SessionData): Entry {

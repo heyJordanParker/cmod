@@ -168,7 +168,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
 
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined
 
-  const withProcess = (data: SessionData, entry: Running | undefined): SessionData => {
+  const withProcess = <Data extends Pick<SessionData, 'process'>>(data: Data, entry: Running | undefined): Data => {
     if (data.process === undefined || entry === undefined) return data
     const terminal = owners.runners.get(entry.pid)
     return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
@@ -412,6 +412,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         const found = launch === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...launch, ...indexed, isRunning: true, metadata: { ...indexed?.metadata, ...launch.metadata }, ...(launch.forkedFrom === undefined ? {} : { forkedFrom: launch.forkedFrom }) }
         if (found === undefined) return undefined
         return sessionsData([found], here, visits, records, told)[0]
+      },
+      async status(session, told) {
+        await harnessesStarted
+        const record = newestRunning(session)
+        return withProcess(statusOf(record, told, session), record)
       },
       async indexed(session) {
         await index.indexSessions([session])

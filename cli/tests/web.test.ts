@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { interfaceServer, listenMethod, unlistenMethod } from '@cmodjs/core/src/runtime/interfaces.js'
 import { connectRpc, rpcRoutes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
+import { HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { ifMissing } from '../src/files.js'
+import { runningOf } from '../src/running.js'
 import { answered as answeredRpc, type SessionServer } from '../src/serve.js'
 import { webApp } from '../src/web.js'
 import { cmodWith, deleteTemporaryHomes, serveChanges, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
@@ -926,6 +928,49 @@ test("a computer view's notify reaches every open browser page as a notice with 
     browser.close()
 
     expect(notice).toEqual({ place: 'computer:proofviews', title: 'Counter', text: 'Pressed 3 times' })
+  } finally {
+    await web.stop()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
+test('a status and an indexed Change redraw the browser page from their payload, with no session read', async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const startedAt = '2026-12-14T07:00:00.000Z'
+  const app = { id: SessionId.parse('s1'), title: 'Fix the login test', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: HarnessId.parse('claude-code'), isHeadless: false, metadata: {}, startedAt, lastAt: startedAt, isRunning: true, process: { pid: process.pid, startedAt, status: 'running' as const } }
+  let reads = 0
+  const interfaces = interfaceServer({
+    implementations: {
+      'cmod/Sessions': {
+        sessions: () => [app],
+        session: () => ((reads += 1), app),
+      },
+      'cmod/Providers': {},
+      'cmod/UI': { views: () => [], pages: () => [], show: () => null },
+    },
+  })
+  const sessions = {
+    interfaces,
+    providers: { list: () => Promise.resolve([]), hear: () => Promise.resolve({ remove: () => undefined }), call: () => Promise.resolve([]) },
+    call: () => Promise.reject(new Error('The test takes no session action.')),
+    visits: () => Promise.resolve({}),
+    running: () => runningOf([{ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('s1') }, pid: process.pid, startedAt, status: 'running', hasBackgroundWork: false, cwd: '/work/app', isHosted: false }]),
+    computerViewMods: () => Promise.resolve([]),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
+  const web = webApp({ sessions, report: () => undefined })
+  try {
+    const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
+    const listed = await browser.showing('claude-opus-5-5', 'Working')
+    interfaces.emit('cmod/Sessions', 'Change', { session: 's1', part: 'status', status: { process: { pid: process.pid, startedAt, status: 'waiting' }, waitingFor: { dialog: 'permission prompt' } } }, ['s1'])
+    const waiting = await browser.showingAfter(listed.draw, 'Needs you')
+    interfaces.emit('cmod/Sessions', 'Change', { session: 's1', part: 'indexed', data: { ...app, model: 'claude-sonnet-5-5', process: { pid: process.pid, startedAt, status: 'waiting' }, waitingFor: { dialog: 'permission prompt' } } }, ['s1'])
+    await browser.showingAfter(waiting.draw, 'claude-sonnet-5-5')
+    browser.close()
+
+    expect(reads).toBe(0)
   } finally {
     await web.stop()
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']

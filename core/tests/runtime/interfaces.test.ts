@@ -7,6 +7,7 @@ import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
 import { claudeCodeHarness } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
+import type { SessionData } from '../../src/session/conversation.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
@@ -35,6 +36,7 @@ const noSessions: Computer = {
   starter: async () => undefined,
   sessions: () => [],
   session: () => undefined,
+  status: () => ({}),
   search: () => [],
   indexed: async () => undefined,
   read: () => [],
@@ -3264,12 +3266,14 @@ function changeListener(fetch: HttpFetch, listening: Omit<Listening, 'id'>) {
   const heard: unknown[] = []
   let told: () => void = () => undefined
   const isTold = new Promise<void>((resolve) => (told = resolve))
+  const waits: { readonly count: number; readonly resolve: () => void }[] = []
   const client = connectRpc({
     call: addressCall(fetch, 'unix:/store/serve.sock'),
     handle: async (method, params) => {
       if (method !== onMethod) return null
       heard.push((params as Heard).payload)
       told()
+      for (const wait of waits.filter((each) => heard.length >= each.count)) wait.resolve()
       return null
     },
     clock: retriesAtOnce,
@@ -3277,6 +3281,7 @@ function changeListener(fetch: HttpFetch, listening: Omit<Listening, 'id'>) {
   return {
     heard,
     isTold,
+    heardAll: (count: number) => new Promise<void>((resolve) => (heard.length >= count ? resolve() : waits.push({ count, resolve }))),
     client,
     listen: () => client.request(listenMethod, { ...listening, id: 'change' }),
     unlisten: () => client.request(unlistenMethod, { id: 'change' }),
@@ -3336,6 +3341,70 @@ test("two connections' before listeners on another device's provider stay two li
   expect(answered).toEqual(expect.arrayContaining([{ rules: { modes: 'off' } }, { rules: { notes: 'off' } }]))
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
   await devices.close()
+})
+
+test("a running Change carries the session as get answers it when a listener wants running, and none when no listener does", async () => {
+  const app = { id: SessionId.parse('s1'), title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => (session === 's1' ? app : undefined) } })
+  const every = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
+  await every.listen()
+
+  serve.changed({ session: SessionId.parse('s1'), part: 'running' })
+  await every.heardAll(1)
+  const wanting = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], { part: ['running'] }))
+  await wanting.listen()
+  serve.changed({ session: SessionId.parse('s1'), part: 'running' })
+  await wanting.heardAll(1)
+  await every.heardAll(2)
+
+  const answered = await serve.read(SessionId.parse('s1'))
+  expect(every.heard).toEqual([
+    { session: 's1', part: 'running', sequence: expect.any(String) },
+    { session: 's1', part: 'running', sequence: expect.any(String), data: answered },
+  ])
+  expect(wanting.heard).toEqual([{ session: 's1', part: 'running', sequence: expect.any(String), data: answered }])
+  expect(answered?.title).toBe('app')
+  expect(reported).toEqual([])
+  for (const each of [every, wanting]) await each.client.close()
+  serve.close()
+})
+
+test("a subscriber that applies every Change holds what get answers after each step", async () => {
+  let indexed = { id: SessionId.parse('s1'), title: 'app', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-12-14T07:00:00.000Z', lastAt: '2026-12-14T07:00:00.000Z', isRunning: true }
+  let recorded: Pick<SessionData, 'process' | 'waitingFor'> = { process: { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'ready' } }
+  const read = (): SessionData => ({ ...indexed, ...recorded })
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => (session === 's1' ? read() : undefined), status: () => recorded } })
+  const get = async () => (await serve.read(SessionId.parse('s1'))) as SessionData
+  const subscriber = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], { part: ['running', 'status', 'title', 'metadata', 'visit', 'indexed', 'deleted'] }))
+  await subscriber.listen()
+  let held = await get()
+  const step = async (part: SessionsChange['part']) => {
+    serve.changed({ session: SessionId.parse('s1'), part })
+    await subscriber.heardAll(subscriber.heard.length + 1)
+    const change = subscriber.heard.at(-1) as SessionsChange
+    if (change.data !== undefined) held = change.data
+    else if (change.status !== undefined) held = { ...(Object.fromEntries(Object.entries(held).filter(([key]) => !['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'].includes(key))) as SessionData), ...change.status }
+    return [held, await get()] as [SessionData, SessionData]
+  }
+  const steps: [SessionData, SessionData][] = []
+
+  recorded = { process: { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } }
+  steps.push(await step('status'))
+  indexed = { ...indexed, title: 'Renamed by the index', lastAt: '2026-12-14T07:01:00.000Z' }
+  steps.push(await step('indexed'))
+  recorded = { process: { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'waiting' }, waitingFor: { dialog: 'permission', tool: 'Bash' } }
+  steps.push(await step('status'))
+  recorded = { process: { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'ready' } }
+  steps.push(await step('status'))
+  indexed = { ...indexed, isRunning: false }
+  recorded = {}
+  steps.push(await step('running'))
+
+  for (const [kept, answered] of steps) expect(kept).toEqual(answered)
+  expect(steps.map(([kept]) => kept.title)).toEqual(['app', 'Renamed by the index', 'Renamed by the index', 'Renamed by the index', 'Renamed by the index'])
+  expect(reported).toEqual([])
+  await subscriber.client.close()
+  serve.close()
 })
 
 test("cmod serve tells a cmod/Sessions listener with no matcher every Change but messages, and messages only to a listener whose matcher names that part, both as it tells and as it replays after a cursor", async () => {
