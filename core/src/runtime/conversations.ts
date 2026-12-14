@@ -160,6 +160,7 @@ export function serveConversations({
   report,
   clear,
   keepsConnecting = true,
+  initialize,
   random,
   sessionCode = () => [],
   provider,
@@ -173,6 +174,7 @@ export function serveConversations({
   readonly report: (id: string, message: string, error: unknown) => void
   readonly clear: (id: string) => void
   readonly keepsConnecting?: boolean
+  readonly initialize?: { readonly processId: number; readonly clientInfo: { readonly name: string; readonly version: string } }
   readonly random?: () => number
   readonly sessionCode?: (name: string) => readonly string[]
   readonly provider?: ProviderIdentity
@@ -596,6 +598,7 @@ export function serveConversations({
       handle,
       onConnect: async (client) => {
         isUnreached = false
+        if (initialize !== undefined) client.notify(sessionActs.initialize, initialize)
         await registerSession(client)
         tellStatus()
         await served.replay()
@@ -613,12 +616,25 @@ export function serveConversations({
       ...(random === undefined ? {} : { random }),
     }),
   }
-  held.followProviders(local.client)
-  held.listen(local.client, listeningOf(storeInterface, 'on', 'Change', [], undefined), (told: StoreChange) => storeChanged(told.part))
+  let isFollowingServe = false
+  const followServe = () => {
+    if (isFollowingServe) return
+    isFollowingServe = true
+    held.followProviders(local.client)
+    held.listen(local.client, listeningOf(storeInterface, 'on', 'Change', [], undefined), (told: StoreChange) => storeChanged(told.part))
+  }
+  if (keepsConnecting) followServe()
+  const listened: typeof held = {
+    ...held,
+    listen: (...args) => {
+      followServe()
+      return held.listen(...args)
+    },
+  }
 
   const served = serveProviders({
     serve: local.client,
-    listeners: held,
+    listeners: listened,
     ...(provider === undefined ? {} : { provider }),
     tell,
     sessionCode,
@@ -666,6 +682,8 @@ export function serveConversations({
       throw isNotHeld(error) ? new Error(`no session ${id} on any of your devices.`) : error
     })
 
+  const timeoutOf = (request: Request) => (typeof request['timeoutMs'] === 'number' ? request['timeoutMs'] : undefined)
+
   const listDevice = async (device: string, scope: Request): Promise<SessionData[]> => {
     const holders = [{ peer: local.client }, ...(await otherProviders()).filter(({ identity }) => identity.mod === cmodPluginName && (identity.device?.id === device || identity.device?.name === device))]
     return firstHolding(holders, ({ peer }) => peer.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope])).catch((error: unknown) => {
@@ -673,24 +691,56 @@ export function serveConversations({
     })
   }
 
-  const againOnReconnect = <Value>(ask: () => Promise<Value>, reconnected: () => Promise<unknown> = () => Promise.resolve()): Promise<Value> =>
+  const againOnReconnect = <Value>(ask: () => Promise<Value>): Promise<Value> =>
     ask().catch(async (error: unknown) => {
       if (!isConnectionGone(error)) throw error
-      await reconnected()
       return ask()
     })
 
-  const listAll = async (scope: Request): Promise<SessionData[]> => {
-    if (typeof scope['device'] === 'string') return listDevice(scope['device'], scope)
+  const providedAgain = ({ mod, program, session, device }: ProviderIdentity) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { interface: sessionsInterface, mod, program: program ?? mod, ...(session === undefined ? {} : { session }), ...(device === undefined ? {} : { device }) }, signal))
+
+  type Skipped = { readonly device: string; readonly reason: 'timeout' }
+
+  const late = Symbol('late')
+
+  const deviceOf = ({ device, mod }: ProviderIdentity) => device?.name ?? device?.id ?? mod
+
+  const within = <Value>(timeoutMs: number | undefined, ask: Promise<Value>): Promise<Value | typeof late> => {
+    if (timeoutMs === undefined) return ask
+    return new Promise((resolve, reject) => {
+      const timer = claude.clock.after(timeoutMs, () => resolve(late))
+      ask.then(
+        (value) => (timer.cancel(), resolve(value)),
+        (error: unknown) => (timer.cancel(), reject(error)),
+      )
+    })
+  }
+
+  const askOthers = async <Item>(timeoutMs: number | undefined, others: readonly OtherProvider[], ask: (peer: Pick<RpcClient, 'request'>) => Promise<readonly Item[]>, failed: (error: unknown) => void) => {
+    const skipped: Skipped[] = []
+    const items = await Promise.all(
+      others.map(async ({ identity, peer }) => {
+        const asked = ask(peer).catch(async (error: unknown) => {
+          if (!isConnectionGone(error) || local.client.isConnected) throw error
+          await providedAgain(identity)()
+          return ask(peer)
+        })
+        const answered = await within(timeoutMs, asked).catch((error: unknown) => (failed(error), []))
+        if (answered !== late) return answered
+        skipped.push({ device: deviceOf(identity), reason: 'timeout' })
+        return []
+      }),
+    )
+    return { items, skipped }
+  }
+
+  const listAll = async (scope: Request, timeoutMs?: number): Promise<{ readonly sessions: SessionData[]; readonly skipped: readonly Skipped[] }> => {
+    if (typeof scope['device'] === 'string') return { sessions: await listDevice(scope['device'], scope), skipped: [] }
     const listedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope])
-    const providedAgain = ({ mod, program, session, device }: ProviderIdentity) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { interface: sessionsInterface, mod, program: program ?? mod, ...(session === undefined ? {} : { session }), ...(device === undefined ? {} : { device }) }, signal))
     const others = await againOnReconnect(otherProviders)
-    const lists = await Promise.all([
-      againOnReconnect(() => listedBy(local.client)),
-      ...others.map(({ identity, peer }) => againOnReconnect(() => listedBy(peer), providedAgain(identity)).catch((error: unknown) => (report('store', 'Lists no sessions of another sessions provider', error), []))),
-    ])
+    const [here, there] = await Promise.all([againOnReconnect(() => listedBy(local.client)), askOthers(timeoutMs, others, listedBy, (error) => report('store', 'Lists no sessions of another sessions provider', error))])
     const seen = new Set<string>()
-    return lists.flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id)))
+    return { sessions: [here, ...there.items].flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id))), skipped: there.skipped }
   }
 
   const actOn = async (target: string, action: Act, input: unknown, context: Request) => firstHolding(serveFirst(), (client) => client.request(`${sessionsInterface}.${action}`, [target, input, { project: project(), ...context }]))
@@ -706,7 +756,7 @@ export function serveConversations({
 
   const readColor = (id: SessionId) =>
     void listAll({ project: project(), everyProject: true, running: true })
-      .then((running) => recolor(id, running.find((each) => each.id === id)?.color))
+      .then(({ sessions: running }) => recolor(id, running.find((each) => each.id === id)?.color))
       .catch((error: unknown) => report('color', `Could not read the color of session ${id}`, error))
 
   router.add('command.run', async (e, next) => {
@@ -889,7 +939,7 @@ export function serveConversations({
 
   const listenToServe = () => {
     serveChanges?.remove()
-    serveChanges = held.listen(local.client, listeningOf(sessionsInterface, 'on', 'Change', [session], { part: ['tasks', 'goal'] }), (change: SessionsChange) => {
+    serveChanges = listened.listen(local.client, listeningOf(sessionsInterface, 'on', 'Change', [session], { part: ['tasks', 'goal'] }), (change: SessionsChange) => {
       if (change.part === 'tasks') void readEndedTasks()
       if (change.part === 'goal') void rereadGoal()
     })
@@ -1348,8 +1398,9 @@ export function serveConversations({
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const found = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device']) })
-      return found.map(asHeld)
+      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device']) }, timeoutOf(request))
+      const listed = found.map(asHeld)
+      return request['isReported'] === true ? { sessions: listed, skipped } : listed
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.start]: (request) => startSession(request),
@@ -1368,9 +1419,11 @@ export function serveConversations({
     async [conversationMethods.search](request) {
       const record = fields(request, ['session', 'task', 'turn', 'context', 'isAgent'])
       const options = { project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'before', 'limit']), record }
-      const pages = await Promise.all((await providers()).map((client) => client.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : []))))
-      const found = fusedRanks(pages)
-      return typeof request['limit'] === 'number' ? found.slice(0, request['limit']) : found
+      const searchedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<Message[]>(`${sessionsInterface}.search`, [String(request['text']), options])
+      const [here, there] = await Promise.all([searchedBy(local.client), askOthers(timeoutOf(request), await otherProviders(), searchedBy, () => undefined)])
+      const fused = fusedRanks([here, ...there.items])
+      const found = typeof request['limit'] === 'number' ? fused.slice(0, request['limit']) : fused
+      return request['isReported'] === true ? { messages: found, skipped: there.skipped } : found
     },
     async [conversationMethods.messages](request) {
       const id = String(request['session'])

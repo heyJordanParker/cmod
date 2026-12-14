@@ -3680,6 +3680,70 @@ test('a program that listens with a matcher naming status hears each status Chan
   expect(computer.reported).toEqual([])
 })
 
+test("cmod serve reads the open tasks once for 100 status Changes, and their parent's status still shows its background work", async () => {
+  const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running', jobs: [], hasBackgroundWork: false } as const
+  const mail = memoryMail()
+  await mail.keepTask({ child: SessionId.parse('child'), parent: SessionId.parse('s1'), title: 'Fix the parser', openedAt: '2026-12-14T07:00:00.000Z' })
+  const reads: string[] = []
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, ...mail, status: () => ({ process }), tasks: (scope) => (reads.push(Object.keys(scope).join(',')), mail.tasks(scope)) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const heard: unknown[] = []
+  let heardAll: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardAll = resolve))
+  const registering = connection.listen('cmod/Sessions', 'Change', (payload) => {
+    heard.push(payload)
+    if (heard.length === 100) heardAll()
+  }, { matcher: { part: 'status' } }) as Registering
+  await registering.ready
+
+  for (let each = 0; each < 100; each += 1) computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await isHeard
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(heard.at(-1)).toEqual({ session: 's1', part: 'status', sequence: expect.any(String), status: { process: { ...process, hasBackgroundWork: true } } })
+  expect(reads.filter((scope) => scope.startsWith('isOpen') || scope.startsWith('isOwed')).length).toBe(2)
+  expect(computer.reported).toEqual([])
+})
+
+test("cmod serve's call log names a client by the command, process, and version its $/initialize gave, as LSP's clientInfo does", async () => {
+  const computer = servedComputer({}, {}, { computer: noSessions })
+  const caller = computer.connect('notes')
+  caller.client.notify('$/initialize', { processId: 4242, clientInfo: { name: 'cmod sessions attach', version: '20.21.4' } })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const registering = connection.listen('cmod/Sessions', 'Change', () => undefined) as Registering
+  await registering.ready
+  const callers = computer.serve.callWork().map((each) => each.key)
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(callers).toContain('cmod sessions attach 4242 20.21.4 $/listen')
+})
+
+test('listeners a client registers together reach cmod serve in one POST, one JSON-RPC 2.0 batch, as a reconnect replays them', async () => {
+  const routes = rpcRoutes({ handle: () => async () => null, now: () => Date.now(), pollMs: 20 })
+  const served = fetchOf(() => routes)
+  const posted: number[] = []
+  const client = connectRpc({
+    call: addressCall(async (url, init) => {
+      if (init.method === 'POST' && /^\/rpc\/[\w-]+$/.test(new URL(url).pathname) && !new URL(url).pathname.endsWith('/connect')) posted.push((JSON.parse(String(init.body)) as readonly { readonly method?: string }[]).filter((message) => message.method === '$/listen').length)
+      return served(url, init)
+    }, 'unix:/store/serve.sock'),
+    handle: async () => null,
+    clock: retriesAtOnce,
+  })
+  const listeners = interfaceListeners({ report: (error) => {
+    throw error
+  } })
+  const registered = Array.from({ length: 20 }, (_, each) => listeners.listen(client, listeningOf('demo/Notes', 'on', 'Change', [], { note: each }), () => undefined))
+  await Promise.all(registered.map((each) => each.ready))
+  await client.close()
+  routes.close()
+
+  expect(posted.filter((listens) => listens > 0)).toEqual([20])
+})
+
 const listedSession = (id: string, title: string): SessionData => ({ id: SessionId.parse(id), title, project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-12-14T07:00:00.000Z', lastAt: '2026-12-14T07:00:00.000Z', isRunning: true })
 
 function heardProgram(computer: ReturnType<typeof servedComputer>) {

@@ -202,6 +202,32 @@ provide('cmod/Harness', {
 })
 `
 
+const silentProgram = `import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Sessions', {
+  sessions: () => new Promise(() => undefined),
+  search: () => new Promise(() => undefined),
+})
+`
+
+test.concurrent('cmod sessions list and search with --timeout 1s leave out a sessions provider that does not answer, and name it on stderr, with --json as one line', async () => {
+  const { home, stop } = await servedSessions({ planner: {} })
+  await writeFiles(home, { 'silent.ts': silentProgram, 'bin/silent-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/silent.ts"\n` })
+  expect(await startCmod(home, 'program', 'silent', '--no-wait', '--', 'silent-provider').firstLine()).toBe('provided')
+  const device = JSON.parse((await cmodWith(home, outside, 'device', '--json')).stdout) as { readonly name: string }
+
+  const started = Date.now()
+  const listed = await cmodWith(home, outside, 'sessions', 'list', '--every-project', '--timeout', '1s')
+  const searched = await cmodWith(home, outside, 'sessions', 'search', 'anything', '--every-project', '--timeout', '1s', '--json')
+  const elapsed = Date.now() - started
+  stop()
+
+  expect(elapsed).toBeLessThan(3000 * 2)
+  expect([listed.exitCode, listed.stderr]).toEqual([0, `cmod sessions: ${device.name} did not answer within 1s, so its sessions are left out.\n`])
+  expect([searched.exitCode, searched.stderr]).toEqual([0, `${JSON.stringify({ skipped: [{ device: device.name, reason: 'timeout' }] })}\n`])
+})
+
 test.concurrent('cmod sessions start hands --harness, each --metadata entry, and every flag start does not know, in camelCase, to this session\'s background task, harnesses lists the harness of every cmod/Harness provider, and an entry name no mod could have starts nothing', async () => {
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: () => ({ id: 'codex-1', title: 'Upgrade', openedBy: '', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true }) } })
   await writeFiles(home, { 'codex.ts': codexProgram, 'bin/codex-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/codex.ts"\n` })

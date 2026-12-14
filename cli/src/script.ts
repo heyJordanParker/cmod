@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
+import { coreVersion, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcUnreached, type RpcClient, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
 import type { Claude } from '@cmodjs/core/src/runtime/claude.js'
@@ -34,6 +34,7 @@ export function connectScript(name: string, project: string = process.cwd()): Sc
     report,
     clear: () => undefined,
     keepsConnecting: false,
+    initialize: { processId: process.pid, clientInfo: { name: `cmod ${process.argv.slice(2, 4).join(' ')}`, version: coreVersion } },
     provider: { mod: name, program: name },
     tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal),
   })

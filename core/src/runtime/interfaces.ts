@@ -58,6 +58,7 @@ export const uiParts = ['widgets', 'views', 'pages'] as const
 
 export const sessionActs = {
   register: '$/registerSession',
+  initialize: '$/initialize',
   stop: '$/stop',
   act: '$/act',
   changed: '$/changed',
@@ -713,7 +714,7 @@ export async function findSession(ask: (method: string, args: readonly unknown[]
 }
 
 export function routeSessions({
-  computer,
+  computer: stored,
   device,
   now,
   after,
@@ -742,6 +743,30 @@ export function routeSessions({
   readonly cursors?: CursorStore
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
+  let openTasks: Promise<{ readonly open: readonly KeptTask[]; readonly owed: readonly KeptTask[] }> | undefined
+  const writing =
+    <Args extends readonly unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
+    async (...args: Args): Promise<Result> => {
+      openTasks = undefined
+      try {
+        return await write(...args)
+      } finally {
+        openTasks = undefined
+      }
+    }
+  const computer: SessionComputer = {
+    ...stored,
+    start: writing(stored.start),
+    remove: writing(stored.remove),
+    keepTask: writing(stored.keepTask),
+    moveTask: writing(stored.moveTask),
+    startRound: writing(stored.startRound),
+    acknowledge: writing(stored.acknowledge),
+    cancelWake: writing(stored.cancelWake),
+    delivered: writing(stored.delivered),
+    failed: writing(stored.failed),
+    discarded: writing(stored.discarded),
+  }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
@@ -795,6 +820,7 @@ export function routeSessions({
   }
 
   const changed = ({ session, part }: SessionsChange) => {
+    if (part === 'tasks') openTasks = undefined
     const count = (counts.get(session) ?? 0) + 1
     counts.set(session, count)
     const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
@@ -1732,7 +1758,18 @@ export function routeSessions({
     return task.wakeDeliveredAt === undefined || answeredAt === undefined || Date.parse(task.wakeDeliveredAt) > Date.parse(answeredAt)
   }
 
-  const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => new Set([...(await computer.tasks({ isOpen: true, ...(of === undefined ? {} : { of }) })), ...(await computer.tasks({ isOwed: true, ...(of === undefined ? {} : { of }) })).filter(owesWake)].map((task) => task.parent))
+  const readOpenTasks = () => {
+    const reading = Promise.all([computer.tasks({ isOpen: true }), computer.tasks({ isOwed: true })]).then(([open, owed]) => ({ open, owed }))
+    openTasks = reading
+    reading.catch(() => {
+      if (openTasks === reading) openTasks = undefined
+    })
+    return reading
+  }
+  const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => {
+    const { open, owed } = await (openTasks ?? readOpenTasks())
+    return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
+  }
 
   const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): Listed & SessionStatusData => {
     const told = toldStatus(listed, registration)
@@ -1904,10 +1941,13 @@ export function routeSessions({
         }
 
   const calls = new Map<string, number>()
+  const clients = new WeakMap<Pick<Peer, 'request' | 'notify'>, string>()
   const callingOf = (connection: Pick<Peer, 'request' | 'notify'>) => {
     const session = registrations.get(connection)?.session
     if (session !== undefined) return `session ${session.slice(0, 8)}`
     if ('name' in connection && typeof connection.name === 'string') return connection.name
+    const client = clients.get(connection)
+    if (client !== undefined) return client
     const provider = providers.providerOn(connection as RpcConnection)
     return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
   }
@@ -1956,6 +1996,11 @@ export function routeSessions({
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
     extraMethod: async (connection, method, params) => {
+      if (method === sessionActs.initialize) {
+        const { processId, clientInfo } = (isObject(params) ? params : {}) as { readonly processId?: unknown; readonly clientInfo?: { readonly name?: unknown; readonly version?: unknown } }
+        if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
+        return { result: null }
+      }
       if (method === sessionActs.uiEvent) {
         const registration = registrations.get(connection)
         const { event, payload } = (isObject(params) ? params : {}) as { readonly event?: unknown; readonly payload?: unknown }

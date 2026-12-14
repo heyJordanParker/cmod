@@ -36,8 +36,8 @@ export const summary = 'Find, read, and drive Claude Code sessions on every devi
 
 const devCommands: ReadonlyMap<string, 'reloadPlugins' | 'reloadSkills' | 'restart'> = new Map([['reload-plugins', 'reloadPlugins'], ['reload-skills', 'reloadSkills'], ['restart', 'restart']])
 
-export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--device <name>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
-       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--subagent <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
+export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [--running] [--device <name>] [--timeout <duration>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--json]
+       cmod sessions search <text> [--every-project] [--since 2d] [--running] [--timeout <duration>] [--metadata <name>.<key>=<json>]... [--project <folder>] [--session <id> [--subagent <id>] [--turn <id>] [--context <n>] [--agent]] [--limit <n>] [--before <session>:<id>] [--sessions] [--max-tokens <n>] [--json]
        cmod sessions read messages [<session>] [--subagent <id>] [--turn <id>] [--after <id>] [--last <n>] [--around <id> [-C <n>]] [--json]
        cmod sessions read turns [<session>] [--subagent <id>] [--context <n>] [--last <n>] [--json]
        cmod sessions read contexts [<session>] [--subagent <id>] [--json]
@@ -398,8 +398,9 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
     const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
-    const sessions = await ask<SessionData[]>(conversationMethods.sessions, { ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['device'] === undefined ? {} : { device: String(values['device']) }), ...metadataFilter('list') })
+    const { sessions, skipped } = await ask<{ readonly sessions: SessionData[]; readonly skipped: readonly Skipped[] }>(conversationMethods.sessions, { isReported: true, ...timeoutOf(values['timeout']), ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['device'] === undefined ? {} : { device: String(values['device']) }), ...metadataFilter('list') })
     print(sessions, () => sessions.map(sessionLine).join(''))
+    reportSkipped(skipped, values['timeout'], values['json'] === true)
     return 0
   }
   if (command === 'search' && rest.length === 1) {
@@ -408,9 +409,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const record: Readonly<Record<string, unknown>> = { ...flags(['task', 'turn']), ...(typeof values['session'] === 'string' ? { session: await resolved(values['session']) } : {}), ...(values['context'] === undefined ? {} : { context: countOf('--context', String(values['context'])) }), ...(values['agent'] === true ? { isAgent: true } : {}) }
     if (record['session'] === undefined && Object.keys(record).length > 0) throw new Error('cmod sessions search takes --task, --turn, --context, and --agent only with --session.')
     const limit = values['limit'] === undefined ? 50 : countOf('--limit', String(values['limit']))
-    const found = (await ask<SessionMessage[]>(conversationMethods.search, { text, ...sinceOf(values['since']), ...(values['every-project'] === true || values['all'] === true ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...metadataFilter('search'), ...(values['before'] === undefined ? {} : { before: cursorOf(String(values['before'])) }), ...record, limit }))
+    const { messages: searched, skipped } = await ask<{ readonly messages: SessionMessage[]; readonly skipped: readonly Skipped[] }>(conversationMethods.search, { text, isReported: true, ...timeoutOf(values['timeout']), ...sinceOf(values['since']), ...(values['every-project'] === true || values['all'] === true ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...metadataFilter('search'), ...(values['before'] === undefined ? {} : { before: cursorOf(String(values['before'])) }), ...record, limit })
+    const found = searched
       .filter((message) => !isSearchCall(message))
       .slice(0, limit)
+    reportSkipped(skipped, values['timeout'], values['json'] === true)
     const budget = values['max-tokens'] === undefined ? Number.POSITIVE_INFINITY : countOf('--max-tokens', String(values['max-tokens'])) * charsPerToken
     if (values['sessions'] === true) {
       const bySession = [...new Set(found.map((message) => message.session))].map((session) => {
@@ -939,6 +942,18 @@ const spanUnitMs = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800
 function spanOf(value: string): number | undefined {
   const span = /^(\d+)([smhdw])$/.exec(value)
   return span === null ? undefined : spanUnitMs[span[2] as keyof typeof spanUnitMs] * Number(span[1])
+}
+
+type Skipped = { readonly device: string; readonly reason: string }
+
+function timeoutOf(value: unknown): { readonly timeoutMs?: number } {
+  return value === undefined ? {} : { timeoutMs: durationOf('--timeout', String(value)) }
+}
+
+function reportSkipped(skipped: readonly Skipped[], timeout: unknown, isJson: boolean): void {
+  if (skipped.length === 0) return
+  if (isJson) process.stderr.write(`${JSON.stringify({ skipped })}\n`)
+  else for (const { device } of skipped) process.stderr.write(`cmod sessions: ${device} did not answer within ${String(timeout)}, so its sessions are left out.\n`)
 }
 
 function durationOf(flag: string, value: string): number {

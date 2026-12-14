@@ -1847,7 +1847,7 @@ type SessionsProvider = ReturnType<typeof sessionsProvider>
 
 const devboxProvider = () => sessionsProvider('devbox')
 
-function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false } = {}) {
+function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false, isSilent = false, isGone = false } = {}) {
   const started: unknown[] = []
   const listened: unknown[] = []
   const held = new Map<unknown, Set<string>>()
@@ -1867,7 +1867,11 @@ function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false
     },
     implementations: {
       [sessionsInterface]: {
-        sessions: () => (read.push('sessions'), [upgrade()]),
+        sessions: () => {
+          read.push('sessions')
+          if (isGone) throw new RpcError(rpcCodes.closed, `${name} closed the connection.`)
+          return isSilent ? new Promise<never>(() => undefined) : [upgrade()]
+        },
         session: (session: string) => {
           read.push(`session ${session}`)
           if (isBroken) throw new RpcError(rpcCodes.internal, `The conversation index on ${name} is locked.`)
@@ -1939,6 +1943,31 @@ test("a task started on another device starts through the sessions provider that
   expect(devbox.started).toEqual([{ session: 'test-session', task: { title: 'Upgrade the dependencies', prompt: 'Upgrade every dependency.', device: 'devbox' } }])
   expect(told).toMatchObject([{ type: 'taskEnd', task: { id: 'bg-devbox', closedAt: expect.any(String) } }])
   devbox.close()
+})
+
+test("a session list with timeoutMs answers this machine's sessions and leaves out a provider that does not answer in time, naming it", async () => {
+  const silent = sessionsProvider('devbox', { isSilent: true })
+  const here = [{ id: 'here-session', project: '/work/app', cwd: '/work/app', model: 'opus', startedAt: '', lastAt: '', isRunning: true }] as unknown as readonly SessionData[]
+  const opener = await connected(silent.serve(here), 'test-session')
+  const call = (input: object) => opener.served.answer({ to: 'cmod', method: conversationMethods.sessions, input, caller: 'demo' })
+
+  const answer = (await call({ timeoutMs: 50, isReported: true })) as { readonly value: { readonly sessions: readonly SessionData[]; readonly skipped: readonly unknown[] } }
+  const plain = (await call({ timeoutMs: 50 })) as { readonly value: readonly SessionData[] }
+
+  expect(answer.value.sessions.map((each) => String(each.id))).toContain('here-session')
+  expect(answer.value.skipped).toEqual([{ device: 'test-computer', reason: 'timeout' }])
+  expect(Array.isArray(plain.value)).toBe(true)
+  silent.close()
+})
+
+test('a session list skips an unreachable provider at once with no timeout given', async () => {
+  const gone = sessionsProvider('devbox', { isGone: true })
+  const opener = await connected(gone.serve(), 'test-session')
+
+  await opener.served.answer({ to: 'cmod', method: conversationMethods.sessions, input: {}, caller: 'demo' })
+
+  expect(gone.read.filter((each) => each === 'sessions')).toHaveLength(1)
+  gone.close()
 })
 
 test('a messages or turns request that carries the reader reaches cmod serve with options.reader', async () => {
@@ -2729,6 +2758,21 @@ test("sessions.start with the current session as its parent starts a session it 
 })
 
 const processStartedAt = '2026-12-07T10:00:00.000Z'
+
+test('a one-shot script that lists sessions leaves no listener in cmod serve, as kubectl get opens no watch', async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.serve.sessions = () => [{ id: SessionId.parse('here'), title: 'Deploy', project: '/work/app', cwd: '/work/app', model: 'test-model', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: processStartedAt, lastAt: processStartedAt, isRunning: false }]
+  const served = serveConversations({ claude: fake.claude, router: createRouter(), store: '/store', project: () => '/work/app', report: () => {}, clear: () => {}, keepsConnecting: false })
+
+  const answer = (await served.answer({ to: 'cmod', method: conversationMethods.sessions, input: {}, caller: 'sessions' })) as { readonly value: readonly SessionData[] }
+  await fake.settle()
+  const listening = ['cmod/Store', 'cmod/Providers', sessionsInterface].flatMap((name) => fake.serve.routing.interfaces.listeners(name, 'Change'))
+  await served.close()
+
+  expect({ listed: answer.value.map((each) => String(each.id)), listening: listening.length }).toEqual({ listed: ['here'], listening: 0 })
+})
 
 async function servedWithProcess(recorded: Partial<SessionData>, spawn: (argv: readonly string[]) => unknown = () => printed('[]')) {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
