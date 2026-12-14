@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { appendFile, chmod, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
@@ -106,6 +106,26 @@ test.concurrent('a cmod serve that gets SIGTERM writes that it exits because of 
   const { stopped } = await servedHome()
 
   expect((await stopped()).stderr).toMatch(/cmod serve: \S+ exits, because it got SIGTERM\n/)
+})
+
+test.concurrent('cmod serve profile makes the running cmod serve write a CPU profile to profiles/ in the cmod store once the time passes, keeps the other preferences, and writes no service', async () => {
+  const { home, stopped, waitForOutput } = await servedHome()
+  const store = join(home, '.local/share/cmod')
+  await writeFiles(home, { '.local/share/cmod/preferences.json': '{"roundsBarEnds":true}\n' })
+
+  const { exitCode, stdout } = await cmod(home, 'serve', 'profile', '0.02')
+  const preferences = JSON.parse(readFileSync(join(store, 'preferences.json'), 'utf8')) as { roundsBarEnds: boolean; profileServeUntil: string }
+  await waitForOutput('cmod serve: wrote a CPU profile to')
+  const names = readdirSync(join(store, 'profiles')).filter((name) => /^serve-.+\.txt$/.test(name))
+  const written = readFileSync(join(store, 'profiles', names[0] as string), 'utf8')
+
+  expect(exitCode).toBe(0)
+  expect(stdout).toBe(`cmod serve profiles until ${preferences.profileServeUntil} and writes profiles/serve-<start>.txt in the cmod store.\n`)
+  expect(preferences.roundsBarEnds).toBe(true)
+  expect(names).toHaveLength(1)
+  expect(written.length).toBeGreaterThan(0)
+  expect(existsSync(join(store, 'services'))).toBe(false)
+  expect((await stopped()).stderr).toMatch(/cmod serve: wrote a CPU profile to \S+profiles\/serve-\S+\.txt\n/)
 })
 
 test.concurrent('a cmod the launcher just installed tells cmod/Store that the plugins changed, so every older cmod watch and cmod serve reads the newest cmod', async () => {
@@ -248,7 +268,7 @@ test.concurrent('cmod serve lists a session Claude Code records as waiting with 
     { id: 'ended', status: undefined, waitingFor: undefined },
     { id: 'older', status: 'waiting', waitingFor: { dialog: 'permission prompt' } },
   ])
-  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '1' })
+  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String) })
   expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'running', waitingFor: undefined })
   expect(withoutExitLine(stderr)).toBe('')
 })
@@ -266,8 +286,8 @@ test.concurrent('cmod serve tells one title Change and no status Change when the
   const { stderr } = await stopped()
 
   expect(heardAll).toEqual([
-    { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: '1' },
-    { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: '2' },
+    { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: expect.any(String) },
+    { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String) },
   ])
   expect(withoutExitLine(stderr)).toBe('')
 })
@@ -665,7 +685,7 @@ test.concurrent('a cmod command that changes the set of mods tells every listene
   const told = await heard
   stop()
 
-  expect(told).toEqual({ id: 'store', payload: { part: 'plugins' }, cursor: '1' })
+  expect(told).toEqual({ id: 'store', payload: { part: 'plugins' }, cursor: expect.any(String) })
   expect(existsSync(join(home, '.local/share/cmod/plugins-changed'))).toBe(true)
 })
 

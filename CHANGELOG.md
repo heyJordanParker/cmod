@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.0] - 2026-12-14
+
+### Added
+
+- `cmod serve profile <minutes>` makes the running `cmod serve` write a CPU profile of itself to `profiles/serve-<start>.txt` in the cmod store once that time passes, through `profileServeUntil` in `preferences.json`, with no change to its service unit.
+
+### Fixed
+
+- A program's `connect().listen` with no `initial` now gets `onMissed`, then every event `cmod serve` still keeps, when `cmod serve` restarted or dropped the events after its cursor, because every event of every interface now takes its number from one counter that `events.json` in the cmod store keeps growing across restarts, where each interface's numbers restarted at 1 and a listener missed the new process's first events with no signal.
+- `cmod ui follow` says `missed` when `cmod serve` says it no longer holds the events after the cursor, instead of when two numbers in a row skip one, so its cursor's numbers now jump between events.
+
 ## [20.20.1] - 2026-12-14
 
 ### Changed

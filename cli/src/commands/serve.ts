@@ -1,3 +1,4 @@
+import { samplingProfilerStackTraces, startSamplingProfiler } from 'bun:jsc'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -12,7 +13,7 @@ import { placeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
-import { isNewerCmodInstalled, readSecret, storeSecret } from '../store.js'
+import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret } from '../store.js'
 import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
 import { webApp } from '../web.js'
 
@@ -24,6 +25,7 @@ export const summary = "Serve this computer's sessions to every session, script,
 
 export const help = `Usage: cmod serve
        cmod serve status [--json]
+       cmod serve profile <minutes>
 
 ${summary}
 
@@ -85,6 +87,12 @@ with the methods cmod/Sessions names, such as:
 
 cmod serve status prints each address cmod serve answers at, and the token.
 
+cmod serve profile <minutes> sets profileServeUntil in preferences.json in the
+cmod store to that many minutes from now and tells cmod/Store. The running cmod
+serve then samples its own CPU until that time and writes the samples to
+profiles/serve-<start>.txt in the cmod store, so its service unit stays as it
+is. A cmod serve that exits before that time writes no profile.
+
 At its start it also places cmod's Herdr mod, which draws every session's
 widgets, views, and pages in Herdr over that WebSocket, in mods/cmod of Herdr's
 home: $HERDR_APP_HOME, else $XDG_CONFIG_HOME/herdr-app, else
@@ -99,8 +107,22 @@ serve runs the same server, for a session whose cmod plugin is older.`
 
 export async function run(argv: string[]): Promise<number> {
   if (argv[0] === 'status') return printStatus(argv.slice(1))
-  if (argv.length > 0) throw new Error(`cmod serve takes no arguments but status.\n\n${help}`)
+  if (argv[0] === 'profile') return profileServe(argv.slice(1))
+  if (argv.length > 0) throw new Error(`cmod serve takes no arguments but status and profile.\n\n${help}`)
   return serve()
+}
+
+async function profileServe(argv: readonly string[]): Promise<number> {
+  const minutes = Number(argv[0])
+  if (argv.length !== 1 || !Number.isFinite(minutes) || minutes <= 0) throw new Error(`cmod serve profile takes the minutes to profile for, such as 10, not ${argv.join(' ')}.`)
+  const path = preferencesPath(storeFolder(process.env))
+  const saved = await readJson(path)
+  parsePreferences(saved, path)
+  const until = new Date(Date.now() + minutes * 60_000).toISOString()
+  await writeAtomically(path, `${JSON.stringify({ ...(isObject(saved) ? saved : {}), profileServeUntil: until }, null, 2)}\n`)
+  await markStoreChanged('preferences')
+  process.stdout.write(`cmod serve profiles until ${until} and writes profiles/serve-<start>.txt in the cmod store.\n`)
+  return 0
 }
 
 const tokenKey = 'serveToken'
@@ -209,12 +231,33 @@ export async function serve(): Promise<number> {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
   const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
   let page: number | undefined
+  const profile: { startedAt: string | undefined; timer?: Timer } = { startedAt: undefined }
+  const writeProfile = async (startedAt: string) => {
+    const path = join(store, 'profiles', `serve-${startedAt.replaceAll(':', '-')}.txt`)
+    await writeAtomically(path, JSON.stringify(samplingProfilerStackTraces()))
+    process.stderr.write(`cmod serve: wrote a CPU profile to ${path}\n`)
+  }
+  const keepProfile = (until: string | undefined) => {
+    const untilMs = until === undefined ? 0 : Date.parse(until)
+    if (untilMs <= Date.now()) return
+    if (profile.startedAt === undefined) {
+      profile.startedAt = new Date().toISOString()
+      startSamplingProfiler()
+    }
+    const startedAt = profile.startedAt
+    clearTimeout(profile.timer)
+    profile.timer = setTimeout(() => {
+      profile.startedAt = undefined
+      writeProfile(startedAt).catch((error: unknown) => report('wrote no CPU profile', error))
+    }, untilMs - Date.now())
+  }
   let checking = Promise.resolve()
   const check = () =>
     void (checking = checking.then(async () => {
       if (ending.signal.aborted) return
       if (await isNewerCmodInstalled()) return ending.abort('a newer cmod is installed')
       const preferences = parsePreferences(await readJson(preferencesPath(store)), preferencesPath(store))
+      keepProfile(preferences.profileServeUntil)
       const isApiWanted = preferences.servesApi && preferences.servesTailnet
       if (isApiWanted && !served.isApiOn) {
         api = await serveOnTailnet(await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })), 'cmod', apiProgram, `127.0.0.1:${new URL(apps.url).port}`)
@@ -259,6 +302,7 @@ export async function serve(): Promise<number> {
   } finally {
     await sessions.closeBoard().catch((error: unknown) => report('stopped the Board\'s schedules', error))
     stopParentCheck()
+    clearTimeout(profile.timer)
     clearInterval(workLog)
     sessions.interfaces.closed(own)
     await web.stop()

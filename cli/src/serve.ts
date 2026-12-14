@@ -3,7 +3,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -364,6 +364,17 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     return sessionsData([...unindexed, ...listed], here, visits, records, told)
   }
   const routing = routeSessions({
+    cursors: {
+      read: async () => {
+        const saved = await readJson(eventsPath(storeFolder(process.env))).catch((error: unknown) => {
+          report('read no event cursor, so a listener from before this start may miss events without being told', error, 'warning')
+          return undefined
+        })
+        return isObject(saved) && typeof saved['ceiling'] === 'number' ? saved['ceiling'] : undefined
+      },
+      write: (ceiling) =>
+        writeAtomically(eventsPath(storeFolder(process.env)), `${JSON.stringify({ ceiling })}\n`).catch((error: unknown) => report('kept no event cursor, so the next start may give an event number again', error, 'warning')),
+    },
     board: board.implementation,
     onFilesWatched: () => filesWatch.look(),
     onProvidersChange: (name) => {

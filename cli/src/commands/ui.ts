@@ -1,7 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { isObject, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
-import { listenMethod, methodName, onMethod, uiEvents, uiInterface, uiParts, type Heard, type Listening } from '@cmodjs/core/src/runtime/interfaces.js'
+import { listenMethod, methodName, missedMethod, onMethod, uiEvents, uiInterface, uiParts, type Heard, type Listening } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
 import { surfaces, type Surface } from '@cmodjs/core/src/session/session.js'
 import { areas, type Area } from '@cmodjs/core/src/ui/areas.js'
@@ -106,19 +106,22 @@ async function follow(sessions: readonly string[], after: string | undefined): P
     wake = resolve
   })
   const handle: RpcHandler = (method, params) => {
+    if (method === missedMethod) {
+      missed = true
+      wake()
+      return null
+    }
     if (method !== onMethod) throw new RpcError(rpcCodes.methodNotFound, `cmod ui answers no ${method}.`)
     const { id: event, payload, cursor } = params as Heard
-    const at = Number(cursor)
-    const before = last.get(event) ?? 0
-    if (at !== before + 1) missed = true
-    last.set(event, Math.max(before, at))
+    last.set(event, Math.max(last.get(event) ?? 0, Number(cursor)))
     const told = isObject(payload) ? payload : {}
     if (sessions.length === 0 || sessions.includes(String(told['session']))) heard.push({ event, ...told })
     if (heard.length > 0 || missed) wake()
     return null
   }
   return withServe('ui', async (client) => {
-    for (const event of uiEvents) await client.request(listenMethod, { id: event, interface: uiInterface, event, kind: 'on', after: String(last.get(event)) } satisfies Listening)
+    const newest = Math.max(...last.values())
+    for (const event of uiEvents) await client.request(listenMethod, { id: event, interface: uiInterface, event, kind: 'on', after: String(Math.max(last.get(event) ?? 0, newest)) } satisfies Listening)
     if (!missed && heard.length === 0) await within(woken, followMs)
     return { cursor: [started, ...last.values()].join(':'), events: missed ? [] : heard, missed }
   }, handle)

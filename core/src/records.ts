@@ -409,18 +409,23 @@ export function preferencesPath(store: string): string {
   return `${store}/preferences.json`
 }
 
+export function eventsPath(store: string): string {
+  return `${store}/events.json`
+}
+
 export function devicePath(store: string): string {
   return `${store}/device.json`
 }
 
-export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesWebUi: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean }
+export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesWebUi: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean; readonly profileServeUntil?: string }
 
 const preferenceKeys = ['showsInstalledModErrors', 'servesWebUi', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
 
 export function parsePreferences(value: unknown, path: string): Preferences {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== 'boolean'))) throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`)
   const saved = isObject(value) ? value : {}
-  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesWebUi: saved['servesWebUi'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true }
+  const until = saved['profileServeUntil']
+  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesWebUi: saved['servesWebUi'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true, ...(typeof until === 'string' && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {}) }
 }
 
 export function tailnetFolder(store: string, mod: string): string {
@@ -564,7 +569,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.20.1'
+export const coreVersion = '20.21.0'
 
 export const oldestCmodVersion = '20.13.0'
 

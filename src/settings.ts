@@ -412,7 +412,7 @@ export function settings<State extends SettingsState>(mod: Mod<State>) {
 
     const preferences = () =>
       Object.entries(preferenceTitles).map(([key, title]) => {
-        const isOn = mod.state.memory.preferences[key as keyof Preferences]
+        const isOn = mod.state.memory.preferences[key as Exclude<keyof Preferences, 'profileServeUntil'>]
         const turn = async () => {
           await writePreference(mod, key as keyof Preferences, !isOn)
           return undefined

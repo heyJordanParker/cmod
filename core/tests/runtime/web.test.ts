@@ -246,6 +246,12 @@ test('web apps are on the tailnet unless the person turned servesTailnet off', (
   expect(() => parsePreferences({ servesTailnet: 'no' }, 'preferences.json')).toThrow("preferences.json is not a map of cmod's preferences to true or false.")
 })
 
+test('profileServeUntil stays only when it is a string Date.parse reads', () => {
+  expect(parsePreferences({ profileServeUntil: '2026-12-14T16:00:00.000Z' }, 'p').profileServeUntil).toBe('2026-12-14T16:00:00.000Z')
+  expect(parsePreferences({ profileServeUntil: 3 }, 'p').profileServeUntil).toBeUndefined()
+  expect(parsePreferences({ profileServeUntil: 'soon' }, 'p').profileServeUntil).toBeUndefined()
+})
+
 test("a link opens in the person's BROWSER without waiting for it to close, as a desktop browser stays open", () => {
   expect(browserCommand({ os: 'darwin', browser: '/Applications/Helium.app/Contents/MacOS/Helium' }, 'https://claudemodmanager.com')).toEqual(['sh', '-c', '"$0" "$1" >/dev/null 2>&1 &', '/Applications/Helium.app/Contents/MacOS/Helium', 'https://claudemodmanager.com'])
   expect(browserCommand({ os: 'darwin' }, 'https://claudemodmanager.com')).toEqual(['open', 'https://claudemodmanager.com'])

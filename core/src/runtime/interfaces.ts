@@ -263,6 +263,13 @@ export type InterfaceServer = {
 
 const keptEvents = 500
 
+const cursorBlock = 10_000
+
+export type CursorStore = {
+  read(): Promise<number | undefined>
+  write(ceiling: number): Promise<void>
+}
+
 export function interfaceServer({
   implementations,
   onListen,
@@ -271,6 +278,7 @@ export function interfaceServer({
   hears = () => true,
   onCall = () => undefined,
   initialOf = async () => [],
+  cursors,
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
@@ -279,13 +287,39 @@ export function interfaceServer({
   readonly hears?: (listening: Listening, payload: unknown) => boolean
   readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => void
   readonly initialOf?: (listening: Listening) => Promise<readonly Initial[]>
+  readonly cursors?: CursorStore
 }): InterfaceServer {
   type Kept = { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }
   const held = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Listening>>()
-  const recent = new Map<string, { cursor: number; readonly kept: Kept[] }>()
+  const recent = new Map<string, { cursor: number; dropped: number; readonly kept: Kept[] }>()
   const syncing = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Kept[]>>()
   const epoch = globalThis.crypto.randomUUID().slice(0, 8)
   const cursorOf = (listening: Pick<Listening, 'initial'>, count: number) => (listening.initial === undefined ? String(count) : `${epoch}:${count}`)
+  const queued: (() => void)[] = []
+  let start = 0
+  let counter = 0
+  let ceiling = Number.POSITIVE_INFINITY
+  let isBlocked = cursors !== undefined
+  const flush = async () => {
+    while (queued.length > 0) {
+      if (counter >= ceiling) {
+        const next = ceiling + cursorBlock
+        await cursors?.write(next)
+        ceiling = next
+      }
+      queued.shift()?.()
+    }
+    isBlocked = false
+  }
+  let flushing: Promise<void> =
+    cursors === undefined
+      ? Promise.resolve()
+      : (async () => {
+          start = counter = (await cursors.read()) ?? 0
+          await cursors.write(counter + cursorBlock)
+          ceiling = counter + cursorBlock
+          await flush()
+        })()
 
   const keyOf = (name: string, event: string) => `${name}\n${event}`
 
@@ -313,8 +347,7 @@ export function interfaceServer({
 
   const isKept = (listening: Listening, count: number) => {
     const log = recent.get(keyOf(listening.interface, listening.event))
-    const latest = log?.cursor ?? 0
-    return count <= latest && count >= (log?.kept[0]?.cursor ?? latest + 1) - 1
+    return count <= (log?.cursor ?? 0) && count >= (log?.dropped ?? 0)
   }
 
   const sync = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => {
@@ -339,7 +372,10 @@ export function interfaceServer({
     if (listening.kind !== 'on') return
     const position = positionOf(listening.after)
     if (listening.initial === undefined) {
-      if (typeof position === 'object') replay(connection, listening, position.count)
+      if (typeof position !== 'object') return
+      const isGone = position.count <= start || position.count < (recent.get(keyOf(listening.interface, listening.event))?.dropped ?? 0)
+      if (isGone) connection.notify(missedMethod, { id: listening.id })
+      replay(connection, listening, isGone ? -1 : position.count)
       return
     }
     if (typeof position === 'object' && position.isOwn && isKept(listening, position.count)) {
@@ -356,6 +392,7 @@ export function interfaceServer({
       onCall(connection, method, params)
       if (method === listenMethod) {
         const listening = listeningOf(params)
+        await flushing
         await onListen?.(connection, listening)
         const list = held.get(connection) ?? new Map<string, Listening>()
         const isRepeat = list.has(listening.id)
@@ -379,18 +416,27 @@ export function interfaceServer({
       return (run as (...args: unknown[]) => unknown)(...argumentsOf(run, params, signal))
     },
     emit(name, event, payload, args = []) {
-      const key = keyOf(name, event)
-      const log = recent.get(key) ?? { cursor: 0, kept: [] }
-      log.cursor += 1
-      const kept = { cursor: log.cursor, args, payload }
-      log.kept.push(kept)
-      if (log.kept.length > keptEvents) log.kept.shift()
-      recent.set(key, log)
-      for (const listening of server.listeners(name, event)) {
-        if (!isHeard(listening, args, payload)) continue
-        const buffered = syncing.get(listening.connection)?.get(listening.id)
-        if (buffered === undefined) listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) } satisfies Heard)
-        else buffered.push(kept)
+      const give = () => {
+        const key = keyOf(name, event)
+        const log = recent.get(key) ?? { cursor: 0, dropped: 0, kept: [] }
+        counter += 1
+        log.cursor = counter
+        const kept = { cursor: log.cursor, args, payload }
+        log.kept.push(kept)
+        if (log.kept.length > keptEvents) log.dropped = log.kept.shift()?.cursor ?? log.dropped
+        recent.set(key, log)
+        for (const listening of server.listeners(name, event)) {
+          if (!isHeard(listening, args, payload)) continue
+          const buffered = syncing.get(listening.connection)?.get(listening.id)
+          if (buffered === undefined) listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) } satisfies Heard)
+          else buffered.push(kept)
+        }
+      }
+      if (!isBlocked && counter < ceiling) return give()
+      queued.push(give)
+      if (!isBlocked) {
+        isBlocked = true
+        flushing = flush()
       }
     },
     listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
@@ -659,6 +705,7 @@ export function routeSessions({
   board,
   onProvidersChange = () => undefined,
   onFilesWatched = () => undefined,
+  cursors,
 }: {
   readonly computer: SessionComputer
   readonly device: () => Promise<Pick<Device, 'id' | 'name'>>
@@ -672,6 +719,7 @@ export function routeSessions({
   readonly board?: Implementation
   readonly onProvidersChange?: (name: string) => void
   readonly onFilesWatched?: () => void | Promise<void>
+  readonly cursors?: CursorStore
 }): SessionRouting {
   type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
@@ -1843,6 +1891,7 @@ export function routeSessions({
     return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
   }
   const interfaces = interfaceServer({
+    ...(cursors === undefined ? {} : { cursors }),
     onCall: (connection, method, params) => {
       const last = Array.isArray(params) ? params.at(-1) : undefined
       const asking = isObject(last) && typeof last['asking'] === 'string' ? ` (${last['asking']})` : ''

@@ -497,8 +497,11 @@ With `--development <session>`, which a program job passes in a session `cmod se
 ```text
 cmod serve
 cmod serve status [--json]
+cmod serve profile <minutes>
 cmod web serve
 ```
+
+`cmod serve profile <minutes>` sets `profileServeUntil` in `preferences.json` to that many minutes from now, and the running `cmod serve` samples its own CPU until then and writes `profiles/serve-<start>.txt` in the cmod store, leaving its service unit as it is.
 
 Serves this computer's sessions to every session, script, and browser on it. The cmod plugin runs it as a service of the computer, `com.claudemodmanager.cmod.cmod`, of launchd's `Interactive` class on macOS, because every session waits on it ([cmod program](#cmod-program)). It listens on `serve.sock` in the cmod store, which only the person can open, and prints `unix:<socket>` once it listens. `cmod web serve` runs the same server, for a session whose cmod plugin is from before 7.0.0.
 

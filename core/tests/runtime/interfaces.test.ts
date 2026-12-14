@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -3819,8 +3819,18 @@ test("another provider's Change for a session it no longer holds reaches each li
   expect(relayed).toEqual({ heard: [[{ session: 'devbox-1', part: 'running' }], [{ session: 'devbox-1', part: 'running' }]], computerReads: 0, providerReads: 1, reported: [] })
 })
 
-function listenedServer(initial: () => Promise<readonly Initial[]> = async () => []) {
-  const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial() })
+function memoryCursors(): CursorStore {
+  let ceiling: number | undefined
+  return {
+    read: async () => ceiling,
+    write: async (next) => {
+      ceiling = next
+    },
+  }
+}
+
+function listenedServer(initial: () => Promise<readonly Initial[]> = async () => [], cursors?: CursorStore) {
+  const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial(), ...(cursors === undefined ? {} : { cursors }) })
   const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown }[] = []
   const connection = { request: async <Result>() => null as Result, notify: (method: string, params?: unknown) => void told.push({ method, ...(params as { readonly id: unknown }) }) }
   const listen = (params: Readonly<Record<string, unknown>>) => server.handler(connection)(listenMethod, { interface: 'demo/Echo', event: 'Change', kind: 'on', ...params }, new AbortController().signal)
@@ -3898,6 +3908,62 @@ test("a released client's bare cursor replays the kept Changes after it as befor
     { method: onMethod, id: 'released', payload: { text: 'change 4' }, cursor: '4' },
     { method: onMethod, id: 'released', payload: { text: 'change 5' }, cursor: '5' },
   ])
+})
+
+test('no number is given twice: a cmod serve that starts on the store an earlier one used after 20,000 events numbers its first event above the earlier one\'s last, and a listener at that last cursor hears missed and the new event', async () => {
+  const cursors = memoryCursors()
+  const earlier = listenedServer(undefined, cursors)
+  await earlier.listen({ id: 'a' })
+  earlier.emit(20_000)
+  await earlier.listen({ id: 'settled' })
+  const last = Number(earlier.told.filter(({ id }) => id === 'a').at(-1)?.cursor)
+
+  const later = listenedServer(undefined, cursors)
+  await later.listen({ id: 'first' })
+  later.server.emit('demo/Echo', 'Change', { text: 'later' })
+  await later.listen({ id: 'resumed', after: String(last) })
+
+  const first = Number(later.told.find(({ id }) => id === 'first')?.cursor)
+  expect(last).toBe(20_000)
+  expect(first).toBeGreaterThan(last)
+  expect(later.told.filter(({ id }) => id === 'resumed')).toEqual([
+    { method: missedMethod, id: 'resumed' },
+    { method: onMethod, id: 'resumed', payload: { text: 'later' }, cursor: String(first) },
+  ])
+})
+
+test('a listener without initial that resumes on a restarted cmod serve with the earlier one\'s cursor hears missed and the new cmod serve\'s event', async () => {
+  const cursors = memoryCursors()
+  const earlier = listenedServer(undefined, cursors)
+  await earlier.listen({ id: 'client' })
+  earlier.emit(1)
+  await earlier.listen({ id: 'settled' })
+  const cursor = earlier.told.find(({ id }) => id === 'client')?.cursor
+
+  const later = listenedServer(undefined, cursors)
+  later.server.emit('demo/Echo', 'Change', { text: 'after restart' })
+  await later.listen({ id: 'client', after: cursor })
+
+  expect(later.told).toEqual([
+    { method: missedMethod, id: 'client' },
+    { method: onMethod, id: 'client', payload: { text: 'after restart' }, cursor: expect.stringMatching(/^\d+$/) },
+  ])
+  expect(Number(later.told[1]?.cursor)).toBeGreaterThan(Number(cursor))
+})
+
+test('a listener without initial whose bare cursor is older than the 500 kept Changes hears missed and every kept Change, and one inside the window hears no missed', async () => {
+  const { told, listen, emit } = listenedServer()
+  emit(600)
+
+  await listen({ id: 'behind', after: '1' })
+  await listen({ id: 'inside', after: '300' })
+
+  const behind = told.filter(({ id }) => id === 'behind')
+  expect(behind[0]).toEqual({ method: missedMethod, id: 'behind' })
+  expect(behind.slice(1).map(({ cursor }) => cursor)).toEqual(Array.from({ length: 500 }, (_, index) => String(101 + index)))
+  const inside = told.filter(({ id }) => id === 'inside')
+  expect(inside.map(({ method }) => method)).toEqual(Array(300).fill(onMethod))
+  expect(inside[0]?.cursor).toBe('301')
 })
 
 test("a listener without initial hears none of another listener's initial set, and both hear the next Change", async () => {
