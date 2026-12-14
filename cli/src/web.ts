@@ -144,7 +144,8 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     return tailnetName !== '' && host.replace(/:\d+$/, '') === tailnetName && request.headers.get('tailscale-user-login') === tailnetLogin
   }
 
-  const app: Pick<Peer, 'request' | 'notify'> = {
+  const app: Pick<Peer, 'request' | 'notify'> & { readonly name: string } = {
+    name: 'browser app',
     request: () => Promise.reject(new Error('cmod web asks no listener of cmod serve.')),
     notify(method, params) {
       if (method !== onMethod) return

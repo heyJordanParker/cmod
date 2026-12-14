@@ -1,7 +1,7 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
-import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath, serveSocketPath } from '../node_modules/@cmodjs/core/records.js'
+import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
 import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
@@ -12,7 +12,7 @@ import { MissingMachineId } from '../node_modules/@cmodjs/core/runtime/device.js
 import { deviceNote } from '../node_modules/@cmodjs/core/session/context/turn/device.js'
 import { startedMetadata, type SessionData } from '../node_modules/@cmodjs/core/session/conversation.js'
 import { failedMethod, type LoggedFailure } from '../node_modules/@cmodjs/core/runtime/toaster.js'
-import { cmodError, cmodStore, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
+import { cmodError, isHeld, runCmod } from '../node_modules/@cmodjs/core/runtime/programs.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
 import { formatExit } from '../node_modules/@cmodjs/core/utils/text.js'
 import { sessionKeyOf } from '../node_modules/@cmodjs/core/runtime/state.js'
@@ -195,7 +195,7 @@ export const cmodPlugin = defineMod({
       })
     })
 
-    const server = mod.use(program({ command: ['cmod', 'serve'], isService: true, processType: 'Interactive', socket: serveSocketPath(await cmodStore(claude)) }))
+    const server = mod.use(program({ command: ['cmod', 'serve'], isService: true, processType: 'Interactive' }))
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error: unknown) => report({ id: 'serve', message: 'cmod serve did not start, so this session reaches no other session', error })))
     const web = webUi(mod, server)
     const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown), web.openInBrowser)

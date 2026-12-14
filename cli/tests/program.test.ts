@@ -552,6 +552,19 @@ test.concurrent('a service with a socket writes Sockets into its launchd plist a
   expect([existsSync(unitOf(home, 'demo')), existsSync(socketUnit)]).toEqual([false, false])
 })
 
+test.concurrent("cmod serve's service holds serve.sock even when the session that writes it, on an older cmod plugin, passes no --socket", async () => {
+  const home = await temporaryHome()
+  await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
+  const socket = join(home, '.local/share/cmod/serve.sock')
+  const unit = isMac ? join(home, 'Library/LaunchAgents/com.claudemodmanager.cmod.cmod.plist') : join(home, '.config/systemd/user/com.claudemodmanager.cmod.cmod.service')
+
+  expect((await cmod(home, 'program', 'cmod', '--service', '--', 'cmod', 'serve')).exitCode).toBe(0)
+  const written = readFileSync(isMac ? unit : unit.replace(/\.service$/, '.socket'), 'utf8')
+  expect((await cmod(home, 'program', 'cmod', '--remove-service', '--', 'cmod')).exitCode).toBe(0)
+
+  expect(written).toContain(isMac ? `<string>${socket}</string>` : `ListenStream=${socket}`)
+})
+
 test.concurrent('a holder whose socket path no longer names its socket starts cmod serve on its own socket, logs why, and calls are answered', async () => {
   const home = await temporaryHome()
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })

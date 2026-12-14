@@ -3343,15 +3343,18 @@ test("two connections' before listeners on another device's provider stay two li
   await devices.close()
 })
 
-test("cmod serve counts each call by its caller and method, and starts the count again each time it answers", async () => {
+test("cmod serve counts each call by its caller and method, the browser app's own calls by name, and starts the count again each time it answers", async () => {
   const { serve, fetch } = servedComputer()
   const client = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
   await client.client.request('cmod/Sessions.sessions', [{}])
   await client.client.request('cmod/Sessions.sessions', [{}])
+  const browser = { name: 'browser app', request: () => Promise.reject(new Error('The test asks nothing.')), notify: () => undefined }
+  await serve.interfaces.handler(browser)('cmod/Sessions.sessions', [{}], new AbortController().signal)
 
   const counted = serve.callWork()
 
   expect(counted.find(({ key }) => key === 'client cmod/Sessions.sessions')?.count).toBe(2)
+  expect(counted.find(({ key }) => key === 'browser app cmod/Sessions.sessions')?.count).toBe(1)
   expect(serve.callWork()).toEqual([])
   await client.client.close()
   serve.close()

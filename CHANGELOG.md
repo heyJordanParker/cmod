@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.14] - 2026-12-14
+
+### Fixed
+
+- `cmod serve`'s service keeps `serve.sock` held whichever session writes it. A session still on an older cmod plugin wrote the service without its socket, and a newer one wrote it back, so each start of a session restarted `cmod serve`.
+- `cmod serve`'s work log names the browser app's own calls as `browser app`, where 20.18.13 left them out.
+
 ## [20.18.13] - 2026-12-14
 
 ### Changed

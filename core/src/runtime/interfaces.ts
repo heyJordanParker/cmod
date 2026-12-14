@@ -260,12 +260,14 @@ export function interfaceServer({
   onHeld = () => undefined,
   extraMethod,
   hears = () => true,
+  onCall = () => undefined,
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
   readonly onListen?: (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening) => void | Promise<void>
   readonly onHeld?: (listening: Listening) => void | Promise<void>
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening, payload: unknown) => boolean
+  readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string) => void
 }): InterfaceServer {
   const held = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Listening>>()
   const recent = new Map<string, { cursor: number; readonly kept: { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }[] }>()
@@ -290,6 +292,7 @@ export function interfaceServer({
 
   const server: InterfaceServer = {
     handler: (connection) => async (method, params, signal) => {
+      onCall(connection, method)
       if (method === listenMethod) {
         const listening = listeningOf(params)
         await onListen?.(connection, listening)
@@ -1753,7 +1756,19 @@ export function routeSessions({
           },
         }
 
+  const calls = new Map<string, number>()
+  const callingOf = (connection: Pick<Peer, 'request' | 'notify'>) => {
+    const session = registrations.get(connection)?.session
+    if (session !== undefined) return `session ${session.slice(0, 8)}`
+    if ('name' in connection && typeof connection.name === 'string') return connection.name
+    const provider = providers.providerOn(connection as RpcConnection)
+    return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
+  }
   const interfaces = interfaceServer({
+    onCall: (connection, method) => {
+      const key = `${callingOf(connection)} ${method}`
+      calls.set(key, (calls.get(key) ?? 0) + 1)
+    },
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
     onHeld: (listening) => (listening.interface === filesInterface ? onFilesWatched() : undefined),
@@ -1882,22 +1897,10 @@ export function routeSessions({
 
   const providers = routeProviders({ isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
-  const calls = new Map<string, number>()
-  const callingOf = (connection: RpcConnection) => {
-    const session = registrations.get(connection)?.session
-    if (session !== undefined) return `session ${session.slice(0, 8)}`
-    const provider = providers.providerOn(connection)
-    return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
-  }
   const routes = rpcRoutes({
     handle: (connection) => {
       const own = interfaces.handler(connection)
-      return (method, params, signal) => {
-        const caller = callingOf(connection)
-        const key = `${caller} ${method}`
-        calls.set(key, (calls.get(key) ?? 0) + 1)
-        return providers.handler(connection, method, params, signal) ?? own(method, params, signal)
-      }
+      return (method, params, signal) => providers.handler(connection, method, params, signal) ?? own(method, params, signal)
     },
     onClose: (connection) => {
       forget(connection)

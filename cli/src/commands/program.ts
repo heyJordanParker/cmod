@@ -120,7 +120,9 @@ Linux, and gives it to its copy as file descriptor 3 with LISTEN_FDS=1 and
 LISTEN_PID, its own pid, so a call made while the copy restarts waits in the
 socket's backlog and the next copy answers it. When the path is gone or names
 another socket, the holder starts its copy without the socket and writes a
-warning to the Log, and the copy binds as it did before.
+warning to the Log, and the copy binds as it did before. The service of cmod
+serve holds serve.sock whether or not --socket is given, so a session that
+still runs an older cmod plugin never writes the socket out of the service.
 
 With --process-type, which a session passes for a program job with
 processType, the launchd agent carries that ProcessType: Interactive runs the
@@ -175,7 +177,8 @@ export async function run(argv: string[]): Promise<number> {
   if (processType !== undefined && !values.service) throw new Error('cmod program --process-type names the launchd class of a service, so it goes with --service.')
   const development = values.development
   if (development !== undefined && values.service) throw new Error('cmod program --development runs a copy for one session, so it takes no --service.')
-  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(values.socket === undefined ? [] : ['--socket', values.socket]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
+  const socket = values.socket ?? (values.service && mod === 'cmod' && executable === 'cmod' && args.join(' ') === 'serve' ? serveSocketPath(storeFolder(process.env)) : undefined)
+  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(socket === undefined ? [] : ['--socket', socket]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
@@ -190,7 +193,7 @@ export async function run(argv: string[]): Promise<number> {
   await mkdir(dirname(file), { recursive: true })
   if (values.service) {
     const lock = await takeLock(modLock(mod))
-    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, values.socket).finally(() => lock[Symbol.asyncDispose]())
+    const service = await startService(mod, [executable, ...args], values.env, holderFlags, processType as ProcessType | undefined, socket).finally(() => lock[Symbol.asyncDispose]())
     if (service !== undefined) {
       process.stdout.write('held\n')
       return 0
@@ -202,7 +205,7 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   const isNoWait = values['no-wait'] || values.service
-  const tellsGone = values.socket === serveSocketPath(storeFolder(process.env)) ? () => Promise.resolve() : tellPrograms
+  const tellsGone = socket === serveSocketPath(storeFolder(process.env)) ? () => Promise.resolve() : tellPrograms
   const ending = new AbortController()
   let wake = () => undefined as void
   const end = () => {
@@ -218,7 +221,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket: values.socket, tellsGone, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket, tellsGone, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tellsGone({ mod, program: basename(executable) })
