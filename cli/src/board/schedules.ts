@@ -92,7 +92,10 @@ export function scheduleIdOf(holder: Holder, index: number) {
 export type Scheduler = ReturnType<typeof createScheduler>
 
 export function createScheduler(options: SchedulerOptions) {
-  const { store, board, now, after, authorOf } = options
+  const { store, board, now, authorOf } = options
+  let isClosed = false
+  const running = new Set<Promise<void>>()
+  const after = (ms: number, run: () => unknown) => options.after(ms, () => (isClosed ? undefined : run()))
   const schedules = new Map<string, Schedule>()
   const crons = new Map<string, Cron>()
   const counts = new Map<string, number>()
@@ -208,7 +211,17 @@ export function createScheduler(options: SchedulerOptions) {
     return { text, exit: result.exit, log }
   }
 
-  const fire = async (schedule: Schedule) => {
+  const fire = async (schedule: Schedule): Promise<void> => {
+    const run = fireOnce(schedule)
+    running.add(run)
+    try {
+      await run
+    } finally {
+      running.delete(run)
+    }
+  }
+
+  const fireOnce = async (schedule: Schedule) => {
     if (schedules.get(schedule.id) !== schedule || firing.has(schedule.id)) return
     firing.add(schedule.id)
     try {
@@ -273,6 +286,11 @@ export function createScheduler(options: SchedulerOptions) {
   }
 
   return {
+    async close(): Promise<void> {
+      isClosed = true
+      await Promise.allSettled(running)
+    },
+
     async open(): Promise<void> {
       await load({ kind: 'device', device: board.deviceKey }, join(store, 'board', 'schedules.jsonl'))
       for (const file of await listLineFiles(join(store, 'sessions'))) {

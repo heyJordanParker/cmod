@@ -42,7 +42,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly heard: (device?: string) => void }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly heard: (device?: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -525,6 +525,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
       wakeWaiters()
     },
     openSession,
+    close: async () => {
+      await opened
+      await scheduler.close()
+    },
   }
 }
 

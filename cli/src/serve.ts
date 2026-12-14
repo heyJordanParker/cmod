@@ -36,7 +36,7 @@ import { observe } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void }
+export type SessionServer = SessionRouting & { visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -842,6 +842,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     startAdapters: () => {
       for (const adapter of adapters) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
     },
+    closeBoard: () => board.close(),
     close: () => {
       isClosed = true
       updating.abort()

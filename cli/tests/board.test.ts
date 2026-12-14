@@ -356,6 +356,23 @@ test('a schedule keeps its sends across a restart, and sends once for the slot i
   expect(await repliesOf(again.board, root.id)).toEqual(['tick'])
 })
 
+test('a schedule that comes due while cmod serve shuts down sends nothing there, and the next cmod serve sends it and wakes the session once', async () => {
+  const clock = fakeClock()
+  const lost: Wake[] = []
+  let isClosing = false
+  const first = await boardOn({ clock, sessions: { wake: async (wake) => void (isClosing ? lost.push(wake) : first.wakes.push(wake)) } })
+  const root = await first.board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  await first.board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+
+  isClosing = true
+  await first.served.close()
+  await clock.advance(30 * 60_000)
+  const again = await boardOn({ store: first.store, clock })
+  await clock.advance(0)
+
+  expect({ lost: lost.length, replies: await repliesOf(again.board, root.id), woken: again.wakes.map((wake) => wake.session) }).toEqual({ lost: 0, replies: ['tick'], woken: [lead] })
+})
+
 test("a session's schedule waits while it is unknown whether this computer holds the session, and sends here again once the session comes back", async () => {
   const clock = fakeClock()
   let held: boolean | 'unknown' = true
