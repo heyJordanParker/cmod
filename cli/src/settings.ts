@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { userInfo } from 'node:os'
@@ -24,9 +24,15 @@ export function keybindingsPath(): string {
   return join(configRoot(), 'keybindings.json')
 }
 
+function realOf(path: string): string {
+  if (existsSync(path)) return realpathSync(path)
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true) return realOf(resolve(dirname(path), readlinkSync(path)))
+  const folder = dirname(path)
+  return folder === path ? path : join(realOf(folder), basename(path))
+}
+
 export function isAccountsOwn(path: string): boolean {
-  const real = (each: string): string => (existsSync(each) ? realpathSync(each) : join(existsSync(dirname(each)) ? realpathSync(dirname(each)) : dirname(each), basename(each)))
-  return real(path) === real(join(userInfo().homedir, '.claude', basename(path)))
+  return realOf(path) === realOf(join(userInfo().homedir, '.claude', basename(path)))
 }
 
 export function configRoot(): string {
