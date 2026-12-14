@@ -3124,7 +3124,7 @@ test("an agent's badge takes the color Claude Code draws it in, the session's /c
   ])
 })
 
-test("the agent a session runs as shows as a widget, agent: then its badge in the agent's color with its icon, and a session that runs as none shows no widget", async () => {
+test("the agent a session runs as shows as a widget, the label agent then its badge, as recall and mode label theirs, and a session that runs as none shows no widget", async () => {
   const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
   tested.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'cto' })
   await tested.start()
@@ -3135,8 +3135,9 @@ test("the agent a session runs as shows as a widget, agent: then its badge in th
   await plain.start()
   await plain.settle()
 
-  expect(shown.join('\n')).toContain('agent:  ♛ cto')
-  expect((await plain.lines(BelowPrompt)).join('')).not.toContain('agent:')
+  expect(shown.join('\n')).toContain('agent  ♛ cto')
+  expect(shown.join('\n')).not.toContain('agent:')
+  expect((await plain.lines(BelowPrompt)).join('')).not.toContain('agent')
 })
 
 test("a message's badge carries its agent's icon, and an icon name cmod does not know draws no icon", async () => {
@@ -3163,6 +3164,18 @@ test("a message row draws its sender as one badge: the agent type's color and ic
 
   expect(await tested.lines(Prompt, mail('planner') as never)).toEqual([' ♛ planner  · Ready.'])
   expect(await tested.lines(Prompt, mail('scribe') as never)).toEqual([' scribe  · Ready.'])
+})
+
+test('a message from another session draws its sender as one badge whatever origin Claude Code stamped on it', async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: agentFiles })
+  tested.fakes.serve.sessions = () => [{ ...auditor, title: 'planner' }]
+  const peer = (kind: string) => ({ text: 'Ready.', origin: { kind }, from: { name: 'planner' }, isExpanded: false }) as const
+  await tested.lines(Prompt, peer('peer') as never)
+  await tested.settle()
+
+  const rows = await Promise.all(['peer', 'peer-send-message', 'unclassified', 'projects-relay', 'coordinator'].map(async (kind) => (await tested.lines(Prompt, peer(kind) as never))[0]))
+
+  expect(rows).toEqual(Array.from({ length: 5 }, () => ' ♛ planner  · Ready.'))
 })
 
 test('a code span and a status pill copy back as written: their spaces are spaces, never no-break spaces', async () => {
