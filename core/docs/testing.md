@@ -189,7 +189,7 @@ test('a prompt about a release gets the release steps, and another prompt gets n
 
 ### settle
 
-Waits until the work a listener started without awaiting it has run, such as a `void` call in an `onTurnEnd` listener. It returns while a fake the test holds open has not answered.
+Waits until the work a listener started without awaiting it has run, such as a `void` call in an `onTurnEnd` listener, and until the cmod plugin heard each widget, view, and page whose drawing a state change changed, which the mod sends at most once per 100 ms. It returns while a fake the test holds open has not answered, and waits for no timer once the test sets `fakes.clock.after`, because the test then moves time itself.
 
 ### Build a conversation
 

@@ -235,6 +235,7 @@ export type UiArea<State extends object> = {
   relisted(): void
   started(): void
   changed(key?: string): void
+  told(): Promise<void>
   restorePanes(): Promise<void>
 }
 
@@ -879,6 +880,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
     markdownIn,
     markdownDrawing,
     restyled: (stylers) => hear(stylers, true),
+    told: async () => {
+      if (queued === undefined) return
+      isCooling = false
+      await tellQueued()
+    },
     relisted() {
     void send({ parts: partList() })
   },

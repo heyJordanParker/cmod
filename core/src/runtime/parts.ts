@@ -108,7 +108,9 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
             if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null, undefined, true)
             if (isRefill && isUnanswered(error)) return true
             report(`draw:${mod}`, `${name} drew nothing`, error)
-            return keep(drawn.get(key)?.data ?? null, messageOf(error))
+            if (!isUnanswered(error)) return keep(drawn.get(key)?.data ?? null, messageOf(error))
+            claude.ui.invalidate('ui.render')
+            return false
           },
         )
         .finally(() => drawing.delete(key))

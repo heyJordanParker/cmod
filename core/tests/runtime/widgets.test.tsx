@@ -940,3 +940,49 @@ test('a widget sends the cmod plugin only text, numbers, plain objects, and the 
   expect(() => elementData(new Map(), numberOf)).toThrow('a widget draws only the elements of ui/elements.js and ui/components.js, text, numbers, and plain objects.')
   expect(() => elementOf({ $cmodElement: 'Script', props: {} }, 'demo/branch:', () => {})).toThrow('a widget drew Script, which is not an element of ui/elements.js or ui/components.js.')
 })
+
+test("a widget that drew nothing draws again when the state it read changes, and settle waits for the change the mod holds in its gap between tells, as React's act() flushes scheduled work", async () => {
+  const shown = testMod(
+    defineMod({
+      name: 'shown',
+      state: { memory: { shown: null as string | null } },
+      setup(mod) {
+        mod.widgets.add({ id: 'shown', title: 'Shown', areas: [BelowPrompt], render: (each) => (each.state.memory.shown === null ? undefined : <Text>{each.state.memory.shown}</Text>) })
+      },
+    }),
+  )
+  await shown.start()
+  const drawn: string[][] = []
+
+  for (const value of ['one', null, 'two', 'three']) {
+    shown.state.memory.shown = value
+    await shown.settle()
+    drawn.push(await shown.lines(BelowPrompt))
+  }
+
+  expect(drawn).toEqual([['one'], [], ['two'], ['three']])
+})
+
+test("a widget whose draw went unanswered keeps its last drawing and asks its mod again at the next frame, as a cache revalidates a stale entry after stale-if-error", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/test/cmod' })
+  let progress = 'none'
+  let isAnswering = true
+  fake.fakes.cmod.call = async () => {
+    if (!isAnswering) throw new Error('demo did not answer in time, so Claude Code went on without it.')
+    return { draw: 1, tree: { $cmodElement: 'Text', props: { children: progress } } }
+  }
+  const parts = drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined })
+  const shown = () => JSON.stringify(elementData(parts.element('demo', 'progress', 'demo/progress:', 'The progress widget', 'widget:demo/progress') ?? null, () => 0))
+  await parts.fill('demo', 'progress', { widget: 'progress' }, 'The progress widget')
+
+  progress = 'step 2'
+  parts.forget('demo', ['progress'])
+  isAnswering = false
+  await parts.fill('demo', 'progress', { widget: 'progress' }, 'The progress widget')
+  const whileUnanswered = shown()
+  isAnswering = true
+  await parts.fill('demo', 'progress', { widget: 'progress' }, 'The progress widget')
+
+  expect(whileUnanswered).toContain('none')
+  expect(shown()).toContain('step 2')
+})

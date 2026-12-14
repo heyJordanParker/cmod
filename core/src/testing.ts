@@ -269,6 +269,9 @@ export function testMod<State extends object, Declared extends Options = Options
       await Promise.allSettled(modeled)
       await fake.settle()
     }
+    if (fake.fakes.clock.after !== undefined) return
+    await lifecycle.told()
+    await fake.settle()
   }
   let focused: { readonly part: string; readonly key: string } | undefined
   const forgetFocus = (part: string) => {

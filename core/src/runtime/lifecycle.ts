@@ -67,6 +67,7 @@ export type Lifecycle<State extends object> = {
   caught<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, failure: Caught): Promise<EventResult<N>>
   raise(method: string, payload: Readonly<Record<string, unknown>>): Promise<unknown>
   settingsLoaded(): Promise<void>
+  told(): Promise<void>
 }
 
 export type CmodPlugin = { readonly conversations: Conversations; readonly widgets: Widgets; readonly parts: Parts }
@@ -260,6 +261,7 @@ export function createLifecycle<State extends object, Declared extends Options =
   let imports: Imports | undefined
   let raise: SessionsClient['raise'] | undefined
   let settingsLoaded: (() => Promise<void>) | undefined
+  let told: (() => Promise<void>) | undefined
   let failure: unknown
   let pluginOptions = options
   let drawCount = 0
@@ -476,6 +478,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     imports = active.imports
     raise = active.raise
     settingsLoaded = active.settingsLoaded
+    told = active.area.told
     router = activeRouter
     phase = 'active'
     stopWatchingRecord()
@@ -771,6 +774,9 @@ export function createLifecycle<State extends object, Declared extends Options =
     },
     async settingsLoaded() {
       await settingsLoaded?.()
+    },
+    async told() {
+      await told?.()
     },
     async start(claudeCalls, read) {
       if (runtime !== undefined) return
