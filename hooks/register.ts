@@ -5,9 +5,17 @@ import type { PartsRedrawn } from '../node_modules/@cmodjs/core/runtime/widgets.
 import { cmodPlugin, isLoaded } from '../src/mod.js'
 import type { Cmod } from '../types/index.js'
 
-const partsDrawn = { plugin: 'cmod', key: 'partsDrawn' } as const
+const drawnBy = {
+  AbovePrompt: { plugin: 'cmod', key: 'abovePromptDrawn' },
+  PromptHint: { plugin: 'cmod', key: 'promptHintDrawn' },
+  Spinner: { plugin: 'cmod', key: 'spinnerDrawn' },
+  TurnDuration: { plugin: 'cmod', key: 'turnsDrawn' },
+  Pane: { plugin: 'cmod', key: 'paneDrawn' },
+} as const
 
-const turnsDrawn = { plugin: 'cmod', key: 'turnsDrawn' } as const
+type DrawnComponent = keyof typeof drawnBy
+
+const isDrawnComponent = (component: string): component is DrawnComponent => component in drawnBy
 
 let drawnAgain: ((redrawn: PartsRedrawn) => Promise<void>) | undefined
 
@@ -27,15 +35,13 @@ export function register(addHook: AddHook, options: PluginOptions): void {
     return { ...built, cmod }
   })
   addHook('ui.render', { component: ['AbovePrompt', 'PromptHint', 'Spinner', 'TurnDuration', 'Pane'] }, async ($, eventInput, passOn) => {
-    drawnAgain ??= async ({ isTurns }) => {
-      const { version } = await $.state.get(partsDrawn)
-      await $.state.set(partsDrawn, version + 1)
-      if (!isTurns) return
-      const turns = await $.state.get(turnsDrawn)
-      await $.state.set(turnsDrawn, turns.version + 1)
+    drawnAgain ??= async ({ components }) => {
+      for (const component of components.filter(isDrawnComponent)) {
+        const { version } = await $.state.get(drawnBy[component])
+        await $.state.set(drawnBy[component], version + 1)
+      }
     }
-    if (eventInput.component === 'TurnDuration') await $.state.get(turnsDrawn)
-    else await $.state.get(partsDrawn)
+    if (isDrawnComponent(eventInput.component)) await $.state.get(drawnBy[eventInput.component])
     return passOn(eventInput)
   })
   registerCmodPlugin(addHook, cmodPlugin, options, { redrawParts })

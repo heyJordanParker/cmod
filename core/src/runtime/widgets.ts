@@ -21,7 +21,7 @@ export type PlacedWidget = { readonly key: string; readonly mod: string; readonl
 
 export type Move = 'up' | 'down' | 'left' | 'right'
 
-export type PartsRedrawn = { readonly isTurns: boolean }
+export type PartsRedrawn = { readonly components: readonly RenderComponent[] }
 
 export const claudeHint = 'claude/hint'
 
@@ -319,7 +319,7 @@ export function serveWidgets({
 
   const rows = (area: Area, at: StyledAt): RenderElement[] => {
     const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? [])
-    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ isTurns: false }))
+    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ components: [areaComponents[area]] }))
     return rowsNow(area, at, undefined)
   }
 
@@ -354,7 +354,7 @@ export function serveWidgets({
         declared.set(mod, listed)
         if (isNewList) return place()
       }
-      void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn === 'none' ? undefined : redrawParts({ isTurns: drawn === 'turns' })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
+      void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))
     },
     widgets: placed,
     layout: () => layout,

@@ -8,6 +8,6 @@ declare module 'claude-code' {
   }
   interface CmodDependencies {}
   interface PluginState {
-    cmod: { partsDrawn: number; turnsDrawn: number }
+    cmod: { abovePromptDrawn: number; promptHintDrawn: number; spinnerDrawn: number; turnsDrawn: number; paneDrawn: number }
   }
 }

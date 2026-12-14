@@ -5,7 +5,7 @@ import { createRouter } from '../../src/runtime/router.js'
 import { keptDrawInputs, partMethods } from '../../src/runtime/ui.js'
 import { drawnParts, serveParts } from '../../src/runtime/parts.js'
 import { messageOf } from '../../src/utils/text.js'
-import { claudeHint, claudeModes, layoutOf, moved, neverDrawnMs, serveWidgets, toggled, type PlacedWidget, type WidgetLayout } from '../../src/runtime/widgets.js'
+import { claudeHint, claudeModes, layoutOf, moved, neverDrawnMs, serveWidgets, toggled, type PartsRedrawn, type PlacedWidget, type WidgetLayout } from '../../src/runtime/widgets.js'
 import { testMod } from '../../src/testing.js'
 import { fakeClaude } from '../../src/testing/fake-claude.js'
 import { fakeFiles } from '../../src/testing/fake-files.js'
@@ -236,7 +236,7 @@ test('a press runs the button of the drawing the person saw, after the widget dr
   expect(tested.state.session.picked).toBe('narrow')
 })
 
-const servedLayout = (layout: string, redrawParts?: (redrawn: { readonly isTurns: boolean }) => Promise<void>) => {
+const servedLayout = (layout: string, redrawParts?: (redrawn: PartsRedrawn) => Promise<void>) => {
   const fake = fakeClaude({ name: 'cmod', root: '/test/cmod' })
   Object.assign(fake.fakes.fs, fakeFiles({ [layoutFile]: layout }))
   const toldStore: string[] = []
@@ -295,12 +295,35 @@ test('a mod that lists a new widget asks Claude Code for one redraw, not one to 
   expect(fake.calls.slice(start).filter(({ call }) => call === 'ui.invalidate')).toEqual([{ call: 'ui.invalidate', args: ['ui.render'] }])
 })
 
+test('a widget that changes in BelowPrompt redraws only PromptHint, so the row above the prompt and every pane draw nothing new', async () => {
+  const redrawn: unknown[] = []
+  const { fake, widgets, tell } = servedLayout(layout({ abovePrompt: [{ left: ['demo/mode'], right: [] }], belowPrompt: [{ left: ['demo/branch'], right: [] }] }), async (drawn) => void redrawn.push(drawn))
+  let branch = 'main'
+  fake.fakes.cmod.call = async (input) => {
+    if (input.method !== partMethods.draw) return null
+    const part = (input.input as { readonly widget?: string }).widget
+    return { draw: 1, tree: { $cmodElement: 'Text', props: { children: part === 'branch' ? branch : 'plan' } } }
+  }
+  tell('demo', [{ id: 'mode', title: 'Mode', areas: [AbovePrompt] }, { id: 'branch', title: 'Branch', areas: [BelowPrompt] }])
+  await fake.settle()
+  widgets.rows(AbovePrompt, { columns: 80, surface: 'terminal' })
+  widgets.rows(BelowPrompt, { columns: 80, surface: 'terminal' })
+  await fake.settle()
+  redrawn.length = 0
+
+  branch = 'release'
+  widgets.update('demo', { changed: ['branch'] })
+  await fake.settle()
+
+  expect(redrawn).toEqual([{ components: ['PromptHint'] }])
+})
+
 test("a mod that tells a widget changed draws it again once the mod's own call returned, and redraws only the parts Claude Code shows, through the cmod plugin's own subscription, when the drawing differs, so an idle session repaints none of its rows", async () => {
   let isSubscribed = true
-  const partsDrawn: boolean[] = []
-  const redrawParts = async ({ isTurns }: { readonly isTurns: boolean }) => {
+  const partsDrawn: (readonly string[])[] = []
+  const redrawParts = async ({ components }: PartsRedrawn) => {
     if (!isSubscribed) throw new Error('no render has subscribed yet')
-    partsDrawn.push(isTurns)
+    partsDrawn.push(components)
   }
   const { fake, widgets, tell } = servedLayout(layout({ belowPrompt: [{ left: ['demo/branch'], right: [] }] }), redrawParts)
   let branch = 'main'
@@ -342,7 +365,7 @@ test("a mod that tells a widget changed draws it again once the mod's own call r
     [before + 1, drawnBefore + 1],
   ])
   expect(shown()).toContain('hotfix')
-  expect(partsDrawn.slice(drawnBefore)).toEqual([false])
+  expect(partsDrawn.slice(drawnBefore)).toEqual([['PromptHint']])
 })
 
 test("a part a mod's change draws again, whose mod does not answer in time, reaches no Log and draws at the next render instead", async () => {
@@ -365,7 +388,7 @@ test("a part a mod's change draws again, whose mod does not answer in time, reac
   branch = 'release'
   await parts.fill('demo', 'branch', { widget: 'branch' }, 'The branch widget')
 
-  expect([redrawn, reported]).toEqual(['parts', []])
+  expect([redrawn, reported]).toEqual([['Pane'], []])
   expect(shown()).toContain('release')
 })
 

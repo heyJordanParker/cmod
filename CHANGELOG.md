@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.3] - 2026-12-14
+
+### Fixed
+
+- A widget that changes redraws only the place it sits in. A widget below the prompt that changed also redrew the row above the prompt and every open view, which doubled an idle session's redraws.
+
 ## [20.18.2] - 2026-12-14
 
 ### Fixed
