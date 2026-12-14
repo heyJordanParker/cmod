@@ -278,12 +278,12 @@ function serialized<Result>(session: string, work: () => Promise<Result>): Promi
 }
 
 function mainTranscriptOf(native: string, cwd: string): string | undefined {
-  return transcriptPaths(indexedAs(NativeId.parse(native)), existsSync(cwd) ? realpathSync(cwd) : cwd)[0]
+  return transcriptPaths(indexedAs(NativeId.parse(native)), cwd)[0]
 }
 
 export async function importIndexed(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: NativeId }> {
   const imported = importSession(from)
-  const path = transcriptPaths(indexedAs(imported.native), from.cwd === undefined ? '' : existsSync(from.cwd) ? realpathSync(from.cwd) : from.cwd)[0]
+  const path = transcriptPaths(indexedAs(imported.native), from.cwd ?? '')[0]
   if (path !== undefined) await serialized(imported.native, () => followTranscript(imported.native, path))
   return imported
 }

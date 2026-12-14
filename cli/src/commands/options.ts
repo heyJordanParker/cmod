@@ -1,12 +1,13 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { configFolders, isObject } from '@cmodjs/core/src/records.js'
 import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { configurePlugin, listPlugins, type InstalledPlugin } from '../claude.js'
+import { home } from '../files.js'
 import { indexedProjects, openHistory } from '../history.js'
 import { capture } from '../process.js'
 import { settingsPath } from '../settings.js'
@@ -24,9 +25,13 @@ set in /config, and projects, the values each project's committed
 .claude/cmods/<mod>/options.json sets, keyed by the project's git root as
 git rev-parse --show-toplevel prints it. A project outside git keeps its own
 folder as its key. With no --project, it reads every project cmod's
-conversation index holds a session of, and lists only the projects whose
-options.json exists. A mod's session uses a project's value over yours, and a
-value your organization locks over both. --json prints { person, projects }.
+conversation index holds a session of, except one inside ~/Desktop,
+~/Documents, ~/Downloads, ~/Library/Mobile Documents, or /Volumes, which macOS
+asks before cmod reads, and lists only the projects whose options.json exists.
+Each skipped folder prints on stderr and lands in unread. --project reads the
+folders it names, protected or not. A mod's session uses a project's value over
+yours, and a value your organization locks over both. --json prints
+{ person, projects, unread }.
 
 set sets the option <key> of an installed plugin through Claude Code, as
 /config does, such as cmod options set my-mod branch main. A list option takes
@@ -75,7 +80,11 @@ async function printOptions(name: string, values: { readonly project?: readonly 
   const installed = await installedPlugin(name)
   const declared = optionsOf(await manifestOptions(installed.installPath))
   const person = await personOptionsOf(installed, declared)
-  const roots = values.project?.map((folder) => resolve(folder)) ?? indexedProjects(openHistory())
+  const named = values.project?.map((folder) => resolve(folder))
+  const indexed = named === undefined ? indexedProjects(openHistory()) : []
+  const roots = named ?? indexed.filter((root) => !isProtected(root))
+  const unread = indexed.filter(isProtected).map((folder) => ({ folder, reason: protectedReason }))
+  for (const { folder, reason } of unread) process.stderr.write(`cmod options get: skipped ${folder}: ${reason}\n`)
   const projects: Record<string, Record<string, unknown>> = {}
   for (const root of roots) {
     if (!existsSync(root) || !hasOptionsAbove(installed.name, realpathSync(root))) continue
@@ -87,8 +96,15 @@ async function printOptions(name: string, values: { readonly project?: readonly 
     for (const reason of read.ignored) process.stderr.write(`cmod options: ignores part of ${path}: ${path} ${reason}\n`)
     projects[key] = read.values
   }
-  process.stdout.write(values.json ? `${JSON.stringify({ person, projects })}\n` : levelLines(person, projects))
+  process.stdout.write(values.json ? `${JSON.stringify({ person, projects, unread })}\n` : levelLines(person, projects))
   return 0
+}
+
+const protectedReason = 'macOS asks before cmod reads this folder. Pass --project <folder> to read it.'
+
+function isProtected(folder: string): boolean {
+  const inside = (root: string) => folder === root || folder.startsWith(`${root}${sep}`)
+  return ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents'].some((name) => inside(join(home(), name))) || inside('/Volumes')
 }
 
 function optionsPath(name: string, root: string): string | undefined {

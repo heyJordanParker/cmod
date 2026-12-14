@@ -169,8 +169,8 @@ export async function serve(): Promise<number> {
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const workLog = setInterval(() => {
     const built = sessions.changeWork()
-    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built }])]
-    if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms }) => `${method} ${calls}× ${Math.round(ms)} ms`).join(', ')}\n`)
+    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built, runMs: built.ms }])]
+    if (work.length > 0) process.stderr.write(`cmod serve: index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms, runMs }) => `${method} ${calls}× ${Math.round(ms)} ms, ${Math.round(runMs)} ms running`).join(', ')}\n`)
     const callers = sessions.callWork()
     if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}\n`)
   }, workLogMs)

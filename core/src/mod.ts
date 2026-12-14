@@ -286,7 +286,7 @@ declare module 'claude-code' {
         visit(session: string, at?: string): void
         delete(session: string, input?: null, context?: { project?: string; caller?: string }): void
       }
-      events: { Change: { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail'; readonly data?: SessionWire; readonly status?: Pick<SessionWire, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> } }
+      events: { Change: { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail' | 'release'; readonly data?: SessionWire; readonly status?: Pick<SessionWire, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> } }
     }
     'cmod/Harness': {
       methods: {

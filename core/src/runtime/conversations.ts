@@ -1293,9 +1293,10 @@ export function serveConversations({
     return { ...data, ...metadata, isRunning: true }
   }
 
-  const sessionNamed = async (id: string): Promise<SessionData> => {
+  const sessionNamed = async (id: string, asking?: string): Promise<SessionData> => {
     for (const client of await providers()) {
-      const found = await findSession(sessionsAsk(client), id)
+      const ask = sessionsAsk(client)
+      const found = await findSession((method, args) => ask(method, asking === undefined ? args : [...args, { asking }]), id)
       if (found !== undefined) return asHeld(found)
     }
     throw new Error(`no session ${id} on any of your devices.`)
@@ -1308,7 +1309,7 @@ export function serveConversations({
     },
     [conversationMethods.harnesses]: () => local.client.request<string[]>(`${sessionsInterface}.harnesses`, []),
     [conversationMethods.start]: (request) => startSession(request),
-    [conversationMethods.session]: (request) => sessionNamed(String(request['session'])),
+    [conversationMethods.session]: (request, caller) => sessionNamed(String(request['session']), caller),
     async [conversationMethods.subscribeSession](request) {
       const id = String(request['session'])
       const holders: readonly { readonly peer: Pick<RpcClient, 'request'>; readonly identity?: ProviderIdentity }[] = [{ peer: local.client }, ...(await otherProviders())]

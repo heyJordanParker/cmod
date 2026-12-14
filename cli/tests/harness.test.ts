@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
@@ -8,7 +8,7 @@ import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
 import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
 import * as fake from '../src/harness/fake.js'
 import { cmodBinary } from './cmod-binary.js'
-import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, procStartOf, temporaryHome, writeFiles } from './cmod.js'
+import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 afterAll(deleteTemporaryHomes)
@@ -295,6 +295,48 @@ test('the claude-code adapter tells when a session starts, when its status chang
     expect(grew?.paths).toEqual([join(home, transcript)])
   } finally {
     following.close()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
+test('a session whose folder the account cannot list still gets its transcript rotated when it ends', async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const cwd = join(home, 'sealed')
+  mkdirSync(cwd)
+  const record = JSON.stringify({ pid: process.pid, sessionId: session, cwd, procStart: await procStartOf(process.pid), kind: 'interactive', status: 'busy' })
+  const at = (second: number) => `2026-11-03T09:00:0${second}.000Z`
+  const rows = [
+    { type: 'user', uuid: 'u1', sessionId: session, timestamp: at(0), cwd, origin: { kind: 'human' }, message: { role: 'user', content: 'Fix the cart' } },
+    { type: 'assistant', uuid: 'a1', sessionId: session, timestamp: at(1), cwd, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Done.' }] } },
+    { type: 'system', subtype: 'compact_boundary', uuid: 'b1', sessionId: session, parentUuid: null, timestamp: at(2), compactMetadata: { trigger: 'manual', preservedMessages: { anchorUuid: 'b1-summary', uuids: [] } } },
+    { type: 'user', uuid: 'b1-summary', sessionId: session, parentUuid: 'b1', isCompactSummary: true, timestamp: at(3), message: { role: 'user', content: 'Summary: the cart works.' } },
+    { type: 'user', uuid: 'u2', sessionId: session, timestamp: at(4), cwd, origin: { kind: 'human' }, message: { role: 'user', content: 'Ship it' } },
+  ]
+  const folder = join(home, `.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}`)
+  const transcript = join(folder, `${session}.jsonl`)
+  await writeFiles(home, { [`.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}/${session}.jsonl`]: rows.map((each) => `${JSON.stringify(each)}\n`).join('') })
+  let discovered = () => {}
+  const isDiscovered = new Promise<void>((resolve) => (discovered = resolve))
+  const following = followClaudeCode(
+    (change) => change.part === 'discovered' && discovered(),
+    (error) => {
+      throw error
+    },
+  )
+  chmodSync(cwd, 0o111)
+  try {
+    await writeFiles(home, { '.claude/sessions/1.json': record })
+    await isDiscovered
+    await rm(join(home, '.claude/sessions/1.json'))
+    await until(() => !readFileSync(transcript, 'utf8').includes('Fix the cart'))
+
+    expect(JSON.parse(readFileSync(join(folder, session, 'summarized.json'), 'utf8')).boundary).toBe('b1')
+  } finally {
+    following.close()
+    chmodSync(cwd, 0o755)
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = before
   }

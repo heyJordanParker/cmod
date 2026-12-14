@@ -1554,7 +1554,7 @@ test('the index answers which work it did since it last answered, with its calls
     const work = index.work()
 
     expect(work.map(({ method, calls }) => [method, calls]).toSorted()).toEqual([['indexSessions', 2], ['listSessions', 1]])
-    expect(work.every(({ ms }) => ms > 0)).toBe(true)
+    expect(work.every(({ ms, runMs }) => runMs > 0 && runMs <= ms)).toBe(true)
     expect(index.work()).toEqual([])
   } finally {
     await index.close()

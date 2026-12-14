@@ -2661,6 +2661,30 @@ test("cmod serve keeps a session's release policy itself, and hands the session'
   serve.close()
 })
 
+test('a listener that names release hears the new release policy in data after an update, with no get, and a listener that names no part hears nothing of it', async () => {
+  let release: SessionData['release'] = undefined
+  const worker = { id: SessionId.parse('worker'), title: 'worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? { ...worker, ...(release === undefined ? {} : { release }) } : undefined), keepRelease: async (_session, kept) => void (release = kept ?? undefined) } })
+  const held = heldBy(fetch, 'worker')
+  await held.hold(true)
+  const every = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
+  const releases = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], { part: ['release'] }))
+  await every.listen()
+  await releases.listen()
+  const { app } = appOn(fetch)
+
+  await app.request('cmod/Sessions.update', ['worker', { release: { idleAfterMs: 'never' } }, { caller: 'anyhost' }])
+  await releases.heardAll(1)
+
+  expect(releases.heard).toEqual([{ session: 'worker', part: 'release', sequence: expect.any(String), data: expect.objectContaining({ id: 'worker', release: { idleAfterMs: 'never' } }) }])
+  expect(every.heard.filter((change) => (change as { part?: string }).part === 'release')).toEqual([])
+  expect(reported).toEqual([])
+  for (const each of [every, releases]) await each.client.close()
+  await app.close()
+  await held.plugin.close()
+  serve.close()
+})
+
 test('a mail no session took within mailTtlMs of its send bounces at the next delivery instead of landing late, and the mail sent after it still goes out', async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
@@ -3343,18 +3367,20 @@ test("two connections' before listeners on another device's provider stay two li
   await devices.close()
 })
 
-test("cmod serve counts each call by its caller and method, the browser app's own calls by name, and starts the count again each time it answers", async () => {
+test("cmod serve counts each call by its caller and method, the browser app's own calls by name, a session read by the mod that asked, and starts the count again each time it answers", async () => {
   const { serve, fetch } = servedComputer()
   const client = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
   await client.client.request('cmod/Sessions.sessions', [{}])
   await client.client.request('cmod/Sessions.sessions', [{}])
   const browser = { name: 'browser app', request: () => Promise.reject(new Error('The test asks nothing.')), notify: () => undefined }
   await serve.interfaces.handler(browser)('cmod/Sessions.sessions', [{}], new AbortController().signal)
+  await expect(client.client.request('cmod/Sessions.session', ['s1', { asking: 'anyhost' }])).rejects.toThrow('No session s1 on this computer.')
 
   const counted = serve.callWork()
 
   expect(counted.find(({ key }) => key === 'client cmod/Sessions.sessions')?.count).toBe(2)
   expect(counted.find(({ key }) => key === 'browser app cmod/Sessions.sessions')?.count).toBe(1)
+  expect(counted.find(({ key }) => key === 'client cmod/Sessions.session (anyhost)')?.count).toBe(1)
   expect(serve.callWork()).toEqual([])
   await client.client.close()
   serve.close()

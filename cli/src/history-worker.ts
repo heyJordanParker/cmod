@@ -17,13 +17,16 @@ let history: History | undefined
 const answer = (answered: IndexAnswer) => postMessage(answered)
 
 self.onmessage = ({ data: { id, method, args } }: MessageEvent<IndexCall>) => {
+  const startedAt = performance.now()
+  const ran = () => performance.now() - startedAt
   try {
     const isRead = Object.hasOwn(reads, method)
     if (!isRead && !Object.hasOwn(writes, method)) throw new Error(`The conversation index has no ${method}.`)
     const run = (isRead ? reads[method as keyof IndexReads] : writes[method as keyof IndexWrites]) as unknown as (history: History, ...args: readonly unknown[]) => unknown
-    answer({ id, value: run((history ??= openHistory({ isReadOnly: isRead })), ...args) })
+    const value = run((history ??= openHistory({ isReadOnly: isRead })), ...args)
+    answer({ id, value, ms: ran() })
   } catch (error) {
-    if (error instanceof StaleIndex) answer({ id, stale: error.stale })
-    else answer({ id, error: error instanceof SQLiteError && error.code !== undefined ? `${messageOf(error)} (${error.code})` : messageOf(error) })
+    if (error instanceof StaleIndex) answer({ id, stale: error.stale, ms: ran() })
+    else answer({ id, error: error instanceof SQLiteError && error.code !== undefined ? `${messageOf(error)} (${error.code})` : messageOf(error), ms: ran() })
   }
 }

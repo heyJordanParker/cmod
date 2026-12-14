@@ -149,25 +149,26 @@ function build(db: Database, shards: string | undefined, device: string): void {
 
 export type IndexCall = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
 
-export type IndexAnswer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly stale?: Stale }
+export type IndexAnswer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly stale?: Stale; readonly ms: number }
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
 export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
-export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number }
+export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
-function startIndexWorker(): IndexWorker {
+function startIndexWorker(ran: (method: string, ms: number) => void): IndexWorker {
   const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV })
-  type Waiting = { resolve(value: unknown): void; reject(error: Error): void }
+  type Waiting = { readonly method: string; resolve(value: unknown): void; reject(error: Error): void }
   const waiting = new Map<number, Waiting>()
   let last = 0
   let failure: Error | undefined
-  worker.onmessage = ({ data: { id, value, error, stale } }: MessageEvent<IndexAnswer>) => {
+  worker.onmessage = ({ data: { id, value, error, stale, ms } }: MessageEvent<IndexAnswer>) => {
     const asked = waiting.get(id)
     waiting.delete(id)
+    if (asked !== undefined) ran(asked.method, ms)
     if (stale !== undefined) asked?.reject(new StaleIndex(stale))
     else if (error === undefined) asked?.resolve(value)
     else asked?.reject(new Error(error))
@@ -181,7 +182,7 @@ function startIndexWorker(): IndexWorker {
     new Promise<unknown>((resolve, reject) => {
       if (failure !== undefined) return reject(failure)
       last += 1
-      waiting.set(last, { resolve, reject })
+      waiting.set(last, { method, resolve, reject })
       worker.postMessage({ id: last, method, args } satisfies IndexCall)
     })
   const close = async () => {
@@ -205,15 +206,19 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       try {
         return await worker.ask(method, args)
       } finally {
-        const done = work.get(method) ?? { method, calls: 0, ms: 0 }
-        work.set(method, { method, calls: done.calls + 1, ms: done.ms + performance.now() - startedAt })
+        const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
+        work.set(method, { ...done, calls: done.calls + 1, ms: done.ms + performance.now() - startedAt })
       }
     },
     close: () => worker.close(),
   })
-  const reads = counted(startIndexWorker())
-  const scans = counted(startIndexWorker())
-  const writes = counted(startIndexWorker())
+  const ran = (method: string, ms: number) => {
+    const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
+    work.set(method, { ...done, runMs: done.runMs + ms })
+  }
+  const reads = counted(startIndexWorker(ran))
+  const scans = counted(startIndexWorker(ran))
+  const writes = counted(startIndexWorker(ran))
   const written = <Method extends keyof IndexWrites>(method: Method) => ((...args: readonly unknown[]) => writes.ask(method, args)) as Asked<IndexWrites>[Method]
   const listeners = new Set<(sessions: readonly SessionId[]) => void>()
   const told = (sessions: readonly SessionId[]): SessionId[] => {

@@ -49,7 +49,7 @@ test("cmod options get prints your values and each project's, keyed by the proje
   const { exitCode, stdout, stderr } = await cmod(home, 'options', 'get', 'demo', '--project', join(home, 'repo/src'), '--project', join(home, 'loose'), '--json')
 
   expect(exitCode).toBe(0)
-  expect(JSON.parse(stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] }, [join(home, 'loose')]: { depth: 3 } } })
+  expect(JSON.parse(stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] }, [join(home, 'loose')]: { depth: 3 } }, unread: [] })
   expect(stderr).toContain('sets depth to 0, and Depth takes 1 or more.')
   expect(stderr).toContain('sets branch, which demo does not declare.')
 })
@@ -63,7 +63,30 @@ test('cmod options get with no --project reads every project the conversation in
   const { exitCode, stdout } = await cmod(home, 'options', 'get', 'demo', '--json')
 
   expect(exitCode).toBe(0)
-  expect(JSON.parse(stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] } } })
+  expect(JSON.parse(stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] } }, unread: [] })
+})
+
+test('cmod options get with no --project skips a project inside a protected folder and names it in unread, and --project reads it', async () => {
+  const home = await demoHome()
+  const protectedProject = join(home, 'Downloads/proj')
+  await writeFiles(home, { 'Downloads/proj/.claude/cmods/demo/options.json': JSON.stringify({ depth: 5 }) })
+  const indexed = async (project: string, id: string) => {
+    const row = { type: 'user', cwd: project, sessionId: id, timestamp: '2026-11-03T09:00:00.000Z', uuid: `row-${id}`, message: { role: 'user', content: 'hi' } }
+    await writeFiles(home, { [`.claude/projects/${project.replace(/[^A-Za-z0-9]/g, '-')}/${id}.jsonl`]: `${JSON.stringify(row)}\n` })
+  }
+  await indexed(join(home, 'repo'), 'session-1')
+  await indexed(protectedProject, 'session-2')
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  const reason = 'macOS asks before cmod reads this folder. Pass --project <folder> to read it.'
+
+  const skipped = await cmod(home, 'options', 'get', 'demo', '--json')
+  const named = await cmod(home, 'options', 'get', 'demo', '--project', protectedProject, '--json')
+
+  expect(skipped.exitCode).toBe(0)
+  expect(JSON.parse(skipped.stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] } }, unread: [{ folder: protectedProject, reason }] })
+  expect(skipped.stderr).toContain(`cmod options get: skipped ${protectedProject}: ${reason}\n`)
+  expect(named.exitCode).toBe(0)
+  expect(JSON.parse(named.stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [protectedProject]: { depth: 5 } }, unread: [] })
 })
 
 test('cmod options set sets your value through Claude Code, and cmod options get then prints it', async () => {

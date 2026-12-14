@@ -213,9 +213,9 @@ export function isHeardAt(listening: Pick<Listening, 'args' | 'matcher'>, args: 
   return listening.matcher === undefined || matches(payload, receivedMatcher(listening.matcher))
 }
 
-const namedOnlyParts: readonly unknown[] = ['messages', 'indexed'] satisfies SessionsChange['part'][]
+const namedOnlyParts: readonly unknown[] = ['messages', 'indexed', 'release'] satisfies SessionsChange['part'][]
 
-const payloadParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'visit', 'indexed', 'status']
+const payloadParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'visit', 'indexed', 'status', 'release']
 
 type StatusSource = Pick<SessionData, 'id' | 'process' | 'waitingFor'>
 
@@ -267,7 +267,7 @@ export function interfaceServer({
   readonly onHeld?: (listening: Listening) => void | Promise<void>
   readonly extraMethod?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown, signal: AbortSignal) => { readonly result: unknown } | undefined | Promise<{ readonly result: unknown } | undefined>
   readonly hears?: (listening: Listening, payload: unknown) => boolean
-  readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string) => void
+  readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => void
 }): InterfaceServer {
   const held = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Listening>>()
   const recent = new Map<string, { cursor: number; readonly kept: { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }[] }>()
@@ -292,7 +292,7 @@ export function interfaceServer({
 
   const server: InterfaceServer = {
     handler: (connection) => async (method, params, signal) => {
-      onCall(connection, method)
+      onCall(connection, method, params)
       if (method === listenMethod) {
         const listening = listeningOf(params)
         await onListen?.(connection, listening)
@@ -763,6 +763,7 @@ export function routeSessions({
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no release policy for it.`)
     }
     await computer.keepRelease(session, release ?? null, registeredSession)
+    if (release !== undefined) changed({ session, part: 'release' })
     return Object.keys(rest).length > 0 ? acted(session, 'update', rest, context) : null
   }
 
@@ -1765,8 +1766,10 @@ export function routeSessions({
     return provider === undefined ? 'client' : `${provider.mod}/${provider.program ?? provider.mod}`
   }
   const interfaces = interfaceServer({
-    onCall: (connection, method) => {
-      const key = `${callingOf(connection)} ${method}`
+    onCall: (connection, method, params) => {
+      const last = Array.isArray(params) ? params.at(-1) : undefined
+      const asking = isObject(last) && typeof last['asking'] === 'string' ? ` (${last['asking']})` : ''
+      const key = `${callingOf(connection)} ${method}${asking}`
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
