@@ -278,6 +278,7 @@ export function interfaceServer({
   hears = () => true,
   onCall = () => undefined,
   initialOf = async () => [],
+  replayed,
   cursors,
 }: {
   readonly implementations: Readonly<Record<string, Implementation>>
@@ -287,6 +288,7 @@ export function interfaceServer({
   readonly hears?: (listening: Listening, payload: unknown) => boolean
   readonly onCall?: (connection: Pick<Peer, 'request' | 'notify'>, method: string, params: unknown) => void
   readonly initialOf?: (listening: Listening) => Promise<readonly Initial[]>
+  readonly replayed?: (listening: Listening, payload: unknown) => unknown
   readonly cursors?: CursorStore
 }): InterfaceServer {
   type Kept = { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }
@@ -339,10 +341,19 @@ export function interfaceServer({
     return at === epoch ? { count: Number(count), isOwn: true } : 'gone'
   }
 
-  const replay = (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, after: number) => {
-    for (const each of recent.get(keyOf(listening.interface, listening.event))?.kept ?? []) {
-      if (each.cursor > after && isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+  const replay = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, after: number) => {
+    const missed = (recent.get(keyOf(listening.interface, listening.event))?.kept ?? []).filter((each) => each.cursor > after && isHeard(listening, each.args, each.payload))
+    if (missed.length === 0) return
+    const buffered: Kept[] = []
+    const list = syncing.get(connection) ?? new Map<string, Kept[]>()
+    list.set(listening.id, buffered)
+    syncing.set(connection, list)
+    try {
+      for (const each of missed) connection.notify(onMethod, { id: listening.id, payload: replayed === undefined ? each.payload : await replayed(listening, each.payload), cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+    } finally {
+      list.delete(listening.id)
     }
+    for (const each of buffered) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
   }
 
   const isKept = (listening: Listening, count: number) => {
@@ -375,11 +386,11 @@ export function interfaceServer({
       if (typeof position !== 'object') return
       const isGone = position.count <= start || position.count < (recent.get(keyOf(listening.interface, listening.event))?.dropped ?? 0)
       if (isGone) connection.notify(missedMethod, { id: listening.id })
-      replay(connection, listening, isGone ? -1 : position.count)
+      await replay(connection, listening, isGone ? -1 : position.count)
       return
     }
     if (typeof position === 'object' && position.isOwn && isKept(listening, position.count)) {
-      replay(connection, listening, position.count)
+      await replay(connection, listening, position.count)
       return
     }
     if (isRepeat) return
@@ -395,10 +406,10 @@ export function interfaceServer({
         await flushing
         await onListen?.(connection, listening)
         const list = held.get(connection) ?? new Map<string, Listening>()
-        const isRepeat = list.has(listening.id)
+        const previous = list.get(listening.id)
         list.set(listening.id, listening)
         held.set(connection, list)
-        await resume(connection, listening, isRepeat)
+        if (previous?.after !== listening.after || previous === undefined) await resume(connection, listening, previous !== undefined)
         await onHeld(listening)
         return {}
       }
@@ -750,6 +761,7 @@ export function routeSessions({
   const kept = new Map<string, SequencedChange[]>()
 
   const emitting = new Map<string, Promise<void>>()
+  const replaying = new WeakMap<object, Promise<unknown>>()
   const building = { calls: 0, ms: 0 }
   const emitChange = (change: SequencedChange) => {
     kept.set(change.session, [...(kept.get(change.session) ?? []), change].slice(-keptChanges))
@@ -1899,6 +1911,22 @@ export function routeSessions({
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),
+    replayed: (listening, payload) => {
+      if (!names.includes(listening.interface) || listening.event !== 'Change' || !isObject(payload)) return payload
+      const change = payload as SequencedChange
+      if (!payloadParts.includes(change.part) || change.data !== undefined || change.status !== undefined || !wantsPart(listening, change.part)) return payload
+      const known = replaying.get(payload)
+      if (known !== undefined) return known
+      const filled = payloadOf(change).then(
+        (built) => ({ ...change, ...built }),
+        (error: unknown) => {
+          report(error)
+          return payload
+        },
+      )
+      replaying.set(payload, filled)
+      return filled
+    },
     initialOf: async (listening) =>
       names.includes(listening.interface) && listening.event === 'Change' ? (await Promise.all(await listSessions(listening.initial))).map((data) => ({ args: [data.id], payload: { session: data.id, part: 'running', sequence: latestOf(data.id), data } satisfies SequencedChange })) : [],
     implementations: { ...Object.fromEntries(names.map((name) => [name, implementation])), [uiInterface]: ui, [providersInterface]: {}, [storeInterface]: store, [programsInterface]: programChanges, ...(files === undefined ? {} : { [filesInterface]: files }), ...(board === undefined ? {} : { [boardInterface]: board }), ...(terminal === undefined ? {} : { [terminalInterface]: terminal }) },
@@ -2637,8 +2665,10 @@ export function routeProviders({
         })
       return relayed
     }
-    mine.set(id, target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : caller.request(beforeMethod, { id, payload } satisfies Heard, heard))))
+    const registering = target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : caller.request(beforeMethod, { id, payload } satisfies Heard, heard)))
+    mine.set(id, registering)
     forwarded.set(caller, mine)
+    await registering.ready
     return {}
   }
 
@@ -2837,13 +2867,17 @@ export function createProviders({ name, call, changed, after, report }: { readon
     }
     return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined
   }
+  const listening = new Map<string, Set<Promise<void>>>()
   const client = (named: string, identity: ProviderIdentity) =>
     providerClient(
       named,
       identity,
       (method, args) => {
         const asked: ProvidedCall = { interface: named, method, args, ...identity }
-        return beforeDeadline({ after }, callDeadline, methodName(named, method), () => identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked))
+        return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
+          await Promise.all(listening.get(named) ?? [])
+          return identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked)
+        })
       },
       (kind, event, matcher, listener, options) => {
         const id = `${named}#${(nextListener += 1)}`
@@ -2855,6 +2889,10 @@ export function createProviders({ name, call, changed, after, report }: { readon
             report(error)
           },
         )
+        const pending = listening.get(named) ?? new Set<Promise<void>>()
+        pending.add(ready)
+        listening.set(named, pending)
+        void ready.then(() => pending.delete(ready))
         return {
           ready,
           remove() {

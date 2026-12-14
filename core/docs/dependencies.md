@@ -155,6 +155,8 @@ const [rules] = await providers('demo/Rules')
 rules?.beforeCheck((check) => (check.tool === 'Bash' ? { rules: { 'no-rm': 'off' } } : undefined), { timeoutMs: 2000 })
 ```
 
+A mod's call to a provider waits until every listener the mod added to that interface before the call holds, so a `check` right after `beforeCheck` reaches the new listener.
+
 From session code, `provide` answers the methods while the mod runs in that session, and only callers in that session reach it and hear what it tells, as a VS Code window's provider serves only that window. The cmod plugin carries each `tell` and `ask` to the session's listeners, as `cmod serve` carries a program's, so a `tell` inside a method that answers a call, or an `ask` inside the mod's own `beforeToolCall` listener, still reaches the caller:
 
 ```ts

@@ -3829,6 +3829,28 @@ function memoryCursors(): CursorStore {
   }
 }
 
+test("a running Change cmod serve told while no listener named running reaches a listener that names it and resumes from before it, with the session as data", async () => {
+  let reads = 0
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (reads += 1, listedSession(id, 'app')) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'running' })
+  const heard: unknown[] = []
+  let heardChange: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardChange = resolve))
+  const registering = caller.listeners.listen(caller.client, { ...listeningOf('cmod/Sessions', 'on', 'Change', [], { part: 'running' }), after: '0' }, (change: unknown) => {
+    heard.push(change)
+    heardChange()
+  })
+  await registering.ready
+  await isHeard
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(heard).toEqual([{ session: 's1', part: 'running', sequence: expect.any(String), data: expect.objectContaining({ id: 's1', title: 'app' }) }])
+  expect(reads).toBe(1)
+  expect(computer.reported).toEqual([])
+})
+
 function listenedServer(initial: () => Promise<readonly Initial[]> = async () => [], cursors?: CursorStore) {
   const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial(), ...(cursors === undefined ? {} : { cursors }) })
   const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown }[] = []
@@ -5024,3 +5046,25 @@ test("a mod's provider list and listener wait while the cmod plugin installs, an
   await expect(createProviders({ name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
 })
 
+
+test("a mod's call to a provider reaches it only after the listener the mod added before it holds", async () => {
+  const reached: string[] = []
+  let holdListen: () => void = () => undefined
+  const call = async (_to: string, method: string, input: unknown) => {
+    if (method === interfaceMethods.providers) return { device: 'mac-id', mods: ['rulebook'], programs: [] }
+    if (method === interfaceMethods.listen) await new Promise<void>((resolve) => (holdListen = resolve))
+    reached.push(method === interfaceMethods.provided ? `call ${String((input as { readonly method: string }).method)}` : method)
+    return null
+  }
+  const neverFires = () => ({ cancel: () => undefined }) as never
+  const made = createProviders({ name: 'modes', call, changed: () => undefined, after: neverFires, report: () => undefined })
+  const [rulebook] = (await made.providers('rulebook/Rules')) as unknown as readonly { readonly beforeCheck: (listener: () => undefined) => unknown; readonly check: (tool: string) => Promise<unknown> }[]
+  if (rulebook === undefined) throw new Error('rulebook provides no demo/Rules')
+
+  rulebook.beforeCheck(() => undefined)
+  const checked = rulebook.check('Bash')
+  setTimeout(() => holdListen(), 0)
+  await checked
+
+  expect(reached).toEqual([interfaceMethods.listen, 'call check'])
+})

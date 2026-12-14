@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.1] - 2026-12-14
+
+### Fixed
+
+- A `cmod/Sessions` Change that `cmod serve` kept while no listener named its part now reaches a listener that resumes from before it with its `data` or `status`, as a live one does, where a listener that came back after a restart got it bare and had to read the session.
+- A mod's call to a provider now reaches it only after every listener the mod added to that interface before the call holds, so `board.onEvent` then `board.post`, or `beforeCheck` then `check`, no longer loses the first event or answer.
+- A program that asks `cmod serve` to listen again with the same cursor no longer gets every kept event a second time.
+
 ## [20.21.0] - 2026-12-14
 
 ### Added
