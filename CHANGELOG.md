@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.18.7] - 2026-12-14
+
+### Fixed
+
+- `cmod serve` exits at once when it stops, and stops a plugin update it started. It used to stay running until that update ended, up to a minute, so its service could not start the newer cmod serve and every session's messages failed meanwhile.
+- The browser app no longer shows its hidden ⌘K list beside the open view.
+
 ## [20.18.6] - 2026-12-14
 
 ### Fixed
