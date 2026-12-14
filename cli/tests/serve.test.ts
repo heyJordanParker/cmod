@@ -929,6 +929,34 @@ ${cmodExecutable.split('\n').slice(1).join('\n')}`
   expect([exitCode, stderr]).toEqual([0, ''])
 })
 
+const elsewhereProgram = (home: string) => `import { existsSync, writeFileSync } from 'node:fs'
+import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+const asked = '${home}/elsewhere-asked'
+provide('cmod/Sessions', {
+  sessions: () => {
+    if (existsSync(asked)) return [{ id: 'elsewhere-1', title: 'Elsewhere', project: '/work/app', model: '', cwd: '/work/app', isRunning: false, startedAt: '', lastAt: '' }]
+    writeFileSync(asked, '')
+    return new Promise(() => undefined)
+  },
+})
+`
+
+test.concurrent("a list made while the service restarts cmod serve still lists another sessions provider's sessions", async () => {
+  const home = await temporaryHome()
+  const copy = await serviceServing(home)
+  await writeFiles(home, { 'elsewhere.ts': elsewhereProgram(home), 'bin/elsewhere-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/elsewhere.ts"\n` })
+  expect(await startCmod(home, 'program', 'elsewhere', '--no-wait', '--', 'elsewhere-provider').firstLine()).toBe('provided')
+  const listing = startCmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--every-project', '--json')
+  await until(() => existsSync(join(home, 'elsewhere-asked')))
+
+  process.kill(copy, 'SIGTERM')
+  const listed = await listing.done
+
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout || '[]') as readonly { readonly id: string }[]).map(({ id }) => id)]).toEqual([0, '', ['elsewhere-1']])
+})
+
 test.concurrent('30 calls made at once while the service restarts cmod serve are all answered', async () => {
   const home = await temporaryHome()
   await restartedCopy(home)

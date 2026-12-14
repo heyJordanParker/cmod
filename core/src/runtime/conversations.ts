@@ -16,7 +16,7 @@ import { callSummary, messageOf, questionOf, replyPreview } from '../utils/text.
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
 import type { Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
-import { callDeadline, listenerMs, longestMs } from './deadline.js'
+import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isNoMethod, isNotInstalled } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
@@ -629,9 +629,22 @@ export function serveConversations({
     })
   }
 
+  const againOnReconnect = <Value>(ask: () => Promise<Value>, reconnected: () => Promise<unknown> = () => Promise.resolve()): Promise<Value> =>
+    ask().catch(async (error: unknown) => {
+      if (!isConnectionGone(error)) throw error
+      await reconnected()
+      return ask()
+    })
+
   const listAll = async (scope: Request): Promise<SessionData[]> => {
     if (typeof scope['device'] === 'string') return listDevice(scope['device'], scope)
-    const lists = await Promise.all((await providers()).map((client) => client.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope]).catch((error: unknown) => (client === local.client ? Promise.reject(error) : (report('store', 'Lists no sessions of another sessions provider', error), [])))))
+    const listedBy = (peer: Pick<RpcClient, 'request'>) => peer.request<SessionData[]>(`${sessionsInterface}.sessions`, [scope])
+    const providedAgain = ({ mod, program, session }: ProviderIdentity) => () => beforeDeadline(claude.clock, callDeadline, providerActs.provider, (signal) => local.client.request(providerActs.provider, { mod, program: program ?? mod, ...(session === undefined ? {} : { session }) }, signal))
+    const others = await againOnReconnect(otherProviders)
+    const lists = await Promise.all([
+      againOnReconnect(() => listedBy(local.client)),
+      ...others.map(({ identity, peer }) => againOnReconnect(() => listedBy(peer), providedAgain(identity)).catch((error: unknown) => (report('store', 'Lists no sessions of another sessions provider', error), []))),
+    ])
     const seen = new Set<string>()
     return lists.flat().filter((each) => !seen.has(each.id) && Boolean(seen.add(each.id)))
   }
