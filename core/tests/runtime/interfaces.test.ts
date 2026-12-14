@@ -5089,3 +5089,16 @@ test("a program's provide answers only once cmod serve's own work for that inter
 
   expect(order).toEqual(['cmod serve hears it', 'provided'])
 })
+
+test("cmod serve builds an interface's listener list once, and builds it again only when a listener comes or goes", async () => {
+  const { server, listen } = listenedServer()
+  await listen({ id: '1' })
+
+  const first = server.listeners('demo/Echo', 'Change')
+  const again = server.listeners('demo/Echo', 'Change')
+  await listen({ id: '2' })
+  const grown = server.listeners('demo/Echo', 'Change')
+
+  expect(again).toBe(first)
+  expect(grown.map(({ id }) => id)).toEqual(['1', '2'])
+})

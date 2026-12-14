@@ -293,6 +293,7 @@ export function interfaceServer({
 }): InterfaceServer {
   type Kept = { readonly cursor: number; readonly args: readonly unknown[]; readonly payload: unknown }
   const held = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Listening>>()
+  const listed = new Map<string, readonly (Listening & { readonly connection: Pick<Peer, 'request' | 'notify'> })[]>()
   const recent = new Map<string, { cursor: number; dropped: number; readonly kept: Kept[] }>()
   const syncing = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Kept[]>>()
   const epoch = globalThis.crypto.randomUUID().slice(0, 8)
@@ -370,7 +371,7 @@ export function interfaceServer({
     try {
       for (const each of await initialOf(listening)) if (isHeard(listening, each.args, each.payload)) connection.notify(onMethod, { id: listening.id, payload: each.payload } satisfies Heard)
     } catch (error) {
-      held.get(connection)?.delete(listening.id)
+      if (held.get(connection)?.delete(listening.id) === true) listed.clear()
       throw error
     } finally {
       list.delete(listening.id)
@@ -409,13 +410,14 @@ export function interfaceServer({
         const previous = list.get(listening.id)
         list.set(listening.id, listening)
         held.set(connection, list)
+        listed.clear()
         if (previous?.after !== listening.after || previous === undefined) await resume(connection, listening, previous !== undefined)
         await onHeld(listening)
         return {}
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params['id'] : undefined
-        if (typeof id === 'string') held.get(connection)?.delete(id)
+        if (typeof id === 'string' && held.get(connection)?.delete(id) === true) listed.clear()
         return {}
       }
       const extra = await extraMethod?.(connection, method, params, signal)
@@ -450,9 +452,16 @@ export function interfaceServer({
         flushing = flush()
       }
     },
-    listeners: (name, event) => [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection }))),
+    listeners: (name, event) => {
+      const key = `${name}\n${event ?? ''}`
+      const known = listed.get(key)
+      if (known !== undefined) return known
+      const found = [...held].flatMap(([connection, list]) => [...list.values()].filter((each) => each.interface === name && (event === undefined || each.event === event)).map((each) => ({ ...each, connection })))
+      listed.set(key, found)
+      return found
+    },
     closed(connection) {
-      held.delete(connection)
+      if (held.delete(connection)) listed.clear()
       syncing.delete(connection)
     },
   }
