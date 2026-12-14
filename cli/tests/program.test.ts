@@ -1,6 +1,7 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
 import { chmod, mkdir, rm, symlink } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
@@ -386,9 +387,9 @@ const uid = process.getuid?.() ?? 0
 
 const isMac = process.platform === 'darwin'
 
-const label = (mod: string) => `com.claudemodmanager.${mod}.fake-server`
+const label = (home: string, mod: string, program = 'fake-server') => `com.claudemodmanager.${mod}.${program}@${createHash('sha256').update(join(home, '.local/share/cmod')).digest('hex').slice(0, 8)}`
 
-const unitOf = (home: string, mod: string) => (isMac ? join(home, 'Library/LaunchAgents', `${label(mod)}.plist`) : join(home, '.config/systemd/user', `${label(mod)}.service`))
+const unitOf = (home: string, mod: string, program = 'fake-server') => (isMac ? join(home, 'Library/LaunchAgents', `${label(home, mod, program)}.plist`) : join(home, '.config/systemd/user', `${label(home, mod, program)}.service`))
 
 const servicesOf = (home: string, mod: string) => join(home, '.local/share/cmod/services', mod)
 
@@ -457,7 +458,7 @@ test.concurrent("cmod program --service writes a launchd agent on macOS, which s
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.claudemodmanager.demo.fake-server</string>
+  <string>${label(home, 'demo')}</string>
   <key>ProgramArguments</key>
   <array>
     <string>${cmodProgram}</string>
@@ -488,7 +489,7 @@ test.concurrent("cmod program --service writes a launchd agent on macOS, which s
 </dict>
 </plist>
 `)
-    expect(serviceCalls(home)).toEqual([`launchctl print gui/${uid}/${label('demo')}`, `launchctl bootstrap gui/${uid} ${unitOf(home, 'demo')}`])
+    expect(serviceCalls(home)).toEqual([`launchctl print gui/${uid}/${label(home, 'demo')}`, `launchctl bootstrap gui/${uid} ${unitOf(home, 'demo')}`])
   } else {
     expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toBe(`[Unit]
 Description=fake-server of the demo mod, which cmod runs
@@ -505,7 +506,7 @@ RestartSec=10
 [Install]
 WantedBy=default.target
 `)
-    expect(serviceCalls(home)).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${label('demo')}.service`, `systemctl --user restart ${label('demo')}.service`])
+    expect(serviceCalls(home)).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${label(home, 'demo')}.service`, `systemctl --user restart ${label(home, 'demo')}.service`])
   }
   expect(statSync(unitOf(home, 'demo')).mode & 0o777).toBe(0o600)
 })
@@ -556,7 +557,7 @@ test.concurrent("cmod serve's service holds serve.sock even when the session tha
   const home = await temporaryHome()
   await writeExecutables(home, { '.local/share/cmod/programs/cmod': cmodExecutable })
   const socket = join(home, '.local/share/cmod/serve.sock')
-  const unit = isMac ? join(home, 'Library/LaunchAgents/com.claudemodmanager.cmod.cmod.plist') : join(home, '.config/systemd/user/com.claudemodmanager.cmod.cmod.service')
+  const unit = unitOf(home, 'cmod', 'cmod')
 
   expect((await cmod(home, 'program', 'cmod', '--service', '--', 'cmod', 'serve')).exitCode).toBe(0)
   const written = readFileSync(isMac ? unit : unit.replace(/\.service$/, '.socket'), 'utf8')
@@ -630,7 +631,7 @@ test.concurrent("after Claude Code updates itself and deletes the version the se
   expect(listings(home).at(-1)).toBe('0')
   expect(await cmodWith(home, { CLAUDE_CODE_EXECPATH: join(versions, '2.1.319') }, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toBe(unit)
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
 })
 
 test.concurrent('cmod program --service applies the service and prints held without waiting on its program, so no session removes a service every session shares', async () => {
@@ -651,7 +652,7 @@ test.concurrent.skipIf(!isMac)("a service whose program exits at once is removed
 
   const logged = readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8').trim().split('\n')
   expect(new Set(logged.filter((line) => !line.startsWith('cmod program: ')))).toEqual(new Set(['boom']))
-  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label('demo')}: it failed to start 5 times in a row`])
+  expect(logged.filter((line) => line.startsWith('cmod program: ')).map((line) => line.slice(line.indexOf(') ') + 2))).toEqual([`removed ${label(home, 'demo')}: it failed to start 5 times in a row`])
   expect((await cmod(home, 'log')).stdout).toContain('The fake-server service of demo failed to start 5 times in a row, so cmod removed it')
 })
 
@@ -662,7 +663,7 @@ test.concurrent.skipIf(!isMac)('a service whose program exits after 8 seconds at
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
   await changedTo(home, () => !existsSync(unitOf(home, 'demo')))
 
-  expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label('demo')}: it failed to start 5 times in a row`)
+  expect(readFileSync(join(servicesOf(home, 'demo'), 'fake-server.log'), 'utf8')).toContain(`removed ${label(home, 'demo')}: it failed to start 5 times in a row`)
 })
 
 const lockingHolder = `const lock = \`\${process.env.HOME}/.local/share/cmod/instances/demo/\${process.argv[2]}.json.lock\`
@@ -757,8 +758,8 @@ test.concurrent.skipIf(isMac)('cmod program --service whose systemd user service
   const { exitCode, stderr } = await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')
 
   expect(exitCode).toBe(1)
-  expect(stderr).toContain(`Job for ${label('demo')}.service failed because start of the service was attempted too often.`)
-  expect(await isGone(join(home, '.config/systemd/user/default.target.wants', `${label('demo')}.service`))).toBe(true)
+  expect(stderr).toContain(`Job for ${label(home, 'demo')}.service failed because start of the service was attempted too often.`)
+  expect(await isGone(join(home, '.config/systemd/user/default.target.wants', `${label(home, 'demo')}.service`))).toBe(true)
   expect(existsSync(unitOf(home, 'demo'))).toBe(false)
   expect(existsSync(servicesOf(home, 'demo'))).toBe(false)
   expect(serverIds(home, 'start')).toEqual([])
@@ -774,7 +775,7 @@ test.concurrent('a second cmod program --service of the same mod and program, fr
 
   await Bun.sleep(1000)
   expect(serverIds(home, 'start')).toHaveLength(1)
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
 })
 
 test.concurrent("cmod program --service gives the service the session's XDG_CONFIG_HOME and HERDR_APP_HOME, so cmod serve finds a Herdr home the person moved, and a second session with the same ones loads nothing again", async () => {
@@ -789,7 +790,7 @@ test.concurrent("cmod program --service gives the service the session's XDG_CONF
   const unit = readFileSync(unitOf(home, 'demo'), 'utf8')
   expect([unit.includes(moved.XDG_CONFIG_HOME), unit.includes(moved.HERDR_APP_HOME)]).toEqual([true, true])
   expect([statSync(unitOf(home, 'demo')).ino, statSync(unitOf(home, 'demo')).mtimeMs]).toEqual([written.ino, written.mtimeMs])
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
 })
 
 test.concurrent("a service's program runs with the CMOD_DATA and CMOD_CACHE of the session that wrote the service, though the session moved its XDG_CACHE_HOME, and a second session with the same folders loads nothing again", async () => {
@@ -806,7 +807,7 @@ test.concurrent("a service's program runs with the CMOD_DATA and CMOD_CACHE of t
   expect(serverLog(home)).toEqual([`data ${home}/.local/share/cmod/data/demo`, `cache ${home}/caches/cmod/demo`])
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toContain(moved.XDG_CACHE_HOME)
   expect([statSync(unitOf(home, 'demo')).ino, statSync(unitOf(home, 'demo')).mtimeMs]).toEqual([written.ino, written.mtimeMs])
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
 })
 
 test.concurrent("a session whose own values differ from the service's, its Claude Code or Herdr home, writes and loads nothing, so cmod serve keeps running", async () => {
@@ -822,17 +823,17 @@ test.concurrent("a session whose own values differ from the service's, its Claud
 
   expect(readFileSync(unitOf(home, 'demo'), 'utf8')).toBe(unit)
   expect([statSync(unitOf(home, 'demo')).ino, statSync(unitOf(home, 'demo')).mtimeMs]).toEqual([written.ino, written.mtimeMs])
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
 })
 
 function expectReloaded(home: string, loaded: number): void {
   const calls = serviceCalls(home).slice(loaded)
   if (isMac) {
-    expect(calls.slice(0, 2)).toEqual([`launchctl print gui/${uid}/${label('demo')}`, `launchctl bootout gui/${uid}/${label('demo')}`])
-    expect(calls.slice(2, -1).every((call) => call === `launchctl print gui/${uid}/${label('demo')}`)).toBe(true)
+    expect(calls.slice(0, 2)).toEqual([`launchctl print gui/${uid}/${label(home, 'demo')}`, `launchctl bootout gui/${uid}/${label(home, 'demo')}`])
+    expect(calls.slice(2, -1).every((call) => call === `launchctl print gui/${uid}/${label(home, 'demo')}`)).toBe(true)
     expect(calls.at(-1)).toBe(`launchctl bootstrap gui/${uid} ${unitOf(home, 'demo')}`)
   } else {
-    expect(calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${label('demo')}.service`, `systemctl --user restart ${label('demo')}.service`])
+    expect(calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable ${label(home, 'demo')}.service`, `systemctl --user restart ${label(home, 'demo')}.service`])
   }
 }
 
@@ -950,10 +951,10 @@ test.concurrent('cmod remove stops the service of the mod and deletes its unit a
 
   const calls = serviceCalls(home).slice(loaded)
   if (isMac) {
-    expect(calls[0]).toBe(`launchctl bootout gui/${uid}/${label('demo')}`)
-    expect([...new Set(calls.slice(1))]).toEqual([`launchctl print gui/${uid}/${label('demo')}`])
+    expect(calls[0]).toBe(`launchctl bootout gui/${uid}/${label(home, 'demo')}`)
+    expect([...new Set(calls.slice(1))]).toEqual([`launchctl print gui/${uid}/${label(home, 'demo')}`])
   } else {
-    expect(calls).toEqual([`systemctl --user disable --now ${label('demo')}.service`, 'systemctl --user daemon-reload'])
+    expect(calls).toEqual([`systemctl --user disable --now ${label(home, 'demo')}.service`, 'systemctl --user daemon-reload'])
   }
   expect(existsSync(unitOf(home, 'demo'))).toBe(false)
   expect(existsSync(servicesOf(home, 'demo'))).toBe(false)
@@ -974,10 +975,10 @@ test.concurrent("cmod program --remove-service, which the first session of a mod
 
   const calls = serviceCalls(home).slice(loaded)
   if (isMac) {
-    expect(calls[0]).toBe(`launchctl bootout gui/${uid}/${label('demo')}`)
-    expect([...new Set(calls.slice(1))]).toEqual([`launchctl print gui/${uid}/${label('demo')}`])
+    expect(calls[0]).toBe(`launchctl bootout gui/${uid}/${label(home, 'demo')}`)
+    expect([...new Set(calls.slice(1))]).toEqual([`launchctl print gui/${uid}/${label(home, 'demo')}`])
   } else {
-    expect(calls).toEqual([`systemctl --user disable --now ${label('demo')}.service`, 'systemctl --user daemon-reload'])
+    expect(calls).toEqual([`systemctl --user disable --now ${label(home, 'demo')}.service`, 'systemctl --user daemon-reload'])
   }
   expect(existsSync(unitOf(home, 'demo'))).toBe(false)
   expect(existsSync(servicesOf(home, 'demo'))).toBe(false)
@@ -995,6 +996,32 @@ test.concurrent('cmod program --remove-service of a program with no service chan
   expect(readdirSync(servicesOf(home, 'demo'))).toEqual(['other-server.json'])
 })
 
+test.concurrent("a cmod from a second home on the same account loads its service under that home's own label and leaves the first home's service running, as systemd runs one unit per instance", async () => {
+  const first = await serviceHome()
+  const second = await serviceHome()
+  const domain = { CMOD_FAKE_SERVICE_DOMAIN: first }
+  for (const home of [first, second]) {
+    expect((await cmod(home, 'setup', await createMod(home), '--events')).exitCode).toBe(0)
+    expect((await cmodWith(home, domain, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
+    await until(() => serverIds(home, 'start').length === 1)
+  }
+
+  expect([serverIds(first, 'stop'), readdirSync(join(first, 'services-loaded')).filter((entry) => entry.endsWith('.unit')).length]).toEqual([[], 2])
+})
+
+test.concurrent('a session whose service label runs another unit loads its own unit again, as systemd reloads a unit whose file changed under it', async () => {
+  const home = await serviceHome()
+  expect((await cmod(home, 'setup', await createMod(home), '--events')).exitCode).toBe(0)
+  expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
+  await until(() => serverIds(home, 'start').length === 1)
+  const loaded = readdirSync(join(home, 'services-loaded')).find((entry) => entry.endsWith('.unit')) ?? ''
+  await writeFiles(home, { [`services-loaded/${loaded}`]: '/another/home/Library/LaunchAgents/taken.plist\n' })
+
+  expect((await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).exitCode).toBe(0)
+
+  expect(readFileSync(join(home, 'services-loaded', loaded), 'utf8').trim()).toBe(unitOf(home, 'demo'))
+})
+
 test.concurrent('a mod whose new version still declares the program keeps its service loaded across cmod setup and the next session start', async () => {
   const home = await serviceHome()
   const root = await createMod(home)
@@ -1007,7 +1034,7 @@ test.concurrent('a mod whose new version still declares the program keeps its se
   expect((await cmod(home, 'setup', root, '--events')).exitCode).toBe(0)
   expect(await cmod(home, 'program', 'demo', '--service', '--', 'fake-server')).toMatchObject({ exitCode: 0, stdout: 'held\n' })
 
-  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label('demo')}`] : [`systemctl --user start ${label('demo')}.service`])
+  expect(serviceCalls(home).slice(loaded)).toEqual(isMac ? [`launchctl print gui/${uid}/${label(home, 'demo')}`] : [`systemctl --user start ${label(home, 'demo')}.service`])
   expect(existsSync(unitOf(home, 'demo'))).toBe(true)
   expect(readdirSync(servicesOf(home, 'demo')).sort()).toEqual(isMac ? ['fake-server.json', 'fake-server.log'] : ['fake-server.json'])
   expect(serverIds(home, 'stop')).toEqual([])

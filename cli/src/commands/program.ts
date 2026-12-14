@@ -60,7 +60,9 @@ the command CMOD_SESSION, which connect() sends so only that session reaches it.
 and no service is written.
 
 With --service, which a session passes for a program job with isService, it
-makes the holder a service of the computer, com.claudemodmanager.<mod>.<program>:
+makes the holder a service of the computer, com.claudemodmanager.<mod>.<program>,
+with @<the first 8 hex digits of the store folder's sha256> after it for a store
+outside the account's home in the user database:
 a launchd agent in ~/Library/LaunchAgents on macOS, and a systemd user service
 in ~/.config/systemd/user on Linux. The service runs cmod program <mod> --
 <command…> at login and again whenever it exits, with HOME, XDG_DATA_HOME,

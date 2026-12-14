@@ -133,27 +133,32 @@ const serviceManager = `#!/bin/sh
 echo "$(basename "$0") $*" >> "$HOME/service-calls"
 if [ -e "$HOME/service-refuses" ]; then echo "$(basename "$0"): Domain does not support specified action" >&2; exit 125; fi
 units="\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
-running() { [ -e "$HOME/service-pid" ] && kill -0 "$(cat "$HOME/service-pid")" 2>/dev/null; }
+jobs="\${CMOD_FAKE_SERVICE_DOMAIN:-$HOME}/services-loaded"
+mkdir -p "$jobs"
+running() { [ -e "$jobs/$1.pid" ] && kill -0 "$(cat "$jobs/$1.pid")" 2>/dev/null; }
 start() {
-  touch "$HOME/service-loaded"
-  if ! running; then set -m; "${process.execPath}" -e '${runUnit}' "$1" >> "$HOME/service-log" 2>&1 & echo $! > "$HOME/service-pid"; set +m; fi
+  echo "$2" > "$jobs/$1.unit"
+  if ! running "$1"; then set -m; "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 & echo $! > "$jobs/$1.pid"; set +m; fi
 }
 stop() {
-  if running; then kill -KILL "$(cat "$HOME/service-pid")"; kill -TERM -- "-$(cat "$HOME/service-pid")" 2>/dev/null; fi
+  if running "$1"; then kill -KILL "$(cat "$jobs/$1.pid")"; kill -TERM -- "-$(cat "$jobs/$1.pid")" 2>/dev/null; fi
 }
 case "$(basename "$0") $*" in
-  "launchctl print "*) [ -e "$HOME/service-loaded" ] ;;
+  "launchctl bootout tests") for pid in "$jobs"/*.pid; do [ -e "$pid" ] && stop "$(basename "$pid" .pid)"; done ;;
+  "launchctl print "*) [ -e "$jobs/\${2##*/}.unit" ] && echo "	path = $(cat "$jobs/\${2##*/}.unit")" ;;
   "launchctl bootstrap "*)
-    if [ -e "$HOME/service-loaded" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
-    start "$3" ;;
+    label="$(basename "$3" .plist)"
+    if [ -e "$jobs/$label.unit" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+    start "$label" "$3" ;;
   "systemctl --user start "*.socket|"systemctl --user restart "*.socket) ;;
   "systemctl --user start "*|"systemctl --user restart "*)
     if [ -e "$HOME/service-fails" ]; then echo "Job for $3 failed because start of the service was attempted too often." >&2; exit 1; fi
-    start "$units/$3" ;;
+    start "\${3%.service}" "$units/$3" ;;
+  "systemctl --user show -p FragmentPath --value "*) cat "$jobs/\${6%.service}.unit" 2>/dev/null ;;
   "systemctl --user enable "*) mkdir -p "$units/default.target.wants"; ln -sf "$units/$3" "$units/default.target.wants/$3" ;;
   "systemctl --user is-enabled "*) [ -e "$units/default.target.wants/$4" ] ;;
-  "launchctl bootout "*) stop; (sleep 1; rm -f "$HOME/service-loaded") > /dev/null 2>&1 & ;;
-  "systemctl --user disable "*) stop; rm -f "$HOME/service-loaded" "$units/default.target.wants/$4" ;;
+  "launchctl bootout "*) label="\${2##*/}"; stop "$label"; (sleep 1; rm -f "$jobs/$label.unit") > /dev/null 2>&1 & ;;
+  "systemctl --user disable "*) stop "\${4%.service}"; rm -f "$jobs/\${4%.service}.unit" "$units/default.target.wants/$4" ;;
 esac
 `
 

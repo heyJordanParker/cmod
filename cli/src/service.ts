@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { appendFile, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { isObject, serviceFolder, serviceLogPath, servicePath, storeFolder, type ProcessType } from '@cmodjs/core/src/records.js'
@@ -16,6 +17,7 @@ type Manager = {
   start(label: string, unit: string, isChanged: boolean, hasSocket: boolean): Promise<void>
   remove(label: string, unit: string): Promise<void>
   hasTaken(label: string): Promise<boolean>
+  loadedUnit(label: string): Promise<string | undefined>
   status(label: string, log: string): string
   note(log: string, line: string): Promise<void>
 }
@@ -26,7 +28,7 @@ const systemFolders = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin'
 
 export async function startService(mod: string, command: readonly string[], variables: readonly string[], flags: readonly string[], processType?: ProcessType, socket?: string): Promise<{ readonly label: string; readonly status: string } | undefined> {
   const executable = basename(command[0] ?? '')
-  const label = `com.claudemodmanager.${mod}.${executable}`
+  const label = await serviceLabel(mod, executable, storeFolder(process.env))
   const unit = manager.unit(label)
   const record = servicePath(storeFolder(process.env), mod, executable)
   const log = serviceLogPath(storeFolder(process.env), mod, executable)
@@ -37,7 +39,9 @@ export async function startService(mod: string, command: readonly string[], vari
   const textOf = (environment: Readonly<Record<string, string>>) => manager.text(mod, executable, label, [join(programsFolder(), 'cmod'), 'program', mod, ...flags, '--', ...command], environment, log, processType, socket)
   const companion = socket === undefined ? undefined : manager.companion?.(unit, socket)
   try {
-    const written = (await readService(record))?.environment
+    const service = await readService(record)
+    if (service !== undefined && service.label !== label && (await manager.loadedUnit(service.label)) === service.unit) await manager.remove(service.label, service.unit)
+    const written = service?.label === label ? service.environment : undefined
     const kept = written === undefined ? {} : Object.fromEntries(sessionNames.filter((name) => !variables.includes(name)).map((name) => [name, written[name]]))
     const environment = environmentOf(own)
     const before = await readText(unit)
@@ -58,6 +62,18 @@ export async function startService(mod: string, command: readonly string[], vari
     process.stderr.write(`cmod program: ${executable} of ${mod} runs only while a session is open, because this computer did not take it as a service: ${messageOf(error)}\n`)
     return undefined
   }
+}
+
+export async function serviceLabel(mod: string, executable: string, store: string): Promise<string> {
+  const base = `com.claudemodmanager.${mod}.${executable}`
+  return store === storeFolder({ HOME: await accountHome() }) ? base : `${base}@${createHash('sha256').update(store).digest('hex').slice(0, 8)}`
+}
+
+async function accountHome(): Promise<string> {
+  const { exitCode, stdout, stderr } = await capture(process.platform === 'darwin' ? ['id', '-P'] : ['getent', 'passwd', String(process.getuid?.() ?? '')])
+  const home = stdout.trim().split(':')[process.platform === 'darwin' ? 8 : 5]
+  if (exitCode !== 0 || !home) throw new Error(`cmod found no home folder for this account in the user database, so it cannot tell whether this cmod store is the account's own: ${formatExit(exitCode, stderr)}`)
+  return home
 }
 
 function changedLine(before: string, after: string): string {
@@ -130,6 +146,11 @@ async function isLoadedInLaunchd(label: string): Promise<boolean> {
   return (await capture(['launchctl', 'print', `${domain()}/${label}`])).exitCode === 0
 }
 
+async function launchdUnit(label: string): Promise<string | undefined> {
+  const { exitCode, stdout } = await capture(['launchctl', 'print', `${domain()}/${label}`])
+  return exitCode === 0 ? (/^\s*path = (.+)$/m.exec(stdout)?.[1] ?? '') : undefined
+}
+
 async function bootOut(label: string): Promise<void> {
   const { exitCode, stderr } = await capture(['launchctl', 'bootout', `${domain()}/${label}`])
   const deadline = Date.now() + bootOutMs
@@ -172,9 +193,9 @@ const launchd: Manager = {
       '',
     ].join('\n'),
   async start(label, unit, isChanged) {
-    const isLoaded = await isLoadedInLaunchd(label)
-    if (isLoaded && !isChanged) return
-    if (isLoaded) await bootOut(label)
+    const loaded = await launchdUnit(label)
+    if (loaded === unit && !isChanged) return
+    if (loaded !== undefined) await bootOut(label)
     await run(['launchctl', 'bootstrap', domain(), unit])
   },
   async remove(label, unit) {
@@ -182,6 +203,7 @@ const launchd: Manager = {
     await rm(unit, { force: true })
   },
   hasTaken: isLoadedInLaunchd,
+  loadedUnit: launchdUnit,
   status: (_label, log) => tilde(log),
   async note(log, line) {
     await mkdir(dirname(log), { recursive: true })
@@ -236,6 +258,11 @@ const systemd: Manager = {
   },
   hasTaken: async (label) => Bun.which('systemctl') !== null && (await capture(['systemctl', '--user', 'is-enabled', '--quiet', `${label}.service`])).exitCode === 0,
   status: (label) => `journalctl --user -u ${label}.service`,
+  async loadedUnit(label) {
+    if (Bun.which('systemctl') === null) return undefined
+    const { exitCode, stdout } = await capture(['systemctl', '--user', 'show', '-p', 'FragmentPath', '--value', `${label}.service`])
+    return exitCode === 0 && stdout.trim() !== '' ? stdout.trim() : undefined
+  },
   note: async (_log, line) => void process.stderr.write(line),
 }
 
