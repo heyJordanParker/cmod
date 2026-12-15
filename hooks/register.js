@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.21.10";
+var coreVersion = "20.21.11";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -9768,20 +9768,12 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     const side = place?.side ?? "left";
     return { ...next, areas: { ...next.areas, [area]: [{ ...row, [side]: [...row[side], key] }, ...rest] } };
   }, current);
-  const ask = async (mod) => {
-    try {
-      declared.set(mod, widgetsOf(await claude.cmod.call({ to: mod, method: partMethods.list, input: null })));
-    } catch (error) {
+  const turnedOff = new Set;
+  const recheck = async (unloaded) => {
+    for (const mod of unloaded) {
       declared.delete(mod);
-      if (!isNotInstalled(mod, error) && !isStillInstalling(mod, error))
-        claude.ui.warn(`widgets:list:${mod}`, `cmod: ${mod} did not list its widgets: ${messageOf(error)}`);
+      turnedOff.add(mod);
     }
-  };
-  const recheck = async () => {
-    const mods = [...declared.keys()];
-    await Promise.all(mods.map(ask));
-    for (const mod of mods)
-      parts.forget(mod);
     redraw();
   };
   const reload = async () => {
@@ -9829,7 +9821,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     return widget === undefined ? { kind: "unlisted" } : parts.emptyReason(widget.mod, cached);
   };
   const drewNothing = (key, area, cached) => {
-    if (key.startsWith("claude/"))
+    if (key.startsWith("claude/") || turnedOff.has(key.slice(0, key.indexOf("/"))))
       return;
     if (drew.has(key))
       return warnEmpty(key, area, emptyReason(key, cached));
@@ -9865,28 +9857,16 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     return left.length + right.length === 0 ? [] : [Box({ ...isBesideMode ? {} : { justifyContent: "space-between", width: at.columns }, columnGap: 2, children: [group(row.left, left), group(row.right, right)] })];
   });
   const keysIn = (area) => layout.areas[area].flatMap((row) => shown([...row.left, ...row.right]));
-  const draw = async (area, table, at, turn, signal, isBesideMode = false) => {
-    const waiting = new Set(keysIn(area));
-    const skipped = () => {
-      const slow = [...waiting].flatMap((key) => {
-        const widget = widgetOf(key);
-        return widget === undefined ? [] : [nameOf(widget)];
-      });
-      if (slow.length > 0)
-        claude.ui.warn(`widget-skipped:${area}`, `The ${area} row drew without its widgets: ${listed(slow)} took longer than Claude Code waits for a frame`);
-    };
-    signal?.addEventListener("abort", skipped, { once: true });
-    await Promise.all([...waiting].map(async (key) => {
-      await fill(key, area, at, turn);
-      waiting.delete(key);
-    }));
-    signal?.removeEventListener("abort", skipped);
+  const fillEach = (area, at, turn) => {
+    for (const key of keysIn(area))
+      fill(key, area, at, turn)?.then((isChanged) => isChanged && redrawParts({ components: [areaComponents[area]] }));
+  };
+  const draw = async (area, table, at, turn, isBesideMode = false) => {
+    fillEach(area, at, turn);
     return drawWith(table, () => rowsNow(area, at, turn, isBesideMode), markdownIn(table, at));
   };
   const rows = (area, at) => {
-    const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? []);
-    if (started.length > 0)
-      Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ components: [areaComponents[area]] }));
+    fillEach(area, at, undefined);
     return rowsNow(area, at, undefined);
   };
   const column = (table, children) => drawWith(table, () => Box({ flexDirection: "column", children }));
@@ -9895,18 +9875,18 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
     const table = claude.ui.resolve(e);
     const inTranscript = styledAt(e, viewportColumns(e) - transcriptIndent);
     if (e.component === "AbovePrompt")
-      return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns), undefined, next.signal));
+      return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns)));
     if (e.component === "PromptHint") {
       const at = styledAt(e, viewportColumns(e) - promptIndent);
-      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, next.signal, true)) : below(table, await next(e), await draw(BelowPrompt, table, at, undefined, next.signal));
+      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, true)) : below(table, await next(e), await draw(BelowPrompt, table, at));
     }
     if (e.component === "SessionMode")
       return isHidden(claudeModes) ? column(table, []) : next(e);
     if (e.component === "Spinner")
-      return below(table, await next(e), await draw(Working, table, inTranscript, undefined, next.signal));
+      return below(table, await next(e), await draw(Working, table, inTranscript));
     if (e.component === "TurnDuration") {
       const turn = turnClosedBy(e.requestId);
-      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn, next.signal));
+      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn));
     }
     return next(e);
   });
@@ -9919,6 +9899,7 @@ function serveWidgets({ claude, router, store, report, turnClosedBy, parts, mark
         const listed = widgetsOf(listing);
         const isNewList = JSON.stringify(listed) !== JSON.stringify(declared.get(mod) ?? []);
         declared.set(mod, listed);
+        turnedOff.delete(mod);
         if (isNewList)
           return place();
       }
@@ -9974,6 +9955,7 @@ function drawnParts({ claude, report, press }) {
   const generationOf = (mod, part) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : generations.get(keyOf(mod, part)) ?? 0);
   const toldRefusals = new Set;
   const asked = new Map;
+  const unanswered = new Set;
   const draw = (mod, cached, input, name, isRefill) => {
     const key = keyOf(mod, cached);
     const part = partOf2(input);
@@ -9999,15 +9981,18 @@ function drawnParts({ claude, report, press }) {
         claude.ui.invalidate("ui.render");
       return isChanged;
     };
-    const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
+    const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => (unanswered.delete(key), keep(data ?? null)), (error) => {
       if (isStillInstalling(mod, error))
         return keep(drawn.get(key)?.data ?? null, undefined, true);
       if (isRefill && isUnanswered(error))
         return true;
-      report(`draw:${mod}`, `${name} drew nothing`, error);
-      if (!isUnanswered(error))
+      if (!isUnanswered(error)) {
+        report(`draw:${mod}`, `${name} drew nothing`, error);
         return keep(drawn.get(key)?.data ?? null, messageOf(error));
-      claude.ui.invalidate("ui.render");
+      }
+      if (!unanswered.has(key))
+        report(`draw:${mod}`, `${name} drew nothing`, error);
+      unanswered.add(key);
       return false;
     }).finally(() => drawing.delete(key));
     drawing.set(key, pending);
@@ -12570,7 +12555,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13010,7 +12995,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13068,7 +13053,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13382,7 +13367,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13455,7 +13440,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13735,7 +13720,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13888,7 +13873,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14013,7 +13998,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14082,7 +14067,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14272,7 +14257,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14621,7 +14606,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14651,7 +14636,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15006,7 +14991,7 @@ var cmodPlugin = defineMod({
     parts?.onDeclare(() => void shown.refreshSettings());
     const reloaded = (state) => {
       loadedState = state;
-      loading = keepLoaded();
+      loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)));
     };
     const reloadNow = async () => {
       withdrawOffer();
@@ -15015,7 +15000,7 @@ var cmodPlugin = defineMod({
         await claude.store.set(await hidingReloadKey(), true);
         await claude.command.run({ command: "reload-plugins" });
         reloaded(state);
-        await widgets.recheck();
+        await loading;
       } catch (error) {
         await claude.store.delete(await hidingReloadKey());
         if (!messageOf(error).includes(heldInput))
@@ -15324,7 +15309,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-9YNROM/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
