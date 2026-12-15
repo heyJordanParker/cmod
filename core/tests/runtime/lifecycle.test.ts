@@ -453,6 +453,15 @@ test("Claude's call to a mod's own tool that comes before the mod's session.star
   expect(await answer).toEqual({ result: 'restored' } as never)
 })
 
+test("a mod whose start throws before it reaches Claude Code passes every waiting hook on at once, as a failed mod does, instead of holding it", async () => {
+  const lifecycle = createLifecycle(defineMod({ name: 'demo', setup() {} }))
+  const waiting = lifecycle.route('session.append', { type: 'user' } as never, async (e) => ({ passed: e }) as never)
+
+  const started = await lifecycle.start({} as never, async () => ({ ...pending, isInstalled: true })).then(() => 'started', (error: unknown) => (error instanceof Error ? 'threw' : 'other'))
+
+  expect({ started, answer: await waiting }).toEqual({ started: 'threw', answer: { passed: { type: 'user' } } as never })
+})
+
 test("a transcript row that comes before the mod's session.start, as during the cmod plugin's own restart, waits for the start, then reaches the mod's route", async () => {
   const fake = fakeClaude({ name: 'demo', root })
   installCmod(fake)

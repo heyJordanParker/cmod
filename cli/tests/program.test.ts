@@ -581,8 +581,10 @@ test.concurrent('a holder whose socket path no longer names its socket starts cm
   process.kill(first, 'SIGTERM')
   await until(() => copy() !== undefined && copy() !== first)
   const listed = await cmod(home, 'sessions', 'list')
+  const stateOf = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').slice(-2000) : 'none')
+  const state = listed.exitCode === 0 ? {} : { store: readdirSync(store).toSorted(), copies: [first, copy()], instance: stateOf(instance), serveLog: stateOf(join(store, 'data/cmod/log/cmod-serve.json')), calls: stateOf(join(home, 'service-calls')) }
 
-  expect([listed.exitCode, listed.stderr]).toEqual([0, ''])
+  expect({ exitCode: listed.exitCode, stderr: listed.stderr, ...state }).toEqual({ exitCode: 0, stderr: '' })
   expect(JSON.parse(readFileSync(join(store, 'data/cmod/log/program-cmod-cmod.json'), 'utf8'))).toMatchObject([{ id: 'service:cmod:socket', level: 'warning', message: expect.stringContaining('serve.sock no longer names the socket') }])
 })
 
