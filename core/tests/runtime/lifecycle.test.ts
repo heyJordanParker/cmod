@@ -877,6 +877,26 @@ test('a mod that adds or drops a markdown style makes the cmod plugin tell every
   expect(told.filter((call) => (call as { to: string }).to === 'cmod')).toEqual([])
 })
 
+test('a styling mod that tells its parts hears the stylers in its answer and gets no call back inside its own call, which Claude Code skips as unanswered', async () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const told: string[] = []
+  let caller: string | undefined
+  fake.fakes.cmod.call = async ({ to }) => {
+    if (to === caller) return Promise.reject(new Error(`${to} did not answer in time, so Claude Code went on without it.`))
+    told.push(to)
+    return null
+  }
+  const served = serveParts({ claude: fake.claude, router: createRouter(), report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts: drawnParts({ claude: fake.claude, report: () => undefined, press: () => undefined }), tellStylers: () => undefined, tellUi: () => undefined })
+  served.update('other', { parts: { widgets: [], pages: [] } })
+
+  caller = 'inbox'
+  served.update('inbox', { parts: { widgets: [], pages: [], provides: ['cmod/Style'] } })
+  caller = undefined
+  await fake.settle()
+
+  expect({ told, warned: fake.shown.debug, stylers: served.stylers() }).toEqual({ told: ['other'], warned: [], stylers: ['inbox'] })
+})
+
 test('a mod still installing misses its page list and which mods style markdown with no warning, because the parts it tells at its start hear the stylers back', async () => {
   const fake = fakeClaude({ name: 'cmod', root })
   fake.fakes.cmod.call = async ({ to }) => Promise.reject(new Error(`${to} is installing. Try again when it's ready.`))

@@ -115,3 +115,32 @@ test('a file created where no file event reaches cmod is reported within quietSc
 
   expect(heard).toEqual([{ path: join(root, 'new.txt'), isNew: true }])
 })
+
+test('a file the list names before it exists is reported at the next busy look once it appears, though no file event reaches cmod', async () => {
+  const { roots } = await watchedRoots(1, 0)
+  const expected = join(roots[0] ?? '', 'session.jsonl')
+  jest.useFakeTimers({ now: Date.parse('2026-12-15T09:00:00.000Z') })
+  const heard: { readonly path: string; readonly isNew: boolean | undefined }[] = []
+  const observer = observe({
+    folders: () => [],
+    isRecursive: false,
+    list: async () => [expected],
+    onChange: (changed) => {
+      for (const [path, stamp] of changed) heard.push({ path, isNew: stamp?.isNew })
+    },
+    report: (error) => {
+      throw error
+    },
+  })
+  try {
+    await observer.look()
+    await writeFile(expected, 'first line')
+    jest.advanceTimersByTime(busyScanMs)
+    await observer.settled()
+  } finally {
+    observer.close()
+    jest.useRealTimers()
+  }
+
+  expect(heard).toEqual([{ path: expected, isNew: true }])
+})
