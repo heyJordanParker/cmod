@@ -1037,7 +1037,7 @@ test.concurrent("cmod serve takes fd 3 only from its parent's LISTEN_PID, and no
   stranger.child.kill()
 
   const home = await servedFiles(await temporaryHome())
-  await writeFiles(home, { 'hc-run-effect': 'printf "%s\\n" "$(env | grep -c ^LISTEN_)" "$([ -e /dev/fd/3 ] && echo open || echo closed)" > "$HOME/child-state"' })
+  await writeFiles(home, { 'hc-run-effect': 'printf "%s\\n" "$(env | grep -c ^LISTEN_)" "$([ -e /dev/fd/3 ] && echo open || echo closed)" > "$HOME/child-state.part" && mv "$HOME/child-state.part" "$HOME/child-state"' })
   await cmod(home, 'sessions', 'index')
   await serviceServing(home, { hc: fakePrograms['hc'] as string, claude: backgroundClaude })
   await serveChanges(home).tell('cmod/Sessions', 'send', ['ended', { type: 'prompt', text: 'Run it again' }, { project: project(home) }])
