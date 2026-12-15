@@ -2217,7 +2217,7 @@ function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefine
     if (data.process?.hasBackgroundWork === true) return task.status === 'running' && JSON.stringify(task.held) === JSON.stringify(settled) ? undefined : { status: 'running', held: settled }
     return settledMove(settled)
   }
-  return status === undefined || status === 'starting' || status === 'ready' || task.status === 'running' ? undefined : { status: 'running' }
+  return task.status === 'waiting' && status === 'running' ? { status: 'running' } : undefined
 }
 
 const answerMessages = 20

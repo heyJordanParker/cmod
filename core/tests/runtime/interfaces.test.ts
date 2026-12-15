@@ -1362,7 +1362,7 @@ function startsWorker(task: unknown) {
   return Promise.resolve({ id: SessionId.parse('worker'), title: (task as { readonly title: string }).title, openedBy: '', openedAt: '2026-12-09T10:00:00.000Z', isBackground: true })
 }
 
-test("cmod serve wakes the session that started a child with each question the child waits on, its answer, and its end before an answer, each once, however often the child tells it", async () => {
+test("cmod serve wakes the session that started a child with each question the child waits on, its answer, and its end before the answer to its next prompt, each once, however often the child tells it", async () => {
   const watched = watchedMail()
   let isWorking = true
   const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, {
@@ -1375,22 +1375,25 @@ test("cmod serve wakes the session that started a child with each question the c
   const worker = heldBy(fetch, 'worker')
   await worker.hold(true)
   const tell = (status: object) => worker.plugin.request('$/status', { session: 'worker', ...status })
+  const answeredOnClock = new Date(clock.now() + 1).toISOString()
 
   await tell({ status: 'busy' })
   await tell({ status: 'waiting', waitingFor: { dialog: 'permission_prompt', question: 'Which branch?' } })
   await watched.deliveredTimes(1)
   await tell({ status: 'busy' })
-  await tell({ status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Upgraded 12 packages.' } })
+  await tell({ status: 'idle', lastTurn: { reason: 'answered', at: answeredOnClock, reply: 'Upgraded 12 packages.' } })
   await watched.deliveredTimes(2)
   await worker.plugin.close()
   const again = heldBy(fetch, 'worker')
   await again.hold(true)
-  await again.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Upgraded 12 packages.' } })
+  await again.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredOnClock, reply: 'Upgraded 12 packages.' } })
+  clock.pass(1000)
+  await app.request(methodName(sessionsInterface, 'send'), ['worker', { type: 'prompt', text: 'Upgrade the dev packages too.' }, {}])
   await again.plugin.request('$/status', { session: 'worker', status: 'busy' })
   isWorking = false
   await again.plugin.close()
   clock.pass(lossGraceMs)
-  await watched.deliveredTimes(3)
+  await watched.deliveredTimes(4)
 
   expect((await computer.mail(SessionId.parse('planner'), {})).filter((mail) => mail.session === 'planner').map((mail) => [mail.from, mail.task, mail.text])).toEqual([
     ['worker', 'worker', 'Task worker (Upgrade) [waiting]:\nIt asks the person: Which branch?\nThe person answers it in its terminal, so leave it be.'],
@@ -4760,6 +4763,36 @@ test("a task whose session ends after its answer, while background work held the
   isWorkerRunning = false
   await worker.plugin.close()
   await watched.deliveredTimes(1)
+
+  expect({ tasks: (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => task.status), mail: (await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text) }).toEqual({ tasks: ['answered'], mail: ['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'] })
+  expect(reported).toEqual([])
+  await app.close()
+  await planner.plugin.close()
+  serve.close()
+})
+
+test("an answered task stays answered when its cmod plugin reloads and its session runs a command with no turn, so a later end never tells the parent the answer was lost, as a job stays done when its shell runs another command", async () => {
+  const watched = watchedMail()
+  let isWorkerRunning = true
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorkerRunning) : undefined), start: startsWorker } as never,
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  await watched.deliveredTimes(1)
+  await worker.plugin.close()
+  const reloaded = heldBy(fetch, 'worker')
+  await reloaded.hold(true)
+  await reloaded.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  await reloaded.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  await reloaded.plugin.request('$/sessionEnd', { session: 'worker', reason: 'prompt_input_exit' })
+  isWorkerRunning = false
+  await reloaded.plugin.close()
 
   expect({ tasks: (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => task.status), mail: (await computer.mail(SessionId.parse('planner'), {})).map((mail) => mail.text) }).toEqual({ tasks: ['answered'], mail: ['Task worker (Upgrade) [answered]:\nUpgraded 12 packages.'] })
   expect(reported).toEqual([])
