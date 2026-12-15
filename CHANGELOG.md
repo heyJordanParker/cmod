@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.15] - 2026-12-15
+
+### Fixed
+
+- A folder cmod serve watches that does not exist yet, such as Claude Code's sessions folder on a new computer or a new project's transcript folder, is listed again at each look until it exists, so a session or transcript made in it shows within half a second. It could take up to 30 seconds when the file system sent no event.
+
 ## [20.21.14] - 2026-12-15
 
 ### Fixed
