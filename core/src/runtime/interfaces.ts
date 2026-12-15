@@ -597,6 +597,8 @@ class Undelivered extends Error {}
 
 export const acceptMs = callDeadline.ms
 
+export const drainGraceMs = 30_000
+
 export const mailTtlMs = longestMs
 
 export const registerWithinMs = 20_000
@@ -688,6 +690,7 @@ export type SessionRouting = {
   restore(): Promise<void>
   shownAt(session: SessionId): number | undefined
   read(session: SessionId): Promise<SessionData | undefined>
+  drain(session: SessionId): Promise<void>
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
@@ -775,6 +778,19 @@ export function routeSessions({
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
   const toldUrls = new Map<string, string>()
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
+  const draining = new WeakSet<Registration['connection']>()
+  const callsOf = new Map<Registration['connection'], Set<Promise<unknown>>>()
+  const isDraining = (registration: Registration | undefined) => registration !== undefined && draining.has(registration.connection)
+  const drain = async (session: SessionId) => {
+    const registration = registrationOf(session)
+    if (registration === undefined) return
+    draining.add(registration.connection)
+    if (registration.acceptsMail !== true) return
+    const settled = async () => {
+      for (let calls = callsOf.get(registration.connection); calls !== undefined && calls.size > 0; calls = callsOf.get(registration.connection)) await Promise.allSettled(calls)
+    }
+    await Promise.race([settled(), new Promise<void>((resolve) => after(drainGraceMs, resolve))])
+  }
   const toldAt = (): ToldAt => new Map([...registrations.values()].map((registration) => [registration.session, registration.toldAt]))
   const registeredSession: RegisteredSessionOf = (session) => {
     const registration = registrationOf(session)
@@ -1187,18 +1203,26 @@ export function routeSessions({
   const accepted = async (by: Registration, method: string, params: object): Promise<unknown> => {
     const passed = new AbortController()
     if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new Undelivered(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s, so cmod stopped delivering it. Send it again.`)))
+    const call = by.connection.request(method, params, passed.signal)
+    const calls = callsOf.get(by.connection) ?? new Set<Promise<unknown>>()
+    callsOf.set(by.connection, calls.add(call))
     try {
-      return await by.connection.request(method, params, passed.signal)
+      return await call
     } catch (error) {
       if (passed.signal.aborted) throw passed.signal.reason
       if (error instanceof RpcError && error.code === rpcCodes.closed) throw new Undelivered(`Session ${by.session}'s connection closed before it answered ${method}, so cmod stopped delivering it. It may have arrived, so check before you send it again.`)
       throw error
     } finally {
       passed.abort()
+      calls.delete(call)
+      if (calls.size === 0) callsOf.delete(by.connection)
     }
   }
 
-  const senderOf = (mail: Mail) => (mail.from === undefined || mail.from === mail.session || mail.type !== Prompt || mail.asUser ? undefined : registrationOf(mail.from))
+  const senderOf = (mail: Mail) => {
+    const sender = mail.from === undefined || mail.from === mail.session || mail.type !== Prompt || mail.asUser ? undefined : registrationOf(mail.from)
+    return isDraining(sender) ? undefined : sender
+  }
 
   const messagedBySender = async (sender: Registration, mail: Mail): Promise<boolean> => {
     try {
@@ -1630,6 +1654,7 @@ export function routeSessions({
           continue
         }
         const registration = registrationOf(session)
+        if (isDraining(registration)) break
         const route: Unheld | { readonly to: 'registration'; readonly registration: Registration } = registration === undefined ? (unheld ??= await unheldRoute(session)) : { to: 'registration', registration }
         if (route.to === 'wait') break
         if (route.to === 'wake' && route.ended.isHeadless) {
@@ -2153,6 +2178,7 @@ export function routeSessions({
     providers,
     registeredSession,
     registeredSessions: () => [...registrations.values()].map(({ session, project, cwd }) => ({ session, project, cwd })),
+    drain,
     computerViewMods: async () => [...new Set((await localComputerViews()).map(({ mod }) => mod))],
     shownAt: (session) => shownAt.get(session),
     read: async (session) => {

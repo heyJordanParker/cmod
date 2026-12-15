@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.22.1] - 2026-12-15
+
+### Fixed
+
+- A task's answer reaches the session that started it when cmod stops the task right after its turn, as `cmod sessions update --model` does to reopen it. The answer bounced with "connection closed before it answered $/message". cmod serve now finishes the messages a session is sending before it stops it, for at most 30 seconds, and hands any it sends meanwhile to the receiver directly.
+- `cmod sessions open` during cmod's reopen of a session for a new model answers with the new Claude Code, so an app that opens and then waits no longer sees the old one end. It answered with the old process, which ended moments later.
+
 ## [20.22.0] - 2026-12-15
 
 ### Added

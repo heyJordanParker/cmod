@@ -268,7 +268,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const stopping = new Map<SessionId, Promise<unknown>>()
 
   const stopped = (session: SessionId, end: SessionEnd) => {
-    const run = stopOnce(session, end).catch((error: unknown) => {
+    const run = routing.drain(session).then(() => stopOnce(session, end)).catch((error: unknown) => {
       report(`did not stop session ${session}`, error)
       throw error
     })
@@ -532,6 +532,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         return startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
       },
       open: async (session, context, registeredSession, prompt) => {
+        if (rolls.has(session)) await releasePending()
+        await Promise.allSettled([stopping.get(session)])
         const opening = starting.get(session)
         if (opening !== undefined && !runs(session) && isAlive(opening.pid)) return opening
         touch(session)
