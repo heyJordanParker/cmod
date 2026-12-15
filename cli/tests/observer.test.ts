@@ -2,6 +2,7 @@ import { expect, jest, test } from 'bun:test'
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ifMissing } from '../src/files.js'
 import { busyScanMs, observe, quietScanMs } from '../src/observer.js'
 
 async function watchedRoots(count: number, filesEach: number): Promise<{ readonly roots: string[]; readonly files: string[] }> {
@@ -143,4 +144,34 @@ test('a file the list names before it exists is reported at the next busy look o
   }
 
   expect(heard).toEqual([{ path: expected, isNew: true }])
+})
+
+test('a watched folder that does not exist yet is listed again at each busy look, so a file made in it is reported though no event reaches cmod', async () => {
+  const { roots } = await watchedRoots(1, 0)
+  const folder = join(roots[0] ?? '', 'sessions')
+  jest.useFakeTimers({ now: Date.parse('2026-12-15T10:00:00.000Z') })
+  const heard: { readonly path: string; readonly isNew: boolean | undefined }[] = []
+  const observer = observe({
+    folders: () => [folder],
+    isRecursive: false,
+    list: async () => (await readdir(folder).catch(ifMissing([] as string[]))).map((name) => join(folder, name)),
+    onChange: (changed) => {
+      for (const [path, stamp] of changed) heard.push({ path, isNew: stamp?.isNew })
+    },
+    report: (error) => {
+      throw error
+    },
+  })
+  try {
+    await observer.look()
+    await mkdir(folder)
+    await writeFile(join(folder, '1.json'), '{}')
+    jest.advanceTimersByTime(busyScanMs)
+    await observer.settled()
+  } finally {
+    observer.close()
+    jest.useRealTimers()
+  }
+
+  expect(heard).toEqual([{ path: join(folder, '1.json'), isNew: true }])
 })
