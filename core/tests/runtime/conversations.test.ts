@@ -1085,6 +1085,7 @@ test('a /clear, where the mods listen on the new session before cmod hears its s
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.process.run = async () => ({ exitCode: 1, stdout: '', stderr: '' }) as never
   const live = new Set<string>()
   fake.fakes.session.send = async ({ to }) => (live.has((to as { readonly sessionId?: string }).sessionId ?? '') ? { isDelivered: true } : { isDelivered: false, reason: 'no live session on this machine has that id' })
   fake.fakes.cmod.call = async () => null
@@ -2749,7 +2750,7 @@ test('session.update runs /rename and /color in that session and refuses a model
   expect(compacted).toEqual({ runs: 'now' })
   expect(plugin.rows()).toHaveLength(1)
   expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
-  expect(empty).toBe('demo: update needs a change: title, color, metadata, or release.')
+  expect(empty).toBe('demo: update needs a change: title, color, metadata, release, or repositoryUrl.')
   plugin.close()
 })
 
@@ -3120,4 +3121,35 @@ test('the cmod plugin tells the mods that listen to mail each step of it a tellM
   await tested.settle()
 
   expect(told).toMatchObject([{ to: 'demo', method: conversationMethods.changed, input: { session: 'test-session', change: { type: 'mail', mail: { id: 3, deliveredAt: '2026-12-11T10:00:01.000Z' } } } }])
+})
+
+test("the cmod plugin reads its folder's Git remote in the background, sends it in its status, and reads each folder once", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+  fake.fakes.process.spawn = () => printed('[]')
+  const bodies: string[] = []
+  const fetched = fake.fakes.http.fetch
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return fetched(url, init)
+  }
+  const runs: string[] = []
+  fake.fakes.process.run = async (argv, init) => {
+    runs.push(`${init?.cwd} ${argv.slice(1).join(' ')}`)
+    const stdout = argv[1] === 'rev-parse' ? 'true\nfalse\n' : 'git@github.com:alice/dent.git\n'
+    return { exitCode: 0, stdout, stderr: '' } as never
+  }
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/a', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'here', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+  await router.dispatch('classic.CwdChanged', { cwd: '/work/a', old_cwd: '/work/a', new_cwd: '/work/a' } as never, async () => ({}))
+  await fake.settle()
+  const statuses = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly repositoryUrl?: string } }[]
+  const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: object }[]
+
+  expect(runs).toEqual(['/work/a rev-parse --is-inside-work-tree --is-bare-repository', '/work/a config --get remote.origin.url'])
+  expect(statuses.filter((message) => message.method === '$/status').at(-1)?.params?.repositoryUrl).toBe('git@github.com:alice/dent.git')
+  expect(registered.find((message) => message.method === '$/registerSession')?.params).not.toHaveProperty('repositoryUrl')
 })

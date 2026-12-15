@@ -2,12 +2,13 @@ import type { CommandRunResult } from 'claude-code'
 import type { Job, Mod } from '../mod.js'
 import { parse } from '../vendor.js'
 import type { Deadline } from '../runtime/deadline.js'
+import { serveCommandReplies } from '../runtime/command-replies.js'
 import { engineOf } from '../runtime/engine.js'
 import { modNote } from '../session/context/turn/message/note.js'
 import { messageOf } from '../utils/text.js'
 import { withinDeadline } from './context.js'
 
-export type CommandReply = string | { text?: string; note?: string } | undefined
+export type CommandReply = string | { text?: string; note?: string } | { text: string; element: JSX.Element; note?: string } | undefined
 
 export type SlashCommand = { readonly name: string; remove(): void }
 
@@ -39,11 +40,17 @@ export function slashCommand<State extends object = Record<never, never>>(option
       },
     )
     announce(`/${name}`)
+    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast })
 
     const answering = router.add('command.run', async (e, next) => {
       if (e.command !== registered) return next(e)
       try {
-        return await answerInput(async () => answerOf(mod.name, await withinDeadline(mod, deadline, `/${name}`, () => reply({ args: e.args, positionals: splitWords(e.args) }, mod))), () => next(e))
+        return await answerInput(async () => {
+          const answered = await withinDeadline(mod, deadline, `/${name}`, () => reply({ args: e.args, positionals: splitWords(e.args) }, mod))
+          const text = typeof answered === 'string' ? answered : answered?.text
+          if (text !== undefined) await replies.answered(text, answered !== undefined && typeof answered !== 'string' && 'element' in answered ? answered.element : undefined)
+          return answerOf(mod.name, answered)
+        }, () => next(e))
       } catch (error) {
         return { text: `/${name} failed: ${oneLine(error)}` }
       }

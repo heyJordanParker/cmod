@@ -821,7 +821,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(24)
+  expect(version).toBe(25)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -837,12 +837,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 25')
+  newer.exec('pragma user_version = 26')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 25, and this cmod reads version 24. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 26, and this cmod reads version 25. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {

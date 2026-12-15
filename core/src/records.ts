@@ -569,7 +569,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.21.9'
+export const coreVersion = '20.21.10'
 
 export const oldestCmodVersion = '20.13.0'
 
@@ -751,7 +751,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string }
 
 export const settingCommands = { title: 'rename', color: 'color' } as const
 
@@ -760,18 +760,19 @@ export const runningSettings = ['color'] as const
 const startSettings = ['model', 'effort']
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release }.')
-  const named = [...Object.keys(settingCommands), 'metadata', 'release']
+  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release, repositoryUrl }.')
+  const named = [...Object.keys(settingCommands), 'metadata', 'release', 'repositoryUrl']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
   const atStart = unknown.filter((key) => startSettings.includes(key))
   if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
-  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, and release, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
   if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
+  if (input['repositoryUrl'] !== undefined && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text.')
   for (const key of Object.keys(settingCommands)) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, or release.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, release, or repositoryUrl.')
   return input
 }
 

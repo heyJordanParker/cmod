@@ -21,3 +21,15 @@ export function claudeCodeOf(tested: object): ClaudeCode {
   if (driver === undefined) throw new Error('claudeCodeOf takes a mod testMod returned.')
   return driver
 }
+
+const stores = new WeakMap<object, Map<string, unknown>>()
+
+export function keepStore(tested: object, store: Map<string, unknown>): void {
+  stores.set(tested, store)
+}
+
+export function storeOf(tested: object): Map<string, unknown> {
+  const store = stores.get(tested)
+  if (store === undefined) throw new Error('storeOf takes a mod testMod returned.')
+  return store
+}

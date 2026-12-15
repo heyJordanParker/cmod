@@ -51,7 +51,7 @@ slashCommand<State>(options: {
   readonly reply: (input: { args: string; positionals: string[] }, mod: Mod<State>) => CommandReply | void | Promise<CommandReply | void>
 }): Job<SlashCommand, State>
 
-type CommandReply = string | { text?: string; note?: string } | undefined
+type CommandReply = string | { text?: string; note?: string } | { text: string; element: JSX.Element; note?: string } | undefined
 type SlashCommand = { readonly name: string; remove(): void }
 ```
 
@@ -64,6 +64,8 @@ type SlashCommand = { readonly name: string; remove(): void }
 - A key combo is a hotkey, not a command ([mod.md](mod.md#hotkeys)).
 - `reply` gets `args` and `positionals`. `args` is everything after the name as Claude Code passes it, and `''` for a bare `/<name>`. cmod hands it on unchanged. `positionals` is that text split into words the way a shell splits them, so extra spaces never reach it. `tested.type('/todo  milk')` drops the spaces after the name.
 - A `string` reply, or `text`, shows as the command's output. `note` is text Claude reads after the output, inside the mod's tag, and the person never sees. `undefined` shows nothing.
+- `element` draws the output row as the mod's elements, as a Slack message's `blocks` draw over its `text`. Claude Code's row holds only text, so `text` is what Claude Code stores and draws until the mod runs, and what Claude reads: write it as the same facts in words, never as data. cmod keeps the element in the session's store, keyed by the text, so a restarted or resumed session on the same computer draws it again. Another computer draws `text`. A session keeps the newest 200, and the element draws once, with no presses.
+- Claude Code holds an `immediate` command's output row until the running turn ends. So a reply that answers while a turn runs also shows at once as a toast titled `/<name>`, with the element or the text, as a Slack ephemeral message shows at once to the person who ran the command. The toast leaves when the row lands.
 - A `reply` that throws shows `/<name> failed: <error>`.
 - Two commands with one name in a mod throw `<mod>: the slash command /<name> is already added. Give each slashCommand its own name.`
 - When Claude Code refuses to add the command, cmod logs `<mod>: /<name> is not added: <error>`.

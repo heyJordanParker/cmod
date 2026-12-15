@@ -620,6 +620,8 @@ export type SessionComputer = {
   start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
+  repository(folder: string): Promise<Pick<SessionData, 'repository' | 'repositoryUrl'> | null>
+  keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   starter(pid: number): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
@@ -769,6 +771,7 @@ export function routeSessions({
   }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
+  const toldUrls = new Map<string, string>()
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
   const toldAt = (): ToldAt => new Map([...registrations.values()].map((registration) => [registration.session, registration.toldAt]))
   const registeredSession: RegisteredSessionOf = (session) => {
@@ -896,7 +899,7 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
-    if (action === 'update' && isObject(input) && input['release'] !== undefined) return update(session, input, context)
+    if (action === 'update' && isObject(input) && (input['release'] !== undefined || input['repositoryUrl'] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -927,13 +930,16 @@ export function routeSessions({
   }
 
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
-    const { release, ...rest } = updateOf(input)
-    if (registrationOf(session) === undefined) {
+    const { release, repositoryUrl, ...rest } = updateOf(input)
+    if (release !== undefined && registrationOf(session) === undefined) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no release policy for it.`)
     }
-    await computer.keepRelease(session, release ?? null, registeredSession)
-    if (release !== undefined) changed({ session, part: 'release' })
+    if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
+    if (release !== undefined) {
+      await computer.keepRelease(session, release ?? null, registeredSession)
+      changed({ session, part: 'release' })
+    }
     return Object.keys(rest).length > 0 ? acted(session, 'update', rest, context) : null
   }
 
@@ -1808,6 +1814,10 @@ export function routeSessions({
       return viewOf(found)
     },
     search: (text: string, options: Readonly<Record<string, unknown>> = {}) => computer.search(text, options),
+    repository: (folder: unknown) => {
+      if (typeof folder !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.repository takes a folder as text.`)
+      return computer.repository(folder)
+    },
     harnesses,
     start,
     subscribe: async (session: SessionId, after?: unknown): Promise<SessionSubscribed> => {
@@ -2044,9 +2054,13 @@ export function routeSessions({
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
-        const { session, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown }
+        const { session, repositoryUrl, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly repositoryUrl?: unknown }
         const heard = toldOf(wire)
         if (registration === undefined || registration.session !== session) return { result: null }
+        if (typeof repositoryUrl === 'string' && toldUrls.get(registration.session) !== repositoryUrl) {
+          toldUrls.set(registration.session, repositoryUrl)
+          void computer.keepRepository(registration.session, repositoryUrl, false).catch(report)
+        }
         const carried = registration.told.lastTurn ?? lastTurns.get(registration.session)
         const told = heard.lastTurn === undefined && heard.status === 'ready' && carried !== undefined ? { ...heard, lastTurn: carried } : heard
         if (told.lastTurn !== undefined) lastTurns.set(registration.session, told.lastTurn)
@@ -2879,7 +2893,7 @@ function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signa
   }
 }
 
-export type Provided = Subscription & { tell(event: string, payload: unknown): void; ask(event: string, payload: unknown): Promise<unknown[]> }
+export type Provided = Subscription & { readonly ready: Promise<void>; tell(event: string, payload: unknown): void; ask(event: string, payload: unknown): Promise<unknown[]> }
 
 export type Providers = {
   provided(): readonly string[]
@@ -2890,7 +2904,7 @@ export type Providers = {
   cancel(replyTo: string): void
 }
 
-export function createProviders({ name, call, changed, after, report }: { readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => void; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
+export function createProviders({ name, call, changed, after, report }: { readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
   let nextListener = 0
@@ -2961,14 +2975,15 @@ export function createProviders({ name, call, changed, after, report }: { readon
     provide(named, methods) {
       checkInterfaceName(named)
       provided.set(named, methods)
-      changed()
+      const ready = Promise.resolve(changed())
       const send = (method: string, event: string, payload: unknown) => toCmod(method, { interface: named, event, payload } satisfies ProvidedTell)
       return {
         remove() {
-          if (provided.get(named) === methods && provided.delete(named)) changed()
+          if (provided.get(named) === methods && provided.delete(named)) void changed()
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
         ask: (event, payload) => send(interfaceMethods.ask, event, payload) as Promise<unknown[]>,
+        ready,
       }
     },
     async providers(named) {
@@ -3091,7 +3106,8 @@ export function serveProviders({
       checkInterfaceName(name)
       if (provider === undefined) throw new Error(`${name}: this connection to cmod serve provides nothing.`)
       implementations[name] = methods
-      void announce(name)
+      const ready = serve.request(providerActs.provide, { interface: name, ...provider }).then(() => undefined)
+      ready.catch(reported)
       return {
         remove() {
           if (implementations[name] !== methods) return
@@ -3100,6 +3116,7 @@ export function serveProviders({
         },
         tell: (event, payload) => server.emit(name, event, payload),
         ask: (event, payload) => ask(name, event, payload),
+        ready,
       }
     },
     tell: (name, event, payload) => server.emit(name, event, payload),

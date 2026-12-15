@@ -28,6 +28,8 @@ export type SessionData = {
   readonly forkedFrom?: SessionId
   readonly isRunning: boolean
   readonly agentType?: string
+  readonly repository?: string
+  readonly repositoryUrl?: string
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly effort?: string

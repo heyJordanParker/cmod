@@ -29,7 +29,7 @@ import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, noMethod, notIn
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
-import { keepClaudeCode, type ClaudeCode } from './testing/claude-code.js'
+import { keepClaudeCode, keepStore, type ClaudeCode } from './testing/claude-code.js'
 import { inDispatch } from './testing/dispatch.js'
 import { createRouter } from './runtime/router.js'
 import { toolInputOf } from './runtime/tool-calls.js'
@@ -432,6 +432,7 @@ export function testMod<State extends object, Declared extends Options = Options
         remove: stays,
         tell: (event, payload) => void modeling(interfaces().then((served) => served.emit(boardInterface, event, payload)).then(() => fake.settle())),
         ask: (event, payload) => modeling(interfaces().then((served) => askListeners(served, boardInterface, event, payload, after, report))),
+        ready: Promise.resolve(),
       }
     }
     const reached = async (): Promise<ProvidedHandle> => {
@@ -449,6 +450,9 @@ export function testMod<State extends object, Declared extends Options = Options
       remove: () => void modeling(reached().then((each) => (each.remove(), given[index]?.program === undefined ? inSessionChanged(index, each) : each))),
       tell: (event, payload) => void modeling(reached().then((each) => each.tell(event, payload))),
       ask: (event, payload) => modeling(reached().then((each) => each.ask(event, payload))),
+      get ready() {
+        return modeling(reached().then((each) => each.ready))
+      },
     }
   }
   const fakedPrograms = new Set(given.flatMap(({ mod, program }) => (mod === name && program !== undefined ? [program] : [])))
@@ -1028,6 +1032,7 @@ export function testMod<State extends object, Declared extends Options = Options
     providers: given.map((_each, index) => fakeProvider(index)) as never,
   }
   keepClaudeCode(tested, { fire })
+  keepStore(tested, fake.store)
   return tested
 }
 

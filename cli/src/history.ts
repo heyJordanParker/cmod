@@ -24,6 +24,7 @@ import type { IndexReads, IndexWrites } from './history-worker.js'
 import { configRoot } from './settings.js'
 import { isIn, type Running } from './running.js'
 import { boundWal, busyTimeoutMs, forgetNames, nameId, openShards, switchToWal, walLimitBytes, weekEndMs, weekOf, type Shards } from './shards.js'
+import { cachedRepository, type Repository } from './repository.js'
 import { storePath } from './store.js'
 
 type Raw = Readonly<Record<string, unknown>>
@@ -44,13 +45,13 @@ type Step = Where & { readonly changes: readonly SessionChange[]; readonly relea
 
 type Located = { readonly file: number; readonly line: Line; readonly row: string }
 
-export type Scope = { readonly project: string; readonly everyProject: boolean; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
+export type Scope = { readonly project: string; readonly everyProject: boolean; readonly repository?: string; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
 
 export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata }
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
@@ -61,7 +62,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 24
+const indexVersion = 25
 
 const parseVersion = 2
 
@@ -153,7 +154,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number }
 
@@ -271,8 +272,10 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       healed(() => worker.ask(method, args), isFresh(...args)) as ReturnType<Asked<IndexReads>[Method]>
   const fresh = (request: { readonly session: SessionId; readonly project: string }) => ({ session: request.session, project: request.project })
   const readList = read('listSessions', reads)
+  const readSearch = read('searchMessages', scans, (...[, scope]) => (scope.record?.session === undefined ? undefined : { session: scope.record.session, project: scope.project }))
   const lists = new Map<string, ReturnType<Asked<IndexReads>['listSessions']>>()
-  const listSessions: Asked<IndexReads>['listSessions'] = (...args) => {
+  const listSessions: Asked<IndexReads>['listSessions'] = (given) => {
+    const args = [scoped(given)] as const
     const key = JSON.stringify(args)
     const reading = lists.get(key)
     if (reading !== undefined) return reading
@@ -302,7 +305,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       await indexed([request.session])
       return readGetSession(request)
     },
-    searchMessages: read('searchMessages', scans, (...[, scope]) => (scope.record?.session === undefined ? undefined : { session: scope.record.session, project: scope.project })),
+    searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
     readContexts: read('readContexts', reads, fresh),
@@ -310,6 +313,11 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     readGoal: read('readGoal', reads, fresh),
     readState: read('readState', reads),
     removeSession: written('removeSession'),
+    setRepository: written('setRepository'),
+    seedRepositories: written('seedRepositories'),
+    repositoryAt: read('repositoryAt', reads),
+    placeOf: read('placeOf', reads),
+    checkoutsOf: read('checkoutsOf', reads),
     work() {
       const done = [...work.values()].toSorted((first, second) => second.ms - first.ms)
       work = new Map()
@@ -999,6 +1007,43 @@ function saveSummary(db: Database, session: SessionId, summary: Summary): void {
        agent_type = coalesce(?12, agent_type)
      where id = ?11`,
   ).run(summary.startedAt, summary.lastAt, summary.project, summary.cwd, summary.model, summary.title, summary.customTitle, summary.color, summary.forkedFrom, summary.isPrompted, session, summary.agentType)
+  const kept = keptRepositories.get(session)
+  if (kept !== undefined) db.query('update sessions set repository = ?, repository_url = ? where id = ? and (repository is not ? or repository_url is not ?)').run(kept.repository, kept.repositoryUrl, session, kept.repository, kept.repositoryUrl)
+}
+
+const keptRepositories = new Map<string, Repository>()
+
+export function setRepository(history: History, session: SessionId, found: Repository): void {
+  keptRepositories.set(session, found)
+  history.catalog.query('update sessions set repository = ?, repository_url = ? where id = ?').run(found.repository, found.repositoryUrl, session)
+}
+
+export function seedRepositories(history: History, kept: readonly (Repository & { readonly session: string })[]): void {
+  history.catalog.transaction(() => {
+    for (const { session, ...found } of kept) setRepository(history, SessionId.parse(session), found)
+  })()
+}
+
+export function repositoryAt(history: History, folder: string): Repository | null {
+  const row = history.catalog.query<{ repository: string; repository_url: string }, [string]>('select repository, repository_url from sessions where cwd = ? and repository is not null and repository_url is not null order by last_at desc limit 1').get(folder)
+  return row === null ? null : { repository: row.repository, repositoryUrl: row.repository_url }
+}
+
+export function placeOf(history: History, session: SessionId): { readonly folder: string; readonly kept: Repository | undefined } | null {
+  const row = history.catalog.query<{ folder: string; repository: string | null; repository_url: string | null }, [string]>("select coalesce(nullif(cwd, ''), project) as folder, repository, repository_url from sessions where id = ?").get(session)
+  if (row === null) return null
+  return { folder: row.folder, kept: row.repository === null || row.repository_url === null ? undefined : { repository: row.repository, repositoryUrl: row.repository_url } }
+}
+
+function scopeRepository(history: History, scope: Scope): string {
+  return scope.repository ?? repositoryAt(history, scope.project)?.repository ?? ''
+}
+
+export function checkoutsOf(history: History, repository: string): string[] {
+  return history.catalog
+    .query<{ cwd: string }, [string]>("select distinct cwd from sessions where repository = ? and cwd != '' order by cwd")
+    .all(repository)
+    .map((row) => row.cwd)
 }
 
 function summarize(db: Database, main: Transcript, size: number): boolean {
@@ -1140,9 +1185,9 @@ export function indexedProjects(history: History): string[] {
   }
 }
 
-type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null }
+type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null; repository: string | null; repository_url: string | null }
 
-const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata`
+const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata, repository, repository_url`
 
 function metadataOfRow(metadata: string | null): SessionMetadata {
   return (metadata === null ? undefined : sessionMetadataFrom(JSON.parse(metadata))) ?? metadataOf({})
@@ -1158,16 +1203,16 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
 
 function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): IndexedSession {
   const { harness, parent, forkedFrom, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(history: History, scope: Scope): IndexedSession[] {
   const { catalog } = history
-  const folders = scope.everyProject ? [] : [folderOf(scope.project)]
+  const folders = scope.everyProject ? [] : [folderOf(scope.project), scopeRepository(history, scope)]
   const held = scope.held ?? []
   const unheld = new Set((scope.harnessRunning ?? []).filter((session) => !held.includes(session)))
   const running = new Set([...unheld, ...held])
-  const inFolder = scope.everyProject ? '' : 'folder = ? and'
+  const inFolder = scope.everyProject ? '' : '(folder = ? or repository = ?) and'
   const wanted = scope.metadata ?? {}
   const rows = catalog
     .query<SessionRow, string[]>(`select ${sessionColumns} from sessions where ${inFolder} last_at >= ? and (is_prompted = 1 or custom_title is not null or json_extract(metadata, '$.parent') is not null) order by last_at desc`)
@@ -1471,7 +1516,7 @@ export function searchMessages(history: History, text: string, scope: SearchScop
   const session = scope.record?.session
   const record = recordFilter(history, scope.record ?? {})
   const sessionSets = [
-    scope.everyProject || session !== undefined ? undefined : catalog.query<{ id: string }, [string]>('select id from sessions where folder = ?').all(folderOf(scope.project)).map((row) => row.id),
+    scope.everyProject || session !== undefined ? undefined : catalog.query<{ id: string }, [string, string]>('select id from sessions where folder = ? or repository = ?').all(folderOf(scope.project), scopeRepository(history, scope)).map((row) => row.id),
     scope.running === true ? [...(scope.harnessRunning ?? [])] : undefined,
     Object.keys(scope.metadata ?? {}).length === 0 ? undefined : sessionsHolding(catalog, scope.metadata ?? {}),
   ].filter((each) => each !== undefined)
@@ -1689,4 +1734,10 @@ function parsedRow(line: string): Raw | undefined {
     if (error instanceof SyntaxError) return undefined
     throw error
   }
+}
+
+function scoped<Held extends Scope>(scope: Held): Held {
+  if (scope.everyProject) return scope
+  const hit = cachedRepository(scope.project)
+  return hit === undefined ? scope : { ...scope, repository: hit.found?.repository ?? '' }
 }

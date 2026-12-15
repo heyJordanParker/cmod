@@ -655,7 +655,7 @@ test.concurrent("cmod terminal reads, types into, and shows a session's terminal
     'terminal.ts': [
       "import { provide } from '@cmodjs/core/mod.js'",
       'const typed: string[] = []',
-      "provide('cmod/Terminal', { screen: async (session: string) => `${session} screen, typed ${JSON.stringify(typed)}`, press: async (_session: string, keys: string) => void typed.push(keys), show: async () => undefined })",
+      "await provide('cmod/Terminal', { screen: async (session: string) => `${session} screen, typed ${JSON.stringify(typed)}`, press: async (_session: string, keys: string) => void typed.push(keys), show: async () => undefined }).ready",
       "console.log('provided')",
       'await new Promise(() => undefined)',
     ].join('\n'),

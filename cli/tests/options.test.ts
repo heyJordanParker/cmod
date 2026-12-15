@@ -66,7 +66,7 @@ test('cmod options get with no --project reads every project the conversation in
   expect(JSON.parse(stdout)).toEqual({ person: { folders: ['~/notes'] }, projects: { [join(home, 'repo')]: { folders: ['plans'] } }, unread: [] })
 })
 
-test('cmod options get with no --project skips a project inside a protected folder and names it in unread, and --project reads it', async () => {
+test.skipIf(process.platform !== 'darwin')('cmod options get with no --project skips a project inside a protected folder and names it in unread, and --project reads it', async () => {
   const home = await demoHome()
   const protectedProject = join(home, 'Downloads/proj')
   await writeFiles(home, { 'Downloads/proj/.claude/cmods/demo/options.json': JSON.stringify({ depth: 5 }) })

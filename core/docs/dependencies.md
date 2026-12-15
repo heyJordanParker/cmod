@@ -130,12 +130,13 @@ declare module 'claude-code' {
 }
 ```
 
-A mod provides an interface with `provide`, imported from `mod.js` beside `providers`, as VS Code's `registerXProvider` is a function of its namespace. `provide` returns a `Provided`: its `remove()` stops providing, its `tell` tells one of the interface's events to every `onE` listener on this provider, as a VS Code provider fires its own `onDidChange` event, and its `ask` asks every `beforeE` listener before the provider acts, as VS Code's `onWillSaveTextDocument` waits for its listeners.
+A mod provides an interface with `provide`, imported from `mod.js` beside `providers`, as VS Code's `registerXProvider` is a function of its namespace. `provide` returns a `Provided`: its `remove()` stops providing, its `tell` tells one of the interface's events to every `onE` listener on this provider, as a VS Code provider fires its own `onDidChange` event, and its `ask` asks every `beforeE` listener before the provider acts, as VS Code's `onWillSaveTextDocument` waits for its listeners. Its `ready` resolves once callers can list the provider: from session code once the cmod plugin holds the mod's parts that list it, and from a program once `cmod serve` holds it. A program or script that tells another process it serves, such as by printing a line, awaits `ready` first, as a server says it is ready only once it listens.
 
 ```ts
 provide<Name extends InterfaceName>(name: Name, methods: InterfaceMethods<Name>): Provided<Name>
 
 type Provided<Name> = Subscription & {
+  readonly ready: Promise<void>
   tell<Event>(event: Event, payload: EventsOf<Name>[Event]): void
   ask<Event>(event: Event, payload: EventsOf<Name>[Event]): Promise<unknown[]>
 }

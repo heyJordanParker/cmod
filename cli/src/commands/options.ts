@@ -1,14 +1,14 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { configFolders, isObject } from '@cmodjs/core/src/records.js'
 import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { configurePlugin, listPlugins, type InstalledPlugin } from '../claude.js'
-import { home } from '../files.js'
 import { indexedProjects, openHistory } from '../history.js'
+import { isGuarded } from '../repository.js'
 import { capture } from '../process.js'
 import { settingsPath } from '../settings.js'
 import { manifestOptions } from './install.js'
@@ -82,8 +82,8 @@ async function printOptions(name: string, values: { readonly project?: readonly 
   const person = await personOptionsOf(installed, declared)
   const named = values.project?.map((folder) => resolve(folder))
   const indexed = named === undefined ? indexedProjects(openHistory()) : []
-  const roots = named ?? indexed.filter((root) => !isProtected(root))
-  const unread = indexed.filter(isProtected).map((folder) => ({ folder, reason: protectedReason }))
+  const roots = named ?? indexed.filter((root) => !isGuarded(root))
+  const unread = indexed.filter(isGuarded).map((folder) => ({ folder, reason: protectedReason }))
   for (const { folder, reason } of unread) process.stderr.write(`cmod options get: skipped ${folder}: ${reason}\n`)
   const projects: Record<string, Record<string, unknown>> = {}
   for (const root of roots) {
@@ -101,11 +101,6 @@ async function printOptions(name: string, values: { readonly project?: readonly 
 }
 
 const protectedReason = 'macOS asks before cmod reads this folder. Pass --project <folder> to read it.'
-
-function isProtected(folder: string): boolean {
-  const inside = (root: string) => folder === root || folder.startsWith(`${root}${sep}`)
-  return ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents'].some((name) => inside(join(home(), name))) || inside('/Volumes')
-}
 
 function optionsPath(name: string, root: string): string | undefined {
   const folder = configFolders(process.env, name, root).find(({ tier }) => tier === 'project')?.folder

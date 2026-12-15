@@ -29,6 +29,7 @@ function testRemovals(installedPlugins: readonly string[] | null, userPlugins: R
   const teardowns: string[] = []
   tested.fakes.settings.read = async (args) => ({ enabledPlugins: args?.source === 'user' ? userPlugins : mergedPlugins })
   tested.fakes.process.run = async (argv) => {
+    if (argv[0] === 'git') return { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
     teardowns.push(argv.join(' '))
     const answer = answers[argv[2] ?? ''] ?? { exitCode: 0, stdout: `missing ${argv[2]}\n`, stderr: '' }
     return { ...answer, isStdoutTruncated: false, isStderrTruncated: false }
@@ -309,7 +310,7 @@ test('a removal interrupted before its teardown answers is torn down by the next
 test('a prompt while a removal is pending starts no second teardown in the same session', async () => {
   const { tested, teardowns } = testRemovals(['cmod', 'four-step'], { 'cmod@fixtures': true })
   tested.fakes.process.run = (argv) => {
-    teardowns.push(argv.join(' '))
+    if (argv[0] !== 'git') teardowns.push(argv.join(' '))
     return new Promise(() => {})
   }
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

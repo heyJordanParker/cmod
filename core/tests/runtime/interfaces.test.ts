@@ -49,6 +49,8 @@ const noSessions: Computer = {
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
   keepRelease: () => Promise.reject(new Error('no session')),
+  repository: async () => null,
+  keepRepository: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
 }
@@ -353,6 +355,37 @@ test("a program provider's ask reaches a session mod's beforeCheck listener thro
   expect(reported).toEqual(['Error: beforeCheck passed its 0.05 s timeout'])
   for (const each of [program, session]) await each.client.close()
   serve.close()
+})
+
+test("a program's provide is ready once cmod serve holds it, so another connection's list names it at once, as a server is ready once it listens", async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('demo', { mod: 'demo', program: 'echo' })
+  const other = connect('browser')
+
+  await program.served.provide('demo/Echo', { echo: (text: string) => text }).ready
+  const listed = await other.client.request<readonly { readonly mod: string; readonly program?: string }[]>('$/providers', { interface: 'demo/Echo' })
+
+  expect(listed.map(({ mod, program: named }) => `${mod}/${named}`)).toEqual(['demo/echo'])
+  for (const each of [program, other]) await each.client.close()
+  serve.close()
+})
+
+test("a mod's provide is ready once the cmod plugin holds the parts that list it", async () => {
+  const seen: string[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        void provide('demo/Echo', { echo: (text) => text }).ready.then(() => seen.push('ready'))
+        seen.push('setup returned')
+      },
+    }),
+  )
+
+  await tested.start()
+
+  expect(seen).toEqual(['setup returned', 'ready'])
+  expect((await providers('demo/Echo')).map((each) => each.mod)).toEqual(['demo'])
 })
 
 test("a mod's session code that provides a name that is no interface name throws, with an interface name to give instead", async () => {
@@ -2658,6 +2691,25 @@ test("cmod serve keeps a session's release policy itself, and hands the session'
 
   expect(released).toBeNull()
   expect(kept).toEqual([['worker', { idleAfterMs: 'never' }], ['worker', null]])
+  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("cmod serve answers a folder's repository from its computer, and keeps a session's repositoryUrl itself, so its cmod plugin hears only the rest of the update", async () => {
+  const kept: unknown[] = []
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, repository: async (folder) => (folder === '/work/dent' ? { repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' } : null), keepRepository: async (session, url) => void kept.push([session, url]), keepRelease: async () => undefined } })
+  const worker = heldBy(fetch, 'worker')
+  const { app } = appOn(fetch)
+  await worker.hold(true)
+
+  const known = await app.request('cmod/Sessions.repository', ['/work/dent'])
+  const unknown = await app.request('cmod/Sessions.repository', ['/work/none'])
+  await app.request('cmod/Sessions.update', ['worker', { title: 'Ship', repositoryUrl: 'git@github.com:Alice/Dent.git' }, { caller: 'anyhost' }])
+
+  expect([known, unknown]).toEqual([{ repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' }, null])
+  expect(kept).toEqual([['worker', 'git@github.com:Alice/Dent.git']])
   expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
   await app.close()
   await worker.plugin.close()

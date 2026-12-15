@@ -275,8 +275,39 @@ export function serveConversations({
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
     const jobs = jobsNow()
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }) } satisfies ToldWire & { readonly session: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) } satisfies ToldWire & { readonly session: string; readonly repositoryUrl?: string })
   }
+  let repositoryUrl: string | undefined
+  let repositoryFolder = ''
+  const repositoryUrls = new Map<string, string | undefined>()
+  const readingRepositories = new Set<string>()
+  const readRepository = (folder: string) => {
+    repositoryFolder = folder
+    if (repositoryUrls.has(folder)) {
+      repositoryUrl = repositoryUrls.get(folder)
+      return tellStatus()
+    }
+    if (readingRepositories.has(folder)) return
+    readingRepositories.add(folder)
+    void (async () => {
+      const inside = await claude.process.run(['git', 'rev-parse', '--is-inside-work-tree', '--is-bare-repository'], { cwd: folder })
+      const [isWorkTree, isBare] = inside.stdout.trim().split('\n')
+      const origin = inside.exitCode === 0 && (isWorkTree === 'true' || isBare === 'true') ? await claude.process.run(['git', 'config', '--get', 'remote.origin.url'], { cwd: folder }) : undefined
+      const url = origin?.exitCode === 0 && origin.stdout.trim() !== '' ? origin.stdout.trim() : undefined
+      repositoryUrls.set(folder, url)
+      readingRepositories.delete(folder)
+      if (repositoryFolder !== folder) return
+      repositoryUrl = url
+      tellStatus()
+    })().catch((error: unknown) => {
+      readingRepositories.delete(folder)
+      claude.ui.warn('repository', `cmod: this session keeps its last repository, because Git read no remote of its folder: ${messageOf(error)}`)
+    })
+  }
+  router.add('classic.CwdChanged', async (e, next) => {
+    if (session !== '') readRepository(await claude.session.cwd())
+    return next(e)
+  })
   const heardMode = (e: { readonly permission_mode?: string; readonly agent_id?: string }) => {
     if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode) return
     permissionMode = e.permission_mode
@@ -585,6 +616,7 @@ export function serveConversations({
     const isHeadless = !(await claude.session.isInteractive())
     const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
+    readRepository(await claude.session.cwd())
   }
 
   let serveChanges: Registered | undefined

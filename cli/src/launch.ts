@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -9,6 +11,7 @@ import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmod
 import { readJson, writeAtomically } from './files.js'
 import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
+import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
 import { runningOf } from './running.js'
 import { capture, inLoginShell, sessionEnvironment } from './process.js'
@@ -152,9 +155,12 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[] }, pidOf: PidOf): Promise<string | undefined> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[] }, pidOf: PidOf): Promise<string | undefined> {
   const harness = await harnessNamed(harnesses, resumed.harness)
-  const { session, cwd, prompt, model, agentType, effort, options, owner } = resumed
+  const { session, prompt, model, agentType, effort, options, owner } = resumed
+  const checkout = existsSync(resumed.cwd) ? undefined : await findCheckout(resumed.checkouts ?? [])
+  if (checkout !== undefined) await importInto(harness, nativeOf(HarnessId.parse(resumed.harness), session).id, checkout)
+  const cwd = checkout ?? resumed.cwd
   if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
@@ -162,6 +168,17 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
   await claimProcess(session, ran.terminal)
   return ran.terminal
+}
+
+async function importInto(harness: Harness, native: NativeId, checkout: string): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), 'cmod-resume-'))
+  try {
+    const path = join(folder, 'export')
+    await harness.exportSession(native, { path })
+    await harness.importSession({ paths: [path], cwd: checkout })
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 }
 
 export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>, name: string): Promise<Harness> {

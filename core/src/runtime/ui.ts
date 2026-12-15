@@ -232,7 +232,7 @@ export type UiArea<State extends object> = {
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
   markdownDrawing(text: string, at: StyledAt): RenderElement
   restyled(stylers: readonly string[]): void
-  relisted(): void
+  relisted(): Promise<void>
   started(): void
   changed(key?: string): void
   told(): Promise<void>
@@ -372,7 +372,8 @@ export function createUi<State extends object>({ name, claude, router, report, a
     }
   }
 
-  const send = (update: PartsUpdate) => {
+  let startWaiters: (() => void)[] = []
+  const send = (update: PartsUpdate): Promise<void> | undefined => {
     if (collected !== undefined) return void collected.push(update)
     if (beforeStart !== undefined) return void beforeStart.push(update)
     if (askedDepth === 0) {
@@ -886,12 +887,18 @@ export function createUi<State extends object>({ name, claude, router, report, a
       await tellQueued()
     },
     relisted() {
-    void send({ parts: partList() })
-  },
+      const isStarting = beforeStart !== undefined
+      const told = send({ parts: partList() })
+      return isStarting ? new Promise<void>((resolve) => startWaiters.push(resolve)) : (told ?? Promise.resolve())
+    },
   started() {
       const held = merged(beforeStart ?? [])
       beforeStart = undefined
-      void send({ ...held, parts: partList(), isStart: true })
+      const waiting = startWaiters
+      startWaiters = []
+      void Promise.resolve(send({ ...held, parts: partList(), isStart: true })).finally(() => {
+        for (const resolve of waiting) resolve()
+      })
     },
     changed(key) {
       if (widgets.size > 0 || parts.size > 0) void send({ redraw: true })
