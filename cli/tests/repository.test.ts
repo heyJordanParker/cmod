@@ -374,11 +374,11 @@ test('a session in the test home\'s Documents with a git origin ends with that o
   await sessionIn(home, 'sd', documents)
   await indexed(home, 'sd')
   const client = await plugin(home, 'sd', documents)
-  client.notify('$/status', { session: 'sd', status: 'idle', repositoryUrl: 'git@github.com:Alice/Dent.git' })
+  client.notify('$/status', { session: 'sd', status: 'idle', repositoryUrl: dent })
 
   const [listed] = await keyed(home, 'sd')
 
-  expect([listed?.['repository'], listed?.['repositoryUrl']]).toEqual(['github.com/alice/dent', 'git@github.com:Alice/Dent.git'])
+  expect([listed?.['repository'], listed?.['repositoryUrl']]).toEqual(['github.com/alice/dent', dent])
   if (isMac) expect(gitFolders(home).some((folder) => folder.includes('Documents'))).toBe(false)
 })
 
