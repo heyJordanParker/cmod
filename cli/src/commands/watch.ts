@@ -230,11 +230,7 @@ export async function run(argv: string[]): Promise<number> {
     }
     for (const folder of folders) {
       if (observers.has(folder)) continue
-      let listed: { readonly at: number; readonly files: Promise<string[]> } | undefined
-      const list = async () => {
-        if (listed === undefined || Date.now() - listed.at >= settleMs) listed = { at: Date.now(), files: checkoutFiles(folder) }
-        return (await listed.files).map((file) => join(folder, file))
-      }
+      const list = async () => (await checkoutFiles(folder)).map((file) => join(folder, file))
       const observer = observe({ folders: () => [folder], isRecursive: true, list, onChange: (observed) => changes.changed(folder, changesOf(folder, observed)), report: (error) => void process.stderr.write(`cmod watch: missed a change in ${folder}: ${messageOf(error)}\n`) })
       observers.set(folder, observer)
       await observer.look()

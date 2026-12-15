@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.16] - 2026-12-15
+
+### Fixed
+
+- `cmod watch` no longer misses a file made in a linked checkout within 2 seconds of the last change, as right after a build. Such a change offered Reload up to 30 seconds late.
+
 ## [20.21.15] - 2026-12-15
 
 ### Fixed
