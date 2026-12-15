@@ -2,7 +2,7 @@ import type { Args, CmodDependencies, EventResult, Frozen } from 'claude-code'
 import { cmodPluginName, installFix } from '../records.js'
 import { messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
-import { hookMs } from './deadline.js'
+import { callDeadline, hookMs } from './deadline.js'
 import type { Router } from './router.js'
 
 export { cmodPluginName } from '../records.js'
@@ -23,7 +23,7 @@ export function dependencyCalls(claude: Claude, within: (call: string, task: Pro
   const methodsOf = (to: string) =>
     new Proxy(
       {},
-      { get: (_methods, method) => (typeof method === 'string' && method !== 'then' ? (input: unknown) => within(`mod.dependencies.${to}.${method}`, claude.cmod.call({ to, method, input })) : undefined) },
+      { get: (_methods, method) => (typeof method === 'string' && method !== 'then' ? (input: unknown) => within(`mod.dependencies.${to}.${method}`, whileInstalling(to, () => claude.cmod.call({ to, method, input }), claude.clock.after, callDeadline.ms)) : undefined) },
     )
   return new Proxy({}, { get: (_dependencies, to) => (typeof to === 'string' && to !== 'then' ? methodsOf(to) : undefined) }) as CmodDependencies
 }
@@ -65,26 +65,36 @@ export function isNotInstalled(name: string, error: unknown): boolean {
   return messageOf(error).endsWith(notInstalled(name))
 }
 
+const installingText = " is installing. Try again when it's ready."
+
 export function stillInstalling(name: string): string {
-  return `${name} is installing. Try again when it's ready.`
+  return `${name}${installingText}`
+}
+
+export function isInstalling(error: unknown): boolean {
+  return messageOf(error).endsWith(installingText)
 }
 
 export function isStillInstalling(name: string, error: unknown): boolean {
   return messageOf(error).endsWith(stillInstalling(name))
 }
 
-export async function whileCmodInstalls<Answer>(call: () => Promise<Answer>, after: (ms: number, fire: () => void) => unknown, givesUpMs: number): Promise<Answer> {
+export function whileCmodInstalls<Answer>(call: () => Promise<Answer>, after: (ms: number, fire: () => void) => unknown, givesUpMs: number): Promise<Answer> {
+  return whileInstalling(cmodPluginName, call, after, givesUpMs)
+}
+
+export async function whileInstalling<Answer>(to: string, call: () => Promise<Answer>, after: (ms: number, fire: () => void) => unknown, givesUpMs: number): Promise<Answer> {
   for (let waited = 0; ; waited += installRetryMs) {
     try {
       return await call()
     } catch (error) {
-      if (!isStillInstalling(cmodPluginName, error) || waited >= givesUpMs) throw error
+      if (!isStillInstalling(to, error) || waited >= givesUpMs) throw error
       await new Promise<void>((resolve) => after(installRetryMs, resolve))
     }
   }
 }
 
-const installRetryMs = 1000
+export const installRetryMs = 1000
 
 export function didNotAnswer(name: string): string {
   return `${name} did not answer in time, so Claude Code went on without it.`

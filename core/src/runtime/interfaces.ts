@@ -15,7 +15,7 @@ import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { Claude } from './claude.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
-import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
+import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
@@ -495,7 +495,7 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
     request.request(listenMethod, { ...each.listening, ...(each.cursor === undefined ? {} : { after: each.cursor }) } satisfies Listening).then(
       () => void (each.isPending = false),
       (error: unknown) => {
-        each.isPending = error instanceof RpcError && error.code === rpcCodes.notProvided
+        each.isPending = (error instanceof RpcError && error.code === rpcCodes.notProvided) || isInstalling(error)
         if (!each.isPending) report(error)
       },
     )

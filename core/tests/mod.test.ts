@@ -8,6 +8,8 @@ import { coreVersion } from '../src/records.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
 import { writebackMs } from '../src/runtime/state.js'
+import { option } from '../src/options.js'
+import { installRetryMs } from '../src/runtime/dependencies.js'
 import { installView } from '../src/runtime/installer.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type FakeSession, type TestedMod } from '../src/testing.js'
@@ -2723,6 +2725,108 @@ test("raise.beforeMail keeps a discarded mail with its reason in the session's m
     ['Rerun the deploy', 'a duplicate of Rerun the deploy'],
     ['Ship it.', undefined],
   ])
+})
+
+const retriesInstallsAtOnce = (fakes: { clock: { after?: (ms: number, fire: () => void) => { cancel(): void } } }) => {
+  fakes.clock.after = (ms, fire) => {
+    if (ms === installRetryMs || ms === 0) void Promise.resolve().then(fire)
+    return { cancel: () => undefined }
+  }
+}
+
+test("a mod that starts while cmod is still installing reads the session's real metadata from its first line of setup, and nothing reaches the Log, as a VS Code extension activates only after its dependencies", async () => {
+  let atSetup: unknown
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        atSetup = sessions.current.metadata
+      },
+    }),
+    { sessions: [{ id: SessionId.parse('test-session'), title: 'Here', isRunning: true, metadata: { demo: { lane: 'a' } } }] },
+  )
+  retriesInstallsAtOnce(tested.fakes)
+  const answer = tested.fakes.cmod.call as NonNullable<typeof tested.fakes.cmod.call>
+  const logged: unknown[] = []
+  let installingFor = 3
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method === 'cmod:failed') logged.push(call.input)
+    if (call.method === 'cmod:currentSession' && installingFor > 0) {
+      installingFor -= 1
+      return calledAnswer('demo', { deny: "cmod is installing. Try again when it's ready." })
+    }
+    return answer(call)
+  }
+  await tested.start()
+
+  expect({ atSetup, logged }).toEqual({ atSetup: { demo: { lane: 'a' } }, logged: [] })
+})
+
+test("a mod's listener whose dependency is still installing gets the dependency's answer once it installed, and nothing reaches the Log, as a VS Code extension's call waits for the extension it depends on to activate", async () => {
+  const answers: unknown[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'consumer',
+      setup(mod) {
+        sessions.current.onSessionStart(async () => void answers.push(await mod.dependencies.provider.signatures({ path: 'src/a.ts' })), { timeoutMs: 60_000 })
+      },
+    }),
+  )
+  retriesInstallsAtOnce(tested.fakes)
+  const answer = tested.fakes.cmod.call as NonNullable<typeof tested.fakes.cmod.call>
+  const logged: unknown[] = []
+  let installingFor = 2
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method === 'cmod:failed') logged.push(call.input)
+    if (call.to !== 'provider') return answer(call)
+    if (installingFor > 0) {
+      installingFor -= 1
+      return calledAnswer('consumer', { deny: "provider is installing. Try again when it's ready." })
+    }
+    return [{ name: 'parse' }]
+  }
+  await tested.raise.onSessionStart({ source: 'startup' })
+
+  expect({ answers, logged, toasts: tested.shown.toasts.filter((toast) => toast.type !== 'success') }).toEqual({ answers: [[{ name: 'parse' }]], logged: [], toasts: [] })
+})
+
+test("a mod that starts during a cmod install, while cmod and its dependency both still install, starts with the session's metadata, its option, and its state, its dependency call answers, and nothing reaches the Log", async () => {
+  const seen: unknown[] = []
+  const tested = testMod(
+    defineMod({
+      name: 'consumer',
+      state: { session: { lane: 'none' } },
+      options: { branch: option.text({ title: 'Branch', description: 'The branch to watch', default: 'main' }) },
+      setup(mod) {
+        mod.state.session.lane = String((sessions.current.metadata['consumer'] as { readonly lane?: string } | undefined)?.lane ?? 'none')
+        seen.push({ atSetup: sessions.current.metadata, branch: mod.options.branch })
+        sessions.current.onSessionStart(async () => void seen.push({ applied: await mod.dependencies.provider.signatures({ path: mod.state.session.lane }) }), { timeoutMs: 60_000 })
+      },
+    }),
+    { options: { branch: 'develop' }, sessions: [{ id: SessionId.parse('test-session'), title: 'Here', isRunning: true, metadata: { consumer: { lane: 'a' } } }] },
+  )
+  retriesInstallsAtOnce(tested.fakes)
+  const answer = tested.fakes.cmod.call as NonNullable<typeof tested.fakes.cmod.call>
+  const logged: unknown[] = []
+  let cmodInstallsFor = 3
+  let providerInstallsFor = 2
+  tested.fakes.cmod.call = async (call) => {
+    if (call.method === 'cmod:failed') logged.push(call.input)
+    if (call.method === 'cmod:currentSession' && cmodInstallsFor > 0) {
+      cmodInstallsFor -= 1
+      return calledAnswer('consumer', { deny: "cmod is installing. Try again when it's ready." })
+    }
+    if (call.to !== 'provider') return answer(call)
+    if (providerInstallsFor > 0) {
+      providerInstallsFor -= 1
+      return calledAnswer('consumer', { deny: "provider is installing. Try again when it's ready." })
+    }
+    return [{ name: `applied ${(call.input as { readonly path: string }).path}` }]
+  }
+  await tested.start()
+  await tested.raise.onSessionStart({ source: 'startup' })
+
+  expect({ seen, lane: tested.state.session.lane, logged, toasts: tested.shown.toasts.filter((toast) => toast.type !== 'success') }).toEqual({ seen: [{ atSetup: { consumer: { lane: 'a' } }, branch: 'develop' }, { applied: [{ name: 'applied a' }] }], lane: 'a', logged: [], toasts: [] })
 })
 
 test("a mod's setup reads the session's metadata from its first line, as it does after a reload restarts the mod mid-session", async () => {

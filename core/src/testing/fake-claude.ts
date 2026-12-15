@@ -12,6 +12,7 @@ import { fakeFiles } from './fake-files.js'
 import type { FileSystem } from '../runtime/files.js'
 import { fakeServe, type FakeServe } from './fake-serve.js'
 import type { Implementation, SessionComputer } from '../runtime/interfaces.js'
+import { abortedWith, ownDispatch } from './dispatch.js'
 
 export type TestCall = {
   readonly call: string
@@ -209,15 +210,19 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       stat: rejected('fs.stat', () => fakes.fs.stat ?? emptyDisk.stat),
     },
     http: {
-      fetch: async (url, init) => {
-        if (fakes.http.fetch === undefined && init?.socketPath?.endsWith('/serve.sock') === true) {
-          const answer = await serve.fetch(url, init)
-          const bytes = new TextEncoder().encode(answer.text).length
-          if (bytes > fetchBodyLimit) throw new Error(`$.http.fetch: ${url} refused: body of ${bytes} bytes is over the ${fetchBodyLimit}-byte limit`)
-          return answer
-        }
-        return fetchFake(url, init)
-      },
+      fetch: (url, init) =>
+        abortedWith(
+          async () => {
+            if (fakes.http.fetch === undefined && init?.socketPath?.endsWith('/serve.sock') === true) {
+              const answer = await serve.fetch(url, init)
+              const bytes = new TextEncoder().encode(answer.text).length
+              if (bytes > fetchBodyLimit) throw new Error(`$.http.fetch: ${url} refused: body of ${bytes} bytes is over the ${fetchBodyLimit}-byte limit`)
+              return answer
+            }
+            return fetchFake(url, init)
+          },
+          (event) => ({ status: 0, text: `HooksError: ${event}: superseded` }) as Awaited<ReturnType<Claude['http']['fetch']>>,
+        ),
     },
     settings: { read: rejected('settings.read', () => fakes.settings.read ?? (async () => ({}))) },
     config: {
@@ -333,7 +338,7 @@ function servedHolder(program: string): ReturnType<Claude['process']['spawn']> {
 }
 
 function realTimer(ms: number, fn: () => void): Timer {
-  const timeout = setTimeout(fn, ms)
+  const timeout = setTimeout(() => ownDispatch(fn), ms)
   return { cancel: () => clearTimeout(timeout) }
 }
 

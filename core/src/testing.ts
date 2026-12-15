@@ -30,6 +30,7 @@ import { closingContext, foldBefore, installBefore, withAnswer, type Answers, ty
 import { permissionRoutes } from './runtime/permission-check.js'
 import type { RoutedEvent } from './runtime/hooks.js'
 import { keepClaudeCode, type ClaudeCode } from './testing/claude-code.js'
+import { inDispatch } from './testing/dispatch.js'
 import { createRouter } from './runtime/router.js'
 import { toolInputOf } from './runtime/tool-calls.js'
 import { createLifecycle } from './runtime/lifecycle.js'
@@ -804,7 +805,9 @@ export function testMod<State extends object, Declared extends Options = Options
     return answer
   }
 
-  const fire = ((event: string, input: object, below?: unknown, signal?: AbortSignal) => {
+  const fire = ((event: string, input: object, below?: unknown, signal?: AbortSignal) => (signal === undefined ? fired(event, input, below) : inDispatch({ event, signal }, () => fired(event, input, below, signal)))) as ClaudeCode['fire']
+
+  const fired = (event: string, input: object, below?: unknown, signal?: AbortSignal) => {
     if (event.includes('.')) return route(event as RoutedEvent, input, below, signal)
     if (event === 'SessionStart') {
       sessionId = (input as { session_id?: string }).session_id ?? sessionId
@@ -832,7 +835,7 @@ export function testMod<State extends object, Declared extends Options = Options
     if (event === 'UserPromptSubmit' || event === 'PostToolBatch') return route(`classic.${event}`, filled, below, signal).then(noted)
     if (event !== 'PreToolUse') return route(`classic.${event}` as RoutedEvent, filled, below, signal)
     return firePreToolUse(filled as ClassicHookInputs['PreToolUse'], below as { deny?: string } | undefined)
-  }) as ClaudeCode['fire']
+  }
 
   const asked = async (event: BeforeEvent, change: SessionChange) => {
     await start()

@@ -12,7 +12,7 @@ import { beforeDeadline, callDeadline, hookMs, settledAfterAbort } from './deadl
 import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations, Replies } from './conversations.js'
-import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, withBareRefusals } from './dependencies.js'
+import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
 import { classicFailure, classicHook, userSkillHook, type Hook, type HookFields, type HookListener, type RoutedEvent } from './hooks.js'
@@ -1359,8 +1359,8 @@ async function createMod<State extends object, Declared extends Options>(definit
     ...(servedParts === undefined ? {} : { parts: servedParts }),
   })
   const heardSession = async () => {
-    const held = await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }).catch((error: unknown) => {
-      if (!isStillInstalling(cmodPluginName, error) && !isNoMethod(cmodPluginName, conversationMethods.currentSession, error)) claude.ui.warn('session:held', `${definition.name} starts before it heard its session's metadata: ${messageOf(error)}`)
+    const held = await whileCmodInstalls(() => claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }), claude.clock.after, callDeadline.ms).catch((error: unknown) => {
+      if (!isNoMethod(cmodPluginName, conversationMethods.currentSession, error)) claude.ui.warn('session:held', `${definition.name} starts before it heard its session's metadata: ${messageOf(error)}`)
       return null
     })
     if (!isObject(held)) return

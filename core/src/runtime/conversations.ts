@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
-import { cmodPluginName, isNoMethod, isNotInstalled } from './dependencies.js'
+import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
@@ -445,7 +445,7 @@ export function serveConversations({
 
   const ended = (id: string) => new Error(`session ${id} has ended`)
 
-  const call = (address: string) => addressCall((url, init) => claude.http.fetch(url, init), address)
+  const call = (address: string) => addressCall((url, init) => new Promise((resolve, reject) => void claude.clock.after(0, () => void claude.http.fetch(url, init).then(resolve, reject))), address)
 
   const held = interfaceListeners({ report: (error) => report('listen', 'Missed a change a sessions provider told', error) })
 
@@ -790,7 +790,7 @@ export function serveConversations({
       for (const [mod, sessions] of heard) {
         const subscriptions = [...(sessions.get(session) ?? []), ...(sessions.get(everySession) ?? [])]
         if (!subscriptions.some(({ event, matcher }) => isHeardBy(event, matcher, change))) continue
-        void claude.cmod.call({ to: mod, method: conversationMethods.changed, input: { session, change, isInProject: true } }).then(
+        void whileInstalling(mod, () => claude.cmod.call({ to: mod, method: conversationMethods.changed, input: { session, change, isInProject: true } }), claude.clock.after, callDeadline.ms).then(
           () => clear(`changed:${mod}`),
           (error: unknown) => (isNotInstalled(mod, error) ? forgetMod(mod) : report(`changed:${mod}`, `Could not tell ${mod} about session ${session}`, error)),
         )
@@ -908,7 +908,7 @@ export function serveConversations({
         change,
         deciders(event).map((decider) => async (latest: SessionChange) => (cancel?.aborted === true ? undefined : askHere(decider, event, latest, cancel, process))),
         (error) => {
-          if (cancel?.aborted !== true) report(`before:${event}`, `Passed the ${event} on without a mod's answer`, error)
+          if (cancel?.aborted !== true && !isInstalling(error)) report(`before:${event}`, `Passed the ${event} on without a mod's answer`, error)
         },
       )
   }

@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 import { engineOf } from '../../src/runtime/engine.js'
+import { installRetryMs } from '../../src/runtime/dependencies.js'
+import { inDispatch } from '../../src/testing/dispatch.js'
 import type { Args, Caught, Frozen } from 'claude-code'
 import { defineMod, notInstalled, sessions, type Mod, type ModDefinition, type Subscription } from '../../src/mod.js'
 import type { CurrentSession } from '../../src/session/session.js'
@@ -116,6 +118,40 @@ test("the cmod plugin asks a mod in this session before a prompt enters, and the
 
   expect(answer).toEqual({ drop: 'No deploys from here.' })
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'prompt', change: { type: 'message', message: { type: 'prompt', text: 'Deploy to prod' } } } }])
+})
+
+const retriesInstallsAtOnce = (fakes: { clock: { after?: (ms: number, fire: () => void) => { cancel(): void } } }) => {
+  fakes.clock.after = (ms, fire) => {
+    if (ms === installRetryMs || ms === 0) void Promise.resolve().then(fire)
+    return { cancel: () => undefined }
+  }
+}
+
+test("the cmod plugin tells a mod that is still installing each change once it installed, and passes a prompt on without it", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const told: unknown[] = []
+  retriesInstallsAtOnce(tested.fakes)
+  let installingFor = 2
+  tested.fakes.cmod.call = async (input) => {
+    if (input.to !== 'demo') return undefined
+    if (input.method === conversationMethods.before) return Promise.reject(new Error("demo is installing. Try again when it's ready."))
+    if (input.method !== conversationMethods.changed) return undefined
+    if (installingFor > 0) {
+      installingFor -= 1
+      return Promise.reject(new Error("demo is installing. Try again when it's ready."))
+    }
+    told.push((input.input as { readonly change: { readonly type: string } }).change.type)
+    return undefined
+  }
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'turnStart' }] }, caller: 'demo' } as never)
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt' }] }, caller: 'demo' } as never)
+  const answer = await claudeCodeOf(tested).fire('prompt.submit', { text: 'Deploy it', origin: { kind: 'composer' }, wait: false })
+  const appended = { uuid: 'p1', door: 'prompt', origin: { kind: 'composer' }, message: { type: 'user', content: [{ type: 'text', text: 'Deploy it' }] } }
+  await claudeCodeOf(tested).fire('session.append', appended as never, appended as never)
+  await tested.settle()
+
+  expect({ isDropped: 'drop' in answer, told }).toEqual({ isDropped: false, told: ['turnStart'] })
 })
 
 test('the cmod plugin aborts the engine turn that is running', async () => {
@@ -2033,6 +2069,17 @@ test("a session tells cmod serve its status at each main-agent tool call that op
   expect(here.reported).toEqual([])
 })
 
+test("a mod's read through the cmod plugin answers even when the render that asked for it was superseded, because the connection to cmod serve belongs to no hook, as VS Code's remote connection belongs to its window", async () => {
+  const here = await connected(fakeServe(() => ({}), { device: async () => testDevice }), 'here')
+  const superseded = new AbortController()
+  superseded.abort()
+
+  const listed = await inDispatch({ event: 'ui.render', signal: superseded.signal }, () => here.served.answer({ to: 'cmod', method: conversationMethods.sessions, input: {}, caller: 'rulebook' }))
+  await settled(here)
+
+  expect({ isListed: Array.isArray((listed as { readonly value?: unknown }).value), reported: here.reported }).toEqual({ isListed: true, reported: [] })
+})
+
 test("a mod's metadata change on a running session tells a metadata Change, so another session reads it without polling", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const here = await connected(serve, 'here')
@@ -2999,7 +3046,7 @@ test("the cmod plugin answers the askSend act with what a mod's beforeSend answe
 async function askingMailOf(listened: { readonly timeoutMs?: number }, answer: (call: { readonly input: unknown }, reply: (input: object) => Promise<unknown>) => unknown) {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const timers: { readonly ms: number; readonly fire: () => void }[] = []
-  tested.fakes.clock.after = (ms, fire) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  tested.fakes.clock.after = (ms, fire) => (ms === 0 ? void Promise.resolve().then(fire) : timers.push({ ms, fire }), { cancel: () => undefined })
   const asked: { readonly input: unknown }[] = []
   let isAnswered: () => void = () => undefined
   const answered = new Promise<void>((resolve) => void (isAnswered = resolve))
