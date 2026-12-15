@@ -330,6 +330,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     seedRepositories: written('seedRepositories'),
     repositoryAt: read('repositoryAt', reads),
     placeOf: read('placeOf', reads),
+    unrootedSessions: read('unrootedSessions', reads),
     checkoutsOf: read('checkoutsOf', reads),
     work() {
       const done = [...work.values()].toSorted((first, second) => second.ms - first.ms)
@@ -1065,6 +1066,10 @@ export function seedRepositories(history: History, kept: readonly (Repository & 
 export function repositoryAt(history: History, folder: string): Repository | null {
   const row = history.catalog.query<{ repository: string; repository_url: string; repository_root: string | null }, [string]>('select repository, repository_url, repository_root from sessions where cwd = ? and repository is not null and repository_url is not null order by last_at desc limit 1').get(folder)
   return row === null ? null : { repository: row.repository, repositoryUrl: row.repository_url, ...(row.repository_root === null ? {} : { root: row.repository_root }) }
+}
+
+export function unrootedSessions(history: History): SessionId[] {
+  return history.catalog.query<{ id: string }, []>('select id from sessions where repository is not null and repository_root is null').all().map(({ id }) => SessionId.parse(id))
 }
 
 export function placeOf(history: History, session: SessionId): { readonly folder: string; readonly kept: Repository | undefined } | null {

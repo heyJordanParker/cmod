@@ -49,6 +49,7 @@ type Agent = {
   readonly computer?: string
   readFeedSoon?: () => void
   readSessionSoon?: () => void
+  changes?: { readonly whole: number; readonly status: number }
 }
 
 type Watched = { readonly agent: Agent; readonly subscription: Subscription }
@@ -600,9 +601,10 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
 
   const readSession = async (agent: Agent) => {
     const { session } = agent.entry
+    const changes = agent.changes
     const summary = await findSession((method, args) => callSessions(agent.store, method, args), session, { running: true })
     if (agents.get(session) !== agent) return
-    if (agent.store === undefined) agent.summary = summary
+    if (agent.store === undefined) agent.summary = newestOf(agent, summary, changes)
     else if (summary?.isRunning === true) {
       agent.summary = summary
       agent.entry = storedEntry(summary)
@@ -620,8 +622,9 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   }
 
   const summarizeSoon = oneAtATime('kept the models, colors, projects, and statuses it read last', async () => {
+    const changes = new Map([...agents.values()].map((agent) => [agent, agent.changes]))
     const listed = new Map((await callOwn<SessionData[]>(sessionsInterface, 'sessions', [{ everyProject: true, running: true }])).map((summary) => [summary.id, summary]))
-    for (const agent of agents.values()) if (agent.store === undefined && agent.computer === undefined) agent.summary = listed.get(agent.entry.session)
+    for (const agent of agents.values()) if (agent.store === undefined && agent.computer === undefined) agent.summary = newestOf(agent, listed.get(agent.entry.session), changes.get(agent))
     redrawAll()
   })
 
@@ -714,9 +717,11 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     readRegistrySoon()
     const agent = agents.get(session)
     if (part === 'running' || agent === undefined || agent.store !== undefined || agent.computer !== undefined) return
+    const { whole, status: statuses } = agent.changes ?? { whole: 0, status: 0 }
     if (data !== undefined) agent.summary = data
     else if (status !== undefined && agent.summary !== undefined) agent.summary = { ...withoutStatus(agent.summary), ...status }
     else return readSessionSoon(agent)
+    agent.changes = data === undefined ? { whole, status: statuses + 1 } : { whole: whole + 1, status: statuses }
     redrawAll()
   }
   const followComputersSoon = oneAtATime('kept the computer views it listed last', async () => {
@@ -885,6 +890,12 @@ const statusKeys: ReadonlySet<string> = new Set(['process', 'waitingFor', 'conte
 
 function withoutStatus(summary: SessionData): SessionData {
   return Object.fromEntries(Object.entries(summary).filter(([key]) => !statusKeys.has(key))) as SessionData
+}
+
+function newestOf({ summary, changes }: Agent, read: SessionData | undefined, before: Agent['changes']): SessionData | undefined {
+  if (summary === undefined || read === undefined || changes === before) return read
+  if ((changes?.whole ?? 0) !== (before?.whole ?? 0)) return summary
+  return { ...withoutStatus(read), ...Object.fromEntries(Object.entries(summary).filter(([key]) => statusKeys.has(key))) }
 }
 
 function storedEntry(summary: SessionData): Entry {

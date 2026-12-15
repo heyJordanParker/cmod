@@ -107,6 +107,9 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   }
 
   const seeded = index.seedRepositories(mail.repositories()).catch((error: unknown) => report('start with the repository keys the index kept', error))
+  void seeded.then(async () => {
+    for (const session of await index.unrootedSessions()) await discover(session)
+  }).catch((error: unknown) => report('read the checkout roots of the sessions keyed before keys carried one', error))
 
   const resume = async (session: SessionId, project: string, input: unknown) => {
     const { text } = isObject(input) && typeof input['text'] === 'string' ? (input as { readonly text: string }) : { text: '' }

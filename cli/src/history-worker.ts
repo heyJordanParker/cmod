@@ -1,10 +1,10 @@
 import { SQLiteError } from 'bun:sqlite'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { checkoutsOf, forgetStale, getSession, indexSessions, isIndexed, listSessions, openHistory, readContexts, readGoal, readMessages, readState, readTasks, readTurns, refreshSession, removeSession, repositoryAt, forgetRepository, placeOf, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
+import { checkoutsOf, forgetStale, getSession, indexSessions, isIndexed, listSessions, openHistory, readContexts, readGoal, readMessages, readState, readTasks, readTurns, refreshSession, removeSession, repositoryAt, forgetRepository, placeOf, unrootedSessions, searchMessages, seedRepositories, setRepository, StaleIndex, sweepSessions, type History, type IndexAnswer, type IndexCall } from './history.js'
 
 declare const self: Worker
 
-const reads = { listSessions, getSession, isIndexed, searchMessages, readMessages, readTurns, readContexts, readTasks, readGoal, readState, repositoryAt, placeOf, checkoutsOf }
+const reads = { listSessions, getSession, isIndexed, searchMessages, readMessages, readTurns, readContexts, readTasks, readGoal, readState, repositoryAt, placeOf, unrootedSessions, checkoutsOf }
 
 const writes = { indexSessions, sweepSessions, refreshSession, forgetStale, removeSession, setRepository, forgetRepository, seedRepositories }
 
