@@ -29,6 +29,7 @@ export type Observing = {
 export function observe({ folders, isRecursive, shallowFolders = () => [], list, onChange, report }: Observing): Observer {
   const watchers = new Map<string, FSWatcher>()
   let stamps: ReadonlyMap<string, Stamp> | undefined
+  let listedPaths: readonly string[] = []
   let changedAt = Date.now()
   let timer: ReturnType<typeof setTimeout> | undefined
   let scanning: Promise<void> | undefined
@@ -75,9 +76,9 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
       hint()
       fullAt = Date.now()
       lists += 1
+      listedPaths = await list()
     }
-    const listed = isFull ? await list() : [...known.keys()]
-    const found = new Map((await Promise.all(listed.map(async (path) => [path, await stat(path).catch(ifMissing(undefined))] as const))).flatMap(([path, info]) => (info === undefined ? [] : [[path, { modifiedMs: Math.trunc(info.mtimeMs), size: info.size }] as const])))
+    const found = new Map((await Promise.all(listedPaths.map(async (path) => [path, await stat(path).catch(ifMissing(undefined))] as const))).flatMap(([path, info]) => (info === undefined ? [] : [[path, { modifiedMs: Math.trunc(info.mtimeMs), size: info.size }] as const])))
     const before = stamps
     stamps = found
     if (before === undefined) return

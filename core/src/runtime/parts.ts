@@ -338,7 +338,7 @@ export function serveParts({
     const listed = providersOf(styleInterface)
     tellStylers(listed)
     for (const told of declared.keys()) {
-      if (told === cmodPluginName) continue
+      if (told === cmodPluginName || told === mod) continue
       void claude.cmod.call({ to: told, method: partMethods.stylers, input: listed }).catch((error: unknown) => {
         if (!isStillInstalling(told, error)) claude.ui.warn(`pages:stylers:${told}`, `cmod: ${told} did not hear which mods style markdown: ${messageOf(error)}`)
       })
