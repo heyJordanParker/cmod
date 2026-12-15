@@ -22,6 +22,5 @@ export type WidgetInit<State extends object = Record<never, never>> = {
 
 export type Widget = {
   readonly id: string
-  readonly area: Area | undefined
   remove(): void
 }

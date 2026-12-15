@@ -394,7 +394,7 @@ type WidgetContext =
   | { readonly area: typeof TurnEnd; readonly columns: number; readonly surface: Surface; readonly turn: Turn }
   | { readonly area: Exclude<Area, typeof TurnEnd>; readonly columns: number; readonly surface: Surface }
 
-type Widget = { readonly id: string; readonly area: Area | undefined; remove(): void }
+type Widget = { readonly id: string; remove(): void }
 ```
 
 `mod.js` exports the five areas:
@@ -406,7 +406,7 @@ type Widget = { readonly id: string; readonly area: Area | undefined; remove(): 
 - `Dashboard` draws on the Sidebar's Dashboard tab.
 
 - `id` is 1 to 64 letters, digits, `_`, or `-`, unique among the mod's widgets, views, and pages. `title` names the widget in Settings, under cmod, Widgets.
-- `areas` lists where the person may place the widget. A new widget first draws in the first row of its first area. `area` on the returned `Widget` is where the person placed it.
+- `areas` lists where the person may place the widget. A new widget first draws in the first row of its first area, and sits in one area at a time. `render` reads the area it draws in as `context.area`.
 - `place.side` is the side of that row a new widget lands on: `'left'`, the default, or `'right'`.
 - `place.size` is how wide the widget draws. `'fit'`, the default, keeps the widget's own width and never shrinks. `'fill'` gives up width when its line runs short, so the `fit` widgets beside it stay whole.
 - A `fill` widget draws its text with `wrap: 'truncate-end'`, so the text ends in `…` where its width runs out. Text that wraps breaks into lines instead.
@@ -562,7 +562,7 @@ const diagrams = markdownBlocks(reply, CodeBlock).filter((block) => block.lang =
 ```ts
 mod.toast(message: string, options?: ToastOptions): ToastId
 mod.toast.success(message, options?) / .info / .warning / .error / .loading
-mod.toast.promise<T>(task: Promise<T> | (() => Promise<T>), messages: { loading: string; success: string | ((value: T) => string); error: string | ((error: unknown) => string) }): { unwrap(): Promise<T> }
+mod.toast.promise<T>(task: Promise<T> | (() => Promise<T>), messages: { id?: ToastId; loading: string; success: string | ((value: T) => string); error: string | ((error: unknown) => string) }): ToastId
 mod.toast.dismiss(id?: ToastId): void
 
 type ToastOptions = {
@@ -580,7 +580,7 @@ type ToastOptions = {
 - Every toast takes the band's whole width, and its `✕` sits at the right end of its first line, so a stack of toasts closes with presses in one spot.
 - `action` draws a button on the left, on its own line under the message, with the time after it. Give every toast that asks the person to do something an `action` that does it.
 - `✕` closes the toast. The band shows the newest 3, and `+N more` shows every toast.
-- `promise` shows `loading` while `task` runs, then `success` or `error` in the same row. `unwrap()` resolves or rejects as `task` does.
+- `promise` shows `loading` while `task` runs, then `success` or `error` in the same row, and returns the toast's id, as every toast does. Await `task` itself for its value.
 
 Every error cmod catches for a mod, such as a listener that throws, goes to the Log, in Settings in cmod's entry, and so does every warning cmod has for a mod, such as a session that did not hear of its listener. A warning never shows a toast. The Log keeps the newest 100 failures of every session, each with the mod, the time, the message, the versions of the mod, its `@cmodjs/core`, cmod, and Claude Code, `Copy`, and `Report`, and the same failure again updates its entry and counts the repeat. `cmod log <mod>` prints the same entries in a terminal ([commands.md](commands.md#cmod-log)).
 

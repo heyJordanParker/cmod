@@ -270,7 +270,6 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let isRouted = false
   let isResizeQueued = false
   const widgets = new Map<string, WidgetInit<State>>()
-  const widgetAreas = new Map<string, Area>()
   const parts = new Map<string, AddedPart<State>>()
   let shownParts: ShownParts = { open: [], shown: null, isFocused: false }
   const draws = new Map<number, { readonly id: string; readonly handlers: readonly Handler[] }>()
@@ -705,13 +704,9 @@ export function createUi<State extends object>({ name, claude, router, report, a
     void send({ parts: partList() })
     return {
       id: init.id,
-      get area() {
-        return widgetAreas.get(init.id)
-      },
       remove() {
         if (widgets.get(init.id) !== init) return
         widgets.delete(init.id)
-        widgetAreas.delete(init.id)
         forgetDraws(`widget:${init.id}`)
         void send({ parts: partList() })
       },
@@ -811,7 +806,6 @@ export function createUi<State extends object>({ name, claude, router, report, a
     const { widget: id, turn, ...given } = input
     const widget = widgets.get(id)
     if (widget === undefined || !widget.areas.includes(given.area)) return null
-    widgetAreas.set(id, given.area)
     const context = (given.area === TurnEnd && turn !== undefined ? { ...given, turn } : given) as WidgetContext
     return drawPart(`widget:${id}`, `${widget.title} widget`, input, () => widget.render(mod(), context))
   }

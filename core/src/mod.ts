@@ -68,7 +68,7 @@ export type Toast = {
   warning(message: string, options?: ToastOptions): ToastId
   error(message: string, options?: ToastOptions): ToastId
   loading(message: string, options?: ToastOptions): ToastId
-  promise<T>(task: Promise<T> | (() => Promise<T>), messages: { readonly loading: string; readonly success: ToastMessage<T>; readonly error: ToastMessage<unknown> }): { unwrap(): Promise<T> }
+  promise<T>(task: Promise<T> | (() => Promise<T>), messages: { readonly id?: ToastId; readonly loading: string; readonly success: ToastMessage<T>; readonly error: ToastMessage<unknown> }): ToastId
   dismiss(id?: ToastId): void
 }
 

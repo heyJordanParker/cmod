@@ -188,7 +188,7 @@ export function createToaster(claude: Claude, name: string, version: () => strin
     loading: show('loading'),
     dismiss,
     promise<T>(task: Promise<T> | (() => Promise<T>), messages: Parameters<Toast['promise']>[1]) {
-      const id = show('loading')(messages.loading)
+      const id = show('loading')(messages.loading, messages.id === undefined ? {} : { id: messages.id })
       const settled = Promise.resolve()
         .then(() => (typeof task === 'function' ? task() : task))
         .then(
@@ -202,7 +202,7 @@ export function createToaster(claude: Claude, name: string, version: () => strin
           },
         )
       settled.catch(() => undefined)
-      return { unwrap: () => settled }
+      return id
     },
   })
 
