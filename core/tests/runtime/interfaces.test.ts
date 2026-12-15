@@ -1514,6 +1514,31 @@ test("cmod serve keeps a child's wake past the time other mail expires, until it
   serve.close()
 })
 
+test("a task's wake names the agent its session runs as, as every other session's mail does", async () => {
+  const watched = watchedMail()
+  const devices = linkedDevices(
+    { ...noSessions, ...memoryMail(), session: (id: string) => (id === 'worker' ? { ...sessionNamed('worker', true), device: devboxDevice, agentType: 'researcher' } : undefined), start: startsWorker } as never,
+    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+  )
+  const planner = heldBy(devices.mac.fetch, 'planner')
+  await planner.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Research', prompt: 'Find the cause.', cwd: '/srv/app', device: 'devbox', parent: 'planner', agentType: 'researcher' }])
+  const worker = heldBy(devices.devbox.fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: { reason: 'answered', at: answeredAt, reply: 'Found it.' } })
+  await watched.deliveredTimes(1)
+
+  expect(planner.acted).toEqual([['send', { type: 'prompt', text: '<cmod-message from="worker" title="Research" agent="researcher" reply="cmod sessions send worker --reply-to 1">\nTask worker (Research) [answered]:\nFound it.\n</cmod-message>' }]])
+  await app.close()
+  await planner.plugin.close()
+  await worker.plugin.close()
+  await devices.close()
+})
+
 test("the parent's cmod serve follows a child it started on another device and wakes the parent with the child's answer, and that device keeps no task of its own", async () => {
   const watched = watchedMail()
   const devbox = memoryMail()
