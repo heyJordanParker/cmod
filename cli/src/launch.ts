@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { developmentPath, isObject, storeFolder, type JsonValue } from '@cmodjs/core/src/records.js'
 import { harnessInterface, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
+import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
@@ -160,6 +161,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const { session, prompt, model, agentType, effort, options, owner } = resumed
   const checkout = existsSync(resumed.cwd) ? undefined : await findCheckout(resumed.checkouts ?? [])
   if (checkout !== undefined) await importInto(harness, nativeOf(HarnessId.parse(resumed.harness), session).id, checkout)
+  if (checkout === undefined && !existsSync(resumed.cwd)) throw new RpcError(rpcCodes.notHeld, `Session ${session} ran in ${resumed.cwd}, which is gone, and this computer holds no checkout of its repository, so it cannot resume.`)
   const cwd = checkout ?? resumed.cwd
   if (resumed.pluginDirs !== undefined) await prepareDevelopment(session, resumed.pluginDirs)
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined

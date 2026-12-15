@@ -10,6 +10,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - Every session keyed to a repository before 20.21.12 now carries `root` too. `cmod serve` reads each one's checkout once at its start, so an app places old sessions under the right checkout, worktrees and subfolders included.
 - A session in the browser app no longer drops out of Needs you when its status changes while the app reads the session list. The newer status wins over the list read that started before it.
+- A mod that is still installing when a provider it listens to tells a change now gets that change once it has installed, and the Log records no "A provider listener failed" or "Missed a change a sessions provider told" for it.
+- A session whose folder is gone, and whose repository has no checkout on the computer, no longer logs "cmod serve missed a message between sessions, programs, and devices" at every start of `cmod serve`. A resume of such a session says that its folder is gone.
 
 ## [20.21.12] - 2026-12-15
 

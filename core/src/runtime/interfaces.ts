@@ -1112,7 +1112,7 @@ export function routeSessions({
         if (row.end === undefined) await computer.endSession(row.session, endOf('shutdown'))
         await restoreSession(row.session, {}, false)
       } catch (error) {
-        report(error)
+        if (!isNotHeld(error)) report(error)
       }
     }
     for (const kept of await computer.claims()) {

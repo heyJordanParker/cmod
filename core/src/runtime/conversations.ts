@@ -193,7 +193,7 @@ export function serveConversations({
           if (!isNotInstalled(mod, error) && !isNoMethod(mod, conversationMethods.cancel, error)) report(`cancel:${mod}`, `Could not cancel a listener of ${mod}`, error)
         }),
     )
-  const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } }))))))
+  const tell = toldBy ?? ((caller: string, heard: ProvidedHeard, signal: AbortSignal) => replies.ask(caller, interfaceMethods.heard, longestMs + callDeadline.ms, signal, (replyTo) => whileInstalling(caller, () => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to: caller, method: interfaceMethods.heard, input: { ...heard, replyTo } })))), claude.clock.after, callDeadline.ms)))
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const subscribed = new Map<string, Map<string, readonly Listened[]>>()
   const watched = new Map<string, Watch>()
