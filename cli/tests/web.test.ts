@@ -978,6 +978,51 @@ test('a status and an indexed Change redraw the browser page from their payload,
   }
 })
 
+test("a list read that started before a session's status changed keeps the new status, so a session that waits stays under Needs you", async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const startedAt = '2026-12-14T07:00:00.000Z'
+  const app = (model: string) => ({ id: SessionId.parse('s1'), title: 'Run the suite', project: '/work/app', cwd: '/work/app', model, harness: HarnessId.parse('claude-code'), isHeadless: false, metadata: {}, startedAt, lastAt: startedAt, isRunning: true, process: { pid: process.pid, startedAt, status: 'running' as const } })
+  const held = Promise.withResolvers<unknown>()
+  let lists = 0
+  const interfaces = interfaceServer({
+    implementations: {
+      'cmod/Sessions': {
+        sessions: () => ((lists += 1), lists === 1 ? [app('claude-opus-5-5')] : held.promise),
+        session: () => app('claude-opus-5-5'),
+      },
+      'cmod/Providers': {},
+      'cmod/UI': { views: () => [], pages: () => [], show: () => null },
+    },
+  })
+  const sessions = {
+    interfaces,
+    providers: { list: () => Promise.resolve([]), hear: () => Promise.resolve({ remove: () => undefined }), call: () => Promise.resolve([]) },
+    call: () => Promise.reject(new Error('The test takes no session action.')),
+    visits: () => Promise.resolve({}),
+    running: () => runningOf([{ native: { harness: HarnessId.parse('claude-code'), id: NativeId.parse('s1') }, pid: process.pid, startedAt, status: 'running', hasBackgroundWork: false, cwd: '/work/app', isHosted: false }]),
+    computerViewMods: () => Promise.resolve([]),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
+  const web = webApp({ sessions, report: () => undefined })
+  try {
+    const browser = await browsed(`http://127.0.0.1:${web.listen(0)}`)
+    const listed = await browser.showing('claude-opus-5-5', 'Working 1')
+    interfaces.emit('cmod/Sessions', 'Change', { session: 's1', part: 'status', status: { process: { pid: process.pid, startedAt, status: 'waiting' }, waitingFor: { dialog: 'permission prompt' } } }, ['s1'])
+    const waiting = await browser.showingAfter(listed.draw, 'Wants permission to run a tool</span>')
+    held.resolve([app('claude-sonnet-5-5')])
+    const read = await browser.showingAfter(waiting.draw, 'claude-sonnet-5-5')
+    browser.close()
+
+    expect(lists).toBe(2)
+    expect(read.html).toContain('Wants permission to run a tool</span>')
+  } finally {
+    await web.stop()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
 test.concurrent('a session opened from the list shows alone with a way back to the list, so a phone shows one of them at a time', async () => {
   const home = await homeWith({ s1: { project: 'work/app', prompt: 'Fix the login test', reply: 'The login test passes now.' } })
   const { base, serving } = await served(home)

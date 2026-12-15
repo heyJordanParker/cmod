@@ -497,3 +497,25 @@ test('update with an empty repository URL clears the key of a session in a guard
 
   expect([cleared.exitCode, cleared.stderr, listed?.['repository']]).toEqual([0, '', undefined])
 })
+
+test('a session keyed before keys carried a root gets its root at the next start of cmod serve', async () => {
+  const home = await temporaryHome()
+  const main = checkout(join(home, 'dent'), dent)
+  mkdirSync(join(main, 'src'))
+  await sessionIn(home, 'old', join(main, 'src'))
+  await indexed(home, 'old')
+  await settles(() => json(home, 'list', '--every-project'), (rows) => rows.find((row) => row['id'] === 'old')?.['root'] !== undefined)
+  const serving = serves.get(home)
+  serves.delete(home)
+  serving?.child.kill()
+  await serving?.done
+  for (const [file, statement] of [['history.sqlite', 'update sessions set repository_root = null'], ['mail.sqlite', 'update repositories set root = null']] as const) {
+    const db = new Database(join(home, '.local/share/cmod', file))
+    db.exec(statement)
+    db.close()
+  }
+
+  const listed = await settles(() => json(home, 'list', '--every-project'), (rows) => rows.find((row) => row['id'] === 'old')?.['root'] !== undefined)
+
+  expect(listed.find((row) => row['id'] === 'old')?.['root']).toBe(realpathSync(main))
+})
