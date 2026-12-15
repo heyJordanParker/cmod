@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.22.0] - 2026-12-15
+
+### Added
+
+- `cmod sessions update --model <model> --effort <level>`, and `model` and `effort` in a mod's `session.update`, change a session's model and effort in place, keeping its conversation. A session cmod opened reopens on the new model at once when idle, or once its running turn ends. A session running in a terminal you opened keeps running, and takes the new model the next time cmod resumes it, as `update` says. A `/model` or `/effort` typed in the session afterwards wins, as the newer choice. cmod never runs `/model` or `/effort`, which also change your default for every new session.
+
+### Fixed
+
+- `cmod sessions update --title` renames a session that waits for you after an Esc. It failed with "the session was stopped and nobody has sent input since", because it ran `/rename` in the session. cmod serve now writes the title into the session's transcript, for running and ended sessions alike.
+- A session cmod resumes reads the newest title, model, and effort written into its transcript, though the conversation index had not yet caught up.
+
 ## [20.21.16] - 2026-12-15
 
 ### Fixed

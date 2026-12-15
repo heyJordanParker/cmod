@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.21.16";
+var coreVersion = "20.22.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -676,30 +676,31 @@ var modNamePattern = /^[a-z][a-z0-9-]*$/;
 var metadataLimit = 262144;
 var mailTag = "cmod-message";
 var mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m;
-var settingCommands = { title: "rename", color: "color" };
-var startSettings = ["model", "effort"];
+var settingCommands = { color: "color" };
+var chosenSettings = ["title", "model", "effort"];
+var textSettings = [...chosenSettings, ...Object.keys(settingCommands)];
 function updateOf(input) {
   if (!isObject(input))
-    throw new Error("update takes { title, color, metadata, release, repositoryUrl }.");
-  const named = [...Object.keys(settingCommands), "metadata", "release", "repositoryUrl"];
+    throw new Error("update takes { title, color, model, effort, metadata, release, repositoryUrl }.");
+  const named = [...textSettings, "metadata", "release", "repositoryUrl"];
   const unknown = Object.keys(input).filter((key) => !named.includes(key));
-  const atStart = unknown.filter((key) => startSettings.includes(key));
-  if (atStart.length > 0)
-    throw new Error(`update takes no ${atStart.join(" or ")}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(" and ")} when it starts or forks.`);
   if (unknown.length > 0)
-    throw new Error(`update takes title, color, metadata, release, and repositoryUrl, not ${unknown.join(", ")}.`);
+    throw new Error(`update takes title, color, model, effort, metadata, release, and repositoryUrl, not ${unknown.join(", ")}.`);
   if (input["release"] !== undefined && input["release"] !== null)
     releaseOf(input["release"]);
   if (input["repositoryUrl"] !== undefined && input["repositoryUrl"] !== null && (typeof input["repositoryUrl"] !== "string" || input["repositoryUrl"].trim() === ""))
     throw new Error("update takes repositoryUrl as text, or null to clear a key the folder no longer names.");
-  for (const key of Object.keys(settingCommands)) {
+  for (const key of textSettings) {
     const value = input[key];
     if (value !== undefined && (typeof value !== "string" || value.trim() === ""))
       throw new Error(`update takes ${key} as text.`);
   }
   if (Object.values(input).every((value) => value === undefined))
-    throw new Error("update needs a change: title, color, metadata, release, or repositoryUrl.");
+    throw new Error("update needs a change: title, color, model, effort, metadata, release, or repositoryUrl.");
   return input;
+}
+function chosenOf(update) {
+  return Object.fromEntries(chosenSettings.flatMap((key) => update[key] === undefined ? [] : [[key, update[key]]]));
 }
 var cmodPluginName = "cmod";
 function withMetadataEntry(metadata, name, value) {
@@ -6789,6 +6790,9 @@ ${target}`;
   };
   const update = async (caller, input) => {
     const changes = updateOf(input);
+    const chosen = chosenOf(changes);
+    if (Object.keys(chosen).length > 0)
+      await actOn(session, "update", chosen, { caller });
     const { metadata } = changes;
     if (metadata !== undefined)
       withMetadataEntry((await heldMetadata()).metadata, caller, metadata);
@@ -12561,7 +12565,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13001,7 +13005,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13059,7 +13063,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13373,7 +13377,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13446,7 +13450,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13726,7 +13730,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13879,7 +13883,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14004,7 +14008,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14073,7 +14077,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14263,7 +14267,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14612,7 +14616,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14642,7 +14646,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15315,7 +15319,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-yUb1jC/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-JEmG0e/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
