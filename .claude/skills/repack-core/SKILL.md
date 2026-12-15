@@ -51,15 +51,16 @@ IF the work is done with the change:
 The shell's `bun` is a function that turns `bun test` into `bun run test`. `env -C <folder> bun …` runs Bun itself. The root and `cli/` `test` scripts build this machine's `cmod` first, which their tests run. `cmod check` fetches `tsc` and `oxlint` into the cmod store under `HOME`, so it runs with a scratch `HOME`.
 
 From the repository root, every command passes:
-    bun run --cwd lint test
-    env -C core bun test
     bun run --cwd core check
-    bun run --cwd cli test
     bun run --cwd cli check
-    bun run test
     env -C . bun x tsc --noEmit
     env OXLINT_TSGOLINT_PATH=lint/node_modules/.bin/tsgolint lint/node_modules/.bin/oxlint --type-aware --deny-warnings src hooks setup tests
+    env -C <folder> bun test <each test file the change touched>
     env HOME=<scratch home> bun run cli/src/main.ts check <mod>      (a mod on the tarball)
+
+### Leave the whole suites to CI
+The release workflow runs every suite on GitHub's runner before it publishes, and publishes nothing when one fails. The whole cli suite saturates the computer the person works on for minutes, and every session on it stalls meanwhile.
+Never: the lint, core, cli, or root suite whole on the person's machine as a release step.
 
 ### Count `cmod check` as the gate's only run of Claude Code's validator
 `cmod check` runs `claude plugin validate --strict`, which nothing else in the gate runs. It is also the only way a build-mode Agent reaches the validator, because the Harness refuses `claude` itself in build mode.
