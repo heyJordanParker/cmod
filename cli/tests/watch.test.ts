@@ -146,7 +146,7 @@ test.concurrent("cmod watch builds once and reloads once for a change whose prog
   watching.child.kill()
 })
 
-test.concurrent("cmod watch keeps a linked mod's program file when a change builds the same program, so its running copy keeps running", async () => {
+test.concurrent("cmod watch keeps a linked mod's program file when a change builds the same program, so its running copy keeps running, and hears a file made just after a build within its settle", async () => {
   const home = await temporaryHome()
   const root = await linkedProgramMod(home)
   const pluginsChanged = await storeChanges(home, 'plugins')
@@ -156,9 +156,11 @@ test.concurrent("cmod watch keeps a linked mod's program file when a change buil
   const built = statSync(store(home, 'bin/hello/0.2.0/hello.linked'))
 
   await writeFiles(root, { 'cli/notes.txt': 'a change the build does not use\n' })
+  const notesAt = statSync(join(root, 'cli/notes.txt')).mtimeMs
   await pluginsChanged()
   const kept = statSync(store(home, 'bin/hello/0.2.0/hello.linked'))
   expect({ ino: kept.ino, mtimeMs: kept.mtimeMs }).toEqual({ ino: built.ino, mtimeMs: built.mtimeMs })
+  expect(statSync(store(home, 'plugins-changed')).mtimeMs - notesAt).toBeLessThan(10_000)
   expect(builds(home)).toBe('built\nbuilt\n')
   watching.child.kill()
   const { stderr } = await watching.done
