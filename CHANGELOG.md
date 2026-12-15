@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.8] - 2026-12-15
+
+### Fixed
+
+- A task that answered stays answered when its session runs a command that is no turn, such as the Reload cmod runs in an idle session. Its later end no longer tells the parent "Its session ended before it answered." A prompt sent to the task still opens its next round.
+
 ## [20.21.7] - 2026-12-15
 
 ### Fixed
