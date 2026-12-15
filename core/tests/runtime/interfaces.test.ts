@@ -3287,6 +3287,22 @@ test('cmod serve asks every cmod/Sessions provider at once whether it runs a ses
   serve.close()
 })
 
+test("an update of a session that runs on this computer takes its model before the session's cmod plugin registers, though a program on this computer that owns sessions lists it running too", async () => {
+  const chosen: unknown[] = []
+  const { serve, connect, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? sessionNamed(id, true) : undefined), choose: async (session, settings) => (chosen.push([session, settings]), null) } })
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program.served.provide('cmod/Sessions', { session: async (id: string) => ({ ...sessionNamed(id, true), device: { id: 'mac-id', name: 'mac' } }) })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { app } = appOn(fetch)
+
+  const answer = await app.request('cmod/Sessions.update', ['worker', { model: 'sonnet' }])
+
+  expect({ answer, chosen }).toEqual({ answer: null, chosen: [['worker', { model: 'sonnet' }]] })
+  await app.close()
+  await program.client.close()
+  serve.close()
+})
+
 test('the program that owns a session on this computer says which computer holds it, and a program that cannot tell leaves it unknown', async () => {
   const { serve, connect } = servedComputer()
   const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })

@@ -236,6 +236,25 @@ test("a session asked to restart during its turn types /restart into its own ter
   expect(prompted(again.fake)).toEqual([])
 })
 
+test("a session asked to restart with a draft in its box types /restart into an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {
+  const kept = new Map<string, unknown>()
+  const pressed: { readonly keys: string; readonly box: string }[] = []
+  let boxOf: () => Promise<string> = async () => ''
+  const serve = fakeServe(() => ({}), { device: async () => testDevice, terminals: { screen: async () => '', press: async (_session, keys) => void pressed.push({ keys, box: await boxOf() }), show: async () => undefined } })
+  const sharedStore = (fake: FakeClaude) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
+  const before = await connected(serve, 'test-session', { configure: sharedStore })
+  boxOf = async () => (await before.fake.claude.prompt.read()).text
+  await before.fake.claude.prompt.fill({ text: 'half typed draft about the parser' })
+
+  expect(await before.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'restart', input: null }, caller: 'cmod' })).toEqual({ value: { runs: 'now' } })
+  await settled(before)
+  const after = await connected(serve, 'test-session', { configure: sharedStore })
+  await settled(after)
+
+  expect(pressed).toEqual([{ keys: '/restart\r', box: '' }])
+  expect({ box: (await after.fake.claude.prompt.read()).text, prompted: after.fake.calls.filter((call) => call.call === 'prompt.submit') }).toEqual({ box: 'half typed draft about the parser', prompted: [] })
+})
+
 test('a Claude Code process that resumed a session another live process already runs moves itself to a fork with /branch and says so', async () => {
   const serve = fakeServe(() => ({ olderProcess: (session, pid) => (session === 'test-session' && pid === 202 ? 101 : undefined) }), { device: async () => testDevice })
   let id = 'test-session'
