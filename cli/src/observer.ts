@@ -40,6 +40,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   const named = new Set<string>()
   let looks = 0
   let lists = 0
+  let isWatchingAll = false
 
   const hint = () => {
     const wanted = new Map<string, { readonly folder: string; readonly recursive: boolean }>([...shallowFolders().map((folder) => [`shallow:${folder}`, { folder, recursive: false }] as const), ...folders().map((folder) => [`${isRecursive ? 'recursive' : 'shallow'}:${folder}`, { folder, recursive: isRecursive }] as const)])
@@ -61,6 +62,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
         report(error)
       }
     }
+    isWatchingAll = [...wanted.keys()].every((key) => watchers.has(key))
   }
 
   const scan = async () => {
@@ -71,7 +73,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
     named.clear()
     looks += 1
     const arrivals = known === undefined ? [] : hinted.filter((path) => !known.has(path))
-    const isFull = wasFullDue || known === undefined || Date.now() - fullAt >= quietScanMs || (await Promise.all(arrivals.map(async (path) => (await stat(path).catch(ifMissing(undefined))) !== undefined))).some(Boolean)
+    const isFull = wasFullDue || known === undefined || !isWatchingAll || Date.now() - fullAt >= quietScanMs || (await Promise.all(arrivals.map(async (path) => (await stat(path).catch(ifMissing(undefined))) !== undefined))).some(Boolean)
     if (isFull) {
       hint()
       fullAt = Date.now()
