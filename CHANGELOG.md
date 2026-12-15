@@ -4,6 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.10] - 2026-12-15
+
+### Added
+
+- A session's project is its repository. `cmod sessions list --project` and `cmod sessions search --project` match every session of the folder's repository, whatever checkout or worktree it ran in, so a renamed or deleted checkout keeps its history. The key is the `origin` remote's host, owner, and name, with ssh and https alike, and a folder outside any repository matches on its path as before.
+- Every session carries `repository` and `repositoryUrl`, and a session keeps them once its folder is renamed or deleted. A stored URL never holds a token.
+- `cmod sessions update --repository-url <url>` sets the repository of a session that has none, and refuses one that has a repository.
+- A message to an ended session whose folder is gone resumes it in a checkout of its repository.
+- A session's own cmod plugin reads its repository, so a checkout under `~/Documents` or `~/Desktop` gets its key without a privacy prompt, and `cmod serve` never runs Git in a folder macOS guards.
+- A slash command's reply can carry an `element` beside its `text`. The row draws the element once the mod runs, and Claude Code stores and draws the readable `text` before then, so a resumed session never shows raw data.
+- An `immediate` command answered while Claude works shows its reply at once as a toast titled with the command. Claude Code holds the command's row until the turn ends, and the toast leaves when the row lands.
+- `Provided.ready` resolves once callers can list the provider: once cmod serve holds a program's provider, and once the cmod plugin holds a mod's parts that list it.
+
+### Changed
+
+- `cmod options get` with no `--project` also skips projects inside `~/Library/Containers`, `~/Library/Group Containers`, and `~/.Trash`, as it skips the other folders macOS guards.
+
 ## [20.21.9] - 2026-12-15
 
 ### Fixed
