@@ -1,5 +1,5 @@
 import { expect, jest, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ifMissing } from '../src/files.js'
@@ -14,11 +14,11 @@ async function watchedRoots(count: number, filesEach: number): Promise<{ readonl
   return { roots, files }
 }
 
-test('rewriting one watched file ten times reports each rewrite and lists no root again', async () => {
+test('rewriting one watched file ten times reports each rewrite, ends on the last write, and lists no root again, though one look catches a write half done', async () => {
   const { roots, files } = await watchedRoots(20, 10)
   const target = files[42] ?? ''
   let lists = 0
-  const heard: string[] = []
+  const heard: { readonly path: string; readonly size: number | undefined }[] = []
   let onHeard: () => void = () => undefined
   const observer = observe({
     folders: () => roots,
@@ -28,7 +28,7 @@ test('rewriting one watched file ten times reports each rewrite and lists no roo
       return files
     },
     onChange: (changed) => {
-      heard.push(...changed.keys())
+      for (const [path, stamp] of changed) heard.push({ path, size: stamp?.size })
       onHeard()
     },
     report: (error) => {
@@ -39,13 +39,18 @@ test('rewriting one watched file ten times reports each rewrite and lists no roo
   const listedBefore = lists
 
   for (let each = 1; each <= 10; each += 1) {
+    if (each === 5) {
+      const isTruncated = new Promise<void>((resolve) => (onHeard = resolve))
+      await truncate(target, 0)
+      await isTruncated
+    }
     const isHeard = new Promise<void>((resolve) => (onHeard = resolve))
     await writeFile(target, 'x'.repeat(each))
     await isHeard
   }
   observer.close()
 
-  expect({ listed: lists - listedBefore, heard }).toEqual({ listed: 0, heard: Array.from({ length: 10 }, () => target) })
+  expect({ listed: lists - listedBefore, paths: [...new Set(heard.map(({ path }) => path))], last: heard.at(-1)?.size, reports: heard.length >= 10 }).toEqual({ listed: 0, paths: [target], last: 10, reports: true })
 })
 
 test('a watched folder whose name starts another watched folder\'s name hears no event of the other and lists no root', async () => {
