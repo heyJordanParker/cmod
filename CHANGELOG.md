@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.0.1] - 2026-12-15
+
+### Fixed
+
+- A task's answer that wakes the session that started it now names the agent the task runs as, as `agent="researcher"` in its `<cmod-message>`, as every other session's message does.
+
 ## [21.0.0] - 2026-12-15
 
 ### Changed
