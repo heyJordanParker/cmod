@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { connectRpc, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
@@ -427,4 +427,73 @@ test('a repository key that update set, and one a gone folder kept, survive an i
     ['kept', 'github.com/alice/dent'],
     ['set', 'github.com/alice/other'],
   ])
+})
+
+test("repository(folder) answers the folder its checkout starts in, a worktree's own folder for a worktree", async () => {
+  const home = await temporaryHome()
+  const main = checkout(join(home, 'dent'), dent)
+  const worktree = join(home, 'design')
+  git(main, 'worktree', 'add', '-q', worktree)
+  mkdirSync(join(main, 'src'))
+  await cmod(home, 'sessions', 'list')
+  const client = await plugin(home, 'probe', main)
+
+  const looked = (folder: string) => settles(async () => (await client.request('cmod/Sessions.repository', [folder])) as Record<string, unknown> | null, (answer) => answer !== null)
+  const inside = await looked(join(main, 'src'))
+  const tree = await looked(worktree)
+
+  expect([inside?.['repository'], inside?.['root'], tree?.['repository'], tree?.['root']]).toEqual(['github.com/alice/dent', realpathSync(main), 'github.com/alice/dent', realpathSync(worktree)])
+})
+
+test('repository(folder) answers isGuarded and no repository for a folder macOS guards that no session keyed', async () => {
+  const home = await temporaryHome()
+  const documents = join(home, 'Documents', 'notes')
+  mkdirSync(documents, { recursive: true })
+  await cmod(home, 'sessions', 'list')
+  const client = await plugin(home, 'probe', home)
+
+  const answer = await client.request('cmod/Sessions.repository', [documents])
+
+  expect(answer).toEqual(isMac ? { isGuarded: true } : null)
+})
+
+test('update with an empty repository URL clears a key the folder does not name, and refuses one the folder names', async () => {
+  const home = await temporaryHome()
+  const outside = join(home, 'outside')
+  mkdirSync(outside)
+  const folder = checkout(join(home, 'dent'), dent)
+  await sessionIn(home, 'set', outside)
+  await sessionIn(home, 'has', folder)
+  await indexed(home, 'set', 'has')
+  await keyed(home, 'has')
+  await cmod(home, 'sessions', 'update', 'set', '--repository-url', 'https://github.com/alice/other')
+
+  const cleared = await cmod(home, 'sessions', 'update', 'set', '--repository-url', '')
+  const refused = await cmod(home, 'sessions', 'update', 'has', '--repository-url', '')
+  const listed = await json(home, 'list', '--every-project')
+
+  expect([cleared.exitCode, cleared.stderr]).toEqual([0, ''])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, expect.stringContaining('github.com/alice/dent, which its folder names')])
+  expect(listed.map((each) => [each['id'], each['repository'] ?? null]).toSorted()).toEqual([
+    ['has', 'github.com/alice/dent'],
+    ['set', null],
+  ])
+})
+
+test('update with an empty repository URL clears the key of a session in a guarded folder whose plugin read a different remote', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/git': fakeGit })
+  const documents = join(home, 'Documents', 'notes')
+  mkdirSync(documents, { recursive: true })
+  await sessionIn(home, 'sg', documents)
+  await indexed(home, 'sg')
+  const client = await plugin(home, 'sg', documents)
+  client.notify('$/status', { session: 'sg', status: 'idle', repositoryUrl: 'no-remote' })
+  await cmod(home, 'sessions', 'update', 'sg', '--repository-url', 'https://github.com/alice/other')
+  await keyed(home, 'sg')
+
+  const cleared = await cmod(home, 'sessions', 'update', 'sg', '--repository-url', '')
+  const [listed] = await json(home, 'list', '--every-project')
+
+  expect([cleared.exitCode, cleared.stderr, listed?.['repository']]).toEqual([0, '', undefined])
 })

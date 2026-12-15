@@ -3123,7 +3123,7 @@ test('the cmod plugin tells the mods that listen to mail each step of it a tellM
   expect(told).toMatchObject([{ to: 'demo', method: conversationMethods.changed, input: { session: 'test-session', change: { type: 'mail', mail: { id: 3, deliveredAt: '2026-12-11T10:00:01.000Z' } } } }])
 })
 
-test("the cmod plugin reads its folder's Git remote in the background, sends it in its status, and reads each folder once", async () => {
+test("the cmod plugin reads its folder's Git remote and checkout top level in the background, sends both in its status, and reads each folder once", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -3138,7 +3138,7 @@ test("the cmod plugin reads its folder's Git remote in the background, sends it 
   const runs: string[] = []
   fake.fakes.process.run = async (argv, init) => {
     runs.push(`${init?.cwd} ${argv.slice(1).join(' ')}`)
-    const stdout = argv[1] === 'rev-parse' ? 'true\nfalse\n' : 'git@github.com:alice/dent.git\n'
+    const stdout = argv[2] === '--show-toplevel' ? '/work/a\n' : argv[1] === 'rev-parse' ? 'true\nfalse\n' : 'git@github.com:alice/dent.git\n'
     return { exitCode: 0, stdout, stderr: '' } as never
   }
   serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/a', report: () => {}, clear: () => {} })
@@ -3146,10 +3146,10 @@ test("the cmod plugin reads its folder's Git remote in the background, sends it 
   await fake.settle()
   await router.dispatch('classic.CwdChanged', { cwd: '/work/a', old_cwd: '/work/a', new_cwd: '/work/a' } as never, async () => ({}))
   await fake.settle()
-  const statuses = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly repositoryUrl?: string } }[]
+  const statuses = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly repositoryUrl?: string; readonly repositoryRoot?: string } }[]
   const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: object }[]
 
-  expect(runs).toEqual(['/work/a rev-parse --is-inside-work-tree --is-bare-repository', '/work/a config --get remote.origin.url'])
-  expect(statuses.filter((message) => message.method === '$/status').at(-1)?.params?.repositoryUrl).toBe('git@github.com:alice/dent.git')
+  expect(runs).toEqual(['/work/a rev-parse --is-inside-work-tree --is-bare-repository', '/work/a config --get remote.origin.url', '/work/a rev-parse --show-toplevel'])
+  expect(statuses.filter((message) => message.method === '$/status').at(-1)?.params).toMatchObject({ repositoryUrl: 'git@github.com:alice/dent.git', repositoryRoot: '/work/a' })
   expect(registered.find((message) => message.method === '$/registerSession')?.params).not.toHaveProperty('repositoryUrl')
 })

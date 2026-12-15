@@ -51,6 +51,7 @@ const noSessions: Computer = {
   keepRelease: () => Promise.reject(new Error('no session')),
   repository: async () => null,
   keepRepository: () => Promise.reject(new Error('no session')),
+  forgetRepository: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
 }
