@@ -412,12 +412,32 @@ export function serveConversations({
     }
   }
   const carriesOnKey = () => sessionKeyOf(cmodPluginName, 'carriesOn', session)
+  const draftKey = () => sessionKeyOf(cmodPluginName, 'draft', session)
+  const restart = async () => {
+    const { text } = await claude.prompt.read()
+    if (text !== '') {
+      await claude.store.set(draftKey(), text)
+      await claude.prompt.fill({ text: '', mode: 'replace' })
+    }
+    try {
+      await typeInTerminal('/restart\r')
+    } catch (error) {
+      if (text !== '') await Promise.all([claude.prompt.fill({ text, mode: 'replace' }), claude.store.delete(draftKey())])
+      throw error
+    }
+  }
+  const restoreDraft = async () => {
+    const text = await claude.store.get(draftKey())
+    if (typeof text !== 'string') return
+    await claude.prompt.fill({ text, mode: 'replace' })
+    await claude.store.delete(draftKey())
+  }
   const runCommand = async (command: DevCommand, carriesOn: boolean) => {
     const outlivesPlugin = command !== devCommands.reloadSkills
     if (carriesOn && outlivesPlugin) await claude.store.set(carriesOnKey(), command)
     try {
       if (command === devCommands.reloadPlugins) await reloadPlugins()
-      else if (command === devCommands.restart) await typeInTerminal('/restart\r')
+      else if (command === devCommands.restart) await restart()
       else await claude.command.run({ command })
     } catch (error) {
       if (carriesOn && outlivesPlugin) await claude.store.delete(carriesOnKey())
@@ -1026,6 +1046,7 @@ export function serveConversations({
     void readEndedTasks()
     if (!isNew) void starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error: unknown) => report('tasks', 'Could not end the background tasks of its earlier process', error))
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
+    void starting.then(restoreDraft).catch((error: unknown) => report('draft', 'Could not put the draft back in the prompt box after a restart', error))
     void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))

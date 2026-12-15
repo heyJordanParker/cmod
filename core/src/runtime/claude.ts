@@ -110,7 +110,7 @@ export type Claude = {
     append: EngineInterface['session']['append']
     send: EngineInterface['session']['send']
   }
-  readonly prompt: { submit: EngineInterface['prompt']['submit']; read: EngineInterface['prompt']['read'] }
+  readonly prompt: { submit: EngineInterface['prompt']['submit']; read: EngineInterface['prompt']['read']; fill: EngineInterface['prompt']['fill'] }
   readonly turn: { abort: EngineInterface['turn']['abort'] }
   readonly model: { complete: EngineInterface['model']['complete'] }
   readonly command: { register(command: CommandSpec): Promise<{ command: string }>; list(): Promise<readonly CommandInfo[]>; run(args: CommandRunArgs): Promise<CommandRunResult> }

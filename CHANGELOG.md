@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.22.2] - 2026-12-15
+
+### Fixed
+
+- `cmod sessions update --model` works on a session in its first seconds. It failed with "runs on <this computer>, so this computer keeps no title, model, or effort for it" when the session's cmod plugin had not yet connected and a program that owns sessions, such as anyhost, listed it running.
+- `cmod sessions restart` keeps the message you were typing. It typed /restart after your draft and sent both to Claude as one prompt. cmod now takes the draft out of the prompt box before it types /restart, and puts it back, unsent, once the session is up again.
+
 ## [20.22.1] - 2026-12-15
 
 ### Fixed

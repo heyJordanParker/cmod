@@ -951,7 +951,7 @@ export function routeSessions({
     const changes = updateOf(input)
     const chosen = chosenOf(changes)
     const { release, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
-    if ((release !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined) {
+    if ((release !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${release !== undefined ? 'release policy' : 'title, model, or effort'} for it.`)
     }

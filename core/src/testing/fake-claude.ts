@@ -28,7 +28,7 @@ export type Fakes = {
   command: { list?: Claude['command']['list']; run?: Claude['command']['run'] }
   ui: { ask?: Claude['ui']['ask']; open?: Claude['ui']['open']; openPart?: (request: Extract<PartRequest, { readonly open: string }>) => Promise<{ readonly isHeld: boolean }>; scroll?: Claude['ui']['scroll']; copy?: Claude['ui']['copy']; focus?: Claude['ui']['focus'] }
   session: { messages?: Claude['session']['messages']; append?: Claude['session']['append']; send?: Claude['session']['send']; surfaces?: Claude['session']['surfaces']; isInteractive?: Claude['session']['isInteractive']; usage?: Claude['session']['usage']; info?: Claude['session']['info'] }
-  prompt: { submit?: Claude['prompt']['submit']; read?: Claude['prompt']['read'] }
+  prompt: { submit?: Claude['prompt']['submit']; read?: Claude['prompt']['read']; fill?: Claude['prompt']['fill'] }
   model: { complete?: Claude['model']['complete'] }
   agent: { list?: Claude['agent']['list']; spawn?: Claude['agent']['spawn'] }
   clock: { now?: Claude['clock']['now']; after?: Claude['clock']['after']; every?: Claude['clock']['every'] }
@@ -135,6 +135,13 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
   const appendNote: Claude['session']['append'] = async ({ message }) => {
     shown.notes.push(untagged(message.content.map((block) => (typeof block['text'] === 'string' ? block['text'] : '')).join('')))
     return { message, uuid: `note-${shown.notes.length}` }
+  }
+  let box = { text: '', cursor: 0 }
+  const readBox: Claude['prompt']['read'] = async () => ({ ...box })
+  const fillBox: Claude['prompt']['fill'] = async ({ text, mode = 'replace' }) => {
+    const filled = mode === 'append' ? box.text + text : mode === 'insert' ? box.text.slice(0, box.cursor) + text + box.text.slice(box.cursor) : text
+    box = { text: filled, cursor: mode === 'insert' ? box.cursor + text.length : filled.length }
+    return { isFilled: true } as Awaited<ReturnType<Claude['prompt']['fill']>>
   }
   const submitPrompt: Claude['prompt']['submit'] = async ({ text }) => {
     shown.prompts.push(text)
@@ -262,7 +269,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       append: rejected('session.append', () => fakes.session.append ?? appendNote),
       send: rejected('session.send', () => fakes.session.send ?? (async () => ({ isDelivered: true as const }))),
     },
-    prompt: { submit: rejected('prompt.submit', () => fakes.prompt.submit ?? submitPrompt), read: rejected('prompt.read', () => fakes.prompt.read ?? (async () => ({ text: '', cursor: 0 }))) },
+    prompt: { submit: rejected('prompt.submit', () => fakes.prompt.submit ?? submitPrompt), read: rejected('prompt.read', () => fakes.prompt.read ?? readBox), fill: rejected('prompt.fill', () => fakes.prompt.fill ?? fillBox) },
     turn: { abort: rejected('turn.abort', () => async () => undefined) },
     model: { complete: rejected('model.complete', () => fakes.model.complete) },
     command: {
