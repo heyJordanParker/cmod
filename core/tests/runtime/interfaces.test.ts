@@ -5079,6 +5079,23 @@ test('a row with no end whose process is gone when cmod serve starts records the
   serve.close()
 })
 
+test('a session cmod serve cannot reopen, as its folder is gone, logs no failure at any start', async () => {
+  const mailbox = memoryMail()
+  const tried: string[] = []
+  const open = async (session: string) => {
+    tried.push(session)
+    throw new RpcError(rpcCodes.notHeld, `Session ${session} ran in /work/gone, which is gone, so it cannot resume.`)
+  }
+  const { serve, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...mailbox, session: (id: string) => (id === 'gone' ? sessionNamed('gone', false) : undefined), open } })
+  await mailbox.keepSession(SessionId.parse('gone'), '2026-12-09T09:00:00.000Z')
+
+  await serve.restore()
+  await serve.restore()
+
+  expect({ tried, reported }).toEqual({ tried: ['gone', 'gone'], reported: [] })
+  serve.close()
+})
+
 test("a session's own $/sessionEnd with reason exit after a cmod end keeps the end reason end", async () => {
   const mailbox = memoryMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })

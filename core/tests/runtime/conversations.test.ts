@@ -1190,6 +1190,36 @@ test("a cmod plugin that restarts mid-session keeps telling a mod what the provi
   expect(again.heard).toEqual([])
 })
 
+test("the cmod plugin tells a mod that is still installing what a provider it listens to told, once the mod installed, and logs no failure", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  const heard: unknown[] = []
+  const reported: string[] = []
+  let installingFor = 2
+  retriesInstallsAtOnce(fake.fakes)
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  fake.fakes.cmod.call = async ({ to, method, input }) => {
+    if (method !== interfaceMethods.heard) return null
+    if (installingFor > 0) {
+      installingFor -= 1
+      return Promise.reject(new Error(`${to} is installing. Try again when it's ready.`))
+    }
+    heard.push({ to, input })
+    return null
+  }
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: (_id, message) => void reported.push(message), clear: () => {}, sessionCode: (name) => (name === 'other/Thing' ? ['other'] : []) })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'resume' } as never, async () => ({}))
+  const call = (method: string, input: unknown, caller: string) => served.answer({ to: 'cmod', method, input, caller })
+  await call(interfaceMethods.listen, { id: 'other/Thing#1', interface: 'other/Thing', kind: 'on', event: 'Change', mod: 'other' }, 'demo')
+  await fake.settle()
+
+  await call(interfaceMethods.tell, { interface: 'other/Thing', event: 'Change', payload: { count: 1 } }, 'other')
+  await fake.settle()
+
+  expect({ heard, reported }).toEqual({ heard: [{ to: 'demo', input: { id: 'other/Thing#1', payload: { count: 1 }, replyTo: expect.any(String) } }], reported: [] })
+})
+
 test("a cmod plugin that restarts after a mod listened again reads every saved listener back whole, and keeps them all", async () => {
   const disk = fakeFiles({})
   const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
