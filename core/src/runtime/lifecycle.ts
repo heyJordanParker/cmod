@@ -690,6 +690,43 @@ export function createLifecycle<State extends object, Declared extends Options =
           })
         })
 
+  const hasRuntime = () => runtime !== undefined
+
+  const startWith = async (claudeCalls: Claude, read: (claude: Claude) => Promise<Plugin>) => {
+    const open = (href: string, press: UiPressArgument) =>
+      void openLink(claudeCalls, href, press.surface).then(
+        (done) => done === 'copied' && runtime?.toaster.toast.success('Copied the link', { description: 'Paste it in your browser.' }),
+        (error: unknown) => toastFailure({ id: 'open-link', message: 'Could not open the link', error, isCritical: true }),
+      )
+    const drawnFacts = followDrawnIn(claudeCalls, definition.name)
+    const naming: Claude = {
+      ...claudeCalls,
+      ui: {
+        ...claudeCalls.ui,
+        warn: (id, text) => (runtime === undefined ? claudeCalls.ui.warn(id, text) : runtime.toaster.warn(id, text)),
+        resolve: (e) => {
+          drawnFacts.drawn()
+          return forClaudeCode(claudeCalls.ui.resolve(e), e.surface, open, drawnFacts.facts())
+        },
+      },
+      session: { ...claudeCalls.session, id: async () => startingSession ?? claudeCalls.session.id() },
+    }
+    programs = locatingPrograms(naming)
+    const callingCmod: Claude = {
+      ...naming,
+      cmod: {
+        async call(input) {
+          if (input.to === definition.name) await holdUntilStarted()
+          return answeringOwnCalls(claudeCalls, router).cmod.call(input)
+        },
+      },
+    }
+    runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version) }
+    readStarted = read
+    drawCount = (await claudeCalls.clock.now()) * drawsPerMs
+    await Promise.all([drawnFacts.read(), programs.refresh().then(() => begin().catch(report))])
+  }
+
   const holdUntilStarted = (signal?: AbortSignal): Promise<boolean> => held(startSettled.then(whenActive), signal)
 
   const holdUntilInstalled = (signal?: AbortSignal): Promise<boolean> => held(startSettled.then(whenInstalled).then(whenActive), signal)
@@ -780,39 +817,14 @@ export function createLifecycle<State extends object, Declared extends Options =
     },
     async start(claudeCalls, read) {
       if (runtime !== undefined) return
-      const open = (href: string, press: UiPressArgument) =>
-        void openLink(claudeCalls, href, press.surface).then(
-          (done) => done === 'copied' && runtime?.toaster.toast.success('Copied the link', { description: 'Paste it in your browser.' }),
-          (error: unknown) => toastFailure({ id: 'open-link', message: 'Could not open the link', error, isCritical: true }),
-        )
-      const drawnFacts = followDrawnIn(claudeCalls, definition.name)
-      const naming: Claude = {
-        ...claudeCalls,
-        ui: {
-          ...claudeCalls.ui,
-          warn: (id, text) => (runtime === undefined ? claudeCalls.ui.warn(id, text) : runtime.toaster.warn(id, text)),
-          resolve: (e) => {
-            drawnFacts.drawn()
-            return forClaudeCode(claudeCalls.ui.resolve(e), e.surface, open, drawnFacts.facts())
-          },
-        },
-        session: { ...claudeCalls.session, id: async () => startingSession ?? claudeCalls.session.id() },
-      }
-      programs = locatingPrograms(naming)
-      const callingCmod: Claude = {
-        ...naming,
-        cmod: {
-          async call(input) {
-            if (input.to === definition.name) await holdUntilStarted()
-            return answeringOwnCalls(claudeCalls, router).cmod.call(input)
-          },
-        },
-      }
-      runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version) }
-      readStarted = read
       try {
-        drawCount = (await claudeCalls.clock.now()) * drawsPerMs
-        await Promise.all([drawnFacts.read(), programs.refresh().then(() => begin().catch(report))])
+        await startWith(claudeCalls, read)
+      } catch (error) {
+        if (!hasRuntime()) {
+          phase = 'failed'
+          failure ??= new Error(`${definition.name}: did not start: ${messageOf(error)}`, { cause: error })
+        }
+        throw error
       } finally {
         settleStart()
       }
