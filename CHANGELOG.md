@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.14] - 2026-12-15
+
+### Fixed
+
+- A session's new transcript, and any other file cmod serve expects before it exists, is seen within half a second of its first write, even when the file system sends no event for it. It could take up to 30 seconds, so a new session's first messages showed late in lists, search, and the browser app.
+- A mod that styles markdown, such as the inbox, no longer logs "did not hear which mods style markdown: … did not answer in time" when it tells cmod its parts, as at a reload. cmod sent the mod which mods style markdown back inside the mod's own call, which Claude Code skips. The mod reads the same list in cmod's answer.
+
 ## [20.21.13] - 2026-12-15
 
 ### Fixed
