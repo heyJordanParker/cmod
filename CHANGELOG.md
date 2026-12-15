@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.12] - 2026-12-15
+
+### Added
+
+- Every session carries `root`, the folder its checkout starts in, as `git rev-parse --show-toplevel` names it, a worktree's own folder for a worktree. A session keeps it once its folder is gone, and a session in a folder macOS guards gets it from its own cmod plugin.
+- `cmod/Sessions` `repository(folder)` answers `root` beside the key, and `isGuarded: true` for a folder macOS guards, so a program skips its own Git and file reads there with cmod's list.
+- `cmod sessions update --repository-url ''`, and `update({ repositoryUrl: null })`, clear a session's repository when its folder no longer names it, so a wrong import can be undone. A repository the folder names is still refused.
+
 ## [20.21.11] - 2026-12-15
 
 ### Fixed

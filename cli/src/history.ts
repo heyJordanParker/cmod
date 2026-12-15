@@ -51,7 +51,7 @@ export type IndexedSession = SessionData & { readonly transcriptPath: string; re
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0, repository_root text);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
@@ -62,7 +62,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 26
+const indexVersion = 27
 
 const parseVersion = 2
 
@@ -70,6 +70,7 @@ const firstMigrated = 25
 
 const migrations: Readonly<Record<number, string>> = {
   26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default ${parseVersion};`).join('\n'),
+  27: 'alter table sessions add column repository_root text;',
 }
 
 const storedChars = 1024
@@ -165,7 +166,7 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
 export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number }
 
@@ -325,6 +326,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     readState: read('readState', reads),
     removeSession: written('removeSession'),
     setRepository: written('setRepository'),
+    forgetRepository: written('forgetRepository'),
     seedRepositories: written('seedRepositories'),
     repositoryAt: read('repositoryAt', reads),
     placeOf: read('placeOf', reads),
@@ -1039,14 +1041,19 @@ function saveSummary(db: Database, session: SessionId, summary: Summary): void {
      where id = ?11`,
   ).run(summary.startedAt, summary.lastAt, summary.project, summary.cwd, summary.model, summary.title, summary.customTitle, summary.color, summary.forkedFrom, summary.isPrompted, session, summary.agentType)
   const kept = keptRepositories.get(session)
-  if (kept !== undefined) db.query('update sessions set repository = ?, repository_url = ? where id = ? and (repository is not ? or repository_url is not ?)').run(kept.repository, kept.repositoryUrl, session, kept.repository, kept.repositoryUrl)
+  if (kept !== undefined) db.query('update sessions set repository = ?1, repository_url = ?2, repository_root = ?3 where id = ?4 and (repository is not ?1 or repository_url is not ?2 or repository_root is not ?3)').run(kept.repository, kept.repositoryUrl, kept.root ?? null, session)
 }
 
 const keptRepositories = new Map<string, Repository>()
 
 export function setRepository(history: History, session: SessionId, found: Repository): void {
   keptRepositories.set(session, found)
-  history.catalog.query('update sessions set repository = ?, repository_url = ? where id = ?').run(found.repository, found.repositoryUrl, session)
+  history.catalog.query('update sessions set repository = ?, repository_url = ?, repository_root = ? where id = ?').run(found.repository, found.repositoryUrl, found.root ?? null, session)
+}
+
+export function forgetRepository(history: History, session: SessionId): void {
+  keptRepositories.delete(session)
+  history.catalog.query('update sessions set repository = null, repository_url = null, repository_root = null where id = ?').run(session)
 }
 
 export function seedRepositories(history: History, kept: readonly (Repository & { readonly session: string })[]): void {
@@ -1056,14 +1063,14 @@ export function seedRepositories(history: History, kept: readonly (Repository & 
 }
 
 export function repositoryAt(history: History, folder: string): Repository | null {
-  const row = history.catalog.query<{ repository: string; repository_url: string }, [string]>('select repository, repository_url from sessions where cwd = ? and repository is not null and repository_url is not null order by last_at desc limit 1').get(folder)
-  return row === null ? null : { repository: row.repository, repositoryUrl: row.repository_url }
+  const row = history.catalog.query<{ repository: string; repository_url: string; repository_root: string | null }, [string]>('select repository, repository_url, repository_root from sessions where cwd = ? and repository is not null and repository_url is not null order by last_at desc limit 1').get(folder)
+  return row === null ? null : { repository: row.repository, repositoryUrl: row.repository_url, ...(row.repository_root === null ? {} : { root: row.repository_root }) }
 }
 
 export function placeOf(history: History, session: SessionId): { readonly folder: string; readonly kept: Repository | undefined } | null {
-  const row = history.catalog.query<{ folder: string; repository: string | null; repository_url: string | null }, [string]>("select coalesce(nullif(cwd, ''), project) as folder, repository, repository_url from sessions where id = ?").get(session)
+  const row = history.catalog.query<{ folder: string; repository: string | null; repository_url: string | null; repository_root: string | null }, [string]>("select coalesce(nullif(cwd, ''), project) as folder, repository, repository_url, repository_root from sessions where id = ?").get(session)
   if (row === null) return null
-  return { folder: row.folder, kept: row.repository === null || row.repository_url === null ? undefined : { repository: row.repository, repositoryUrl: row.repository_url } }
+  return { folder: row.folder, kept: row.repository === null || row.repository_url === null ? undefined : { repository: row.repository, repositoryUrl: row.repository_url, ...(row.repository_root === null ? {} : { root: row.repository_root }) } }
 }
 
 function scopeRepository(history: History, scope: Scope): string {
@@ -1216,9 +1223,9 @@ export function indexedProjects(history: History): string[] {
   }
 }
 
-type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null; repository: string | null; repository_url: string | null }
+type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null; repository: string | null; repository_url: string | null; repository_root: string | null }
 
-const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata, repository, repository_url`
+const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata, repository, repository_url, repository_root`
 
 function metadataOfRow(metadata: string | null): SessionMetadata {
   return (metadata === null ? undefined : sessionMetadataFrom(JSON.parse(metadata))) ?? metadataOf({})
@@ -1234,7 +1241,7 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
 
 function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): IndexedSession {
   const { harness, parent, forkedFrom, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(row.repository_root === null ? {} : { root: row.repository_root }), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(history: History, scope: Scope): IndexedSession[] {

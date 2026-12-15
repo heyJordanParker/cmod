@@ -275,16 +275,19 @@ export function serveConversations({
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
     const jobs = jobsNow()
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) } satisfies ToldWire & { readonly session: string; readonly repositoryUrl?: string })
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
   }
   let repositoryUrl: string | undefined
+  let repositoryRoot: string | undefined
   let repositoryFolder = ''
-  const repositoryUrls = new Map<string, string | undefined>()
+  const repositoryUrls = new Map<string, { readonly url?: string; readonly root?: string }>()
   const readingRepositories = new Set<string>()
   const readRepository = (folder: string) => {
     repositoryFolder = folder
-    if (repositoryUrls.has(folder)) {
-      repositoryUrl = repositoryUrls.get(folder)
+    const known = repositoryUrls.get(folder)
+    if (known !== undefined) {
+      repositoryUrl = known.url
+      repositoryRoot = known.root
       return tellStatus()
     }
     if (readingRepositories.has(folder)) return
@@ -294,10 +297,13 @@ export function serveConversations({
       const [isWorkTree, isBare] = inside.stdout.trim().split('\n')
       const origin = inside.exitCode === 0 && (isWorkTree === 'true' || isBare === 'true') ? await claude.process.run(['git', 'config', '--get', 'remote.origin.url'], { cwd: folder }) : undefined
       const url = origin?.exitCode === 0 && origin.stdout.trim() !== '' ? origin.stdout.trim() : undefined
-      repositoryUrls.set(folder, url)
+      const top = url !== undefined && isWorkTree === 'true' ? await claude.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: folder }) : undefined
+      const root = top?.exitCode === 0 && top.stdout.trim() !== '' ? top.stdout.trim() : undefined
+      repositoryUrls.set(folder, { ...(url === undefined ? {} : { url }), ...(root === undefined ? {} : { root }) })
       readingRepositories.delete(folder)
       if (repositoryFolder !== folder) return
       repositoryUrl = url
+      repositoryRoot = root
       tellStatus()
     })().catch((error: unknown) => {
       readingRepositories.delete(folder)

@@ -30,6 +30,7 @@ export type SessionData = {
   readonly agentType?: string
   readonly repository?: string
   readonly repositoryUrl?: string
+  readonly root?: string
   readonly visitedAt?: string
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly effort?: string

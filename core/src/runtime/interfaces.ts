@@ -620,8 +620,9 @@ export type SessionComputer = {
   start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
-  repository(folder: string): Promise<Pick<SessionData, 'repository' | 'repositoryUrl'> | null>
-  keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean): Promise<void>
+  repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
+  keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean, root?: string): Promise<void>
+  forgetRepository(session: SessionId, told: string | undefined): Promise<void>
   olderProcess(session: SessionId, pid: number): number | undefined
   starter(pid: number): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
@@ -935,7 +936,8 @@ export function routeSessions({
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no release policy for it.`)
     }
-    if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
+    if (repositoryUrl === null) await computer.forgetRepository(session, toldUrls.get(session)?.split('\u0000')[0])
+    else if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
     if (release !== undefined) {
       await computer.keepRelease(session, release ?? null, registeredSession)
       changed({ session, part: 'release' })
@@ -2054,12 +2056,13 @@ export function routeSessions({
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
-        const { session, repositoryUrl, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly repositoryUrl?: unknown }
+        const { session, repositoryUrl, repositoryRoot, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly repositoryUrl?: unknown; readonly repositoryRoot?: unknown }
         const heard = toldOf(wire)
         if (registration === undefined || registration.session !== session) return { result: null }
-        if (typeof repositoryUrl === 'string' && toldUrls.get(registration.session) !== repositoryUrl) {
-          toldUrls.set(registration.session, repositoryUrl)
-          void computer.keepRepository(registration.session, repositoryUrl, false).catch(report)
+        const root = typeof repositoryRoot === 'string' ? repositoryRoot : undefined
+        if (typeof repositoryUrl === 'string' && toldUrls.get(registration.session) !== `${repositoryUrl}\u0000${root ?? ''}`) {
+          toldUrls.set(registration.session, `${repositoryUrl}\u0000${root ?? ''}`)
+          void computer.keepRepository(registration.session, repositoryUrl, false, root).catch(report)
         }
         const carried = registration.told.lastTurn ?? lastTurns.get(registration.session)
         const told = heard.lastTurn === undefined && heard.status === 'ready' && carried !== undefined ? { ...heard, lastTurn: carried } : heard

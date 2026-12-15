@@ -53,7 +53,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
-       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>]
+       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
@@ -97,6 +97,8 @@ so a list of this computer's sessions sends nothing to other devices.
 update --repository-url sets the repository of a session that has none, from a
 remote URL such as git@github.com:owner/name.git. Its folder names the
 repository of every other session, so update refuses one that has a repository.
+--repository-url '' clears a repository its folder no longer names, and the
+folder names the session's repository again.
 
 search prints the 50 messages that best match the text, as cass ranks them:
 by BM25, which weighs prompts and replies 3, notes 2, tool calls 1, and any
@@ -620,7 +622,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const [name, text] = given === undefined || given[0] === undefined ? [] : pairOf(given[0], 'cmod sessions update', '--metadata', '<name>=<json>')
     const release = typeof values['release'] === 'string' ? (JSON.parse(values['release']) as unknown) : undefined
     if (release !== undefined) updateOf({ release })
-    const repositoryUrl = typeof values['repository-url'] === 'string' ? values['repository-url'] : undefined
+    const repositoryUrl = typeof values['repository-url'] === 'string' ? values['repository-url'] || null : undefined
     if (repositoryUrl !== undefined) updateOf({ repositoryUrl })
     if (Object.keys(settings).length === 0 && name === undefined && release === undefined && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, --release, or --repository-url.')
     if (Object.keys(settings).length > 0 || release !== undefined || repositoryUrl !== undefined) await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) })

@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, sep } from 'node:path'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
 import { home } from './files.js'
 
-export type Repository = { readonly repository: string; readonly repositoryUrl: string }
+export type Repository = { readonly repository: string; readonly repositoryUrl: string; readonly root?: string }
 
 const keptMs = 15 * 60_000
 
@@ -79,7 +79,9 @@ async function presentRepository(folder: string): Promise<Repository | undefined
   const [isWorkTree, isBare] = ((await git(folder, 'rev-parse', '--is-inside-work-tree', '--is-bare-repository')) ?? '').split('\n')
   if (isWorkTree !== 'true' && isBare !== 'true') return undefined
   const url = await git(folder, 'config', '--get', 'remote.origin.url')
-  return url === undefined || url === '' ? undefined : repositoryOf(url)
+  const found = url === undefined || url === '' ? undefined : repositoryOf(url)
+  const root = found === undefined || isWorkTree !== 'true' ? undefined : await git(folder, 'rev-parse', '--show-toplevel')
+  return found === undefined ? undefined : { ...found, ...(root === undefined ? {} : { root }) }
 }
 
 async function goneRepository(gone: string): Promise<Repository | undefined> {
@@ -96,11 +98,11 @@ async function goneRepository(gone: string): Promise<Repository | undefined> {
   if (found === undefined) return undefined
   const path = join(realpathSync(ancestor), ...remainder)
   const worktrees = ((await git(ancestor, 'worktree', 'list', '--porcelain')) ?? '').split('\n\n')
-  if (worktrees.some((block) => block.split('\n').includes(`worktree ${path}`) && block.split('\n').some((line) => line.startsWith('prunable')))) return found
+  if (worktrees.some((block) => block.split('\n').includes(`worktree ${path}`) && block.split('\n').some((line) => line.startsWith('prunable')))) return { ...found, root: path }
   const top = await git(ancestor, 'rev-parse', '--show-toplevel')
   const inside = top === undefined ? '' : relative(top, path)
   if (top === undefined || inside === '' || inside.startsWith('..')) return undefined
-  return ((await git(top, 'ls-files', '--', inside)) ?? '') === '' ? undefined : found
+  return ((await git(top, 'ls-files', '--', inside)) ?? '') === '' ? undefined : { ...found, root: top }
 }
 
 export async function findCheckout(folders: readonly string[]): Promise<string | undefined> {

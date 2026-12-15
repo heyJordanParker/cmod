@@ -124,7 +124,7 @@ export type AgentInfo = { readonly name: string; readonly description: string; r
 
 export type SkillInfo = { readonly name: string; readonly description: string; readonly path: string; readonly metadata: Metadata; readonly error?: string }
 
-type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; repository?: string; repositoryUrl?: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; jobs?: readonly SessionJob[]; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
+type SessionWire = { id: string; title: string; color?: string; project: string; cwd: string; repository?: string; repositoryUrl?: string; root?: string; model: string; startedAt: string; lastAt: string; harness: string; parent?: string; isHeadless: boolean; metadata: Record<string, JsonValue>; forkedFrom?: string; isRunning: boolean; agentType?: string; effort?: string; visitedAt?: string; device?: { id: string; name: string }; process?: { id?: string; pid: number; startedAt: string; status?: ProcessStatus; statusSince?: string; jobs?: readonly SessionJob[]; hasBackgroundWork?: boolean; runner?: ProcessRunner; isOwned?: boolean }; release?: Partial<ReleasePolicy>; waitingFor?: { dialog: string; tool?: string; input?: Record<string, unknown>; question?: string }; contextPercent?: number; lastTurn?: { reason: 'answered' | 'stopped' | 'failed'; at: string; failure?: string; reply?: string }; openCall?: { tool: string; summary: string }; end?: SessionEnd }
 
 export type BoardActor = { actor: string; principal: string; profile: string | null }
 
@@ -277,14 +277,14 @@ declare module 'claude-code' {
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
         start(task: SessionStart): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
-        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; repositoryUrl?: string; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown
         usage(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): { model: string; contextWindow: { tokenCount?: number; size?: number; percent?: number } }
         surfaces(session: string, input: null, context?: { project?: string; caller?: string; task?: string }): ('terminal' | 'desktop' | 'mobile' | 'vscode')[]
         visit(session: string, at?: string): void
-        repository(folder: string): { repository?: string; repositoryUrl?: string } | null
+        repository(folder: string): { repository?: string; repositoryUrl?: string; root?: string; isGuarded?: true } | null
         delete(session: string, input?: null, context?: { project?: string; caller?: string }): void
       }
       events: { Change: { readonly session: string; readonly part: 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 'title' | 'metadata' | 'deleted' | 'messages' | 'indexed' | 'mail' | 'release'; readonly data?: SessionWire; readonly status?: Pick<SessionWire, 'process' | 'waitingFor' | 'contextPercent' | 'lastTurn' | 'openCall'> } }

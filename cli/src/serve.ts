@@ -32,7 +32,7 @@ import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTermi
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
-import { cachedRepository, lookupRepository, repositoryOf, type Repository } from './repository.js'
+import { cachedRepository, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
@@ -103,7 +103,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const placed = await index.placeOf(session)
     if (placed === null) return
     const found = await lookupRepository(placed.folder)
-    if (found !== undefined && (found.repository !== placed.kept?.repository || found.repositoryUrl !== placed.kept.repositoryUrl)) await keepKey(session, found)
+    if (found !== undefined && (found.repository !== placed.kept?.repository || found.repositoryUrl !== placed.kept.repositoryUrl || found.root !== placed.kept.root)) await keepKey(session, found)
   }
 
   const seeded = index.seedRepositories(mail.repositories()).catch((error: unknown) => report('start with the repository keys the index kept', error))
@@ -573,11 +573,24 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         await releasePending()
       },
       repository: async (folder) => {
+        if (isGuarded(folder)) return { ...(await index.repositoryAt(folder)), isGuarded: true }
         const hit = cachedRepository(folder)
         return hit === undefined ? await index.repositoryAt(folder) : (hit.found ?? null)
       },
-      async keepRepository(session, repositoryUrl, isUpdate) {
-        const found = repositoryOf(repositoryUrl)
+      async forgetRepository(session, told) {
+        const placed = await index.placeOf(session)
+        if (placed === null) throw new Error(`The conversation index holds no session ${session}.`)
+        if (placed.kept === undefined) return
+        const named = isGuarded(placed.folder) ? (told === undefined ? undefined : repositoryOf(told)) : await lookupRepository(placed.folder)
+        if (named?.repository === placed.kept.repository) throw new Error(`Session ${session} belongs to ${placed.kept.repository}, which its folder names, so cmod sessions update leaves it.`)
+        mail.forgetRepository(session)
+        await index.forgetRepository(session)
+        if (named === undefined) routing.changed({ session, part: 'metadata' })
+        else await keepKey(session, named)
+      },
+      async keepRepository(session, repositoryUrl, isUpdate, root) {
+        const url = repositoryOf(repositoryUrl)
+        const found = url === undefined || root === undefined ? url : { ...url, root }
         if (!isUpdate) return found === undefined ? undefined : keepKey(session, found)
         if (found === undefined) throw new Error(`${repositoryUrl} names no repository. Give a remote URL such as git@github.com:owner/name.git.`)
         const placed = await index.placeOf(session)
@@ -1166,6 +1179,9 @@ pragma user_version = 18;`
 const mailDiscards = `alter table queue add column discarded text;
 pragma user_version = 17;`
 
+const mailRoots = `alter table repositories add column root text;
+pragma user_version = 19;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1212,7 +1228,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1240,6 +1256,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 15) db.transaction(() => db.exec(mailAgents))()
   if (version() === 16) db.transaction(() => db.exec(mailDiscards))()
   if (version() === 17) db.transaction(() => db.exec(mailRepositories))()
+  if (version() === 18) db.transaction(() => db.exec(mailRoots))()
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1413,8 +1430,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         db.query('delete from sessions where session = ? and parent is null').run(session)
         db.query('delete from repositories where session = ?').run(session)
       })(),
-    keepRepository: (session, found) => void db.query('insert into repositories (session, repository, repository_url) values (?, ?, ?) on conflict (session) do update set repository = excluded.repository, repository_url = excluded.repository_url').run(session, found.repository, found.repositoryUrl),
-    repositories: () => db.query<{ session: string; repository: string; repositoryUrl: string }, []>('select session, repository, repository_url as repositoryUrl from repositories').all(),
+    keepRepository: (session, found) => void db.query('insert into repositories (session, repository, repository_url, root) values (?, ?, ?, ?) on conflict (session) do update set repository = excluded.repository, repository_url = excluded.repository_url, root = excluded.root').run(session, found.repository, found.repositoryUrl, found.root ?? null),
+    forgetRepository: (session) => void db.query('delete from repositories where session = ?').run(session),
+    repositories: () => db.query<{ session: string; repository: string; repositoryUrl: string; root: string | null }, []>('select session, repository, repository_url as repositoryUrl, root from repositories').all().map(({ root, ...kept }) => ({ ...kept, ...(root === null ? {} : { root }) })),
     keepRelease: (session, release) =>
       db.transaction(() => {
         if (release === null) db.query('delete from releases where session = ?').run(session)

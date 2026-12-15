@@ -569,7 +569,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.21.11'
+export const coreVersion = '20.21.12'
 
 export const oldestCmodVersion = '20.13.0'
 
@@ -751,7 +751,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string | null }
 
 export const settingCommands = { title: 'rename', color: 'color' } as const
 
@@ -767,7 +767,7 @@ export function updateOf(input: unknown): SessionUpdate {
   if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
   if (unknown.length > 0) throw new Error(`update takes title, color, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
   if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
-  if (input['repositoryUrl'] !== undefined && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text.')
+  if (input['repositoryUrl'] !== undefined && input['repositoryUrl'] !== null && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text, or null to clear a key the folder no longer names.')
   for (const key of Object.keys(settingCommands)) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
