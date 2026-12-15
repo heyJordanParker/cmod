@@ -49,6 +49,7 @@ const noSessions: Computer = {
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
   keepRelease: () => Promise.reject(new Error('no session')),
+  choose: () => Promise.reject(new Error('no session')),
   repository: async () => null,
   keepRepository: () => Promise.reject(new Error('no session')),
   forgetRepository: () => Promise.reject(new Error('no session')),
@@ -2666,20 +2667,20 @@ test('an action on a session that started moments ago waits for its cmod plugin 
   const worker = heldBy(fetch, 'worker')
   const { app } = appOn(fetch)
 
-  const updated = app.request('cmod/Sessions.update', ['worker', { title: 'Ship' }])
-  await app.request('cmod/Sessions.update', ['old', { title: 'Ship' }])
+  const updated = app.request('cmod/Sessions.update', ['worker', { color: 'blue' }])
+  await app.request('cmod/Sessions.update', ['old', { color: 'blue' }])
   clock.pass(1000)
   await worker.hold(true)
   await updated
 
-  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  expect(worker.acted).toEqual([['update', { color: 'blue' }]])
   expect(unheld).toEqual([['old', 'update']])
   await app.close()
   await worker.plugin.close()
   serve.close()
 })
 
-test("cmod serve keeps a session's release policy itself, and hands the session's cmod plugin only the title, color, or metadata of the same update", async () => {
+test("cmod serve keeps a session's release policy itself, and hands the session's cmod plugin only the color or metadata of the same update", async () => {
   const kept: unknown[] = []
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepRelease: async (session, release) => void kept.push([session, release]) } })
   const worker = heldBy(fetch, 'worker')
@@ -2688,11 +2689,28 @@ test("cmod serve keeps a session's release policy itself, and hands the session'
   const update = (changes: object) => app.request('cmod/Sessions.update', ['worker', changes, { caller: 'anyhost' }])
 
   const released = await update({ release: { idleAfterMs: 'never' } })
-  await update({ title: 'Ship', release: null })
+  await update({ color: 'blue', release: null })
 
   expect(released).toBeNull()
   expect(kept).toEqual([['worker', { idleAfterMs: 'never' }], ['worker', null]])
-  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  expect(worker.acted).toEqual([['update', { color: 'blue' }]])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("cmod serve writes a held session's title, model, and effort itself and answers what it said, so a session whose Claude Code takes no command until the person types renames at once, and its cmod plugin hears only the color", async () => {
+  const chosen: unknown[] = []
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, choose: async (session, settings) => (chosen.push([session, settings]), { note: 'It takes model sonnet the next time cmod resumes it.' }) } })
+  const worker = heldBy(fetch, 'worker')
+  const { app } = appOn(fetch)
+  await worker.hold(true)
+
+  const answer = await app.request('cmod/Sessions.update', ['worker', { title: 'design', model: 'sonnet', effort: 'medium', color: 'blue' }])
+
+  expect(answer).toEqual({ note: 'It takes model sonnet the next time cmod resumes it.' })
+  expect(chosen).toEqual([['worker', { title: 'design', model: 'sonnet', effort: 'medium' }]])
+  expect(worker.acted).toEqual([['update', { color: 'blue' }]])
   await app.close()
   await worker.plugin.close()
   serve.close()
@@ -2707,11 +2725,11 @@ test("cmod serve answers a folder's repository from its computer, and keeps a se
 
   const known = await app.request('cmod/Sessions.repository', ['/work/dent'])
   const unknown = await app.request('cmod/Sessions.repository', ['/work/none'])
-  await app.request('cmod/Sessions.update', ['worker', { title: 'Ship', repositoryUrl: 'git@github.com:Alice/Dent.git' }, { caller: 'anyhost' }])
+  await app.request('cmod/Sessions.update', ['worker', { color: 'blue', repositoryUrl: 'git@github.com:Alice/Dent.git' }, { caller: 'anyhost' }])
 
   expect([known, unknown]).toEqual([{ repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' }, null])
   expect(kept).toEqual([['worker', 'git@github.com:Alice/Dent.git']])
-  expect(worker.acted).toEqual([['update', { title: 'Ship' }]])
+  expect(worker.acted).toEqual([['update', { color: 'blue' }]])
   await app.close()
   await worker.plugin.close()
   serve.close()

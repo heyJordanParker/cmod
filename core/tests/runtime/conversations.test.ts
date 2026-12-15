@@ -445,22 +445,19 @@ const mailRecorded = (tested: ReturnType<typeof testMod>) => {
 const subscribeToTurns = (tested: ReturnType<typeof testMod>) => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.subscribe, input: { session: 'test-session', subscriptions: [{ event: 'turnStart' }] }, caller: 'other' } as never)
 const appendedTexts = (tested: ReturnType<typeof testMod>) => tested.calls.filter((call) => call.call === 'session.append').map((call) => (call.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)
 
-test("an update during a turn changes the session's title and color once the turn ends, as compact does", async () => {
+test("an update during a turn changes the session's color once the turn ends, as compact does", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const code = claudeCodeOf(tested)
   await code.fire('SessionStart', { source: 'startup' })
   await code.fire('turn.start', { text: 'Port the parser', turnId: 'turn-1' } as never)
 
-  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'update', input: { title: 'Parser port', color: 'blue' } }, caller: 'demo' } as never)
+  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'update', input: { color: 'blue' } }, caller: 'demo' } as never)
   const duringTurn = tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])
   await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Ported it.' } as never)
   await tested.settle()
 
   expect(duringTurn).toEqual([])
-  expect(tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
-    { command: 'rename', args: 'Parser port' },
-    { command: 'color', args: 'blue' },
-  ])
+  expect(tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([{ command: 'color', args: 'blue' }])
 })
 
 test('mail that reaches an idle session enters as one visible line naming its sender, id, and first line, beside the whole message Claude reads, and the turn it starts holds the whole message', async () => {
@@ -2762,25 +2759,28 @@ test("the cmod plugin answers cmod serve's update action for its own session und
   plugin.close()
 })
 
-test('session.update runs /rename and /color in that session and refuses a model or effort, and compact() runs /compact with what to keep', async () => {
-  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [] })
+test("session.update runs /color in that session and hands its title, model, and effort to cmod serve, which writes them, and compact() runs /compact with what to keep", async () => {
+  const toServe: unknown[] = []
+  const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null) })
   const session = plugin.sessions.current
 
   await session.update({ title: 'Port the parser', color: 'blue' })
-  const model = await session.update({ model: 'opus', effort: 'low' } as never).catch((error: unknown) => messageOf(error))
+  await session.update({ model: 'opus', effort: 'low' })
   const compacted = await session.compact({ keep: 'the parser plan' })
   await settled({ fake: plugin.fake })
   const empty = await session.update({}).catch((error: unknown) => messageOf(error))
 
   expect(plugin.fake.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([
-    { command: 'rename', args: 'Port the parser' },
     { command: 'color', args: 'blue' },
     { command: 'compact', args: 'the parser plan' },
   ])
+  expect(toServe.map((params) => (params as readonly unknown[]).slice(0, 2))).toEqual([
+    ['test-session', { title: 'Port the parser' }],
+    ['test-session', { model: 'opus', effort: 'low' }],
+  ])
   expect(compacted).toEqual({ runs: 'now' })
   expect(plugin.rows()).toHaveLength(1)
-  expect(model).toBe("demo: update takes no model or effort: Claude Code's /model and /effort change the person's default for every new session, so a session takes its model and effort when it starts or forks.")
-  expect(empty).toBe('demo: update needs a change: title, color, metadata, release, or repositoryUrl.')
+  expect(empty).toBe('demo: update needs a change: title, color, model, effort, metadata, release, or repositoryUrl.')
   plugin.close()
 })
 
