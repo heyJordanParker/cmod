@@ -138,10 +138,17 @@ mkdir -p "$jobs"
 running() { [ -e "$jobs/$1.pid" ] && kill -0 "$(cat "$jobs/$1.pid")" 2>/dev/null; }
 start() {
   echo "$2" > "$jobs/$1.unit"
-  if ! running "$1"; then set -m; "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 & echo $! > "$jobs/$1.pid"; set +m; fi
+  if running "$1"; then return; fi
+  if command -v setsid > /dev/null; then setsid "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 &
+  else set -m; "${process.execPath}" -e '${runUnit}' "$2" >> "$HOME/service-log" 2>&1 & set +m; fi
+  echo $! > "$jobs/$1.pid"
 }
 stop() {
-  if running "$1"; then kill -KILL "$(cat "$jobs/$1.pid")"; kill -TERM -- "-$(cat "$jobs/$1.pid")" 2>/dev/null; fi
+  if running "$1"; then
+    group="-$(cat "$jobs/$1.pid")"
+    kill -KILL "\${group#-}"; env kill -TERM -- "$group" 2>/dev/null
+    (sleep 5; env kill -KILL -- "$group" 2>/dev/null) > /dev/null 2>&1 &
+  fi
 }
 case "$(basename "$0") $*" in
   "launchctl bootout tests") for pid in "$jobs"/*.pid; do [ -e "$pid" ] && stop "$(basename "$pid" .pid)"; done ;;

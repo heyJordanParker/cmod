@@ -79,8 +79,8 @@ async function stopStarted(child: Started): Promise<void> {
 }
 
 async function stopFakeService(home: string): Promise<void> {
-  if (!existsSync(join(home, 'services-loaded'))) return
-  await Bun.spawn([join(home, 'bin', 'launchctl'), 'bootout', 'tests'], { env: { ...process.env, HOME: home } }).exited
+  if (!existsSync(join(home, 'service-calls'))) return
+  if (existsSync(join(home, 'services-loaded'))) await Bun.spawn([join(home, 'bin', 'launchctl'), 'bootout', 'tests'], { env: { ...process.env, HOME: home } }).exited
   const deadline = Date.now() + 10_000
   while ((await Bun.spawn(['pgrep', '-f', home], { stdout: 'ignore' }).exited) === 0) {
     if (Date.now() > deadline) throw new Error(`The fake service in ${home} still runs 10 seconds after cmod's tests stopped it:\n${Bun.spawnSync(['/bin/sh', '-c', `ps -o pid,ppid,lstart,args -p "$(pgrep -d, -f '${home}')"; cat ${home}/service-calls; cat ${home}/services-loaded/*.pid; ps -o pid,ppid,args -p $(ps -o ppid= -p $(pgrep -f "${home}" | head -1))`]).stdout.toString()}`)
