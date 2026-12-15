@@ -20,7 +20,7 @@ const filesIn = (folder: string, pattern = '**/*') => [...new Bun.Glob(pattern).
 function currentBinary(): string {
   if (filesIn(`${cli}/dist`, name).length === 0) throw new Error(`${path} is missing. ${howToBuild}`)
   const built = Bun.file(path).lastModified
-  const newer = sources.flatMap((folder) => filesIn(folder)).find((file) => Bun.file(file).lastModified > built)
+  const newer = sources.flatMap((folder) => filesIn(folder, '**/*.{ts,tsx,js,json}')).find((file) => Bun.file(file).lastModified > built)
   if (newer !== undefined) throw new Error(`${path} is older than ${newer}. ${howToBuild}`)
   return path
 }
