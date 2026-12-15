@@ -51,20 +51,26 @@ export type IndexedSession = SessionData & { readonly transcriptPath: string; re
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
-create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, primary key (session, prompt));
-create table contexts (session text not null, task text not null default '', number integer not null, opened_at text not null, closed_at text, primary key (session, task, number));
-create table tasks (session text not null, id text not null, title text not null, agent_type text, forked_from text, model text, opened_by text not null, opened_at text not null, closed_at text, status text, parent text, context integer not null, primary key (session, id));
+create table turns (session text not null, task text not null, prompt text not null, context integer not null, opened_at text not null, closed_at text, device text, built integer not null default 0, primary key (session, prompt));
+create table contexts (session text not null, task text not null default '', number integer not null, opened_at text not null, closed_at text, built integer not null default 0, primary key (session, task, number));
+create table tasks (session text not null, id text not null, title text not null, agent_type text, forked_from text, model text, opened_by text not null, opened_at text not null, closed_at text, status text, parent text, context integer not null, built integer not null default 0, primary key (session, id));
 `
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 25
+const indexVersion = 26
 
 const parseVersion = 2
+
+const firstMigrated = 25
+
+const migrations: Readonly<Record<number, string>> = {
+  26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default ${parseVersion};`).join('\n'),
+}
 
 const storedChars = 1024
 
@@ -136,6 +142,11 @@ function build(db: Database, shards: string | undefined, device: string): void {
     const version = builtVersion(db)
     if (version > indexVersion) throw new Error(`A newer cmod built the conversation index at version ${version}, and this cmod reads version ${indexVersion}. Run cmod update cmod.`)
     if (version === indexVersion) return false
+    if (version >= firstMigrated) {
+      for (let next = version + 1; next <= indexVersion; next += 1) db.exec(migrations[next] ?? '')
+      db.exec(`pragma user_version = ${indexVersion}`)
+      return false
+    }
     const had = tables().length > 0
     for (const { name } of tables("and sql like 'create virtual table%'")) db.exec(`drop table "${name}"`)
     for (const { name } of tables()) db.exec(`drop table "${name}"`)
@@ -481,11 +492,11 @@ export function indexPaths(history: History, paths: readonly string[]): SessionI
 }
 
 export function isIndexed(history: History, session: SessionId): boolean {
-  return history.catalog.query<{ id: string }, [string, number]>('select id from sessions where id = ? and indexed_by >= ? and is_rebuilding = 0').get(session, parseVersion) !== null
+  return history.catalog.query<{ id: string }, [string]>('select id from sessions where id = ? and built > 0').get(session) !== null
 }
 
 export function refreshSession(history: History, session: SessionId, project: string): boolean {
-  return readSession(history, sessionTranscripts(session, project))
+  return readSession(history, sessionTranscripts(session, project), undefined, isIndexed(history, session) ? Date.now() + sweepStepMs : Number.POSITIVE_INFINITY)
 }
 
 type Sweep = { readonly folders: readonly string[]; readonly queue: Transcript[]; readonly changed: SessionId[] }
@@ -497,7 +508,11 @@ export function sweepSessions(history: History, budgetMs: number): { readonly ch
   const sweep = sweeps.get(history) ?? startSweep(history)
   sweeps.set(history, sweep)
   const offsets = offsetsOf(history.catalog)
-  for (let main = sweep.queue.shift(); main !== undefined; main = Date.now() < deadline ? sweep.queue.shift() : undefined) if (readSession(history, [main, ...taskTranscripts(main)], offsets)) sweep.changed.push(main.session)
+  for (let main = sweep.queue.shift(); main !== undefined; main = Date.now() < deadline ? sweep.queue.shift() : undefined) {
+    const transcripts = [main, ...taskTranscripts(main)]
+    if (readSession(history, transcripts, offsets, deadline)) sweep.changed.push(main.session)
+    if (Date.now() >= deadline && isUnread(history.catalog, transcripts)) sweep.queue.unshift(main)
+  }
   if (sweep.queue.length > 0) return { changed: sweep.changed.splice(0), isDone: false }
   sweeps.delete(history)
   return { changed: [...sweep.changed, ...checkForks(history, sweep.folders)], isDone: true }
@@ -644,34 +659,44 @@ export function transcriptText(path: string): string {
 
 type Rebuild = { readonly indexed_by: number; readonly is_rebuilding: number }
 
-export function readSession(history: History, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(history.catalog, transcripts.slice(0, 1).map(({ session }) => session))): boolean {
+function isUnread(db: Database, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(db, transcripts.slice(0, 1).map(({ session }) => session))): boolean {
+  const [main] = transcripts
+  if (main === undefined) return false
+  const rebuild = db.query<Rebuild, [string]>('select indexed_by, is_rebuilding from sessions where id = ?').get(main.session)
+  const isStale = rebuild !== null && (rebuild.indexed_by < parseVersion || rebuild.is_rebuilding === 1)
+  return isStale || transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))
+}
+
+function generationOf(db: Database, session: string): number {
+  const row = db.query<{ built: number; is_rebuilding: number }, [string]>('select built, is_rebuilding from sessions where id = ?').get(session)
+  return row === null ? 0 : row.built + row.is_rebuilding
+}
+
+export function readSession(history: History, transcripts: readonly Transcript[], known: ReadonlyMap<string, number> = offsetsOf(history.catalog, transcripts.slice(0, 1).map(({ session }) => session)), deadline = Number.POSITIVE_INFINITY): boolean {
   const { catalog } = history
   const [main] = transcripts
   if (main === undefined) return false
-  const rebuild = catalog.query<Rebuild, [string]>('select indexed_by, is_rebuilding from sessions where id = ?').get(main.session)
-  const isStale = rebuild !== null && (rebuild.indexed_by < parseVersion || rebuild.is_rebuilding === 1)
-  if (!isStale && !transcripts.some((transcript) => hasNewLine(transcript.path, known.get(transcript.path) ?? 0))) return false
+  if (!isUnread(catalog, transcripts, known)) return false
   const writes = shardWrites(history)
   catalog.exec('begin immediate')
   try {
     const before = catalog.query<Rebuild, [string]>('select indexed_by, is_rebuilding from sessions where id = ?').get(main.session)
-    if (before !== null && before.indexed_by < parseVersion) {
+    const stored = offsetsOf(catalog, [main.session])
+    const isRewritten = transcripts.some((transcript) => (stored.get(transcript.path) ?? 0) > sizeOf(transcript.path))
+    if (before !== null && ((before.is_rebuilding === 0 && before.indexed_by < parseVersion) || isRewritten)) {
       catalog.query('update files set offset = 0 where session = ?').run(main.session)
-      for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ?`).run(main.session)
       catalog.query('update sessions set state = null, indexed_by = ?, is_rebuilding = 1 where id = ?').run(parseVersion, main.session)
     }
     const offsets = offsetsOf(catalog, [main.session])
-    const rewritten = transcripts.filter((transcript) => (offsets.get(transcript.path) ?? 0) > sizeOf(transcript.path))
-    if (rewritten.some((transcript) => transcript.task === undefined)) forgetSession(history, main.session, writes)
-    else for (const transcript of rewritten) forgetTask(history, main.session, transcript.task ?? '', writes)
-    for (const transcript of rewritten.some((each) => each.task === undefined) ? transcripts : rewritten) offsets.delete(transcript.path)
     catalog.query('insert into sessions (id, folder, indexed_by, is_rebuilding) values (?, ?, ?, 1) on conflict (id) do nothing').run(main.session, main.folder, parseVersion)
+    const generation = generationOf(catalog, main.session)
     catalog.query('insert into folders (path) values (?) on conflict (path) do nothing').run(main.folder)
     const files = new Map(transcripts.map((transcript) => [transcript.path, fileOf(catalog, transcript)]))
     const conversation = createConversation(stateOf(catalog, main.session) ?? emptyConversation(main.session))
     let summary = emptySummary()
     const reached = new Map<string, number>()
     let pending = 0
+    const stop = { isOutOfTime: false }
     let holding: Where | undefined
     const resting = (path: string, offset: number) => (holding?.transcript.path === path ? holding.line.offset : offset)
     const located = ({ transcript, line, raw }: Where): Located => ({ file: files.get(transcript.path) ?? 0, line, row: typeof raw['uuid'] === 'string' ? raw['uuid'] : '' })
@@ -690,7 +715,7 @@ export function readSession(history: History, transcripts: readonly Transcript[]
     const ended = stepThrough(conversation, transcripts, offsets, (step) => {
       const { transcript, line, raw, changes } = step
       if (transcript.task === undefined) noteRow(summary, main.session, raw)
-      saveChanges(history, writes, main.session, located(step), step.released === undefined ? undefined : located(step.released), changes)
+      saveChanges(history, writes, main.session, generation, located(step), step.released === undefined ? undefined : located(step.released), changes)
       holding = step.holding
       reached.set(transcript.path, line.offset + line.length + 1)
       pending += line.length
@@ -698,20 +723,26 @@ export function readSession(history: History, transcripts: readonly Transcript[]
       pending = 0
       save()
       commit()
+      if (Date.now() >= deadline) {
+        stop.isOutOfTime = true
+        return false
+      }
       catalog.exec('begin immediate')
       const now = offsetsOf(catalog, [main.session])
       return [...reached].every(([path, offset]) => now.get(path) === resting(path, offset))
     })
+    if (stop.isOutOfTime) return true
     if (ended === undefined) {
       commit()
-      readSession(history, transcripts)
+      readSession(history, transcripts, undefined, deadline)
       return true
     }
     for (const [path, offset] of ended) reached.set(path, offset)
     save()
     if (catalog.query<{ is_rebuilding: number }, [string]>('select is_rebuilding from sessions where id = ?').get(main.session)?.is_rebuilding === 1) {
-      for (const week of sessionWeeks(catalog, main.session)) writes.forget(week, main.session, `m.built < ${parseVersion}`)
-      catalog.query('update sessions set is_rebuilding = 0 where id = ?').run(main.session)
+      for (const week of sessionWeeks(catalog, main.session)) writes.forget(week, main.session, `m.built < ${generation}`)
+      for (const table of ['turns', 'contexts', 'tasks']) catalog.query(`delete from ${table} where session = ? and built < ?`).run(main.session, generation)
+      catalog.query('update sessions set is_rebuilding = 0, built = ? where id = ?').run(generation, main.session)
     }
     catalog.exec('pragma optimize')
     commit()
@@ -839,7 +870,7 @@ function taskData(meta: Meta, at: string, session: SessionId, parent?: AgentId):
   return { id: meta.task, title: meta.title, ...ownerOfSpawn(meta.agentType, session), openedBy: meta.call, openedAt: at, ...(parent === undefined ? {} : { parent }) }
 }
 
-function saveChanges(history: History, writes: ShardWrites, session: SessionId, current: Located, released: Located | undefined, changes: readonly SessionChange[]): void {
+function saveChanges(history: History, writes: ShardWrites, session: SessionId, generation: number, current: Located, released: Located | undefined, changes: readonly SessionChange[]): void {
   const { catalog } = history
   for (const change of changes) {
     if (change.type === Message) {
@@ -849,7 +880,7 @@ function saveChanges(history: History, writes: ShardWrites, session: SessionId, 
       const shard = writes.shard(week)
       catalog.query('insert into session_weeks (session, week) values (?, ?) on conflict do nothing').run(session, week)
       const part = message.id === row ? 0 : Number(message.id.slice(row.length + 1))
-      const values = { $id: message.id, $session: nameId(shard, session), $task: nameId(shard, message.task ?? ''), $type: nameId(shard, message.type), $context: message.context, $turn: message.turn === undefined ? null : nameId(shard, message.turn), $agentType: message.agentType === undefined ? null : nameId(shard, message.agentType), $at: Date.parse(message.at) || 0, $file: file, $offset: line.offset, $length: line.length, $part: part, $built: parseVersion, $source: storedOf(message) }
+      const values = { $id: message.id, $session: nameId(shard, session), $task: nameId(shard, message.task ?? ''), $type: nameId(shard, message.type), $context: message.context, $turn: message.turn === undefined ? null : nameId(shard, message.turn), $agentType: message.agentType === undefined ? null : nameId(shard, message.agentType), $at: Date.parse(message.at) || 0, $file: file, $offset: line.offset, $length: line.length, $part: part, $built: generation, $source: storedOf(message) }
       const added = shard.query<{ row: number }, [typeof values]>('insert into messages (id, session, task, type, context, turn, agent_type, at, file, offset, length, part, built, source) values ($id, $session, $task, $type, $context, $turn, $agentType, $at, $file, $offset, $length, $part, $built, $source) on conflict (session, task, offset, part) do nothing returning row').get(values)
       const kept =
         added ??
@@ -861,18 +892,18 @@ function saveChanges(history: History, writes: ShardWrites, session: SessionId, 
       const text = searchText(message)
       if (text !== '') shard.query(`insert into message_text (rowid, ${textColumnOf(message.type)}) values (?, ?)`).run(kept.row, text)
     } else if (change.type === TurnStart) {
-      catalog.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device) values (?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device))
+      catalog.query('insert or replace into turns (session, task, prompt, context, opened_at, closed_at, device, built) values (?, ?, ?, ?, ?, ?, ?, ?)').run(session, change.turn.prompt.task ?? '', change.turn.prompt.id, change.turn.context, change.turn.openedAt, change.turn.closedAt ?? null, change.turn.device === undefined ? null : JSON.stringify(change.turn.device), generation)
     } else if (change.type === TurnEnd) {
-      catalog.query('update turns set closed_at = ? where session = ? and prompt = ?').run(change.turn.closedAt ?? null, session, change.turn.prompt.id)
+      catalog.query('update turns set closed_at = ?, built = ? where session = ? and prompt = ?').run(change.turn.closedAt ?? null, generation, session, change.turn.prompt.id)
     } else if (change.type === ContextStart) {
-      catalog.query('insert or replace into contexts (session, task, number, opened_at) values (?, ?, ?, ?)').run(session, change.context.task ?? '', change.context.number, change.context.openedAt)
+      catalog.query('insert or replace into contexts (session, task, number, opened_at, built) values (?, ?, ?, ?, ?)').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, generation)
     } else if (change.type === ContextEnd) {
-      catalog.query('insert into contexts (session, task, number, opened_at, closed_at) values (?, ?, ?, ?, ?) on conflict (session, task, number) do update set closed_at = excluded.closed_at').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, change.context.closedAt ?? null)
+      catalog.query('insert into contexts (session, task, number, opened_at, closed_at, built) values (?, ?, ?, ?, ?, ?) on conflict (session, task, number) do update set closed_at = excluded.closed_at, built = excluded.built').run(session, change.context.task ?? '', change.context.number, change.context.openedAt, change.context.closedAt ?? null, generation)
     } else if (change.type === SubagentStart) {
       const { task } = change
-      catalog.query('insert or replace into tasks (session, id, title, agent_type, forked_from, model, opened_by, opened_at, parent, context) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(session, task.id, task.title, task.agentType ?? null, task.forkedFrom ?? null, task.model ?? null, task.openedBy, task.openedAt, task.parent ?? null, task.context)
+      catalog.query('insert or replace into tasks (session, id, title, agent_type, forked_from, model, opened_by, opened_at, parent, context, built) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(session, task.id, task.title, task.agentType ?? null, task.forkedFrom ?? null, task.model ?? null, task.openedBy, task.openedAt, task.parent ?? null, task.context, generation)
     } else if (change.type === SubagentEnd) {
-      catalog.query('update tasks set closed_at = ?, status = ? where session = ? and id = ?').run(change.task.closedAt ?? null, change.task.status ?? null, session, change.task.id)
+      catalog.query('update tasks set closed_at = ?, status = ?, built = ? where session = ? and id = ?').run(change.task.closedAt ?? null, change.task.status ?? null, generation, session, change.task.id)
     }
   }
 }

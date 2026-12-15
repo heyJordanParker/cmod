@@ -5,13 +5,11 @@ import { AbovePrompt, areas, BelowPrompt, TurnEnd, Working, type Area } from '..
 import { Box, drawWith } from '../ui/elements.js'
 import type { StyledAt } from '../ui/styles.js'
 import { ifMissing } from '../utils/paths.js'
-import { listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
-import { isNotInstalled, isStillInstalling } from './dependencies.js'
 import type { StorePart } from './interfaces.js'
 import type { DrawnParts, EmptyReason } from './parts.js'
 import type { Router } from './router.js'
-import { partMethods, styledAt, viewportColumns, type PartsUpdate, type WidgetDeclaration } from './ui.js'
+import { styledAt, viewportColumns, type PartsUpdate, type WidgetDeclaration } from './ui.js'
 
 export type WidgetRow = { readonly left: readonly string[]; readonly right: readonly string[] }
 
@@ -51,9 +49,9 @@ export type Widgets = {
   layout(): WidgetLayout
   change(edit: (layout: WidgetLayout) => WidgetLayout): Promise<void>
   reload(): Promise<void>
-  recheck(): Promise<void>
+  recheck(unloaded: ReadonlySet<string>): Promise<void>
   rows(area: Area, at: StyledAt): RenderElement[]
-  draw(area: Area, table: ElementTable, at: StyledAt, turn?: TurnData, signal?: AbortSignal): Promise<RenderElement[]>
+  draw(area: Area, table: ElementTable, at: StyledAt, turn?: TurnData, isBesideMode?: boolean): Promise<RenderElement[]>
   onChange(listener: () => void): void
 }
 
@@ -196,19 +194,13 @@ export function serveWidgets({
         return { ...next, areas: { ...next.areas, [area]: [{ ...row, [side]: [...row[side], key] }, ...rest] } }
       }, current)
 
-  const ask = async (mod: string) => {
-    try {
-      declared.set(mod, widgetsOf(await claude.cmod.call({ to: mod, method: partMethods.list, input: null })))
-    } catch (error) {
-      declared.delete(mod)
-      if (!isNotInstalled(mod, error) && !isStillInstalling(mod, error)) claude.ui.warn(`widgets:list:${mod}`, `cmod: ${mod} did not list its widgets: ${messageOf(error)}`)
-    }
-  }
+  const turnedOff = new Set<string>()
 
-  const recheck = async () => {
-    const mods = [...declared.keys()]
-    await Promise.all(mods.map(ask))
-    for (const mod of mods) parts.forget(mod)
+  const recheck = async (unloaded: ReadonlySet<string>) => {
+    for (const mod of unloaded) {
+      declared.delete(mod)
+      turnedOff.add(mod)
+    }
     redraw()
   }
 
@@ -261,7 +253,7 @@ export function serveWidgets({
   }
 
   const drewNothing = (key: string, area: Area, cached: string) => {
-    if (key.startsWith('claude/')) return
+    if (key.startsWith('claude/') || turnedOff.has(key.slice(0, key.indexOf('/')))) return
     if (drew.has(key)) return warnEmpty(key, area, emptyReason(key, cached))
     if (timedEmpty.has(key)) return
     timedEmpty.add(key)
@@ -299,27 +291,17 @@ export function serveWidgets({
 
   const keysIn = (area: Area) => layout.areas[area].flatMap((row) => shown([...row.left, ...row.right]))
 
-  const draw = async (area: Area, table: ElementTable, at: StyledAt, turn?: TurnData, signal?: AbortSignal, isBesideMode = false): Promise<RenderElement[]> => {
-    const waiting = new Set(keysIn(area))
-    const skipped = () => {
-      const slow = [...waiting].flatMap((key) => {
-        const widget = widgetOf(key)
-        return widget === undefined ? [] : [nameOf(widget)]
-      })
-      if (slow.length > 0) claude.ui.warn(`widget-skipped:${area}`, `The ${area} row drew without its widgets: ${listed(slow)} took longer than Claude Code waits for a frame`)
-    }
-    signal?.addEventListener('abort', skipped, { once: true })
-    await Promise.all([...waiting].map(async (key) => {
-      await fill(key, area, at, turn)
-      waiting.delete(key)
-    }))
-    signal?.removeEventListener('abort', skipped)
+  const fillEach = (area: Area, at: StyledAt, turn: TurnData | undefined) => {
+    for (const key of keysIn(area)) void fill(key, area, at, turn)?.then((isChanged) => isChanged && redrawParts({ components: [areaComponents[area]] }))
+  }
+
+  const draw = async (area: Area, table: ElementTable, at: StyledAt, turn?: TurnData, isBesideMode = false): Promise<RenderElement[]> => {
+    fillEach(area, at, turn)
     return drawWith(table, () => rowsNow(area, at, turn, isBesideMode), markdownIn(table, at))
   }
 
   const rows = (area: Area, at: StyledAt): RenderElement[] => {
-    const started = keysIn(area).flatMap((key) => fill(key, area, at, undefined) ?? [])
-    if (started.length > 0) void Promise.all(started).then((changes) => changes.includes(true) && redrawParts({ components: [areaComponents[area]] }))
+    fillEach(area, at, undefined)
     return rowsNow(area, at, undefined)
   }
 
@@ -330,16 +312,16 @@ export function serveWidgets({
   router.add('ui.render', async (e, next) => {
     const table = claude.ui.resolve(e)
     const inTranscript = styledAt(e, viewportColumns(e) - transcriptIndent)
-    if (e.component === 'AbovePrompt') return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns), undefined, next.signal))
+    if (e.component === 'AbovePrompt') return e.props.hasSurvey ? next(e) : below(table, await next(e), await draw(AbovePrompt, table, styledAt(e, e.props.bodyColumns)))
     if (e.component === 'PromptHint') {
       const at = styledAt(e, viewportColumns(e) - promptIndent)
-      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, next.signal, true)) : below(table, await next(e), await draw(BelowPrompt, table, at, undefined, next.signal))
+      return isHidden(claudeHint) ? column(table, await draw(BelowPrompt, table, at, undefined, true)) : below(table, await next(e), await draw(BelowPrompt, table, at))
     }
     if (e.component === 'SessionMode') return isHidden(claudeModes) ? column(table, []) : next(e)
-    if (e.component === 'Spinner') return below(table, await next(e), await draw(Working, table, inTranscript, undefined, next.signal))
+    if (e.component === 'Spinner') return below(table, await next(e), await draw(Working, table, inTranscript))
     if (e.component === 'TurnDuration') {
       const turn = turnClosedBy(e.requestId)
-      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn, next.signal))
+      return below(table, await next(e), turn === undefined ? [] : await draw(TurnEnd, table, inTranscript, turn))
     }
     return next(e)
   })
@@ -352,6 +334,7 @@ export function serveWidgets({
         const listed = widgetsOf(listing)
         const isNewList = JSON.stringify(listed) !== JSON.stringify(declared.get(mod) ?? [])
         declared.set(mod, listed)
+        turnedOff.delete(mod)
         if (isNewList) return place()
       }
       void parts.refill(mod).then((drawn) => (drawn === 'everything' ? redraw() : drawn.length === 0 ? undefined : redrawParts({ components: drawn })), (error: unknown) => (report(`refill:${mod}`, `${mod}'s parts did not draw again`, error), redraw()))

@@ -64,10 +64,13 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
 
   const scan = async () => {
     const known = stamps
-    const isFull = isFullDue || known === undefined || Date.now() - fullAt >= quietScanMs || [...named].some((path) => !known.has(path))
+    const hinted = [...named]
+    const wasFullDue = isFullDue
     isFullDue = false
     named.clear()
     looks += 1
+    const arrivals = known === undefined ? [] : hinted.filter((path) => !known.has(path))
+    const isFull = wasFullDue || known === undefined || Date.now() - fullAt >= quietScanMs || (await Promise.all(arrivals.map(async (path) => (await stat(path).catch(ifMissing(undefined))) !== undefined))).some(Boolean)
     if (isFull) {
       hint()
       fullAt = Date.now()

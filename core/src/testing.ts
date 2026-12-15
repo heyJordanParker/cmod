@@ -177,6 +177,8 @@ const presentation: CommandPresentation = { isFullscreen: false, columns: defaul
 
 const toolUseEvents: readonly string[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied']
 
+const widgetComponents = new Set<RenderComponent>(['AbovePrompt', 'PromptHint', 'Spinner', 'TurnDuration'])
+
 const areaComponents = { [AbovePrompt]: 'AbovePrompt', [BelowPrompt]: 'PromptHint', [Working]: 'Spinner', [TurnEndArea]: 'TurnDuration', [Dashboard]: 'Pane' } as const satisfies Readonly<Record<Area, RenderComponent>>
 
 function drawnByStyle(key: string): (drawnKey: string) => boolean {
@@ -612,7 +614,16 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const fromCmodPlugin = <Result,>(event: RoutedEvent, input: unknown, run: () => Promise<Result>): Promise<Result> => (event === 'cmod.call' && (input as { readonly caller?: string }).caller === cmodPluginName && (input as { readonly method?: string }).method === conversationMethods.before ? asCmodPlugin(run) : run())
 
+  const invalidations = () => fake.calls.filter(({ call }) => call === 'ui.invalidate').length
+
   const route = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventResult<N>> => {
+    if (event !== 'ui.render' || !widgetComponents.has((input as Args<'ui.render'>).component)) return routeOnce(event, input, below, signal)
+    const before = invalidations()
+    const first = await routeOnce(event, input, below, signal)
+    return invalidations() === before ? first : routeOnce(event, input, below, signal)
+  }
+
+  const routeOnce = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventResult<N>> => {
     await start()
     if ((event === 'turn.complete' && (input as Args<'turn.complete'>).isAborted) || (event === 'classic.Stop' && signal?.aborted === true)) isInputHeld = true
     if ((event === 'prompt.submit' || event === 'command.run' || event === 'ui.press') && (input as { readonly origin?: { readonly kind?: string } }).origin?.kind !== 'plugin') isInputHeld = false
@@ -780,7 +791,11 @@ export function testMod<State extends object, Declared extends Options = Options
     await fake.settle()
     const turn = area === TurnEndArea ? conversations.lastTurn() : undefined
     if (area === TurnEndArea && turn?.closedAt === undefined) throw new Error(`${name} has no ended turn, so TurnEnd draws nothing. End one with tested.add({ type: Prompt, text: '…' }), then tested.endTurn().`)
-    const drawn = await withOwnMarkdown(() => served.draw(area, elements, { surface: 'terminal', columns }, turn))
+    const drawRow = () => withOwnMarkdown(() => served.draw(area, elements, { surface: 'terminal', columns }, turn))
+    const before = invalidations()
+    const first = await drawRow()
+    await fake.settle()
+    const drawn = invalidations() === before ? first : await drawRow()
     await fake.settle()
     const drawing = elements.Box({ flexDirection: 'column', children: [...drawn] })
     const [refused] = refusals.splice(0)

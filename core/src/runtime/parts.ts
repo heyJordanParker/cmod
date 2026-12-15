@@ -75,6 +75,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
   const generationOf = (mod: string, part: string | undefined) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : (generations.get(keyOf(mod, part)) ?? 0))
   const toldRefusals = new Set<string>()
   const asked = new Map<string, { readonly mod: string; readonly cached: string; readonly input: Readonly<Record<string, unknown>>; readonly name: string }>()
+  const unanswered = new Set<string>()
 
   const draw = (mod: string, cached: string, input: Readonly<Record<string, unknown>>, name: string, isRefill: boolean): Promise<boolean> | undefined => {
     const key = keyOf(mod, cached)
@@ -103,13 +104,16 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       claude.cmod
         .call({ to: mod, method: partMethods.draw, input })
         .then(
-          (data) => keep((data ?? null) as DrawnPart | null),
+          (data) => (unanswered.delete(key), keep((data ?? null) as DrawnPart | null)),
           (error: unknown) => {
             if (isStillInstalling(mod, error)) return keep(drawn.get(key)?.data ?? null, undefined, true)
             if (isRefill && isUnanswered(error)) return true
-            report(`draw:${mod}`, `${name} drew nothing`, error)
-            if (!isUnanswered(error)) return keep(drawn.get(key)?.data ?? null, messageOf(error))
-            claude.ui.invalidate('ui.render')
+            if (!isUnanswered(error)) {
+              report(`draw:${mod}`, `${name} drew nothing`, error)
+              return keep(drawn.get(key)?.data ?? null, messageOf(error))
+            }
+            if (!unanswered.has(key)) report(`draw:${mod}`, `${name} drew nothing`, error)
+            unanswered.add(key)
             return false
           },
         )

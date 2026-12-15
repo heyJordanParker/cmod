@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.11] - 2026-12-15
+
+### Fixed
+
+- A new cmod no longer rebuilds the conversation index from nothing. It changes the index in place, so after an update every session's messages, turns, and tasks read as they did, and mods that read their session's tasks at their start no longer run past Claude Code's 10 s.
+- A session read again whole, after cmod changes how it reads transcripts or after Claude Code rewrites one, keeps answering with its earlier messages, turns, and tasks until the new read is done. A very long session is read in steps, so it holds up no other session's reads.
+- A row of widgets draws at once, and each widget shows as soon as its own drawing lands, so one slow or hung widget no longer holds the others back. The Dashboard works the same way.
+- A widget whose mod failed to build, or does not answer, keeps its last drawing, writes one `drew nothing` entry to the Log per run of misses, and draws fresh at the first frame its mod answers. It no longer makes Claude Code redraw in a loop.
+- A plugin reload drops only the widgets of the mods it turned off. A mod still starting keeps its widgets, and neither case writes to the Log.
+- The `The <area> row drew without its widgets` warning is gone, because no row waits on a widget anymore.
+- `cmod/Sessions` types carry `repository`, `repositoryUrl`, `update`'s `repositoryUrl`, and the `repository(folder)` method, which `cmod serve` already answered.
+- cmod's file watch no longer lists every root when one watched folder's name starts another's, such as `root-1` and `root-10`.
+
 ## [20.21.10] - 2026-12-15
 
 ### Added

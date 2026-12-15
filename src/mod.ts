@@ -422,7 +422,7 @@ export const cmodPlugin = defineMod({
     parts?.onDeclare(() => void shown.refreshSettings())
     const reloaded = (state: typeof loadedState) => {
       loadedState = state
-      loading = keepLoaded()
+      loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)))
     }
     const reloadNow = async () => {
       withdrawOffer()
@@ -431,7 +431,7 @@ export const cmodPlugin = defineMod({
         await claude.store.set(await hidingReloadKey(), true)
         await claude.command.run({ command: 'reload-plugins' })
         reloaded(state)
-        await widgets.recheck()
+        await loading
       } catch (error) {
         await claude.store.delete(await hidingReloadKey())
         if (!messageOf(error).includes(heldInput)) throw error
