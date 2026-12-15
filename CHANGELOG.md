@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.9] - 2026-12-15
+
+### Fixed
+
+- A mod that starts while cmod is still installing waits for it, so its `setup` reads the session's real metadata instead of none.
+- A call to another mod that is still installing waits for it and goes out again each second until it answers, up to the call's 30 s deadline, instead of failing with `<mod> is installing`.
+- The cmod plugin tells a mod that is still installing each session change once it installed, passes a prompt or an offer on without it, and writes none of those waits to the Log.
+- A read through the cmod plugin answers even when the render that asked for it was superseded. Before, the render's abort closed the session's whole connection to cmod serve.
+- cmod serve tells a session's status change written right after its start, which it missed until the next change, so the browser app showed a session that waited for the person as still running.
+- A cmod process that ends stops its own calls to herdr-core, which outlived it before.
+
 ## [20.21.8] - 2026-12-15
 
 ### Fixed
