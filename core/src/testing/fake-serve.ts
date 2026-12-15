@@ -115,7 +115,7 @@ export function memoryMail(): Mailbox {
         return { task: moved, isChanged: moved.status !== task.status }
       }
       const open = kept.find((mail) => mail.session === task.parent && mail.task !== undefined && isQueued(mail))
-      const wake = open?.id ?? queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
+      const wake = open?.id ?? queue({ session: task.parent, from: task.child, fromTitle: task.title, ...(move.fromAgent === undefined ? {} : { fromAgent: move.fromAgent }), type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
       const moved: KeptTask = { ...task, status: move.status, at: sentAt, wake, wakeText: move.wake, ...(move.key === undefined ? {} : { key: move.key }) }
       tasks.set(child, moved)
       if (open !== undefined) rendered(wake)

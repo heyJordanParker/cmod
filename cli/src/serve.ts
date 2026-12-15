@@ -1380,7 +1380,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
             return { task: moved, isChanged: moved.status !== task.status }
           }
           const open = db.query<{ id: number }, [string]>('select id from queue where session = ? and task is not null and deliveredAt is null and failure is null order by id limit 1').get(task.parent)
-          const mail = open === null ? queue({ session: task.parent, from: task.child, fromTitle: task.title, type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child }) : MailId.parse(open.id)
+          const mail = open === null ? queue({ session: task.parent, from: task.child, fromTitle: task.title, ...(move.fromAgent === undefined ? {} : { fromAgent: move.fromAgent }), type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child }) : MailId.parse(open.id)
           db.query('update sessions set taskStatus = ?, taskAt = ?, key = ?, wake = ?, wakeText = ? where session = ?').run(move.status, sentAt, move.key ?? null, mail, move.wake, child)
           if (open !== null) render(mail)
           const moved = keptTaskOf(taskRow(child) as TaskRow)

@@ -666,7 +666,7 @@ export type KeptTask = StartedTask & { readonly status: TaskState; readonly at: 
 
 export type SettledTurn = { readonly status: 'answered' | 'failed' | 'stopped'; readonly body: string }
 
-export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string; readonly held?: SettledTurn }
+export type TaskMove = { readonly status: TaskState; readonly key?: string; readonly wake?: string; readonly fromAgent?: string; readonly held?: SettledTurn }
 
 export type MovedTask = { readonly task: KeptTask; readonly isChanged: boolean; readonly mail?: MailId }
 
@@ -2247,7 +2247,7 @@ export function isNotHeld(error: unknown): boolean {
 }
 
 function taskMoveOf(task: KeptTask, data: SessionData, answer: string | undefined): TaskMove | undefined {
-  const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body) })
+  const woken = (status: TaskState, key: string, body: string): TaskMove => ({ status, key, wake: wakeText(task, status, body), ...(data.agentType === undefined || data.agentType === '' ? {} : { fromAgent: data.agentType }) })
   const turn = data.lastTurn
   const settled = turn !== undefined && turn.at > task.at ? settledTurnOf(turn, answer) : undefined
   const settledMove = ({ status, body }: SettledTurn): TaskMove => (task.acknowledged ? { status, key: `${task.round}:${status}` } : woken(status, `${task.round}:${status}`, body))
