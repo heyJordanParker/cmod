@@ -47,6 +47,44 @@ test('rewriting one watched file ten times reports each rewrite and lists no roo
   expect({ listed: lists - listedBefore, heard }).toEqual({ listed: 0, heard: Array.from({ length: 10 }, () => target) })
 })
 
+test('a watched folder whose name starts another watched folder\'s name hears no event of the other and lists no root', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'observe-'))
+  const roots = [join(home, 'root-1'), join(home, 'root-10')]
+  for (const root of roots) await mkdir(root)
+  const target = join(roots[1] ?? '', 'file-0.txt')
+  await writeFile(target, 'first')
+  let lists = 0
+  const heard: string[] = []
+  let onHeard: () => void = () => undefined
+  const observer = observe({
+    folders: () => roots,
+    isRecursive: true,
+    list: async () => {
+      lists += 1
+      return [target]
+    },
+    onChange: (changed) => {
+      heard.push(...changed.keys())
+      onHeard()
+    },
+    report: (error) => {
+      throw error
+    },
+  })
+  await observer.look()
+  const listedBefore = lists
+
+  for (let each = 1; each <= 3; each += 1) {
+    const isHeard = new Promise<void>((resolve) => (onHeard = resolve))
+    await writeFile(target, 'x'.repeat(each))
+    await isHeard
+  }
+  await observer.settled()
+  observer.close()
+
+  expect({ listed: lists - listedBefore, heard }).toEqual({ listed: 0, heard: [target, target, target] })
+})
+
 test('a file created where no file event reaches cmod is reported within quietScanMs', async () => {
   const { roots } = await watchedRoots(1, 2)
   const root = roots[0] ?? ''

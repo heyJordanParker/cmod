@@ -4,8 +4,8 @@ import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { appendFile, chmod, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataText, type SessionMetadata } from '@cmodjs/core/src/records.js'
-import { HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
-import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, type History } from '../src/history.js'
+import { AgentId, HarnessId, NativeId, SessionId } from '@cmodjs/core/src/ids.js'
+import { folderOf, followSessions, getSession, indexSessions, listSessions, openHistory, openIndex, readSession, readTasks, type History } from '../src/history.js'
 import { list, openFromLastCompaction } from '../src/harness/claude-code.js'
 import { runningOf, type Running } from '../src/running.js'
 import { openShards, weekOf } from '../src/shards.js'
@@ -821,7 +821,7 @@ test('the numbered index files of an older cmod are deleted, and the index is hi
   db.close()
 
   expect([...older, 'history.sqlite'].map((name) => existsSync(join(home, '.local/share/cmod', name)))).toEqual([...older.map(() => false), true])
-  expect(version).toBe(25)
+  expect(version).toBe(26)
 })
 
 test('an index of an older version is rebuilt in place, and one of a newer version is refused', async () => {
@@ -837,12 +837,12 @@ test('an index of an older version is rebuilt in place, and one of a newer versi
   const rebuilt = await json(home, 'search', 'rename tree', '--project', project)
   const newer = new Database(path)
   newer.exec('pragma busy_timeout = 10000')
-  newer.exec('pragma user_version = 26')
+  newer.exec('pragma user_version = 27')
   newer.close()
   const refused = await cmod(home, 'sessions', 'index')
 
   expect(ids(rebuilt)).toEqual(['u1', 'o1'])
-  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 26, and this cmod reads version 25. Run cmod update cmod.\n'])
+  expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: A newer cmod built the conversation index at version 27, and this cmod reads version 26. Run cmod update cmod.\n'])
 })
 
 test('search ranks prompts and replies over tool calls, ANDs its words, matches any of them when fewer than 3 messages hold all, and reads OR, -word, "a phrase", and prefix*', async () => {
@@ -1133,7 +1133,8 @@ test("a reader that finds another reader's offsets past its own after a write ba
     expect([saved.length > 0, saved.includes('u0'), saved.includes('u1099')]).toEqual([true, true, false])
   } finally {
     history.close()
-    process.env['XDG_DATA_HOME'] = before
+    if (before === undefined) delete process.env['XDG_DATA_HOME']
+    else process.env['XDG_DATA_HOME'] = before
   }
 })
 
@@ -1198,6 +1199,108 @@ test('a session an older cmod read is read again whole at its next read, with no
   }
 })
 
+const withConfig = async (home: string, run: () => Promise<void> | void) => {
+  const configRoot = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    await run()
+  } finally {
+    if (configRoot === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = configRoot
+  }
+}
+
+const transcriptsOf = (project: string): Parameters<typeof readSession>[1] => {
+  const folder = folderOf(project)
+  return [{ path: join(folder, 's1.jsonl'), folder, session: s1, task: undefined }, { path: join(folder, 's1/subagents/agent-a7.jsonl'), folder, session: s1, task: AgentId.parse('a7') }]
+}
+
+async function writeLongHistory(home: string): Promise<string> {
+  const project = join(home, 'work/app')
+  const filler = Array.from({ length: 10 }, (_, index) => ({ type: 'user', uuid: `f${index}`, timestamp: at(index), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: `Long prompt ${index} ${'x'.repeat(1_000_000)}` } }))
+  await writeFiles(home, {
+    [`${projectFolder(project)}/s1.jsonl`]: lines([...filler, ...conversation(project).map((row) => ('timestamp' in row ? { ...row, timestamp: at(20 + Number(row.timestamp.slice(17, 19))) } : row))]),
+    [`${projectFolder(project)}/s1/subagents/agent-a7.jsonl`]: lines([{ type: 'user', uuid: 'x1', timestamp: at(22), message: { role: 'user', content: 'find the pane file' } }]),
+    [`${projectFolder(project)}/s1/subagents/agent-a7.meta.json`]: JSON.stringify({ agentType: 'explorer', description: 'Find the pane', toolUseId: 'toolu_1' }),
+  })
+  return project
+}
+
+const taskIds = (history: History, project: string): string[] => readTasks(history, { session: s1, project, isNested: true }).map((task) => task.id)
+
+test('a session read again whole, after its reader changed, stops at the end of a step and keeps every task it had before between the steps', async () => {
+  const home = await temporaryHome()
+  const project = await writeLongHistory(home)
+  await withConfig(home, () => {
+    const transcripts = transcriptsOf(project)
+    const history = openHistory({ isInMemory: true })
+    readSession(history, transcripts)
+    const before = taskIds(history, project)
+    history.catalog.query("update sessions set indexed_by = 0 where id = 's1'").run()
+
+    readSession(history, transcripts, undefined, Date.now())
+    const midway = taskIds(history, project)
+    const isMidway = history.catalog.query<{ is_rebuilding: number }, []>("select is_rebuilding from sessions where id = 's1'").get()?.is_rebuilding
+    while (readSession(history, transcripts, undefined, Date.now())) continue
+    const after = taskIds(history, project)
+    history.close()
+
+    expect([before, midway, isMidway, after]).toEqual([['a7'], ['a7'], 1, ['a7']])
+  })
+})
+
+test('a rewritten transcript is read again beside the rows it had, so a read between its steps returns every task the session had', async () => {
+  const home = await temporaryHome()
+  const project = await writeLongHistory(home)
+  await withConfig(home, async () => {
+    const transcripts = transcriptsOf(project)
+    const history = openHistory({ isInMemory: true })
+    readSession(history, transcripts)
+    const [main] = transcripts
+    if (main === undefined) throw new Error('no main transcript')
+    const kept = (await readFile(main.path, 'utf8')).split('\n').filter((line) => !line.includes('"uuid":"p1"')).join('\n')
+    await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: kept })
+
+    readSession(history, transcripts, undefined, Date.now())
+    const midway = taskIds(history, project)
+    const isMidway = history.catalog.query<{ is_rebuilding: number }, []>("select is_rebuilding from sessions where id = 's1'").get()?.is_rebuilding
+    while (readSession(history, transcripts, undefined, Date.now())) continue
+    const prompts = history.catalog.query<{ prompt: string }, []>("select prompt from turns where session = 's1' and task = '' order by opened_at").all().map((turn) => turn.prompt)
+    history.close()
+
+    expect([midway, isMidway, prompts.includes('p1')]).toEqual([['a7'], 1, false])
+  })
+})
+
+test('an index of the previous version opens at the new one in place, with every task, and reads no transcript again', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const store = join(home, 'data')
+  const before = process.env['XDG_DATA_HOME']
+  process.env['XDG_DATA_HOME'] = store
+  try {
+    await withConfig(home, () => {
+      const transcripts = transcriptsOf(project)
+      const older = openHistory()
+      readSession(older, transcripts)
+      for (const table of ['sessions', 'turns', 'contexts', 'tasks']) older.catalog.exec(`alter table ${table} drop column built`)
+      older.catalog.exec('pragma user_version = 25')
+      older.close()
+
+      const opened = openHistory()
+      const version = opened.catalog.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
+      const tasks = taskIds(opened, project)
+      const isRead = readSession(opened, transcripts)
+      opened.close()
+
+      expect([version, tasks, isRead]).toEqual([26, ['a7'], false])
+    })
+  } finally {
+    if (before === undefined) delete process.env['XDG_DATA_HOME']
+    else process.env['XDG_DATA_HOME'] = before
+  }
+})
+
 test("a read by a message id or a turn seeks that id or turn, so a session with hundreds of thousands of messages costs it no walk of its rows", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
@@ -1240,7 +1343,8 @@ test("the index's write-ahead log stays bounded while a session keeps adding mes
   } finally {
     for (const reader of readers) reader.terminate()
     history.close()
-    process.env['XDG_DATA_HOME'] = before
+    if (before === undefined) delete process.env['XDG_DATA_HOME']
+    else process.env['XDG_DATA_HOME'] = before
   }
 })
 
