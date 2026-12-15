@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, askListeners, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -2142,6 +2142,68 @@ test("a prompt from a held session to another goes through the sender's cmod plu
   expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
   expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false, false])
   expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("cmod serve drains a session before it stops it: the drain waits for the session's message already in flight, and a prompt it sends while draining reaches the receiver's own cmod plugin, so a task's answer survives a release at its turn's end", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  let answerMessage = () => undefined as void
+  let messaging = () => undefined as void
+  const inFlight = new Promise<void>((resolve) => (messaging = resolve))
+  const sender = heldBy(fetch, planner.session, undefined, () => (messaging(), new Promise<null>((resolve) => (answerMessage = () => resolve(null)))))
+  const reviewer = heldBy(fetch, 'reviewer')
+  await worker.hold(true)
+  await reviewer.hold(true)
+  await sender.hold(true)
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await inFlight
+
+  let isDrained = false
+  const drained = serve.drain(SessionId.parse(planner.session)).then(() => (isDrained = true))
+  await send('reviewer', { type: 'prompt', text: 'The deploy passed.', from: planner })
+  await reviewer.actedTimes(1)
+  const beforeAnswer = isDrained
+  answerMessage()
+  await drained
+  await watched.deliveredTimes(2)
+
+  expect({ beforeAnswer, messaged: sender.messaged, acted: reviewer.acted.map((each) => (each as readonly [string, unknown])[0]) }).toEqual({ beforeAnswer: false, messaged: [{ to: 'worker', text: 'Rerun the deploy' }], acted: ['send'] })
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await reviewer.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a drain ends after its grace period though a call into the session never answers, so cmod serve still stops a session whose cmod plugin hangs", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  let messaging = () => undefined as void
+  const inFlight = new Promise<void>((resolve) => (messaging = resolve))
+  const sender = heldBy(fetch, planner.session, undefined, () => (messaging(), new Promise<null>(() => undefined)))
+  await worker.hold(true)
+  await sender.hold(true)
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await inFlight
+
+  let isDrained = false
+  const drained = serve.drain(SessionId.parse(planner.session)).then(() => (isDrained = true))
+  clock.pass(drainGraceMs - 1)
+  await Promise.resolve()
+  const beforeGrace = isDrained
+  clock.pass(1)
+  await drained
+
+  expect({ beforeGrace, isDrained }).toEqual({ beforeGrace: false, isDrained: true })
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
