@@ -816,6 +816,7 @@ export function followClaudeCode(tell: (change: HarnessChange) => void, report: 
     onChange: compareRecords,
     report,
   })
+  void records.look().then(compareRecords).catch(report)
   const exits = setInterval(() => {
     if ([...known.values()].some(({ pid }) => !isAlive(pid))) compareRecords()
   }, exitCheckMs)

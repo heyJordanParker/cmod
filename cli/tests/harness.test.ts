@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
@@ -293,6 +293,38 @@ test('the claude-code adapter tells when a session starts, when its status chang
 
     expect([...new Set(told.map((change) => `${change.native} ${change.part}`))]).toEqual([`${session} discovered`, `${session} status`, `${session} messages`, `${session} ended`])
     expect(grew?.paths).toEqual([join(home, transcript)])
+  } finally {
+    following.close()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
+test("the claude-code adapter tells a status change written right after it started, before its first look at the records, as a watch set before the first read misses no write", async () => {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const cwd = join(home, 'work')
+  const procStart = await procStartOf(process.pid)
+  const record = (status: string) => JSON.stringify({ pid: process.pid, sessionId: session, cwd, procStart, kind: 'interactive', status })
+  await writeFiles(home, { '.claude/sessions/1.json': record('busy') })
+  const told: HarnessChange[] = []
+  let heard: () => void = () => undefined
+  const status = new Promise<void>((resolve) => void (heard = resolve))
+  const following = followClaudeCode(
+    (change) => {
+      told.push(change)
+      if (change.part === 'status') heard()
+    },
+    (error) => {
+      throw error
+    },
+  )
+  writeFileSync(join(home, '.claude/sessions/1.json'), record('waiting'))
+  try {
+    await Promise.race([status, Bun.sleep(5_000)])
+
+    expect(told.map((change) => `${change.native} ${change.part}`)).toEqual([`${session} status`])
   } finally {
     following.close()
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']

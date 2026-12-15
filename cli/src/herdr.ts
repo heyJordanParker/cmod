@@ -87,10 +87,17 @@ class HerdrCoreError extends Error {
   }
 }
 
+const herdrCalls = new Set<{ kill(): void }>()
+
+process.once('exit', () => {
+  for (const child of herdrCalls) child.kill()
+})
+
 async function herdrCore<Result>(method: string, params: Readonly<Record<string, unknown>>): Promise<Result> {
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer.')
   const child = Bun.spawn([hc, 'connect'], { stdin: Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })}\n`), stdout: 'pipe', stderr: 'pipe' })
+  herdrCalls.add(child)
   const timer = setTimeout(() => child.kill(), herdrCallMs)
   try {
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
@@ -101,6 +108,7 @@ async function herdrCore<Result>(method: string, params: Readonly<Record<string,
     return answer.result as Result
   } finally {
     clearTimeout(timer)
+    herdrCalls.delete(child)
   }
 }
 

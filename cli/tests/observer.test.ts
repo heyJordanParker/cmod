@@ -68,7 +68,7 @@ test('a file created where no file event reaches cmod is reported within quietSc
     await writeFile(join(root, 'new.txt'), 'new')
     for (let waited = 0; waited < quietScanMs && heard.length === 0; waited += busyScanMs) {
       jest.advanceTimersByTime(busyScanMs)
-      for (let turn = 0; turn < 3; turn += 1) await readdir(root)
+      await observer.settled()
     }
   } finally {
     observer.close()

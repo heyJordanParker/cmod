@@ -163,16 +163,18 @@ export function followFake(tell: (change: HarnessChange) => void, report: (error
     folders: () => [fakeFolder()],
     isRecursive: false,
     list: async () => (existsSync(fakeFolder()) ? readdirSync(fakeFolder()).filter((name) => name.endsWith('.json')).map((name) => join(fakeFolder(), name)) : []),
-    onChange: () => {
-      const read = readState()
-      for (const native of new Set([...known.keys(), ...read.keys()])) {
-        const [before, after] = [known.get(native), read.get(native)]
-        const part = before === undefined ? 'discovered' : after === undefined ? 'ended' : before !== after ? 'status' : undefined
-        if (part !== undefined) tell({ harness: fakeHarness, native, part })
-      }
-      known = read
-    },
+    onChange: () => compare(),
     report,
   })
+  const compare = () => {
+    const read = readState()
+    for (const native of new Set([...known.keys(), ...read.keys()])) {
+      const [before, after] = [known.get(native), read.get(native)]
+      const part = before === undefined ? 'discovered' : after === undefined ? 'ended' : before !== after ? 'status' : undefined
+      if (part !== undefined) tell({ harness: fakeHarness, native, part })
+    }
+    known = read
+  }
+  void records.look().then(compare).catch(report)
   return { close: () => records.close() }
 }
