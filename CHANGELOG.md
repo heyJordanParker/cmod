@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.21.13] - 2026-12-15
+
+### Fixed
+
+- Every session keyed to a repository before 20.21.12 now carries `root` too. `cmod serve` reads each one's checkout once at its start, so an app places old sessions under the right checkout, worktrees and subfolders included.
+- A session in the browser app no longer drops out of Needs you when its status changes while the app reads the session list. The newer status wins over the list read that started before it.
+
 ## [20.21.12] - 2026-12-15
 
 ### Added
