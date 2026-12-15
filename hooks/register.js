@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.21.9";
+var coreVersion = "20.21.10";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -680,23 +680,25 @@ var settingCommands = { title: "rename", color: "color" };
 var startSettings = ["model", "effort"];
 function updateOf(input) {
   if (!isObject(input))
-    throw new Error("update takes { title, color, metadata, release }.");
-  const named = [...Object.keys(settingCommands), "metadata", "release"];
+    throw new Error("update takes { title, color, metadata, release, repositoryUrl }.");
+  const named = [...Object.keys(settingCommands), "metadata", "release", "repositoryUrl"];
   const unknown = Object.keys(input).filter((key) => !named.includes(key));
   const atStart = unknown.filter((key) => startSettings.includes(key));
   if (atStart.length > 0)
     throw new Error(`update takes no ${atStart.join(" or ")}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(" and ")} when it starts or forks.`);
   if (unknown.length > 0)
-    throw new Error(`update takes title, color, metadata, and release, not ${unknown.join(", ")}.`);
+    throw new Error(`update takes title, color, metadata, release, and repositoryUrl, not ${unknown.join(", ")}.`);
   if (input["release"] !== undefined && input["release"] !== null)
     releaseOf(input["release"]);
+  if (input["repositoryUrl"] !== undefined && (typeof input["repositoryUrl"] !== "string" || input["repositoryUrl"].trim() === ""))
+    throw new Error("update takes repositoryUrl as text.");
   for (const key of Object.keys(settingCommands)) {
     const value = input[key];
     if (value !== undefined && (typeof value !== "string" || value.trim() === ""))
       throw new Error(`update takes ${key} as text.`);
   }
   if (Object.values(input).every((value) => value === undefined))
-    throw new Error("update needs a change: title, color, metadata, or release.");
+    throw new Error("update needs a change: title, color, metadata, release, or repositoryUrl.");
   return input;
 }
 var cmodPluginName = "cmod";
@@ -3629,7 +3631,7 @@ var conversationMethods = {
   start: "cmod:start"
 };
 var resetColors = ["default", "reset", "none", "gray", "grey"];
-var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
+var sessionFields = { id: true, title: true, color: true, project: true, cwd: true, model: true, parent: true, isHeadless: true, metadata: true, startedAt: true, lastAt: true, forkedFrom: true, isRunning: true, agentType: true, repository: true, repositoryUrl: true, effort: true, contextPercent: true, visitedAt: true, device: true, waitingFor: true, lastTurn: true, openCall: true, restore: true, task: true };
 function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
@@ -5425,7 +5427,7 @@ function createProviders({ name, call, changed, after, report }) {
     provide(named, methods) {
       checkInterfaceName(named);
       provided.set(named, methods);
-      changed();
+      const ready = Promise.resolve(changed());
       const send = (method, event, payload) => toCmod(method, { interface: named, event, payload });
       return {
         remove() {
@@ -5433,7 +5435,8 @@ function createProviders({ name, call, changed, after, report }) {
             changed();
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
-        ask: (event, payload) => send(interfaceMethods.ask, event, payload)
+        ask: (event, payload) => send(interfaceMethods.ask, event, payload),
+        ready
       };
     },
     async providers(named) {
@@ -5537,7 +5540,10 @@ ${id}`))
       if (provider === undefined)
         throw new Error(`${name}: this connection to cmod serve provides nothing.`);
       implementations[name] = methods;
-      announce(name);
+      const ready = serve.request(providerActs.provide, { interface: name, ...provider }).then(() => {
+        return;
+      });
+      ready.catch(reported);
       return {
         remove() {
           if (implementations[name] !== methods)
@@ -5546,7 +5552,8 @@ ${id}`))
           serve.request(providerActs.unprovide, { interface: name }).catch(reported);
         },
         tell: (event, payload) => server.emit(name, event, payload),
-        ask: (event, payload) => ask(name, event, payload)
+        ask: (event, payload) => ask(name, event, payload),
+        ready
       };
     },
     tell: (name, event, payload) => server.emit(name, event, payload),
@@ -5953,8 +5960,43 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const open = [...openCalls.values()].at(-1);
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) };
     const jobs = jobsNow();
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode } });
+    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode }, ...repositoryUrl === undefined ? {} : { repositoryUrl } });
   };
+  let repositoryUrl;
+  let repositoryFolder = "";
+  const repositoryUrls = new Map;
+  const readingRepositories = new Set;
+  const readRepository = (folder) => {
+    repositoryFolder = folder;
+    if (repositoryUrls.has(folder)) {
+      repositoryUrl = repositoryUrls.get(folder);
+      return tellStatus();
+    }
+    if (readingRepositories.has(folder))
+      return;
+    readingRepositories.add(folder);
+    (async () => {
+      const inside = await claude.process.run(["git", "rev-parse", "--is-inside-work-tree", "--is-bare-repository"], { cwd: folder });
+      const [isWorkTree, isBare] = inside.stdout.trim().split(`
+`);
+      const origin = inside.exitCode === 0 && (isWorkTree === "true" || isBare === "true") ? await claude.process.run(["git", "config", "--get", "remote.origin.url"], { cwd: folder }) : undefined;
+      const url = origin?.exitCode === 0 && origin.stdout.trim() !== "" ? origin.stdout.trim() : undefined;
+      repositoryUrls.set(folder, url);
+      readingRepositories.delete(folder);
+      if (repositoryFolder !== folder)
+        return;
+      repositoryUrl = url;
+      tellStatus();
+    })().catch((error) => {
+      readingRepositories.delete(folder);
+      claude.ui.warn("repository", `cmod: this session keeps its last repository, because Git read no remote of its folder: ${messageOf(error)}`);
+    });
+  };
+  router.add("classic.CwdChanged", async (e, next) => {
+    if (session !== "")
+      readRepository(await claude.session.cwd());
+    return next(e);
+  });
   const heardMode = (e) => {
     if (e.agent_id !== undefined || e.permission_mode === undefined || e.permission_mode === permissionMode)
       return;
@@ -6300,6 +6342,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const registered = await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...isHeadless ? { isHeadless } : {}, ...pid === undefined ? {} : { pid } });
     if (registered?.olderProcess !== undefined && session === id)
       branchAway(id, registered.olderProcess);
+    readRepository(await claude.session.cwd());
   };
   let serveChanges;
   let isUnreached = false;
@@ -8277,6 +8320,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         resolve();
     }
   };
+  let startWaiters = [];
   const send = (update) => {
     if (collected !== undefined)
       return void collected.push(update);
@@ -8815,12 +8859,19 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       await tellQueued();
     },
     relisted() {
-      send({ parts: partList() });
+      const isStarting = beforeStart !== undefined;
+      const told = send({ parts: partList() });
+      return isStarting ? new Promise((resolve) => startWaiters.push(resolve)) : told ?? Promise.resolve();
     },
     started() {
       const held = merged(beforeStart ?? []);
       beforeStart = undefined;
-      send({ ...held, parts: partList(), isStart: true });
+      const waiting = startWaiters;
+      startWaiters = [];
+      Promise.resolve(send({ ...held, parts: partList(), isStart: true })).finally(() => {
+        for (const resolve of waiting)
+          resolve();
+      });
     },
     changed(key) {
       if (widgets.size > 0 || parts.size > 0)
@@ -12358,6 +12409,70 @@ function addressOf(line) {
 // node_modules/@cmodjs/core/jobs/slash-command.js
 import { parse as parse2 } from "./cmod-vendor.js";
 
+// node_modules/@cmodjs/core/runtime/command-replies.js
+var keptReplies = 200;
+async function hashOf(text) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(new TextEncoder().encode(text))));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast }) {
+  const held = new Map;
+  const toastId = `command:${command}`;
+  let isTurnRunning = false;
+  let toasted;
+  const dismiss = () => {
+    if (toasted === undefined)
+      return;
+    toasted = undefined;
+    toast.dismiss(toastId);
+  };
+  const storeKey = async () => sessionKeyOf(name, "commandReplies", await claude.session.id());
+  const kept = async (text) => {
+    if (held.has(text))
+      return held.get(text);
+    const stored = await claude.store.get(await storeKey());
+    return isObject(stored) ? stored[await hashOf(text)] : undefined;
+  };
+  router.add("classic.UserPromptSubmit", async (e, next) => {
+    isTurnRunning = true;
+    return next(e);
+  });
+  router.add("classic.Stop", async (e, next) => {
+    isTurnRunning = false;
+    dismiss();
+    return next(e);
+  });
+  router.add("ui.render", async (e, next) => {
+    if (e.component !== "CommandOutput" || e.props.command !== registered())
+      return next(e);
+    if (e.props.text === toasted)
+      dismiss();
+    const data = await kept(e.props.text);
+    if (data === undefined)
+      return next(e);
+    return drawWith(claude.ui.resolve(e), () => elementOf(data, `${name}/command:`, () => {
+      return;
+    }));
+  });
+  return {
+    async answered(text, element) {
+      if (isImmediate && isTurnRunning) {
+        toasted = text;
+        toast(`/${command}`, { id: toastId, description: element ?? Markdown({ text }), duration: Infinity });
+      }
+      if (element === undefined)
+        return;
+      const data = elementData(element, () => -1);
+      held.set(text, data);
+      const key = await storeKey();
+      const stored = await claude.store.get(key);
+      const hash = await hashOf(text);
+      const others = Object.entries(isObject(stored) ? stored : {}).filter(([each]) => each !== hash);
+      await claude.store.set(key, Object.fromEntries([...others, [hash, data]].slice(-keptReplies)));
+    }
+  };
+}
+
 // node_modules/@cmodjs/core/jobs/permissions/find-project-scope.js
 import { basename as basename5, dirname as dirname2, resolve as resolve6 } from "./cmod-vendor.js";
 
@@ -12390,11 +12505,18 @@ function slashCommand(options) {
       report({ id: `command:${name}`, message: `/${name} is not added`, error });
     });
     announce(`/${name}`);
+    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast });
     const answering = router.add("command.run", async (e, next) => {
       if (e.command !== registered)
         return next(e);
       try {
-        return await answerInput(async () => answerOf(mod.name, await withinDeadline(mod, deadline, `/${name}`, () => reply({ args: e.args, positionals: splitWords(e.args) }, mod))), () => next(e));
+        return await answerInput(async () => {
+          const answered = await withinDeadline(mod, deadline, `/${name}`, () => reply({ args: e.args, positionals: splitWords(e.args) }, mod));
+          const text = typeof answered === "string" ? answered : answered?.text;
+          if (text !== undefined)
+            await replies.answered(text, answered !== undefined && typeof answered !== "string" && "element" in answered ? answered.element : undefined);
+          return answerOf(mod.name, answered);
+        }, () => next(e));
       } catch (error) {
         return { text: `/${name} failed: ${oneLine(error)}` };
       }
@@ -12448,7 +12570,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -12888,7 +13010,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -12946,7 +13068,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13073,7 +13195,7 @@ var ThematicBreak = blockKind("ThematicBreak", "thematicBreak");
 var HtmlBlock = blockKind("HtmlBlock", "html");
 var Details = blockKind("Details", "details");
 var Attachment = blockKind("Attachment", "attachment");
-var keptReplies = 64;
+var keptReplies2 = 64;
 var keptChars = 2000000;
 var extensions = [gfm()];
 var mdastExtensions = [gfmFromMarkdown()];
@@ -13102,7 +13224,7 @@ function createReader() {
   const grew = (replyId, reply) => {
     growing.delete(replyId);
     growing.set(replyId, reply);
-    if (growing.size > keptReplies)
+    if (growing.size > keptReplies2)
       growing.delete(growing.keys().next().value);
   };
   const blocksOf = (text, replyId) => {
@@ -13260,7 +13382,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13333,7 +13455,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13613,7 +13735,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13766,7 +13888,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -13891,7 +14013,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -13960,7 +14082,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14150,7 +14272,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14499,7 +14621,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14529,7 +14651,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15202,7 +15324,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-zIxwiQ/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-vMrH8M/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
