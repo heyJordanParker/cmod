@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [20.22.3] - 2026-12-15
+
+### Fixed
+
+- A mod whose start fails before it reaches Claude Code no longer holds the session. Every transcript row, prompt, and call that waited for that mod's start waited until Claude Code gave up on the hook, 40 seconds each. They now pass it by at once, as for any mod that failed.
+
 ## [20.22.2] - 2026-12-15
 
 ### Fixed
