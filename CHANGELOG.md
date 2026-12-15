@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.0.0] - 2026-12-15
+
+### Changed
+
+- `mod.toast.promise` returns the toast's id, as every other toast does, and takes an `id` in its messages. A mod can now replace or end a loading toast it started through `promise`. It no longer returns `{ unwrap() }`: await the task itself for its value.
+
+### Removed
+
+- `Widget.area` is gone. It named the area a widget last drew in, which went stale while the widget was hidden. A widget's `render` still reads the area it draws in as `context.area`.
+
+Every mod built on an older `@cmodjs/core` keeps running on this cmod unchanged, because each mod bundles its own library.
+
 ## [20.22.3] - 2026-12-15
 
 ### Fixed
