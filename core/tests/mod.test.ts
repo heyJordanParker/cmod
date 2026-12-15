@@ -442,14 +442,13 @@ test('a Button press changes mod.state and the pane draws the new state', async 
 
 test('mod.toast.promise draws a loading toast above the prompt that turns to success when its task ends', async () => {
   let finish: (count: number) => void = () => undefined
-  let unwrapped: Promise<number> | undefined
   const indexer = defineMod({
     name: 'demo',
     setup(mod) {
       const task = new Promise<number>((resolve) => {
         finish = resolve
       })
-      unwrapped = mod.toast.promise(task, { loading: 'Indexing files', success: (count) => `Indexed ${count} files`, error: 'Indexing failed' }).unwrap()
+      mod.toast.promise(task, { loading: 'Indexing files', success: (count) => `Indexed ${count} files`, error: 'Indexing failed' })
     },
   })
   const tested = testMod(indexer)
@@ -461,7 +460,6 @@ test('mod.toast.promise draws a loading toast above the prompt that turns to suc
   finish(12)
   await tested.settle()
 
-  expect(await unwrapped).toBe(12)
   expect(tested.shown.toasts).toEqual([
     { type: 'success', message: 'Indexed 12 files' },
     { type: 'success', message: 'Installed' },
@@ -486,14 +484,13 @@ test('a loading toast that stays spins for 10 seconds, then draws a still glyph 
   expect([await glyph(), cancelled]).toEqual(['…', 1])
 })
 
-test('mod.toast.promise rejects only through unwrap, and shows the error toast', async () => {
-  let unwrapped: Promise<unknown> | undefined
+test('a promise toast whose task fails shows the error toast, and leaves no rejection unhandled', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
       setup(mod) {
         mod.toast.promise(Promise.reject(new Error('disk full')), { loading: 'Indexing files', success: 'Indexed', error: (error) => `Indexing failed: ${messageOf(error)}` })
-        unwrapped = mod.toast.promise(() => Promise.reject(new Error('disk full')), { loading: 'Indexing again', success: 'Indexed', error: 'Indexing failed again' }).unwrap()
+        mod.toast.promise(() => Promise.reject(new Error('disk full')), { loading: 'Indexing again', success: 'Indexed', error: 'Indexing failed again' })
       },
     }),
   )
@@ -501,8 +498,44 @@ test('mod.toast.promise rejects only through unwrap, and shows the error toast',
   await tested.start()
   await tested.settle()
 
-  await expect(unwrapped).rejects.toThrow('disk full')
   expect(tested.shown.toasts.map(({ type, message }) => `${type}: ${message}`)).toEqual(['error: Indexing failed: disk full', 'error: Indexing failed again', 'success: Installed'])
+})
+
+test('a mod ends a promise toast early with the id toast.promise returns, as with any other toast', async () => {
+  let dismiss: () => void = () => undefined
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        const id = mod.toast.promise(new Promise<number>(() => undefined), { loading: 'Indexing files', success: 'Indexed', error: 'Indexing failed' })
+        dismiss = () => mod.toast.dismiss(id)
+      },
+    }),
+  )
+  await tested.start()
+  await tested.settle()
+
+  dismiss()
+  await tested.settle()
+
+  expect(tested.shown.toasts.map(({ type, message }) => `${type}: ${message}`)).toEqual(['success: Installed'])
+})
+
+test('a promise toast given an id replaces the toast already showing under that id', async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup(mod) {
+        mod.toast.info('Waiting to index', { id: 'index' })
+        mod.toast.promise(new Promise<number>(() => undefined), { id: 'index', loading: 'Indexing files', success: 'Indexed', error: 'Indexing failed' })
+      },
+    }),
+  )
+
+  await tested.start()
+  await tested.settle()
+
+  expect(tested.shown.toasts.map(({ type, message }) => `${type}: ${message}`)).toEqual(['loading: Indexing files', 'success: Installed'])
 })
 
 const toastBand = { surface: 'terminal' as const, component: 'AbovePrompt' as const, requestId: 'band', props: { hasSurvey: false }, viewport: { columns: 100, rows: 24 } }
