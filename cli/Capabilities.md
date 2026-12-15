@@ -22,6 +22,7 @@
 - A mod author can test a build of a mod, its program included, in one session without installing it for anyone, as VS Code's Extension Development Host does (`cmod sessions start --plugin-dir`, `cmod sessions restart --plugin-dir`).
 - An agent can start a session with every installed plugin but cmod and its `--plugin-dir` folders turned off, and pass the harness's program its own arguments (`cmod sessions start --disable-plugins`, `cmod sessions start -- <arguments>`).
 - A session that another session's process starts, through any command, lists as that session's task, so an agent's sessions never land as top-level sessions.
+- An agent can change a session's title, model, and effort in place, whether it runs, waits for the person, or ended, and a session cmod opened switches on the same conversation (`cmod sessions update`).
 - An agent can stop a session's turn, end its Claude Code, compact it, reload its plugins or skills, restart its Claude Code, or delete one that ended (`cmod sessions stop`, `cmod sessions end`, `cmod sessions compact`, `cmod sessions reload-plugins`, `cmod sessions reload-skills`, `cmod sessions restart`, `cmod sessions delete`).
 - A person looking at a session's terminal can read why it ended, because an end can carry a message that cmod writes there once the process ended and keeps in the session's end (`cmod sessions end --message`).
 - An app can wait until a session's process reaches a status, or ends, without polling (`cmod sessions wait`).

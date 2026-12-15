@@ -3,7 +3,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { appendFile, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, sep } from 'node:path'
-import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, isObject, runningSettings, sessionMetadataText, settingsRow, updateOf, withMetadataEntry, type Metadata, type SessionMetadata, storeFolder, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
@@ -115,9 +115,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     const { text } = isObject(input) && typeof input['text'] === 'string' ? (input as { readonly text: string }) : { text: '' }
     if (text.trim() === '') throw new Error('send needs text.')
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
+    await index.indexSessions([session])
     const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
     const owner = mail.parentOf(session)
-    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), checkouts: await checkoutsOf(found), prompt: text, ...(found?.model ? { model: found.model } : {}), ...(found?.agentType === undefined ? {} : { agentType: found.agentType }), ...(owner === undefined ? {} : { owner }) }, pidSettled)
+    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), checkouts: await checkoutsOf(found), prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...(owner === undefined ? {} : { owner }) }, pidSettled)
     await refreshRunning()
     return { session }
   }
@@ -536,21 +537,16 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         touch(session)
         const project = projectOf(session, context, registeredSession)
         if (!runs(session)) {
+          await index.indexSessions([session])
           const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
           if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-          const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
-          const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
-          const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
           const owner = mail.parentOf(session)
           const terminal = await resumeSession(localHarnesses, {
             harness: found.harness,
             session,
             cwd: found.cwd || project || process.cwd(),
             checkouts: await checkoutsOf(found),
-            ...(found.model ? { model: found.model } : {}),
-            ...(agentType === undefined ? {} : { agentType }),
-            ...(typeof effort === 'string' ? { effort } : {}),
-            ...(Object.keys(options).length > 0 ? { options } : {}),
+            ...resumedOn(found),
             ...(owner === undefined ? {} : { owner }),
             ...(prompt === undefined ? {} : { prompt }),
           }, pidSettled)
@@ -604,6 +600,21 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       async keepRelease(session, release, registeredSession) {
         if (registeredSession(session) === undefined && !runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepRelease(session, release)
+      },
+      async choose(session, { title, model, effort }, context, registeredSession) {
+        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions() })
+        if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), sessionId: session }])]
+        await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
+        await index.indexSessions([session])
+        if (title !== undefined) routing.changed({ session, part: 'title' })
+        const entry = newestRunning(session)
+        if ((model === undefined && effort === undefined) || entry === undefined) return null
+        const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`])].join(' and ')
+        if (!ownedBy(entry)) return { note: `It runs in a terminal you opened, so cmod leaves it running, and it takes ${named} the next time cmod resumes it.` }
+        rolls.set(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
+        void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
+        return null
       },
       async starter(pid) {
         const pids = new Map(running.map((entry) => [entry.pid, entry.session]))
@@ -831,7 +842,23 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     pendingRelease.delete(session)
   }
   let releasings = Promise.resolve()
+  const rolls = new Map<SessionId, SessionEnd>()
+  const rollPass = async () => {
+    for (const [session, end] of rolls) {
+      const data = await routing.read(session)
+      if (rolls.get(session) !== end) continue
+      const process = data === undefined ? undefined : processOf(data)
+      if (process === undefined) rolls.delete(session)
+      if (process?.status !== 'ready' && process?.status !== 'stopped') continue
+      rolls.delete(session)
+      await stopped(session, end)
+      await refreshRunning()
+      routing.changed({ session, part: 'running' })
+      await routing.call(session, 'open', null)
+    }
+  }
   const releasePass = async () => {
+    await rollPass()
     for (const [session, end] of pendingRelease) {
       const data = await routing.read(session)
       if (pendingRelease.get(session) !== end) continue
@@ -1231,6 +1258,15 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
   )
 }
 
+function resumedOn(found: IndexedSession): { readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly options?: Readonly<Record<string, string>> } {
+  const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
+  const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
+  const model = found.chosen?.model ?? found.model
+  const chosenEffort = found.chosen?.effort ?? (typeof effort === 'string' ? effort : undefined)
+  const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
+  return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
+}
+
 function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
@@ -1454,7 +1490,7 @@ function recordedSession(entry: Running): SessionData {
 }
 
 function wireOf(session: IndexedSession | SessionData): SessionData {
-  return Object.fromEntries(Object.entries(session).filter(([key]) => key !== 'transcriptPath' && key !== 'settings')) as unknown as SessionData
+  return Object.fromEntries(Object.entries(session).filter(([key]) => key !== 'transcriptPath' && key !== 'settings' && key !== 'chosen')) as unknown as SessionData
 }
 
 function metadataScopeOf(given: unknown): Metadata | undefined {

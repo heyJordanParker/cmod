@@ -53,7 +53,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
-       cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
+       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
@@ -93,6 +93,13 @@ as 2026-10-01, and --running keeps those open in Claude Code now, in every
 project unless --project names one. --device <name> asks only that device's
 cmod serve, by the name or id cmod device prints, as docker -H asks one daemon,
 so a list of this computer's sessions sends nothing to other devices.
+
+update --title, --model, and --effort write into the session's transcript, so
+they hold whether it runs, waits for the person, or ended. A session cmod
+opened reopens on the same conversation with the new model and effort once its
+turn ends. One running in a terminal you opened keeps running, and takes them
+the next time cmod resumes it. A /model or /effort typed in the session later
+wins, as the newer choice.
 
 update --repository-url sets the repository of a session that has none, from a
 remote URL such as git@github.com:owner/name.git. Its folder names the
@@ -624,14 +631,15 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (release !== undefined) updateOf({ release })
     const repositoryUrl = typeof values['repository-url'] === 'string' ? values['repository-url'] || null : undefined
     if (repositoryUrl !== undefined) updateOf({ repositoryUrl })
-    if (Object.keys(settings).length === 0 && name === undefined && release === undefined && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --color, --metadata, --release, or --repository-url.')
-    if (Object.keys(settings).length > 0 || release !== undefined || repositoryUrl !== undefined) await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) })
+    if (Object.keys(settings).length === 0 && name === undefined && release === undefined && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --color, --metadata, --release, or --repository-url.')
+    const told = Object.keys(settings).length > 0 || release !== undefined || repositoryUrl !== undefined ? await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) }) : undefined
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)
       withMetadataEntry({}, name, value)
       await actAs(name, session, 'update', { metadata: value })
     }
-    process.stdout.write(`Updated session ${session}.\n`)
+    const note = isObject(told) && typeof told['note'] === 'string' ? ` ${told['note']}` : ''
+    process.stdout.write(`Updated session ${session}.${note}\n`)
     return 0
   }
   if (command === 'stop') {

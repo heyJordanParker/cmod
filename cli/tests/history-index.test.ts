@@ -361,7 +361,7 @@ test('an index of the previous version opens at the new one in place, with every
       const older = openHistory()
       readSession(older, transcripts)
       for (const table of ['sessions', 'turns', 'contexts', 'tasks']) older.catalog.exec(`alter table ${table} drop column built`)
-      older.catalog.exec('alter table sessions drop column repository_root')
+      for (const column of ['repository_root', 'model_choice', 'effort_choice']) older.catalog.exec(`alter table sessions drop column ${column}`)
       older.catalog.exec('pragma user_version = 25')
       older.close()
 
@@ -371,7 +371,7 @@ test('an index of the previous version opens at the new one in place, with every
       const isRead = readSession(opened, transcripts)
       opened.close()
 
-      expect([version, tasks, isRead]).toEqual([27, ['a7'], false])
+      expect([version, tasks, isRead]).toEqual([28, ['a7'], false])
     })
   } finally {
     if (before === undefined) delete process.env['XDG_DATA_HOME']

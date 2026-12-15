@@ -569,7 +569,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '20.21.16'
+export const coreVersion = '20.22.0'
 
 export const oldestCmodVersion = '20.13.0'
 
@@ -751,30 +751,38 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string | null }
 
-export const settingCommands = { title: 'rename', color: 'color' } as const
+export type ChosenSettings = Pick<SessionUpdate, 'title' | 'model' | 'effort'>
+
+export const settingCommands = { color: 'color' } as const
+
+export const chosenSettings = ['title', 'model', 'effort'] as const
 
 export const runningSettings = ['color'] as const
 
-const startSettings = ['model', 'effort']
+const textSettings = [...chosenSettings, ...Object.keys(settingCommands)]
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, color, metadata, release, repositoryUrl }.')
-  const named = [...Object.keys(settingCommands), 'metadata', 'release', 'repositoryUrl']
+  if (!isObject(input)) throw new Error('update takes { title, color, model, effort, metadata, release, repositoryUrl }.')
+  const named = [...textSettings, 'metadata', 'release', 'repositoryUrl']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
-  const atStart = unknown.filter((key) => startSettings.includes(key))
-  if (atStart.length > 0) throw new Error(`update takes no ${atStart.join(' or ')}: Claude Code's /model and /effort change the person's default for every new session, so a session takes its ${atStart.join(' and ')} when it starts or forks.`)
-  if (unknown.length > 0) throw new Error(`update takes title, color, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, model, effort, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
   if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
   if (input['repositoryUrl'] !== undefined && input['repositoryUrl'] !== null && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text, or null to clear a key the folder no longer names.')
-  for (const key of Object.keys(settingCommands)) {
+  for (const key of textSettings) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, metadata, release, or repositoryUrl.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, model, effort, metadata, release, or repositoryUrl.')
   return input
 }
+
+export function chosenOf(update: SessionUpdate): ChosenSettings {
+  return Object.fromEntries(chosenSettings.flatMap((key) => (update[key] === undefined ? [] : [[key, update[key]]])))
+}
+
+export const settingsRow = 'cmod-settings'
 
 export const cmodPluginName = 'cmod'
 

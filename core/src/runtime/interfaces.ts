@@ -1,4 +1,4 @@
-import { claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf } from '../records.js'
+import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf, type ChosenSettings } from '../records.js'
 import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -620,6 +620,7 @@ export type SessionComputer = {
   start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
   keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
+  choose(session: SessionId, chosen: ChosenSettings, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<{ readonly note: string } | null>
   repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
   keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean, root?: string): Promise<void>
   forgetRepository(session: SessionId, told: string | undefined): Promise<void>
@@ -900,7 +901,7 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
-    if (action === 'update' && isObject(input) && (input['release'] !== undefined || input['repositoryUrl'] !== undefined)) return update(session, input, context)
+    if (action === 'update' && isObject(input) && ['release', 'repositoryUrl', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -931,10 +932,12 @@ export function routeSessions({
   }
 
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
-    const { release, repositoryUrl, ...rest } = updateOf(input)
-    if (release !== undefined && registrationOf(session) === undefined) {
+    const changes = updateOf(input)
+    const chosen = chosenOf(changes)
+    const { release, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    if ((release !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined) {
       const runner = await runnerElsewhere(session)
-      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no release policy for it.`)
+      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${release !== undefined ? 'release policy' : 'title, model, or effort'} for it.`)
     }
     if (repositoryUrl === null) await computer.forgetRepository(session, toldUrls.get(session)?.split('\u0000')[0])
     else if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
@@ -942,7 +945,10 @@ export function routeSessions({
       await computer.keepRelease(session, release ?? null, registeredSession)
       changed({ session, part: 'release' })
     }
-    return Object.keys(rest).length > 0 ? acted(session, 'update', rest, context) : null
+    const told = Object.keys(chosen).length > 0 ? await computer.choose(session, chosen, context, registeredSession) : null
+    if (Object.keys(rest).length === 0) return told
+    const acting = await acted(session, 'update', rest, context)
+    return told ?? acting
   }
 
   const registeredWaits = new Map<SessionId, Set<() => void>>()

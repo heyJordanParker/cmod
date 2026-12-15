@@ -1,6 +1,6 @@
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { Args, EventResult, Frozen } from 'claude-code'
-import { claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
+import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Person } from '../session/context/turn/message/sender.js'
@@ -1076,6 +1076,8 @@ export function serveConversations({
 
   const update = async (caller: string, input: unknown) => {
     const changes = updateOf(input)
+    const chosen = chosenOf(changes)
+    if (Object.keys(chosen).length > 0) await actOn(session, 'update', chosen, { caller })
     const { metadata } = changes
     if (metadata !== undefined) withMetadataEntry((await heldMetadata()).metadata, caller, metadata)
     for (const [setting, command] of Object.entries(settingCommands)) {

@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { SHARE_ENV } from 'node:worker_threads'
 import { devicePath } from '@cmodjs/core/src/records.js'
-import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
+import { dataFolder, holdsMetadata, isAtLeast, isObject, sessionMetadataFrom, settingsRow, storeFolder, type Metadata, type SessionMetadata } from '@cmodjs/core/src/records.js'
 import { ContextEnd, ContextStart } from '@cmodjs/core/src/session/context/context.js'
 import type { Device } from '@cmodjs/core/src/session/context/turn/device.js'
 import { Message, messagesOf, rowOfLine, searchText, type Message as SessionMessage, type Unplaced } from '@cmodjs/core/src/session/context/turn/message/message.js'
@@ -35,7 +35,7 @@ type Line = { readonly bytes: Buffer; readonly offset: number; readonly length: 
 
 type Place = { readonly week: string; readonly row: number; readonly id: string; readonly session: string; readonly task: string; readonly context: number; readonly turn: string | null; readonly agent_type: string | null; readonly file: number; readonly offset: number; readonly length: number; readonly part: number }
 
-type Summary = { startedAt: string; lastAt: string; project: string; cwd: string; model: string; title: string; customTitle: string | null; color: string | null; agentType: string | null; forkedFrom: string | null; isPrompted: number }
+type Summary = { startedAt: string; lastAt: string; project: string; cwd: string; model: string; title: string; customTitle: string | null; color: string | null; agentType: string | null; forkedFrom: string | null; isPrompted: number; modelChoice: string | null; effortChoice: string | null }
 
 type Meta = { readonly task: AgentId; readonly title: string; readonly agentType: string; readonly call: string }
 
@@ -47,11 +47,11 @@ type Located = { readonly file: number; readonly line: Line; readonly row: strin
 
 export type Scope = { readonly project: string; readonly everyProject: boolean; readonly repository?: string; readonly since: string | undefined; readonly running?: boolean; readonly metadata?: Metadata; readonly held?: readonly string[]; readonly harnessRunning?: readonly string[] }
 
-export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata }
+export type IndexedSession = SessionData & { readonly transcriptPath: string; readonly settings?: Metadata; readonly chosen?: { readonly model?: string; readonly effort?: string } }
 
 const schema = `
 create table files (id integer primary key, path text not null unique, session text not null, task text not null, offset integer not null);
-create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0, repository_root text);
+create table sessions (id text primary key, folder text not null, project text not null default '', cwd text not null default '', model text not null default '', title text not null default '', custom_title text, color text, agent_type text, started_at text not null default '', last_at text not null default '', forked_from text, is_prompted integer not null default 0, is_fork_checked integer not null default 0, summarized_size integer, state text, metadata text, indexed_by integer not null default 0, is_rebuilding integer not null default 0, repository text, repository_url text, built integer not null default 0, repository_root text, model_choice text, effort_choice text);
 create table folders (id integer primary key, path text not null unique);
 create table session_weeks (session text not null, week text not null, primary key (session, week)) without rowid;
 create table about (device text not null);
@@ -62,7 +62,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 27
+const indexVersion = 28
 
 const parseVersion = 2
 
@@ -71,6 +71,7 @@ const firstMigrated = 25
 const migrations: Readonly<Record<number, string>> = {
   26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default ${parseVersion};`).join('\n'),
   27: 'alter table sessions add column repository_root text;',
+  28: 'alter table sessions add column model_choice text;\nalter table sessions add column effort_choice text;',
 }
 
 const storedChars = 1024
@@ -91,7 +92,7 @@ const tailBytes = 65_536
 
 const analysisRows = 400
 
-const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"queued_command"', '"forkedFrom"']
+const wantedRows: readonly string[] = ['"type":"user"', '"type":"assistant"', '"type":"system"', '"type":"custom-title"', '"type":"agent-color"', '"type":"agent-setting"', '"type":"cmod-settings"', '"nested_memory"', '"type":"file"', '"compact_file_reference"', '"edited_text_file"', '"hook_additional_context"', '"plugin_note"', '"queued_command"', '"forkedFrom"']
 
 export type History = { readonly catalog: Database; readonly shards: Shards; close(): void }
 
@@ -995,7 +996,7 @@ function wantedRow(line: Line): Raw | undefined {
 }
 
 function emptySummary(): Summary {
-  return { startedAt: '', lastAt: '', project: '', cwd: '', model: '', title: '', customTitle: null, color: null, agentType: null, forkedFrom: null, isPrompted: 0 }
+  return { startedAt: '', lastAt: '', project: '', cwd: '', model: '', title: '', customTitle: null, color: null, agentType: null, forkedFrom: null, isPrompted: 0, modelChoice: null, effortChoice: null }
 }
 
 function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
@@ -1009,11 +1010,16 @@ function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
   if (raw['type'] === 'custom-title' && typeof raw['customTitle'] === 'string') summary.customTitle = raw['customTitle']
   if (raw['type'] === 'agent-color' && typeof raw['agentColor'] === 'string') summary.color = raw['agentColor']
   if (raw['type'] === 'agent-setting' && typeof raw['agentSetting'] === 'string') summary.agentType = raw['agentSetting']
+  if (raw['type'] === settingsRow && typeof raw['model'] === 'string') summary.modelChoice = raw['model']
+  if (raw['type'] === settingsRow && typeof raw['effort'] === 'string') summary.effortChoice = raw['effort']
   const forked = isObject(raw['forkedFrom']) ? raw['forkedFrom']['sessionId'] : undefined
   if (typeof forked === 'string' && forked !== session) summary.forkedFrom = forked
   const row = rowOfLine(raw)
   if (row?.model !== undefined && row.type === 'assistant') summary.model = row.model
   if (row === undefined) return
+  const chose = row.type === 'user' ? personChoiceOf(row.content) : undefined
+  if (chose?.setting === 'model') summary.modelChoice = chose.value
+  if (chose?.setting === 'effort') summary.effortChoice = chose.value
   for (const message of messagesOf(row, false)) {
     if (message.type === Command && message.name !== '' && row.type === 'user') {
       summary.isPrompted = 1
@@ -1023,6 +1029,14 @@ function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
     summary.isPrompted = 1
     if (summary.title === '' && message.from.type === Person) summary.title = firstLine(message.text)
   }
+}
+
+const personChoice = /^<command-name>\/(model|effort)<\/command-name>[\s\S]*?<command-args>([^<]+)<\/command-args>/
+
+function personChoiceOf(content: unknown): { readonly setting: string; readonly value: string } | undefined {
+  const first = Array.isArray(content) ? content[0] : undefined
+  const found = isObject(first) && typeof first['text'] === 'string' ? personChoice.exec(first['text']) : null
+  return found === null || found[1] === undefined || found[2] === undefined ? undefined : { setting: found[1], value: found[2].trim() }
 }
 
 function saveSummary(db: Database, session: SessionId, summary: Summary): void {
@@ -1038,9 +1052,11 @@ function saveSummary(db: Database, session: SessionId, summary: Summary): void {
        color = coalesce(?8, color),
        forked_from = coalesce(?9, forked_from),
        is_prompted = max(is_prompted, ?10),
-       agent_type = coalesce(?12, agent_type)
+       agent_type = coalesce(?12, agent_type),
+       model_choice = coalesce(?13, model_choice),
+       effort_choice = coalesce(?14, effort_choice)
      where id = ?11`,
-  ).run(summary.startedAt, summary.lastAt, summary.project, summary.cwd, summary.model, summary.title, summary.customTitle, summary.color, summary.forkedFrom, summary.isPrompted, session, summary.agentType)
+  ).run(summary.startedAt, summary.lastAt, summary.project, summary.cwd, summary.model, summary.title, summary.customTitle, summary.color, summary.forkedFrom, summary.isPrompted, session, summary.agentType, summary.modelChoice, summary.effortChoice)
   const kept = keptRepositories.get(session)
   if (kept !== undefined) db.query('update sessions set repository = ?1, repository_url = ?2, repository_root = ?3 where id = ?4 and (repository is not ?1 or repository_url is not ?2 or repository_root is not ?3)').run(kept.repository, kept.repositoryUrl, kept.root ?? null, session)
 }
@@ -1228,9 +1244,9 @@ export function indexedProjects(history: History): string[] {
   }
 }
 
-type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null; repository: string | null; repository_url: string | null; repository_root: string | null }
+type SessionRow = { id: string; folder: string; project: string; cwd: string; model: string; title: string; custom_title: string | null; color: string | null; agent_type: string | null; started_at: string; last_at: string; forked_from: string | null; metadata: string | null; repository: string | null; repository_url: string | null; repository_root: string | null; model_choice: string | null; effort_choice: string | null }
 
-const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata, repository, repository_url, repository_root`
+const sessionColumns = `id, folder, project, cwd, model, title, custom_title, nullif(color, 'default') as color, agent_type, started_at, last_at, forked_from, metadata, repository, repository_url, repository_root, model_choice, effort_choice`
 
 function metadataOfRow(metadata: string | null): SessionMetadata {
   return (metadata === null ? undefined : sessionMetadataFrom(JSON.parse(metadata))) ?? metadataOf({})
@@ -1246,7 +1262,7 @@ function sessionsHolding(db: Database, wanted: Metadata): string[] {
 
 function sessionDataOf(row: SessionRow, running: ReadonlySet<string>, lastTurn: SessionData['lastTurn']): IndexedSession {
   const { harness, parent, forkedFrom, isHeadless, metadata, settings } = metadataOfRow(row.metadata)
-  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(row.repository_root === null ? {} : { root: row.repository_root }), ...(lastTurn === undefined ? {} : { lastTurn }) }
+  return { id: SessionId.parse(row.id), title: row.custom_title ?? row.title, ...(row.color === null ? {} : { color: row.color }), project: row.project, cwd: row.cwd || row.project, transcriptPath: join(row.folder, `${row.id}.jsonl`), model: row.model, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata, ...(settings === undefined ? {} : { settings }), ...(typeof settings?.['effort'] === 'string' ? { effort: settings['effort'] } : {}), startedAt: row.started_at, lastAt: row.last_at, ...(row.forked_from !== null ? { forkedFrom: SessionId.parse(row.forked_from) } : forkedFrom === undefined ? {} : { forkedFrom }), ...(row.agent_type === null ? {} : { agentType: row.agent_type }), isRunning: running.has(row.id), ...(row.repository === null ? {} : { repository: row.repository }), ...(row.repository_url === null ? {} : { repositoryUrl: row.repository_url }), ...(row.repository_root === null ? {} : { root: row.repository_root }), ...(row.model_choice === null && row.effort_choice === null ? {} : { chosen: { ...(row.model_choice === null ? {} : { model: row.model_choice }), ...(row.effort_choice === null ? {} : { effort: row.effort_choice }) } }), ...(lastTurn === undefined ? {} : { lastTurn }) }
 }
 
 export function listSessions(history: History, scope: Scope): IndexedSession[] {
