@@ -1002,7 +1002,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     }
     const nonce = randomBytes(16).toString('base64')
     return new Response(appHostPage(nonce, { base, uri, version: coreVersion }), {
-      headers: { ...appHeaders, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'` },
+      headers: { ...appHeaders, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'; frame-ancestors 'self'` },
     })
   }
 
@@ -1013,7 +1013,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
         headers: {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
-          'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+          'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
           'referrer-policy': 'no-referrer',
         },
       })
@@ -1105,7 +1105,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   }
 }
 
-const appPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+const appPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'"
 
 const appPath = (session: string, mod: string, id: string) => `/apps/${[session, mod, id].map((part) => encodeURIComponent(part).replace(/%3A/g, ':')).join('/')}`
 
