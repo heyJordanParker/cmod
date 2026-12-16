@@ -3114,6 +3114,18 @@ test("a message cmod delivers draws as the same one line: the sender's agent as 
   expect(await tested.lines(Prompt, { ...mail, text: 'Message 17881: the deploy bounced' } as never)).toEqual(['Message 17881 · the deploy bounced'])
 })
 
+test("a Board post that wakes the session draws as the same one line: the poster's badge, its channel, and the post's first line", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.serve.sessions = () => [auditor]
+  const bySession = { text: 'Message 25581 from Independent orchestration audit (8e6bec5f) in #loops: The audit is written.', origin: { kind: 'plugin', name: 'cmod' }, isExpanded: false } as const
+  const byPerson = { ...bySession, text: 'Message 25580 from jordan in #loops: Timer fired: time to check back.' } as const
+  await tested.lines(Prompt, bySession as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, bySession as never)).toEqual([' Independent orchestration audit  in #loops · The audit is written.'])
+  expect(await tested.lines(Prompt, byPerson as never)).toEqual(['jordan in #loops · Timer fired: time to check back.'])
+})
+
 test("a prompt another mod delivers draws as the same one line: the mod's badge with its icon in its color, and the prompt's first line", async () => {
   const tested = testMod(cmodPlugin, {
     state: bound,

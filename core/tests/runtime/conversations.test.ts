@@ -532,6 +532,33 @@ test('mail a script sent from outside any session enters as one visible line nam
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Message 8070: The report.' }])
 })
 
+test('a Board wake reaches an idle session as one line naming who posted, in which channel, and the post\'s first line, beside the whole event Claude reads', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  const wakeOf = (id: number, author: Readonly<Record<string, unknown>>, text: string) => {
+    const message = { id: `thread-${id}`, channel: 'loops', text, author }
+    return `<cmod-message id="${id}">\n<board-event>${JSON.stringify({ type: 'message.posted', payload: { id: message.id, channel: 'loops', text }, message })}</board-event>\n</cmod-message>`
+  }
+  const wakes = [
+    wakeOf(25580, { kind: 'person', handle: 'jordan', name: 'jordan', avatar: null }, 'Timer fired: time to check back.\nSecond line.'),
+    wakeOf(25581, { kind: 'agent', handle: 'ec3295e6', name: 'snooze probe', avatar: null }, '**Done:** the build is green.'),
+    wakeOf(25582, { kind: 'agent', handle: 'a1b2c3d4', name: 'loop keeper', avatar: null }, 'Scheduled: check the release run.'),
+  ]
+
+  for (const text of wakes) {
+    await code.fire('cmod.call', { ...mailSent, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text } } } as never)
+    await tested.settle()
+  }
+
+  expect(wakes.every((text) => appendedTexts(tested).includes(text))).toBe(true)
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([
+    { text: 'Message 25580 from jordan in #loops: Timer fired: time to check back.' },
+    { text: 'Message 25581 from snooze probe (ec3295e6) in #loops: Done: the build is green.' },
+    { text: 'Message 25582 from loop keeper (a1b2c3d4) in #loops: Scheduled: check the release run.' },
+  ])
+})
+
 test("mail sent as the person enters whole as the person's own words, with no context", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const code = claudeCodeOf(tested)
