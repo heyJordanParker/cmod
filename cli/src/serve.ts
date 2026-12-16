@@ -167,6 +167,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   }
 
   let running: readonly Running[] = []
+  let listedByHarness = new Set<SessionId>()
   const runningSessions = () => running.map((each) => each.session)
   const runningOfSession = (session: string) => running.filter((each) => each.session === session)
   const newestRunning = (session: string) => running.findLast((each) => each.session === session)
@@ -235,7 +236,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
   const launched = new Map<SessionId, SessionData>()
-  const starting = new Map<SessionId, SessionProcess>()
+  const starting = new Map<SessionId, { readonly process: SessionProcess; readonly record: Running }>()
 
   const startOn = async (here: { readonly name: string }, task: SessionStart, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
@@ -543,8 +544,8 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       open: async (session, context, registeredSession, prompt) => {
         if (rolls.has(session)) await releasePending()
         await Promise.allSettled([stopping.get(session)])
-        const opening = starting.get(session)
-        if (opening !== undefined && !runs(session) && isAlive(opening.pid)) return opening
+        const opening = starting.get(session)?.process
+        if (opening !== undefined && !listedByHarness.has(session) && isAlive(opening.pid)) return opening
         touch(session)
         const project = projectOf(session, context, registeredSession)
         if (!runs(session)) {
@@ -552,10 +553,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
           if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           const owner = mail.parentOf(session)
+          const cwd = found.cwd || project || process.cwd()
           const terminal = await resumeSession(localHarnesses, {
             harness: found.harness,
             session,
-            cwd: found.cwd || project || process.cwd(),
+            cwd,
             checkouts: await checkoutsOf(found),
             ...resumedOn(found),
             ...(owner === undefined ? {} : { owner }),
@@ -565,7 +567,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           if (terminal !== undefined && pid !== undefined) {
             const startedAt = new Date().toISOString()
             const process: SessionProcess = { id: ProcessId.of(pid, startedAt), pid, startedAt, status: 'starting', jobs: [], hasBackgroundWork: false, runner: { kind: 'terminal', terminal }, isOwned: true }
-            starting.set(session, process)
+            starting.set(session, { process, record: { session, native: { harness: found.harness, id: NativeId.parse(session) }, pid, startedAt, status: 'starting', hasBackgroundWork: false, cwd, isHosted: false } })
             void refreshRunning()
             return process
           }
@@ -691,8 +693,10 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let isRefreshDue = false
   const isDue = () => isRefreshDue
   const readRunning = (next: readonly Running[]) => {
-    for (const [session, process] of starting) if (!isAlive(process.pid)) starting.delete(session)
-    running = next.map((each) => (starting.get(each.session)?.pid === each.pid ? { ...each, startedAt: starting.get(each.session)?.startedAt ?? each.startedAt } : each)).toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
+    for (const [session, { process }] of starting) if (!isAlive(process.pid)) starting.delete(session)
+    listedByHarness = new Set(next.map((each) => each.session))
+    const opened = [...starting.values()].filter(({ record }) => !listedByHarness.has(record.session)).map(({ record }) => record)
+    running = [...next.map((each) => (starting.get(each.session)?.process.pid === each.pid ? { ...each, startedAt: starting.get(each.session)?.process.startedAt ?? each.startedAt } : each)), ...opened].toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
     for (const session of read.keys()) {
       launched.delete(session)

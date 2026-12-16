@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.2.2] - 2026-12-16
+
+### Fixed
+
+- `cmod sessions wait` right after `cmod sessions open` waits on the process open started, which reads as `starting` until Claude Code records itself, where it failed at once with `ended before it reached`, so an app that opens a sleeping session and waits for it no longer errors while the session starts.
+
 ## [21.2.1] - 2026-12-16
 
 ### Fixed
