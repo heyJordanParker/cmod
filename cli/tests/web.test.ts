@@ -173,6 +173,7 @@ test.concurrent("loading / shows the browser app at once, with no sign-in, and t
 
   expect(page.status).toBe(200)
   expect(policy).toContain("frame-ancestors 'none'")
+  expect(policy).toContain("frame-src 'self'")
   expect(html).toContain(`<script nonce="${nonce}">`)
   expect(html).not.toContain('/api/tokens')
   expect(html).not.toContain('localStorage')
@@ -1292,7 +1293,7 @@ test('GET /apps/<session>/<mod>/<view> answers a host page holding the app in a 
     const document = await fetch(`${base}${appPath}/document`, { headers: documentHeaders })
 
     expect(host.status).toBe(200)
-    expect(hostPolicy).toBe(`default-src 'none'; script-src 'nonce-${hostNonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'`)
+    expect(hostPolicy).toBe(`default-src 'none'; script-src 'nonce-${hostNonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'; frame-ancestors 'self'`)
     expect(hostNonce).not.toBe('')
     expect(hostNonce).not.toBe(browserNonce)
     expect(hostHtml).toContain(`<iframe sandbox="allow-scripts" src="${appPath}/document"`)
@@ -1301,7 +1302,7 @@ test('GET /apps/<session>/<mod>/<view> answers a host page holding the app in a 
     expect(hostHtml).toContain(`<script nonce="${hostNonce}">`)
     expect(hostHtml).not.toContain(browserNonce)
     expect(document.status).toBe(200)
-    expect(document.headers.get('content-security-policy')).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:")
+    expect(document.headers.get('content-security-policy')).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'")
     expect(await document.text()).toBe(appHtml)
     expect((await fetch(`${base}${appPath}/document`)).status).toBe(403)
     expect((await fetch(`${base}${appPath}/document`, { headers: { 'sec-fetch-dest': 'script' } })).status).toBe(403)
