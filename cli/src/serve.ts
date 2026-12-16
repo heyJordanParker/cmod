@@ -706,7 +706,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   let isRefreshDue = false
   const isDue = () => isRefreshDue
   const readRunning = (next: readonly Running[]) => {
-    for (const [session, { process }] of starting) if (!isAlive(process.pid)) starting.delete(session)
+    for (const [session, { process }] of starting) if (!isAlive(process.pid) || next.some((each) => each.pid === process.pid && each.session !== session)) starting.delete(session)
     listedByHarness = new Set(next.map((each) => each.session))
     const opened = [...starting.values()].filter(({ record }) => !listedByHarness.has(record.session)).map(({ record }) => record)
     running = [...next.map((each) => (starting.get(each.session)?.process.pid === each.pid ? { ...each, startedAt: starting.get(each.session)?.process.startedAt ?? each.startedAt } : each)), ...opened].toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
