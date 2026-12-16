@@ -2826,7 +2826,7 @@ test("session.update runs /color in that session and hands its title, model, and
   ])
   expect(compacted).toEqual({ runs: 'now' })
   expect(plugin.rows()).toHaveLength(1)
-  expect(empty).toBe('demo: update needs a change: title, color, model, effort, metadata, release, or repositoryUrl.')
+  expect(empty).toBe('demo: update needs a change: title, color, model, effort, agentType, metadata, release, or repositoryUrl.')
   plugin.close()
 })
 
