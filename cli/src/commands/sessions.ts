@@ -575,7 +575,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
-  if (command === 'start' && (own === undefined || pluginDirs !== undefined || values['task'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
+  if (command === 'start' && (own === undefined || rest.length === 0 || pluginDirs !== undefined || values['task'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }

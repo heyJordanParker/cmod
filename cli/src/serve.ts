@@ -16,7 +16,7 @@ import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/se
 import type { EndReason, HarnessChange, ReleasePolicy, SessionEnd, SessionProcess, SessionStart } from '@cmodjs/core/src/session/session.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
 import { processOf } from '@cmodjs/core/src/runtime/claude-code-process.js'
-import { askListeners, isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
+import { isNotHeld } from '@cmodjs/core/src/runtime/interfaces.js'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
@@ -339,10 +339,11 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     peers: () => boardPeers(),
     changed: (change) => routing.interfaces.emit(boardInterface, 'Change', change),
     told: (event) => routing.interfaces.emit(boardInterface, 'Event', event),
-    ask: (write) => askListeners(routing.interfaces, boardInterface, 'Post', write, (ms, run) => {
-      const timer = setTimeout(run, ms).unref()
-      return { cancel: () => clearTimeout(timer) }
-    }, reportBoard),
+    ask: (write) =>
+      routing.askSession(boardInterface, 'Post', write, SessionId.parse(write.session), (ms, run) => {
+        const timer = setTimeout(run, ms).unref()
+        return { cancel: () => clearTimeout(timer) }
+      }),
   })
   const otherBoards = async () => {
     const here = (await device).device?.id ?? noDevice

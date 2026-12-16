@@ -694,6 +694,7 @@ export type SessionRouting = {
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
+  askSession(name: string, event: string, payload: unknown, session: SessionId, after: Claude['clock']['after']): Promise<unknown[]>
   changeWork(): { readonly calls: number; readonly ms: number }
   callWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
@@ -2191,6 +2192,21 @@ export function routeSessions({
     restore,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
+    askSession: (name, event, payload, session, timers) =>
+      askListeners(
+        {
+          listeners: (asked, heard) =>
+            interfaces.listeners(asked, heard).filter((listening) => {
+              const owner = registrations.get(listening.connection)?.session
+              return owner === undefined || owner === session
+            }),
+        },
+        name,
+        event,
+        payload,
+        timers,
+        report,
+      ),
     callWork: () => {
       const counted = [...calls].map(([key, count]) => ({ key, count })).sort((first, second) => second.count - first.count)
       calls.clear()

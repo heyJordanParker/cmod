@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.6.2] - 2026-12-16
+
+### Fixed
+
+- A Board post, reply, or edit asks only the `beforePost` listeners of the session that writes it, so it no longer waits 10 to 40 s on each other session's listener, and `cmod board reply` no longer reports a failure for a post that landed.
+- `cmod sessions start --title <title>` with no prompt inside a session opens an empty session that session owns, where it printed the usage and started nothing.
+
 ## [21.6.1] - 2026-12-16
 
 ### Fixed
