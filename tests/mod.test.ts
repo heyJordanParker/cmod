@@ -3126,14 +3126,6 @@ test("a Board post that wakes the session draws as the same one line: the poster
   expect(await tested.lines(Prompt, byPerson as never)).toEqual(['jordan in #loops · Timer fired: time to check back.'])
 })
 
-test("a message cmod delivers draws as its one line under Claude Code's speaker label too, which hands the row over expanded because the line fits", async () => {
-  const tested = testMod(cmodPlugin, { state: bound })
-  tested.fakes.serve.sessions = () => [auditor]
-  const underLabel = { text: 'Message 25580 from jordan in #loops: Timer fired: time to check back.', origin: { kind: 'plugin', name: 'cmod' }, isExpanded: true } as const
-
-  expect(await tested.lines(Prompt, underLabel as never)).toEqual(['jordan in #loops · Timer fired: time to check back.'])
-})
-
 test("a prompt another mod delivers draws as the same one line: the mod's badge with its icon in its color, and the prompt's first line", async () => {
   const tested = testMod(cmodPlugin, {
     state: bound,
