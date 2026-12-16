@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.4.1] - 2026-12-16
+
+### Fixed
+
+- An app view shows its page in the browser app, where 21.4.0 drew the browser's broken-page icon because the browser app's page did not allow its own `/apps` frames. The host page and the app's page may be framed only by the browser app.
+
 ## [21.4.0] - 2026-12-16
 
 ### Added
