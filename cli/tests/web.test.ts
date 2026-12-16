@@ -1205,24 +1205,22 @@ test.concurrent("the browser page draws a badge in the conversation's own text s
 
 const appHtml = '<!doctype html><html><head><title>Runs</title></head><body><p>Runs app</p></body></html>'
 
-const defaultPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+type ToolCalls = (session: string, call: { readonly name: string; readonly input: Record<string, unknown> }) => unknown
 
-const unescapedHtml = (html: string) => html.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)))
-
-async function withAppView(html: string, run: (given: { readonly base: string; readonly reads: string[]; readonly interfaces: ReturnType<typeof interfaceServer> }) => Promise<void>) {
+async function withAppView(html: string, run: (given: { readonly base: string; readonly reads: string[]; readonly interfaces: ReturnType<typeof interfaceServer> }) => Promise<void>, callTool: ToolCalls = () => Promise.reject(new Error('The test takes no tool call.')), readHtml: () => string = () => html) {
   const home = await temporaryHome()
   const before = process.env['CLAUDE_CONFIG_DIR']
   process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
   const reads: string[] = []
   const interfaces = interfaceServer({
     implementations: {
-      'cmod/Sessions': { sessions: () => [] },
+      'cmod/Sessions': { sessions: () => [], callTool: (session: string, call: { readonly name: string; readonly input: Record<string, unknown> }) => callTool(session, call) },
       'cmod/Providers': {},
       'cmod/UI': {
         views: () => [{ mod: 'proofviews', id: 'runs', title: 'Runs' }],
         pages: () => [],
         draw: () => ({ app: { uri: 'ui://proofviews/runs', fallback: 'Runs need the browser app.' } }),
-        readResource: (_session: string, uri: string) => (reads.push(uri), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: html }] }),
+        readResource: (_session: string, uri: string) => (reads.push(uri), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: readHtml() }] }),
         show: () => null,
       },
     },
@@ -1245,18 +1243,118 @@ async function withAppView(html: string, run: (given: { readonly base: string; r
   }
 }
 
-test('a view with an app reaches the browser app as an iframe with sandbox allow-scripts and no allow-same-origin, its resource\'s text as srcdoc with the default CSP first in its head', async () => {
+const appPath = '/apps/computer:proofviews/proofviews/runs'
+
+const documentHeaders = { 'sec-fetch-dest': 'iframe' }
+
+const toolCall = (name: string, args: Record<string, unknown> = {}, id: number | string = 1) => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+
+const callTools = (base: string, body: string, headers: Record<string, string> = { origin: base }) => fetch(`${base}${appPath}/tools/call`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
+
+test('GET /apps/<session>/<mod>/<view> answers a host page holding the app in a sandbox allow-scripts iframe on its document, which answers the resource with the default policy header, and neither carries a nonce of the browser app', async () => {
+  await withAppView(appHtml, async ({ base }) => {
+    const browserPage = await fetch(`${base}/`)
+    const browserNonce = /script-src 'nonce-([^']+)'/.exec(browserPage.headers.get('content-security-policy') ?? '')?.[1] ?? ''
+    const host = await fetch(`${base}${appPath}`)
+    const hostHtml = await host.text()
+    const hostPolicy = host.headers.get('content-security-policy') ?? ''
+    const hostNonce = /script-src 'nonce-([^']+)'/.exec(hostPolicy)?.[1] ?? ''
+    const document = await fetch(`${base}${appPath}/document`, { headers: documentHeaders })
+
+    expect(host.status).toBe(200)
+    expect(hostPolicy).toBe(`default-src 'none'; script-src 'nonce-${hostNonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'`)
+    expect(hostNonce).not.toBe('')
+    expect(hostNonce).not.toBe(browserNonce)
+    expect(hostHtml).toContain(`<iframe sandbox="allow-scripts" src="${appPath}/document"`)
+    expect(hostHtml).not.toContain('allow-same-origin')
+    expect(hostHtml).not.toContain('srcdoc')
+    expect(hostHtml).toContain(`<script nonce="${hostNonce}">`)
+    expect(hostHtml).not.toContain(browserNonce)
+    expect(document.status).toBe(200)
+    expect(document.headers.get('content-security-policy')).toBe("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:")
+    expect(await document.text()).toBe(appHtml)
+    expect((await fetch(`${base}${appPath}/document`)).status).toBe(403)
+    expect((await fetch(`${base}${appPath}/document`, { headers: { 'sec-fetch-dest': 'script' } })).status).toBe(403)
+  })
+})
+
+test("an app's tools/call reaches its mod's own tool in that session, and the result comes back as the JSON-RPC result", async () => {
+  const calls: unknown[] = []
+  await withAppView(
+    appHtml,
+    async ({ base }) => {
+      const browser = await browsed(base)
+      await browser.showing('<iframe')
+      const answer = await callTools(base, toolCall('approve', { item: 7 }, 'a1'))
+      browser.close()
+
+      expect(await answer.json()).toEqual({ jsonrpc: '2.0', id: 'a1', result: { content: [{ type: 'text', text: 'approved 7' }], isError: false } })
+      expect(calls).toEqual([['computer:proofviews', { name: 'mcp__proofviews__approve', input: { item: 7 } }]])
+    },
+    (session, call) => (calls.push([session, call]), { name: call.name, input: call.input, output: 'approved 7', isError: false }),
+  )
+})
+
+test("a tool that answers isError comes back to the app as a result with isError, as MCP's tools/call answers", async () => {
+  await withAppView(
+    appHtml,
+    async ({ base }) => {
+      const browser = await browsed(base)
+      await browser.showing('<iframe')
+      const answer = await callTools(base, toolCall('approve', { item: 8 }, 'a2'))
+      browser.close()
+
+      expect(await answer.json()).toEqual({ jsonrpc: '2.0', id: 'a2', result: { content: [{ type: 'text', text: 'item 8 is closed' }], isError: true } })
+    },
+    (_session, call) => ({ name: call.name, input: call.input, output: 'item 8 is closed', isError: true }),
+  )
+})
+
+test('a tools/call of a tool the session lacks answers a JSON-RPC error naming it', async () => {
+  await withAppView(
+    appHtml,
+    async ({ base }) => {
+      const browser = await browsed(base)
+      await browser.showing('<iframe')
+      const answer = await callTools(base, toolCall('nothing', {}, 2))
+      browser.close()
+      const body = (await answer.json()) as { readonly id: number; readonly error: { readonly code: number; readonly message: string }; readonly result?: unknown }
+
+      expect(body.id).toBe(2)
+      expect(body.result).toBeUndefined()
+      expect(body.error.message).toContain('mcp__proofviews__nothing')
+    },
+    (_session, call) => Promise.reject(new Error(`No such tool: ${call.name}`)),
+  )
+})
+
+test('a request to /apps from another Origin or Host is refused', async () => {
+  await withAppView(appHtml, async ({ base }) => {
+    const port = new URL(base).port
+
+    expect((await fetch(`${base}${appPath}`)).status).toBe(200)
+    expect((await fetch(`${base}${appPath}`, { headers: { host: 'evil.example' } })).status).toBe(421)
+    expect((await fetch(`${base}${appPath}`, { headers: { origin: 'http://evil.example' } })).status).toBe(403)
+    expect((await fetch(`${base}${appPath}/document`, { headers: { ...documentHeaders, host: 'evil.example' } })).status).toBe(421)
+    expect((await fetch(`${base}${appPath}/document`, { headers: { ...documentHeaders, origin: 'http://evil.example' } })).status).toBe(403)
+    expect((await callTools(base, toolCall('approve'), { origin: 'http://evil.example' })).status).toBe(403)
+    expect((await callTools(base, toolCall('approve'), {})).status).toBe(403)
+    expect((await callTools(base, toolCall('approve'), { origin: base, host: 'evil.example' })).status).toBe(421)
+    expect((await fetch(`${base}${appPath}`, { headers: { host: `localhost:${port}` } })).status).toBe(200)
+  })
+})
+
+test('the browser app shows an app view as an iframe on its /apps page', async () => {
   await withAppView(appHtml, async ({ base }) => {
     const browser = await browsed(base)
     const screen = await browser.showing('<iframe')
     browser.close()
 
     const iframe = /<iframe [^>]*>/.exec(screen.html)?.[0] ?? ''
-    expect(iframe).toContain('sandbox="allow-scripts"')
-    expect(iframe).not.toContain('allow-same-origin')
+    expect(iframe).toContain(`src="${appPath}"`)
     expect(iframe).toContain('style="width:100%;border:0;height:100%"')
-    const srcdoc = unescapedHtml(/srcdoc="([^"]*)"/.exec(iframe)?.[1] ?? '')
-    expect(srcdoc).toBe(appHtml.replace('<head>', `<head>${defaultPolicy}`))
+    expect(iframe).not.toContain('srcdoc')
+    expect(iframe).not.toContain('sandbox')
   })
 })
 
@@ -1279,12 +1377,47 @@ test('a Client reads an app\'s resource once across ten redraws, and again after
   })
 })
 
-test("a page's nonce on the stream reaches each script of an app, because the app's srcdoc inherits the page's script-src", async () => {
-  await withAppView('<!doctype html><html><head></head><body><script>1</script></body></html>', async ({ base }) => {
-    const browser = await browsed(base, undefined, { nonce: 'nonce1234abcd' })
-    const screen = await browser.showing('<iframe')
-    browser.close()
+const reportingApp = (text: string) =>
+  `<!doctype html><html><head></head><body><p>${text}</p><script>
+const call = (name, args) => parent.postMessage({ jsonrpc: '2.0', id: name, method: 'tools/call', params: { name, arguments: args } }, '*')
+addEventListener('message', (event) => { if (event.data.method === 'ui/notifications/resources/updated') call('updated', { uri: event.data.params.uri }) })
+call('loaded', { text: document.querySelector('p').textContent })
+</script></body></html>`
 
-    expect(unescapedHtml(/srcdoc="([^"]*)"/.exec(screen.html)?.[1] ?? '')).toContain('<script nonce="nonce1234abcd">1</script>')
-  })
-})
+const browserCommand = async (...args: string[]) => {
+  const run = Bun.spawn(['/Users/jordan/.bun/bin/agent-browser', '--session', 'web-test-host', ...args], { stdout: 'pipe', stderr: 'pipe' })
+  const [out, code] = await Promise.all([new Response(run.stdout).text(), run.exited])
+  if (code !== 0) throw new Error(`agent-browser ${args.join(' ')} failed: ${out}`)
+}
+
+test('after its resource changed, the host page sends ui/notifications/resources/updated and draws the new text', async () => {
+  const calls: { readonly name: string; readonly input: Record<string, unknown> }[] = []
+  let current = reportingApp('first text')
+  await withAppView(
+    '',
+    async ({ base, interfaces }) => {
+      const browser = await browsed(base)
+      await browser.showing('<iframe')
+      const sawCall = async (name: string, text?: string) => {
+        for (let waited = 0; waited < 15_000; waited += 50) {
+          if (calls.some((call) => call.name === `mcp__proofviews__${name}` && (text === undefined || call.input['text'] === text))) return
+          await Bun.sleep(50)
+        }
+        throw new Error(`The app never called ${name} ${text ?? ''}: ${JSON.stringify(calls)}`)
+      }
+      try {
+        await browserCommand('open', `${base}${appPath}`)
+        await sawCall('loaded', 'first text')
+        current = reportingApp('second text')
+        interfaces.emit('cmod/UI', 'Change', { session: 'computer:proofviews', part: 'resources', uri: 'ui://proofviews/runs' }, ['computer:proofviews'])
+        await sawCall('updated')
+        await sawCall('loaded', 'second text')
+      } finally {
+        browser.close()
+        await browserCommand('close')
+      }
+    },
+    (_session, call) => (calls.push(call), { name: call.name, input: call.input, output: 'ok', isError: false }),
+    () => current,
+  )
+}, 60_000)
