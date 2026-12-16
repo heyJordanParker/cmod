@@ -640,7 +640,7 @@ export function testMod<State extends object, Declared extends Options = Options
     await fake.settle()
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)
     const called = input as Args<'cmod.call'> & { readonly caller?: string }
-    if (event === 'cmod.call' && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventResult<N>
+    if (event === 'cmod.call' && called.method === interfaceMethods.provided && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventResult<N>
     return answer
   }
 

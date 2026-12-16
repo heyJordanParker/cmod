@@ -165,6 +165,8 @@ const platform = provide('demo/Platform', { machines: async (region) => listMach
 platform.tell('MachineChange', { name: 'eu-1' })
 ```
 
+Claude Code copies each answer it passes to another mod, so a method answers plain data. A `mod.state` value goes as its plain copy, and an answer holding a function or a symbol rejects the caller with `<interface>.<method> returned a value Claude Code cannot pass between plugins: <field> is a function.` `testMod`'s `fire` of another mod's call to a provided method copies the answer the same way.
+
 From a program that a `program` job with `singleInstance` or `isService` runs ([jobs.md](jobs.md#program)), `provide` answers the methods and tells the events for the whole computer, through the program's connection to `cmod serve`, which `connect()` opens:
 
 ```ts

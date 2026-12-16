@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.5.2] - 2026-12-16
+
+### Fixed
+
+- A provider method that returns a `mod.state` value answers another mod with its plain copy, where Claude Code refused the answer and the caller saw `<mod> did not answer in time`.
+- A provider method whose answer holds a function or a symbol, or that throws, rejects the caller with its own message, naming the field Claude Code cannot pass.
+- `testMod`'s `fire` of another mod's call to a provided method copies the answer as Claude Code does, so a test fails where the live call would.
+
 ## [21.5.1] - 2026-12-16
 
 ### Fixed

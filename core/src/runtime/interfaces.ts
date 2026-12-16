@@ -2959,6 +2959,13 @@ export type Providers = {
   cancel(replyTo: string): void
 }
 
+function passable(method: string, value: unknown, path: string): unknown {
+  if (typeof value === 'function' || typeof value === 'symbol') throw new Error(`${method} returned a value Claude Code cannot pass between plugins: ${path === '' ? 'the answer' : path} is a ${typeof value}.`)
+  if (Array.isArray(value)) return value.map((item, index) => passable(method, item, `${path}[${index}]`))
+  if (typeof value !== 'object' || value === null || Object.getPrototypeOf(value) !== Object.prototype) return value
+  return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
+}
+
 export function createProviders({ name, call, changed, after, report }: { readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
@@ -2967,7 +2974,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
   const run = async ({ interface: named, method, args }: ProvidedCall) => {
     const runs = provided.get(named)?.[method] as ((...each: readonly unknown[]) => unknown) | undefined
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
-    return (await runs(...args)) ?? null
+    return passable(`${named}.${method}`, (await runs(...args)) ?? null, '')
   }
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {

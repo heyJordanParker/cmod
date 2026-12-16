@@ -1331,7 +1331,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       return { value: null }
     }
     const forProvider = call.caller === undefined ? undefined : provided.answer(e.method, e.input ?? {}, call.caller, next.signal)
-    if (forProvider !== undefined) return { value: await forProvider }
+    if (forProvider !== undefined) return forProvider.then((value) => ({ value }), (error: unknown) => ({ deny: messageOf(error) }))
     const ask = beforeAskOf(call)
     if (ask?.replyTo !== undefined) {
       void replyToAsk(ask, ask.replyTo)
