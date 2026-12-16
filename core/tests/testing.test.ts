@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { BelowPrompt, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
+import { BelowPrompt, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
 import type { Claude } from '../src/runtime/claude.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -1097,4 +1097,12 @@ test('a view open a fake leaves alone shows the view, as before', async () => {
   await tested.settle()
 
   expect(tested.shown.view.id).toBe('inbox')
+})
+
+test("the test kit draws a command's reply as Claude Code does, after the plugin's name", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(slashCommand({ name: 'hello', description: 'Say hello', reply: () => 'Hi' })) }))
+
+  await tested.type('/hello')
+
+  expect(await tested.lines(CommandOutput, { command: 'hello', args: '', text: 'Hi', isErrored: false })).toContain('  text: "demo: Hi"')
 })

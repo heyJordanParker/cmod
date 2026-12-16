@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
-import { CommandOutput, defineMod } from '../../src/mod.js'
+import { AbovePrompt, CommandOutput, defineMod } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf, storeOf } from '../../src/testing/claude-code.js'
-import { Text } from '../../src/ui/elements.js'
+import { Markdown, Text } from '../../src/ui/elements.js'
+import { List } from '../../src/ui/markdown.js'
 
 const progress = (immediate?: true) =>
   defineMod({
@@ -56,4 +57,34 @@ test('an immediate command answered while no turn runs draws only its row', asyn
   await tested.type('/progress')
 
   expect(tested.shown.toasts.map(({ message }) => message)).not.toContain('/progress')
+})
+
+test("a command's element reply draws over its row whatever Claude Code puts before the reply's text, one plugin's name, several, or none", async () => {
+  const tested = testMod(progress())
+  await tested.type('/progress')
+  const unanswered = { unanswered: true }
+
+  const drawn = await Promise.all(['inbox: Tests: 3 of 5', 'inbox, cmod: Tests: 3 of 5', 'Tests: 3 of 5'].map((text) => claudeCodeOf(tested).fire('ui.render', { surface: 'terminal', component: 'CommandOutput', requestId: text, props: { ...row, text } } as never, unanswered)))
+
+  expect(drawn.map((each) => JSON.stringify(each).includes('Tests ▓▓▓░░ 3 of 5'))).toEqual([true, true, true])
+})
+
+test('a Markdown element in a command\'s element reply draws through the markdown styles, in its row and in the toast while a turn runs', async () => {
+  const checklist = defineMod({
+    name: 'inbox',
+    setup(mod) {
+      mod.styles.add({ kind: List, render: (_mod, { source }) => Text({ children: `☑ ${source.slice(2)}` }) })
+      mod.use(slashCommand({ name: 'progress', description: "Show this session's progress", immediate: true, reply: () => ({ text: 'tests pass', element: Markdown({ text: '- tests pass' }) }) }))
+    },
+  })
+  const tested = testMod(checklist)
+  await tested.start()
+  await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Run the tests' })
+
+  await tested.type('/progress')
+  const toast = await tested.lines(AbovePrompt)
+  const drawnRow = await tested.lines(CommandOutput, { ...row, text: 'tests pass' })
+
+  expect(toast.some((line) => line.includes('☑ tests pass'))).toBe(true)
+  expect(drawnRow).toEqual(['☑ tests pass'])
 })
