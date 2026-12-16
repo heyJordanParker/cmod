@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.5.1] - 2026-12-16
+
+### Fixed
+
+- The cmod plugin steps aside from reply styling for a cmod-claude-code run from its checkout with `--plugin-dir` too, once that mod starts.
+
 ## [21.5.0] - 2026-12-16
 
 ### Added
