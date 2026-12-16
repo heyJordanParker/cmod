@@ -97,6 +97,29 @@ test.concurrent('an update of an idle session cmod opened reopens it at once on 
   expect(args.slice(0, 6)).toEqual(['--resume', 'worker', '--model', 'sonnet', '--effort', 'medium'])
 })
 
+test.concurrent("an update of an idle session's agent type reopens it at once on the same conversation as that agent", async () => {
+  const { home, current, resumed } = await worker('idle', { isOwned: true })
+
+  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const args = await resumed()
+
+  expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect(current.signalCode).toBe('SIGTERM')
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+})
+
+test.concurrent("an update of an ended session's agent type writes it, and the next message resumes it as that agent though it launched as another", async () => {
+  const { home, resumed } = await worker('ended', { isOwned: false })
+  await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
+
+  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
+  const args = await resumed()
+
+  expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+})
+
 test.concurrent('an update of a session cmod opened in the middle of a turn reopens it with the new model once the turn ends, though the turn wrote rows on the old model after the update', async () => {
   const { home, current, resumed } = await worker('busy', { isOwned: true })
 
