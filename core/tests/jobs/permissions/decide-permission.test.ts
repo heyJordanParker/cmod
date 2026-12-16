@@ -305,6 +305,13 @@ describe('patterns that leave calls out', () => {
     expect(await decide({ ask: [{ command: ['*', '!ls'] }] }, bash('rm a'))).toEqual({ decision: 'ask' })
   })
 
+  test("a command rule sees git's -c settings, so it can refuse a commit that turns its hooks off, and a git commit rule still matches it", async () => {
+    const rules: PermissionRules<TestMod> = { deny: [{ command: 'git -c core.hooksPath=/dev/null commit', reason: 'Hooks stay on.' }] }
+    expect(await decide(rules, bash('git -c core.hooksPath=/dev/null commit -m x'))).toEqual({ decision: 'deny', reason: 'Hooks stay on.' })
+    expect(await decide(rules, bash('git commit -m x'))).toBeUndefined()
+    expect(await decide({ ask: [{ command: 'git commit' }] }, bash('git -c core.hooksPath=/dev/null commit -m x'))).toEqual({ decision: 'ask' })
+  })
+
   test('a ! pattern leaves URLs, subagents, and tools out', async () => {
     expect(await decide({ deny: [{ fetch: ['https://**', '!https://docs.example.com/**'] }] }, { tool: 'WebFetch', input: { url: 'https://docs.example.com/a', prompt: 'x' } })).toBeUndefined()
     expect(await decide({ deny: [{ subagent: ['*', '!explorer'] }] }, { tool: 'Agent', input: { prompt: 'x', description: 'x', subagent_type: 'explorer' } })).toBeUndefined()

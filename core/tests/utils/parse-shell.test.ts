@@ -300,9 +300,12 @@ describe('flags', () => {
     expect(parseShell('git -c alias.st=status st').isFullyParsed).toBe(true)
   })
 
-  test('git global options are dropped, and -C sets the working folder', () => {
+  test("git's -c and --config-env settings stay in argv as git takes them, its other global options are dropped, and -C sets the working folder", () => {
     expect(parseShell('git -C ../repo -c user.name=x --no-pager push --force').commands).toEqual([
-      { argv: ['git', 'push', '--force'], folder: '../repo' },
+      { argv: ['git', '-c', 'user.name=x', 'push', '--force'], folder: '../repo' },
+    ])
+    expect(parseShell('git -c core.hooksPath=/dev/null --config-env=core.editor=EDITOR commit -m x').commands).toEqual([
+      { argv: ['git', '-c', 'core.hooksPath=/dev/null', '--config-env=core.editor=EDITOR', 'commit', '-m', 'x'], folder: '.' },
     ])
   })
 })
