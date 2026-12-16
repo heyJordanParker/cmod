@@ -1,4 +1,4 @@
-import { MailId, type SessionId } from '../ids.js'
+import { MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
@@ -59,10 +59,18 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
+  const agentSessions: { readonly session: SessionId; agent: string }[] = []
+  const agentOf = (session: SessionId): string => {
+    const known = agentSessions.find((each) => each.session === session)
+    if (known !== undefined) return known.agent
+    const agent = mintAgentId()
+    agentSessions.unshift({ session, agent })
+    return agent
+  }
   const sessions = new Map<SessionId, KeptSession>()
   const claims = new Map<SessionId, KeptClaim>()
   const change =(id: number, fields: Partial<Mail>) => {
@@ -92,6 +100,15 @@ export function memoryMail(): Mailbox {
     return true
   }
   return {
+    agentOf,
+    joinAgent: (session, previous) => {
+      const agent = agentOf(previous)
+      const index = agentSessions.findIndex((each) => each.session === session)
+      if (index !== -1) agentSessions.splice(index, 1)
+      agentSessions.unshift({ session, agent })
+      return agent
+    },
+    agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
@@ -327,6 +344,9 @@ export function fakeServe(
       keptSessions: (...args) => answer('keptSessions')(...args),
       keepClaim: (...args) => answer('keepClaim')(...args),
       claims: (...args) => answer('claims')(...args),
+      agentOf: (...args) => answer('agentOf')(...args),
+      joinAgent: (...args) => answer('joinAgent')(...args),
+      agentSessions: (...args) => answer('agentSessions')(...args),
     },
   })
   const serve: FakeServe = {

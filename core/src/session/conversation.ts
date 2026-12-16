@@ -14,6 +14,7 @@ import { SessionId, type HarnessId, type SubagentId } from '../ids.js'
 
 export type SessionData = {
   readonly id: SessionId
+  readonly agent?: string
   readonly title: string
   readonly color?: string
   readonly project: string

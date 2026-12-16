@@ -108,3 +108,12 @@ export const unsavedMail = 0 as MailId
 export function agentOf(value: string | undefined): AgentId | undefined {
   return value === undefined ? undefined : AgentId.parse(value)
 }
+
+const agentAlphabet = 'abcdefghijklmnopqrstuvwxyz234567'
+
+export const agentIdPattern = /^ag_[a-z2-7]{12}$/
+
+export function mintAgentId(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(12))
+  return `ag_${[...bytes].map((byte) => agentAlphabet[byte % 32]).join('')}`
+}

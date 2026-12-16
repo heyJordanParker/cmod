@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.7.0] - 2026-12-16
+
+### Added
+
+- Every session has an agent id, `Session.agent`, that outlives its session id: `/clear`, a resume, and a restart keep it, and a fork gets a new one. `sessions.session`, every `cmod sessions` command, and a Board `wake` label take an agent id and reach the agent's newest running session.
+
+### Fixed
+
+- A Board post a session makes in a thread whose `wake` names another session of the same agent, such as the session before a `/clear`, no longer wakes that agent with its own words.
+
 ## [21.6.2] - 2026-12-16
 
 ### Fixed

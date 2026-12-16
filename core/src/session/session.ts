@@ -292,6 +292,7 @@ export type ToolCallArgs = {
 
 type SessionCore = Pick<RecordPart, 'search'> & {
   readonly id: SessionId
+  readonly agent?: string
   readonly title: string
   readonly color?: string
   readonly project: string

@@ -19,7 +19,7 @@ import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
-import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
+import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, isWhole, onlyStarting, startingHere, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
@@ -395,6 +395,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const ask = <Value>(method: string, input: object) => script.answer(method, input) as Promise<Value>
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
   const resolved = async (given: string): Promise<SessionId> => {
+    if (agentIdPattern.test(given)) return (await ask<SessionData>(conversationMethods.session, { session: given })).id
     if (isWhole(given)) return SessionId.parse(given)
     const [here, ...others] = transcriptSessions().filter((id) => id.startsWith(given))
     if (here !== undefined && others.length === 0) return here

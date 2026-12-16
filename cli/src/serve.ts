@@ -7,7 +7,7 @@ import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, i
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
-import { DeviceId, HarnessId, MailId, MessageId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
+import { DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { boardInterface, filesInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -332,8 +332,12 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     sessions: {
       titleOf,
       folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
+      agentOf: (session) => routing.agentOf(SessionId.parse(session)),
       wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from: { session: SessionId.parse(from.session), title: from.title } }) }),
-      holds: async (session) => runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), '')),
+      holds: async (given) => {
+        const session = routing.resolvedSession(SessionId.parse(given))
+        return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))
+      },
       forbids: async (session, last) => ((await mail.computer.queued(SessionId.parse(session))).some((each) => each.text.includes(`"id":${JSON.stringify(last)}`)) ? 'its last send still waits for the session' : null),
     },
     peers: () => boardPeers(),
@@ -1229,6 +1233,11 @@ pragma user_version = 17;`
 const mailRoots = `alter table repositories add column root text;
 pragma user_version = 19;`
 
+const mailDurableAgents = `create table agents (id text primary key, createdAt text not null, forkedFrom text);
+create table agent_sessions (session text primary key, agent text not null, at text not null);
+create index agent_sessions_by_agent on agent_sessions (agent, at);
+pragma user_version = 20;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1284,7 +1293,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1313,6 +1322,25 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 16) db.transaction(() => db.exec(mailDiscards))()
   if (version() === 17) db.transaction(() => db.exec(mailRepositories))()
   if (version() === 18) db.transaction(() => db.exec(mailRoots))()
+  if (version() === 19) db.transaction(() => db.exec(mailDurableAgents))()
+  const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
+    db.transaction(() => {
+      const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
+      if (known !== null) return known.agent
+      const source = forkedFrom === undefined ? null : db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(forkedFrom)
+      const agent = mintAgentId()
+      const at = new Date().toISOString()
+      db.query('insert into agents (id, createdAt, forkedFrom) values (?, ?, ?)').run(agent, at, source?.agent ?? null)
+      db.query('insert into agent_sessions (session, agent, at) values (?, ?, ?)').run(session, agent, at)
+      return agent
+    })()
+  const joinAgent = (session: SessionId, previous: SessionId): string =>
+    db.transaction(() => {
+      const agent = agentOf(previous)
+      db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3').run(session, agent, new Date().toISOString())
+      return agent
+    })()
+  const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1366,6 +1394,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   }
   return {
     computer: {
+      agentOf,
+      joinAgent,
+      agentSessions,
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
       keepTask: async (task) =>

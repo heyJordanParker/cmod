@@ -635,12 +635,13 @@ export function serveConversations({
       })().catch((error: unknown) => report('branch', `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)),
     )
   }
+  let lineage: { readonly replaces?: SessionId; readonly forkedFrom?: SessionId } = {}
   const registerSession = async (client: RpcClient) => {
     if (session === '') return
     const id = session
     const pid = await processId()
     const isHeadless = !(await claude.session.isInteractive())
-    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
     readRepository(await claude.session.cwd())
   }
@@ -1007,6 +1008,7 @@ export function serveConversations({
     if (id === session) return
     const previous = session
     session = id
+    lineage = previous === '' ? {} : source === 'clear' ? { replaces: previous } : source === 'fork' ? { forkedFrom: previous } : {}
     live = []
     liveIds.clear()
     waitingRows.clear()

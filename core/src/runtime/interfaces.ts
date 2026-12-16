@@ -1,5 +1,5 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf, type ChosenSettings } from '../records.js'
-import { DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
+import { agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -629,6 +629,9 @@ export type SessionComputer = {
   olderProcess(session: SessionId, pid: number): number | undefined
   starter(pid: number): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
+  agentOf(session: SessionId, forkedFrom?: SessionId): string
+  joinAgent(session: SessionId, previous: SessionId): string
+  agentSessions(agent: string): readonly SessionId[]
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
@@ -695,6 +698,8 @@ export type SessionRouting = {
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
   askSession(name: string, event: string, payload: unknown, session: SessionId, after: Claude['clock']['after']): Promise<unknown[]>
+  resolvedSession(id: SessionId): SessionId
+  agentOf(id: SessionId): string
   changeWork(): { readonly calls: number; readonly ms: number }
   callWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
@@ -901,7 +906,16 @@ export function routeSessions({
 
   const callerOf = (context: SessionContext) => (typeof context['caller'] === 'string' ? context['caller'] : undefined)
 
-  const call = async (session: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
+  const resolvedSession = (id: SessionId): SessionId => {
+    if (!agentIdPattern.test(id)) return id
+    const sessions = computer.agentSessions(id)
+    const instance = sessions.find((each) => registrationOf(each) !== undefined) ?? sessions[0]
+    if (instance === undefined) throw new RpcError(rpcCodes.notHeld, `No agent ${id} on this computer.`)
+    return instance
+  }
+
+  const call = async (asked: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
+    const session = resolvedSession(asked)
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
       await computer.visit(session, typeof input === 'string' ? input : new Date(now()).toISOString(), registeredSession)
@@ -1160,7 +1174,7 @@ export function routeSessions({
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
-  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus(data, registrationOf(data.id), await waitingParents(data.id)), await keptRows(data.id)))
+  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus({ ...data, agent: computer.agentOf(data.id, data.forkedFrom) }, registrationOf(data.id), await waitingParents(data.id)), await keptRows(data.id)))
 
   const acknowledge = async (child: SessionId, reader: string) => {
     const [task] = await computer.tasks({ child })
@@ -1842,7 +1856,8 @@ export function routeSessions({
 
   const implementation: Implementation = {
     sessions: listSessions,
-    session: async (session: SessionId) => {
+    session: async (asked: SessionId) => {
+      const session = resolvedSession(asked)
       const found = await computer.session(session, registeredSession, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       return viewOf(found)
@@ -2054,9 +2069,11 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.register || method === registerBefore12) {
-        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid } = params as RegisteredSession
+        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid, replaces, forkedFrom } = params as RegisteredSession & { readonly replaces?: SessionId; readonly forkedFrom?: SessionId }
         const olderProcess = pid === undefined ? undefined : computer.olderProcess(session, pid)
         if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
+        if (replaces !== undefined && replaces !== session) computer.joinAgent(session, replaces)
+        else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
         registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
@@ -2192,6 +2209,8 @@ export function routeSessions({
     restore,
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
+    resolvedSession,
+    agentOf: (id) => (agentIdPattern.test(id) ? id : computer.agentOf(id)),
     askSession: (name, event, payload, session, timers) =>
       askListeners(
         {

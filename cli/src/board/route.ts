@@ -22,6 +22,7 @@ export type BoardSessions = {
   readonly wake: (wake: Wake) => Promise<unknown>
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
+  readonly agentOf?: (session: string) => string
 }
 
 export type BoardOptions = {
@@ -133,7 +134,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (log === undefined) return
     const key = holderKey(holder)
     await inbox.heard(log, entries).catch(report)
-    for (const wake of wakesOf(log, entries, authorOf, (entry) => cursorText({ [key]: entry.seq }))) void sessions.wake(wake).catch(report)
+    for (const wake of wakesOf(log, entries, authorOf, (entry) => cursorText({ [key]: entry.seq }), sessions.agentOf ?? ((session) => session))) void sessions.wake(wake).catch(report)
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = log.messages.get(entry.payload.id)
