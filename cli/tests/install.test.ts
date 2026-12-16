@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, watch } from 'node:fs'
-import { readFile, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -457,7 +457,6 @@ test('one cmod serve updates a plugin two marketplaces hold at different version
   const home = await marketplaceHome({})
   const copy = (id: string, version: string) => JSON.stringify({ id, version, scope: 'user', enabled: true, installPath: join(home, id) })
   await writeFiles(home, {
-    '.claude/plugins/installed_plugins.json': '{}',
     'plain@market/.claude-plugin/plugin.json': JSON.stringify({ name: 'plain', version: '0.1.0' }),
     'plain@other/.claude-plugin/plugin.json': JSON.stringify({ name: 'plain', version: '0.2.0' }),
     'available/plain@market': copy('plain@market', '0.1.0'),
@@ -465,8 +464,10 @@ test('one cmod serve updates a plugin two marketplaces hold at different version
     'available/plain@other': copy('plain@other', '0.2.0'),
     'installed/plain@other': copy('plain@other', '0.2.0'),
   })
+  await mkdir(join(home, '.claude/plugins'), { recursive: true })
   const serve = await servedChanges(home)
   const offChanged = await serve.listen('cmod/Store', { part: 'pluginsOff' })
+  await writeFiles(home, { '.claude/plugins/installed_plugins.json': '{}' })
 
   expect(await offChanged()).toEqual({ part: 'pluginsOff' })
   expect((await claudeCalls(home)).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update plain@market --json', 'plugin update plain@other --json'])
