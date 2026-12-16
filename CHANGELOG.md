@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.5.0] - 2026-12-16
+
+### Added
+
+- While cmod-claude-code is loaded in a session, the cmod plugin draws none of its reply styles, sender badges, or agent badge there and passes every block on to it, and draws them again once a reload leaves cmod-claude-code off, so /plugin swaps between the two.
+
 ## [21.4.1] - 2026-12-16
 
 ### Fixed
