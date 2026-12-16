@@ -201,6 +201,7 @@ export const cmodPlugin = defineMod({
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error: unknown) => report({ id: 'serve', message: 'cmod serve did not start, so this session reaches no other session', error })))
     const web = webUi(mod, server)
     const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown), web.openInBrowser)
+    engineOf(mod).parts?.browse(web.browserUrl)
     mod.hotkeys.sidebar.onPress(() => shown.toggle())
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())
