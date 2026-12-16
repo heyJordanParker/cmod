@@ -2,7 +2,7 @@ import type { Args, ElementTable, Frozen, MarkdownProps, PaneOpenArgs, RenderEle
 import type { Mod, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
-import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
+import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
 import type { Block, MarkdownPiece, MarkdownReader } from '../ui/markdown.js'
 import { checkPane, checkPart, sizeKeys, type OpenOptions, type Pane, type PaneInit, type ScrollOptions, type ScrollTarget, type View, type ViewInit } from '../ui/panes.js'
 import { componentOf, nameOf, type Kind, type Style, type StyledAt, type StyleInit } from '../ui/styles.js'
@@ -36,12 +36,17 @@ export type PageDeclaration = { readonly id: string; readonly title: string }
 
 export type PartDeclaration = PageDeclaration & { readonly place?: ViewPlace }
 
-export type PartList = { readonly widgets: readonly WidgetDeclaration[]; readonly pages: readonly PartDeclaration[]; readonly provides?: readonly string[] }
+export type DrawnRow = 'prompt' | 'notice' | 'commandOutput'
+
+const drawnRows: readonly string[] = ['prompt', 'notice', 'commandOutput']
+
+export type PartList = { readonly widgets: readonly WidgetDeclaration[]; readonly pages: readonly PartDeclaration[]; readonly provides?: readonly string[]; readonly rows?: readonly DrawnRow[] }
 
 export type PartDraw =
   | { readonly widget: string; readonly area: Area; readonly columns: number; readonly surface: Surface; readonly turn?: Turn }
   | { readonly page: string; readonly params: unknown; readonly columns: number; readonly isFocused: boolean; readonly surface: Surface }
   | ({ readonly markdown: string } & StyledAt)
+  | ({ readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt)
 
 export type BorrowedMarkdown = (mod: string, cached: string, input: { readonly markdown: string } & StyledAt, scope: string) => RenderElement | undefined
 
@@ -232,6 +237,8 @@ export type UiArea<State extends object> = {
   answer(method: string, input: unknown, caller: string): Promise<{ readonly value: unknown }> | undefined
   markdownIn(table: ElementTable, at: StyledAt): ((props: MarkdownProps) => RenderElement) | undefined
   markdownDrawing(text: string, at: StyledAt): RenderElement
+  rowDrawing(input: { readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt): Promise<(() => RenderElement | undefined) | undefined>
+  keepReplies(held: (text: string) => Promise<unknown>): void
   restyled(stylers: readonly string[]): void
   relisted(): Promise<void>
   started(): void
@@ -265,6 +272,8 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const styleReads = new Set<string>()
   const paneReads = new Set<string>()
   const markdownRenders = new Map<string, MarkdownRender>()
+  const rowRenders = new Map<string, (props: object) => RenderElement>()
+  const heldReplies = new Set<(text: string) => Promise<unknown>>()
   let read: MarkdownReader | undefined
   let stylers: readonly string[] = []
   let stylersSeen = 0
@@ -290,10 +299,12 @@ export function createUi<State extends object>({ name, claude, router, report, a
 
   const partList = (): PartList => {
     const provides = [...provided(), ...(markdownRenders.size > 0 ? [styleInterface] : [])]
+    const rows = [...new Set([...rowRenders.keys(), ...(heldReplies.size > 0 ? ['commandOutput'] : [])])] as DrawnRow[]
     return {
       widgets: [...widgets.values()].map(({ id, title, areas: listed, place }) => ({ id, title, areas: listed, ...(place === undefined ? {} : { place }) })),
       pages: [...parts.values()].map(({ init: { id, title }, place }) => ({ id, title, ...(place === undefined ? {} : { place }) })),
       ...(provides.length === 0 ? {} : { provides }),
+      ...(rows.length === 0 ? {} : { rows }),
     }
   }
 
@@ -330,7 +341,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
     return false
   }
 
-  const changedParts = () => [...latestDraws].filter(([key, inputs]) => key !== 'markdown' && isDrawingChanged(key, inputs)).map(([key]) => key.slice(key.indexOf(':') + 1))
+  const changedParts = () => [...latestDraws].filter(([key, inputs]) => key !== 'markdown' && !key.startsWith('row:') && isDrawingChanged(key, inputs)).map(([key]) => key.slice(key.indexOf(':') + 1))
 
   const withChangedParts = ({ redraw, ...update }: PartsUpdate): PartsUpdate => {
     if (redraw !== true) return update
@@ -730,6 +741,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
     const stop = (subscription?: Subscription) => () => {
       subscription?.remove()
       if (markdown !== undefined && markdownRenders.delete(markdown.markdown)) void send({ parts: partList() })
+      if (typeof kind === 'string' && drawnRows.includes(kind) && rowRenders.delete(kind)) void send({ parts: partList() })
       styles.delete(feature)
       claude.ui.invalidate('ui.render')
     }
@@ -740,6 +752,10 @@ export function createUi<State extends object>({ name, claude, router, report, a
       return { kind, remove: stop() }
     }
     const log = logOnce(`${nameOf(kind)} style`)
+    if (typeof kind === 'string' && drawnRows.includes(kind)) {
+      rowRenders.set(kind, Component)
+      void send({ parts: partList() })
+    }
     const drawing = router.add('ui.render', async (e, next) => {
       if (e.component !== component) return next(e)
       const table = claude.ui.resolve(e)
@@ -795,7 +811,23 @@ export function createUi<State extends object>({ name, claude, router, report, a
     return { draw: number, tree }
   }
 
-  const draw = (input: PartDraw): DrawnPart | null => {
+  const rowDrawing = async ({ row, props, surface, columns }: { readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt): Promise<(() => RenderElement | undefined) | undefined> => {
+    if (row === 'commandOutput' && typeof props['text'] === 'string') {
+      for (const held of heldReplies) {
+        const data = await held(props['text'])
+        if (data !== undefined) return () => elementOf(data, `${name}/command:`, () => undefined) as RenderElement
+      }
+    }
+    const Component = rowRenders.get(row)
+    return Component === undefined ? undefined : () => Component({ ...props, surface, columns, id: '', Default: () => undefined })
+  }
+
+  const drawRow = async (input: Extract<PartDraw, { readonly row: DrawnRow }>): Promise<DrawnPart | null> => {
+    const render = await rowDrawing(input)
+    return render === undefined ? null : drawPart(`row:${input.row}`, `${input.row} style`, input, render)
+  }
+
+  const draw = (input: Exclude<PartDraw, { readonly row: DrawnRow }>): DrawnPart | null => {
     if ('markdown' in input) return drawPart('markdown', 'markdown style', input, () => markdownDrawing(input.markdown, { surface: input.surface, columns: input.columns }))
     if ('page' in input) {
       const { page, ...props } = input
@@ -861,7 +893,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
       const isMarkdown = method === partMethods.draw && isObject(input) && typeof input['markdown'] === 'string'
       if (caller !== cmodPluginName && !isMarkdown && method !== partMethods.press) return undefined
       if (method === partMethods.list) return Promise.resolve({ value: partList() })
-      if (method === partMethods.draw) return Promise.resolve().then(() => ({ value: draw(input as PartDraw) }))
+      if (method === partMethods.draw) {
+        const asked = input as PartDraw
+        if ('row' in asked) return drawRow(asked).then((value) => ({ value }))
+        return Promise.resolve().then(() => ({ value: draw(asked) }))
+      }
       if (method === partMethods.press) return press(input as PartPress, caller).then((value) => ({ value }))
       if (method === partMethods.shown) {
         shownParts = input as ShownParts
@@ -875,6 +911,11 @@ export function createUi<State extends object>({ name, claude, router, report, a
     },
     markdownIn,
     markdownDrawing,
+    rowDrawing,
+    keepReplies(held) {
+      heldReplies.add(held)
+      void send({ parts: partList() })
+    },
     restyled: (stylers) => hear(stylers, true),
     told: async () => {
       if (queued === undefined) return

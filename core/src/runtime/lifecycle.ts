@@ -83,6 +83,7 @@ export type ServeCmodPlugin = (served: {
   readonly parts: DrawnParts
   readonly markdownIn: UiArea<object>['markdownIn']
   readonly markdownDrawing?: UiArea<object>['markdownDrawing']
+  readonly rowDrawing?: UiArea<object>['rowDrawing']
   readonly tellStylers: UiArea<object>['restyled']
   readonly replies?: Replies
   readonly redrawParts?: (redrawn: PartsRedrawn) => Promise<void>
@@ -1262,7 +1263,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       tellRefusedPress(to, error)
     })
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => (servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input)) })
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, tellStylers: area.restyled })
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled })
   const conversations = served?.conversations
   const widgets = served?.widgets
   servedParts = served?.parts
@@ -1365,6 +1366,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     hasPermissionCheck: () => runtime.permissionRoutes() !== undefined,
     answerInput: area.answerInput,
     markdownIn: area.markdownIn,
+    keepReplies: area.keepReplies,
     spawnCmod: (args, env) => spawnCmod(claude, args, session, env),
     isInstalledCopy: runtime.isInstalledCopy,
     watches,

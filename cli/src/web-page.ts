@@ -19,7 +19,9 @@ export type UiUnit = { readonly mod: string; readonly id: string; readonly title
 
 export type UnitTab = { readonly key: string; readonly label: string; readonly isClosable: boolean }
 
-export type FeedItem = { readonly id: string; readonly kind: 'prompt' | 'reply' | 'tool'; readonly text: string; readonly drawing?: ElementData }
+export type FeedItem =
+  | { readonly id: string; readonly kind: 'prompt' | 'reply' | 'tool' | 'row'; readonly text: string; readonly drawing?: ElementData; readonly isError?: true }
+  | { readonly id: string; readonly kind: 'fold'; readonly text: string; readonly onPress: HandlerData; readonly items: readonly FeedItem[] }
 
 export type OpenAgent = {
   readonly row: AgentRow
@@ -203,6 +205,14 @@ export function appScreen(screen: Screen, actions: ScreenActions, on: On): Eleme
   return Box({ key: screen.isPlaceShown ? 'shows:open' : 'shows:list', flexDirection: 'row', height: '100%', children: [list, screen.open === undefined ? Box({ flexGrow: 1 }) : openView(screen, screen.open, actions, on), quick] })
 }
 
+function feedItem(item: FeedItem): ElementData {
+  if (item.kind === 'fold') return Box({ key: `fold:${item.id}`, flexDirection: 'column', children: [Button({ plain: true, key: `fold:${item.id}:press`, label: item.text, dimColor: true, onPress: item.onPress }), ...item.items.map(feedItem)] })
+  if (item.kind === 'prompt') return item.drawing ?? Box({ key: `message:${item.id}`, paddingX: 1, backgroundColor: 'userMessageBackground', children: Text({ children: `› ${item.text}` }) })
+  if (item.kind === 'reply') return item.drawing ?? Markdown({ key: `message:${item.id}`, text: item.text })
+  if (item.kind === 'row') return item.drawing ?? Text({ ...(item.isError === true ? { color: 'error' } : { dimColor: true }), children: item.text })
+  return Text({ dimColor: true, wrap: 'truncate-end', children: `⏺ ${item.text}` })
+}
+
 function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: On): ElementData {
   const { row } = open
   const facts = [row.project, open.model, open.contextPercent === undefined ? '' : `${Math.round(open.contextPercent)}% context`, open.state ?? groupTitles[row.group]].filter((fact) => fact !== '')
@@ -224,13 +234,7 @@ function openView(screen: Screen, open: OpenAgent, actions: ScreenActions, on: O
     children:
       open.feed.length === 0
         ? [Text({ dimColor: true, children: 'No prompt yet.' })]
-        : open.feed.map((item) =>
-            item.kind === 'prompt'
-              ? Box({ key: `message:${item.id}`, paddingX: 1, backgroundColor: 'userMessageBackground', children: Text({ children: `› ${item.text}` }) })
-              : item.kind === 'reply'
-                ? (item.drawing ?? Markdown({ key: `message:${item.id}`, text: item.text }))
-                : Text({ dimColor: true, wrap: 'truncate-end', children: `⏺ ${item.text}` }),
-          ),
+        : open.feed.map(feedItem),
   })
   const page = Box({ key: `page:${row.id}:${screen.tab}`, flexDirection: 'column', flexGrow: 1, children: open.page ?? Text({ dimColor: true, children: 'Drawing…' }) })
   const notices = [...(open.waiting === undefined ? [] : [`${open.waiting.replace(/[.?!]?$/, (end) => end || '.')} Answer it in the session's terminal.`]),...(screen.notice === undefined ? [] : [screen.notice])]

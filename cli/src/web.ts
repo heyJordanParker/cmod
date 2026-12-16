@@ -1,16 +1,22 @@
 import { randomBytes } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
 import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
 import { computerPlace, computerViewsInterface, findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange, type SessionStatusData } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
+import { parse } from 'jsonc-parser'
 import { highlighted } from './highlight.js'
+import { settingsPath } from './settings.js'
 import { htmlOf, type ElementData, type HandlerData } from '@cmodjs/core/src/runtime/web.js'
 import type { Message as SessionMessage } from '@cmodjs/core/src/session/context/turn/message/message.js'
+import { Command } from '@cmodjs/core/src/session/context/turn/message/command.js'
+import { Notice } from '@cmodjs/core/src/session/context/turn/message/notice.js'
 import { Prompt } from '@cmodjs/core/src/session/context/turn/message/prompt.js'
-import { Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
+import { Mod, Person } from '@cmodjs/core/src/session/context/turn/message/sender.js'
 import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { ToolCall } from '@cmodjs/core/src/session/context/turn/message/tool-call.js'
+import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-result.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import { callSummary, messageOf } from '@cmodjs/core/src/utils/text.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
@@ -22,6 +28,8 @@ import { SessionId } from '@cmodjs/core/src/ids.js'
 const idleSeconds = 30
 
 const redrawMs = 30
+
+const optionalDrawing = (drawing: ElementData | undefined) => (drawing === undefined ? {} : { drawing })
 
 const keptStreamMs = 600_000
 
@@ -76,6 +84,7 @@ type Stream = {
   timer: ReturnType<typeof setTimeout> | undefined
   controls: ReadonlyMap<number, PressHandler>
   readonly numbers: Map<string, number>
+  readonly folds: Set<string>
   shown: ShownUnit | undefined
 }
 
@@ -302,29 +311,123 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       .map(rowOf)
       .sort((first, second) => groupOrder.indexOf(first.group) - groupOrder.indexOf(second.group) || second.at.localeCompare(first.at))
 
-  const styledReply = (stream: Stream, agent: Agent, id: string, text: string, on: On): ElementData | undefined => {
+  const messageDrawing = (stream: Stream, agent: Agent, label: 'markdown' | 'row', id: string, ask: (columns: number) => readonly [string, readonly unknown[]], on: On): ElementData | undefined => {
     if (agent.store !== undefined) return undefined
     const { session } = agent.entry
     const columns = columnsOf(stream)
-    const key = `${session}\nmarkdown\n${id}\n${columns}`
+    const key = `${session}\n${label}\n${id}\n${columns}`
     if (!fetched.has(key)) {
-      const shownSessions = new Set([...streams.values()].flatMap((each) => (each.cursor === undefined ? [] : [`${each.cursor}\nmarkdown\n`])))
-      for (const each of fetched.keys()) if (each.includes('\nmarkdown\n') && ![...shownSessions].some((prefix) => each.startsWith(prefix))) fetched.delete(each)
+      const shownSessions = new Set([...streams.values()].flatMap((each) => (each.cursor === undefined ? [] : [`${each.cursor}\n${label}\n`])))
+      for (const each of fetched.keys()) if (each.includes(`\n${label}\n`) && ![...shownSessions].some((prefix) => each.startsWith(prefix))) fetched.delete(each)
     }
-    const drawn = fetchedOf(key, () => callUi('markdown', [session, text, { columns, surface: browserSurface, key: `message:${id}` }]))
+    const [method, args] = ask(columns)
+    const drawn = fetchedOf(key, () => callUi(method, args))
     return drawn.failure !== undefined || drawn.value === undefined || drawn.value === null ? undefined : (forwarded(stream, drawn.value, session, on) as ElementData)
   }
+  const styledReply = (stream: Stream, agent: Agent, id: string, text: string, on: On) =>
+    messageDrawing(stream, agent, 'markdown', id, (columns) => ['markdown', [agent.entry.session, text, { columns, surface: browserSurface, key: `message:${id}` }]], on)
+  const styledRow = (stream: Stream, agent: Agent, id: string, kind: 'prompt' | 'notice' | 'commandOutput', props: Readonly<Record<string, unknown>>, on: On) =>
+    stream.tab === conversationTab ? messageDrawing(stream, agent, 'row', id, (columns) => ['row', [agent.entry.session, { kind, props }, { columns, surface: browserSurface, key: `row:${id}` }]], on) : undefined
 
-  const feedOf = (stream: Stream, agent: Agent, on: On): FeedItem[] =>
-    agent.messages.slice(-feedMessages).flatMap((message): FeedItem[] => {
-      if (message.type === Prompt) return [{ id: message.id, kind: 'prompt', text: message.text }]
-      if (message.type === Reply) {
-        const drawing = stream.tab === conversationTab ? styledReply(stream, agent, message.id, message.text, on) : undefined
-        return [{ id: message.id, kind: 'reply', text: message.text, ...(drawing === undefined ? {} : { drawing }) }]
-      }
-      if (message.type === ToolCall) return [{ id: message.id, kind: 'tool', text: `${message.name}  ${callSummary(message.input)}` }]
-      return []
+  let settingsRead = ''
+  let viewMode: unknown
+  const viewModeOf = () => {
+    const path = settingsPath()
+    const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs
+    const read = `${path}\n${modified}`
+    if (read === settingsRead) return viewMode
+    settingsRead = read
+    const settings: unknown = modified === undefined ? undefined : parse(readFileSync(path, 'utf8'))
+    viewMode = isObject(settings) ? settings['viewMode'] : undefined
+    return viewMode
+  }
+
+  const durationOf = (from: string, to: string) => {
+    const seconds = Math.max(Math.round((Date.parse(to) - Date.parse(from)) / 1000), 0)
+    const minutes = Math.floor(seconds / 60)
+    if (seconds < 60) return `${seconds}s`
+    return seconds < 3600 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+  }
+  const clockOf = (at: string) => {
+    const time = new Date(at)
+    return `${time.getHours() % 12 || 12}:${String(time.getMinutes()).padStart(2, '0')} ${time.getHours() < 12 ? 'AM' : 'PM'}`
+  }
+  const outputOf = (output: unknown) => (typeof output === 'string' ? output : JSON.stringify(output)).split('\n').slice(0, 6).join('\n')
+  const toggled = (stream: Stream, fold: string, on: On): HandlerData =>
+    on(`fold:${fold}`, () => {
+      if (!stream.folds.delete(fold)) stream.folds.add(fold)
     })
+
+  const resultRow = (result: ToolResult): FeedItem => ({ id: result.id, kind: 'row', text: outputOf(result.output), ...(result.isError ? { isError: true as const } : {}) })
+  const callsOf = (stream: Stream, run: readonly (ToolCall | ToolResult)[], on: On): FeedItem => {
+    const calls = run.filter((message): message is ToolCall => message.type === ToolCall)
+    const results = run.filter((message): message is ToolResult => message.type === ToolResult)
+    const fold = `calls:${run[0]?.id}`
+    const own = calls.flatMap((call): FeedItem[] => {
+      const result = results.find((each) => each.callId === call.callId)
+      return [{ id: call.id, kind: 'tool', text: `${call.name}  ${callSummary(call.input)}` }, ...(result === undefined ? [] : [resultRow(result)])]
+    })
+    const orphans = results.filter((result) => !calls.some((call) => call.callId === result.callId)).map(resultRow)
+    return { id: fold, kind: 'fold', text: `⏺ Called ${calls.length} ${calls.length === 1 ? 'tool' : 'tools'}`, onPress: toggled(stream, fold, on), items: stream.folds.has(fold) ? [...own, ...orphans] : [] }
+  }
+
+  const rowsOf = (stream: Stream, agent: Agent, messages: readonly SessionMessage[], on: On): FeedItem[] => {
+    const items: FeedItem[] = []
+    let run: (ToolCall | ToolResult)[] = []
+    const flush = () => {
+      if (run.length > 0) items.push(callsOf(stream, run, on))
+      run = []
+    }
+    for (const message of messages) {
+      if (message.type === ToolCall || message.type === ToolResult) {
+        run.push(message)
+        continue
+      }
+      flush()
+      if (message.type === Prompt) {
+        const origin = message.from.type === Mod ? { kind: 'plugin', name: message.from.name } : message.from.type === 'session' ? { kind: 'peer' } : { kind: 'human' }
+        const from = message.from.type === 'session' && message.from.name !== undefined ? { from: { name: message.from.name } } : {}
+        items.push({ id: message.id, kind: 'prompt', text: message.text, ...optionalDrawing(styledRow(stream, agent, message.id, 'prompt', { text: message.text, origin, ...from, isExpanded: false }, on)) })
+      } else if (message.type === Reply) {
+        items.push({ id: message.id, kind: 'reply', text: message.text, ...optionalDrawing(stream.tab === conversationTab ? styledReply(stream, agent, message.id, message.text, on) : undefined) })
+      } else if (message.type === Notice) {
+        items.push({ id: message.id, kind: 'row', text: `∷ ${message.text}`, ...optionalDrawing(styledRow(stream, agent, message.id, 'notice', { text: message.text }, on)) })
+      } else if (message.type === Command) {
+        if (message.name !== '') items.push({ id: message.id, kind: 'prompt', text: `${message.name}${message.args === '' ? '' : ` ${message.args}`}` })
+        if (message.output !== '') items.push({ id: `${message.id}:output`, kind: 'row', text: message.output, ...optionalDrawing(styledRow(stream, agent, `${message.id}:output`, 'commandOutput', { text: message.output }, on)) })
+      }
+    }
+    flush()
+    return items
+  }
+
+  const feedOf = (stream: Stream, agent: Agent, on: On): FeedItem[] => {
+    const turns: { readonly id: string | undefined; readonly messages: SessionMessage[] }[] = []
+    for (const message of agent.messages.slice(-feedMessages)) {
+      const last = turns.at(-1)
+      if (last !== undefined && last.id === message.turn) last.messages.push(message)
+      else turns.push({ id: message.turn, messages: [message] })
+    }
+    const isFocus = viewModeOf() === 'focus'
+    return turns.flatMap((turn, index): FeedItem[] => {
+      const drawn = turn.messages.filter((message) => [Prompt, Reply, ToolCall, ToolResult, Notice, Command].includes(message.type as typeof Prompt))
+      const isShown = (message: SessionMessage) => message.type === Prompt || message.type === Reply
+      const hidden = isFocus && turn.id !== undefined ? drawn.filter((message) => !isShown(message)) : []
+      const fold = `hidden:${turn.id}`
+      const rows =
+        hidden.length === 0
+          ? rowsOf(stream, agent, drawn, on)
+          : [
+              ...rowsOf(stream, agent, drawn.filter(isShown), on),
+              { id: fold, kind: 'fold' as const, text: `${hidden.length} messages hidden`, onPress: toggled(stream, fold, on), items: stream.folds.has(fold) ? rowsOf(stream, agent, hidden, on) : [] },
+            ]
+      const first = turn.messages[0]
+      const last = turn.messages.at(-1)
+      const isEnded = index < turns.length - 1 || !isWorking(agent)
+      if (turn.id === undefined || !isEnded || first === undefined || last === undefined) return rows
+      return [...rows, { id: `end:${turn.id}`, kind: 'row', text: `✻ Worked for ${durationOf(first.at, last.at)} · done ${clockOf(last.at)}` }]
+    })
+  }
 
   const tabsOf = (agent: Agent, units: Units | undefined): (UnitTab & { readonly unit: UiUnit })[] => {
     if (units === undefined) return []
@@ -760,7 +863,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     if (!/^[\w-]{1,64}$/.test(id)) throw new Refusal(400, 'A stream names itself with ?stream=<id>.')
     const columns = Math.max(Math.floor(Number(url.searchParams.get('columns'))) || 0, listColumns + fewestColumns)
     const known = streams.get(id)
-    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), shown: undefined }
+    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), folds: new Set(), shown: undefined }
     clearTimeout(opened.expiry)
     opened.expiry = undefined
     opened.columns = columns

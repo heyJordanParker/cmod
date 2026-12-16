@@ -17,6 +17,7 @@ export type Engine = {
   readonly hasPermissionCheck: () => boolean
   readonly answerInput: <Answer>(run: () => Promise<Answer>, passOn: () => Promise<unknown>) => Promise<Answer>
   readonly markdownIn: UiArea<object>['markdownIn']
+  readonly keepReplies: UiArea<object>['keepReplies']
   readonly spawnCmod: (args: readonly string[], env?: Readonly<Record<string, string>>) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>
   readonly isInstalledCopy: () => Promise<boolean>
   readonly watches: Watches

@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.2.0] - 2026-12-16
+
+### Added
+
+- The browser app's Conversation tab follows the session's chat in the terminal: mail and Board wakes draw as the same rows, a run of tool calls folds into one `Called <n> tools` row that opens to each call and its result, a slash command shows its output row with a mod's element reply drawn as its element, notices show, and each turn ends with `Worked for <time> · done <time>`. In focus view it shows prompts, replies, and a `<n> messages hidden` row that opens the rest.
+- `cmod/UI` `row(session, message, at)` draws one message's row as the session's chat draws it, through the mods' `Prompt`, `Notice`, and `CommandOutput` styles and a command's element reply, for any app that shows a conversation.
+
 ## [21.1.3] - 2026-12-16
 
 ### Fixed

@@ -21,7 +21,7 @@ function repliesIn(row: string): string[] {
   return row.split(': ').map((_part, index, parts) => parts.slice(index).join(': '))
 }
 
-export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn }: { readonly claude: Claude; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined }): CommandReplies {
+export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: Claude; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
   const held = new Map<string, unknown>()
   const toastId = `command:${command}`
   let isTurnRunning = false
@@ -44,6 +44,7 @@ export function serveCommandReplies({ claude, router, name, command, registered,
     }
     return undefined
   }
+  keepReplies(kept)
   router.add('classic.UserPromptSubmit', async (e, next) => {
     isTurnRunning = true
     return next(e)

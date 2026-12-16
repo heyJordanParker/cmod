@@ -11,7 +11,7 @@ import { cmodPluginName, isNotInstalled, isStillInstalling, isUnanswered } from 
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
 import type { Router } from './router.js'
-import { partMethods, stalePress, type DrawnPart, type PageDeclaration, type PartPress, type PartRequest, type PartsUpdate, type ShownParts, type ViewDeclaration, type WidgetDeclaration } from './ui.js'
+import { partMethods, stalePress, type DrawnPart, type DrawnRow, type UiArea, type PageDeclaration, type PartPress, type PartRequest, type PartsUpdate, type ShownParts, type ViewDeclaration, type WidgetDeclaration } from './ui.js'
 import { areaComponents, widgetsOf, type Widgets } from './widgets.js'
 
 export type DrawnParts = {
@@ -174,7 +174,7 @@ const askedWaitMs = 1000
 
 const keptUiDraws = 2
 
-export type ModParts = { readonly mod: string; readonly widgets: readonly WidgetDeclaration[]; readonly views: readonly ViewDeclaration[]; readonly pages: readonly PageDeclaration[] }
+export type ModParts = { readonly mod: string; readonly widgets: readonly WidgetDeclaration[]; readonly views: readonly ViewDeclaration[]; readonly pages: readonly PageDeclaration[]; readonly rows: readonly DrawnRow[] }
 
 export type PartApply = (mod: string, requests: readonly PartRequest[]) => Promise<{ readonly isPlaced: boolean }>
 
@@ -225,8 +225,12 @@ export function pagesOf(input: unknown): PageDeclaration[] {
   return listedIn(input, 'pages').flatMap((each) => (isNamed(each) && each['place'] === undefined ? [{ id: each.id, title: each.title }] : []))
 }
 
+function rowsOf(listing: unknown): DrawnRow[] {
+  return isObject(listing) && Array.isArray(listing['rows']) ? listing['rows'].filter((each): each is DrawnRow => each === 'prompt' || each === 'notice' || each === 'commandOutput') : []
+}
+
 function partsOf(mod: string, listing: unknown): ModParts {
-  return { mod, widgets: widgetsOf(listing), views: viewsOf(listing), pages: pagesOf(listing) }
+  return { mod, widgets: widgetsOf(listing), views: viewsOf(listing), pages: pagesOf(listing), rows: rowsOf(listing) }
 }
 
 export function serveParts({
@@ -240,6 +244,7 @@ export function serveParts({
   tellUi,
   tellProviders = () => undefined,
   markdownDrawing,
+  rowDrawing,
 }: {
   readonly claude: Claude
   readonly router: Router
@@ -251,6 +256,7 @@ export function serveParts({
   readonly tellUi: UiTell
   readonly tellProviders?: (names: readonly string[]) => void
   readonly markdownDrawing?: (text: string, at: StyledAt) => RenderElement
+  readonly rowDrawing?: UiArea<object>['rowDrawing']
 }): Parts {
   const declared = new Map<string, ModParts>()
   const provided = new Map<string, Set<string>>()
@@ -492,10 +498,34 @@ export function serveParts({
     return withMarkdownDrawn(own, (inner) => (inner.text.length < props.text.length ? styled(inner, at, scope) : drawnByOthers(inner, at, 0, scope)))
   }
 
+  const rowFrom = async (mod: string, input: { readonly row: DrawnRow; readonly props: Readonly<Record<string, unknown>> } & StyledAt, key: string): Promise<RenderElement | undefined> => {
+    const name = `The ${input.row} style of ${mod}`
+    const cached = `row\u0000${input.row}\u0000${JSON.stringify(input.props)}\u0000${input.columns}\u0000${input.surface}`
+    await parts.fill(mod, cached, { row: input.row, props: plain(input.props), columns: input.columns, surface: input.surface }, name)
+    const failure = parts.failure(mod, cached)
+    if (failure !== undefined) throw new Error(`${name} could not draw: ${failure}`)
+    const drawn = parts.element(mod, cached, `${mod}/row:${key}:`, name, `row:${mod}/${input.row}`)
+    return drawn === null ? undefined : drawn
+  }
+
   const ui: Implementation = {
     async markdown(_session: string, text: string, { columns, surface, key }: { readonly columns: number; readonly surface: Surface; readonly key: string }) {
       const drawn = (await styled({ text }, { columns, surface }, key)) as RenderElement
       return numbered({ mod: cmodPluginName, id: `markdown:${key}` }, 'Pane', drawn)
+    },
+    async row(_session: string, { kind, props }: { readonly kind: DrawnRow; readonly props: Readonly<Record<string, unknown>> }, { columns, surface, key }: { readonly columns: number; readonly surface: Surface; readonly key: string }) {
+      const input = { row: kind, props, columns, surface }
+      const own = await rowDrawing?.(input)
+      const mods = [...declared.values()].filter(({ mod, rows }) => mod !== cmodPluginName && rows.includes(kind)).map(({ mod }) => mod)
+      let drawn: RenderElement | undefined = own?.()
+      for (const mod of mods) {
+        if (drawn !== undefined) break
+        drawn = await rowFrom(mod, input, key)
+      }
+      if (drawn === undefined) return null
+      let scopes = 0
+      const markdowned = (await withMarkdownDrawn(drawn, (inner) => styled(inner, { columns, surface }, inner.key ?? String(scopes++)))) as RenderElement
+      return numbered({ mod: cmodPluginName, id: `row:${key}` }, 'Pane', markdowned)
     },
     widgets: () => [...declared.values()].flatMap(({ mod, widgets: listed }) => listed.map(({ id, areas }) => ({ mod, id, areas }))),
     views: () => [...declared.values()].flatMap(({ mod, views }) => views.flatMap(({ id, title, place }) => (place === 'sidebar' ? [{ mod, id, title }] : []))),
