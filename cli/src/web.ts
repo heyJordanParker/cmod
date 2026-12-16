@@ -36,7 +36,30 @@ const peerOf = (text: string): { readonly name: string | undefined; readonly tex
   return framed === null ? undefined : { name: /(?:^| )from-name="([^"]*)"/.exec(framed[1] ?? '')?.[1], text: (framed[2] ?? '').trim() }
 }
 
-const isHiddenInFocus = (message: SessionMessage) => message.type === ToolCall || message.type === ToolResult || message.type === Notice || (message.type === Prompt && message.from.type === Mod)
+const isShownInFocus = (message: SessionMessage) => message.type === Prompt || message.type === Reply || message.type === ToolCall || message.type === ToolResult || message.type === Command
+
+const toolKinds: Readonly<Record<string, { readonly verb: string; readonly noun: string }>> = {
+  Bash: { verb: 'ran', noun: 'shell command' },
+  Read: { verb: 'read', noun: 'file' },
+  Grep: { verb: 'searched for', noun: 'pattern' },
+  Glob: { verb: 'searched for', noun: 'pattern' },
+}
+
+const otherTool = { verb: 'called', noun: 'tool' }
+
+const callsLabel = (calls: readonly ToolCall[]): string => {
+  const counts = new Map<string, { readonly kind: { readonly verb: string; readonly noun: string }; count: number }>()
+  for (const call of calls) {
+    if (call.name === 'ToolSearch') continue
+    const kind = toolKinds[call.name] ?? otherTool
+    const key = `${kind.verb} ${kind.noun}`
+    const counted = counts.get(key) ?? { kind, count: 0 }
+    counted.count += 1
+    counts.set(key, counted)
+  }
+  const label = [...counts.values()].map(({ kind, count }) => `${kind.verb} ${count} ${kind.noun}${count === 1 ? '' : 's'}`).join(', ')
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
 
 const optionalDrawing = (drawing: ElementData | undefined) => (drawing === undefined ? {} : { drawing })
 
@@ -370,8 +393,10 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     })
 
   const resultRow = (result: ToolResult): FeedItem => ({ id: result.id, kind: 'row', text: outputOf(result.output), ...(result.isError ? { isError: true as const } : {}) })
-  const callsOf = (stream: Stream, run: readonly (ToolCall | ToolResult)[], on: On, isOpened: boolean): FeedItem => {
+  const callsOf = (stream: Stream, run: readonly (ToolCall | ToolResult)[], on: On): FeedItem[] => {
     const calls = run.filter((message): message is ToolCall => message.type === ToolCall)
+    const label = callsLabel(calls)
+    if (label === '') return []
     const results = run.filter((message): message is ToolResult => message.type === ToolResult)
     const fold = `calls:${run[0]?.id}`
     const own = calls.flatMap((call): FeedItem[] => {
@@ -379,14 +404,14 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       return [{ id: call.id, kind: 'tool', text: `${call.name}  ${callSummary(call.input)}` }, ...(result === undefined ? [] : [resultRow(result)])]
     })
     const orphans = results.filter((result) => !calls.some((call) => call.callId === result.callId)).map(resultRow)
-    return { id: fold, kind: 'fold', text: `⏺ Called ${calls.length} ${calls.length === 1 ? 'tool' : 'tools'}`, onPress: toggled(stream, fold, on), items: isOpened || stream.folds.has(fold) ? [...own, ...orphans] : [] }
+    return [{ id: fold, kind: 'fold', text: label, onPress: toggled(stream, fold, on), items: stream.folds.has(fold) ? [...own, ...orphans] : [] }]
   }
 
-  const rowsOf = (stream: Stream, agent: Agent, messages: readonly SessionMessage[], on: On, isOpened = false): FeedItem[] => {
+  const rowsOf = (stream: Stream, agent: Agent, messages: readonly SessionMessage[], on: On, isFocus: boolean): FeedItem[] => {
     const items: FeedItem[] = []
     let run: (ToolCall | ToolResult)[] = []
     const flush = () => {
-      if (run.length > 0) items.push(callsOf(stream, run, on, isOpened))
+      if (run.length > 0) items.push(...callsOf(stream, run, on))
       run = []
     }
     for (const message of messages) {
@@ -397,6 +422,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       flush()
       if (message.type === Prompt) {
         const origin = message.from.type === Mod ? { kind: 'plugin', name: message.from.name } : message.from.type === 'session' ? { kind: 'peer' } : { kind: 'human' }
+        if (isFocus && message.from.type === Mod) items.push({ id: `${message.id}:from`, kind: 'row', text: `› Prompt from the ${message.from.name} plugin` })
         const peer = message.from.type === 'session' ? peerOf(message.text) : undefined
         const name = peer?.name ?? message.from.name
         const text = peer?.text ?? (message.from.type === Mod && message.from.name === cmodPluginName ? mailLineOf(message.text) : undefined) ?? message.text
@@ -425,16 +451,16 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const isFocus = viewModeOf() === 'focus'
     return turns.flatMap((turn, index): FeedItem[] => {
       const drawn = turn.messages.filter((message) => [Prompt, Reply, ToolCall, ToolResult, Notice, Command].includes(message.type as typeof Prompt))
-      const hidden = isFocus && turn.id !== undefined ? drawn.filter(isHiddenInFocus).length : 0
+      const hidden = isFocus && turn.id !== undefined ? turn.messages.filter((message) => !isShownInFocus(message)).length : 0
       const fold = `hidden:${turn.id}`
       const isOpen = stream.folds.has(fold)
-      const rows = hidden === 0 || isOpen ? rowsOf(stream, agent, drawn, on, hidden > 0) : rowsOf(stream, agent, drawn.filter((message) => message.type !== Notice && !(message.type === Prompt && message.from.type === Mod)), on)
+      const rows = hidden === 0 || isOpen ? rowsOf(stream, agent, drawn, on, isFocus) : rowsOf(stream, agent, drawn.filter((message) => message.type !== Notice), on, isFocus)
       const first = turn.messages[0]
       const last = turn.messages.at(-1)
       const isEnded = index < turns.length - 1 || !isWorking(agent)
       const ended = turn.id === undefined || !isEnded || first === undefined || last === undefined ? undefined : `✻ Worked for ${durationOf(first.at, last.at)} · done ${clockOf(last.at)}`
       if (hidden === 0) return ended === undefined ? rows : [...rows, { id: `end:${turn.id}`, kind: 'row', text: ended }]
-      const count = `${hidden} messages hidden`
+      const count = `${hidden} ${hidden === 1 ? 'message' : 'messages'} hidden`
       return [...rows, { id: fold, kind: 'fold', text: ended === undefined ? count : `${ended} · ${count}`, onPress: toggled(stream, fold, on), items: [] }]
     })
   }

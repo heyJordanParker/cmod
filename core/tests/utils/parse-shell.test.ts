@@ -305,7 +305,7 @@ describe('flags', () => {
       { argv: ['git', '-c', 'user.name=x', 'push', '--force'], folder: '../repo' },
     ])
     expect(parseShell('git -c core.hooksPath=/dev/null --config-env=core.editor=EDITOR commit -m x').commands).toEqual([
-      { argv: ['git', '-c', 'core.hooksPath=/dev/null', '--config-env=core.editor=EDITOR', 'commit', '-m', 'x'], folder: '.' },
+      { argv: ['git', '-c', 'core.hooksPath=/dev/null', '--config-env=core.editor=EDITOR', 'commit', '-m', 'x'], folder: '' },
     ])
   })
 })

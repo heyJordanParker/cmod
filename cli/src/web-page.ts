@@ -380,11 +380,12 @@ button.list-item:hover,button.list-item:focus-visible{background:var(--userMessa
 .description{color:var(--inactive);font-weight:400}
 .dot{width:1ch;height:1ch;border-radius:50%;background:var(--inactive);flex:0 0 auto}
 .dot.tone-off{background:none;border:1px solid var(--inactive)}
-.badge{font-size:.85em;border-radius:999px;padding:0 1ch;background:var(--userMessageBackground);color:var(--inactive);white-space:nowrap}
+.badge{font-size:inherit;line-height:inherit;border-radius:999px;padding:0 1ch;background:var(--userMessageBackground);color:var(--inactive);white-space:nowrap}
 .banner{border-radius:6px;padding:calc(var(--row)/2) 1ch;gap:calc(var(--row)/2);background:var(--userMessageBackground)}
 .tone-info{--tone:var(--suggestion)}.tone-success{--tone:var(--success)}.tone-warning{--tone:var(--warning)}.tone-critical{--tone:var(--error)}
 .dot.tone-info,.dot.tone-success,.dot.tone-warning,.dot.tone-critical{background:var(--tone)}
 .badge.tone-info,.badge.tone-success,.badge.tone-warning,.badge.tone-critical{color:var(--tone);background:color-mix(in srgb,var(--tone) 15%,transparent)}
+.badge[style]{color:var(--inverseText)}
 .banner.tone-info,.banner.tone-success,.banner.tone-warning,.banner.tone-critical{background:color-mix(in srgb,var(--tone) 12%,transparent)}
 .banner-title{color:var(--tone,inherit)}
 @media (prefers-reduced-motion:reduce){.switch-track,.switch-track::after{transition:none}}

@@ -593,12 +593,16 @@ function addCommand(first: Word, args: Word[], folder: string, stdin: Stdin | un
 function addGit(first: Word, args: Word[], folder: string, result: ParsedShell): void {
   let index = 0
   let gitFolder = folder
+  const settings: string[] = []
   for (let text = args[0]?.text; text?.startsWith('-') === true; text = args[index]?.text) {
-    if (text === '-C') gitFolder = joinFolder(gitFolder, args[index + 1]?.text ?? '')
-    if (text === '-c' && /^alias\.[^=]*=\s*!/i.test(args[index + 1]?.text ?? '')) result.isFullyParsed = false
+    const value = args[index + 1]?.text ?? ''
+    if (text === '-C') gitFolder = joinFolder(gitFolder, value)
+    if (text === '-c' && /^alias\.[^=]*=\s*!/i.test(value)) result.isFullyParsed = false
+    if (text === '-c' || text === '--config-env') settings.push(text, value)
+    if (text.startsWith('--config-env=')) settings.push(text)
     index += gitValuedOptions.has(text) ? 2 : 1
   }
-  result.commands.push({ argv: [first.text, ...expandFlags('git', args.slice(index))], folder: gitFolder })
+  result.commands.push({ argv: [first.text, ...settings, ...expandFlags('git', args.slice(index))], folder: gitFolder })
 }
 
 function addFind(first: Word, args: Word[], folder: string, result: ParsedShell): void {
