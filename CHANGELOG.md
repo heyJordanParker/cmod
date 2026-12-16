@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.1.3] - 2026-12-16
+
+### Fixed
+
+- `cmod board tasks` ends each blocked task's line with who it waits on and why, as `· jordan: <reason>`, and `cmod board read` shows the same on the task's line, so a person sees which waits are theirs without `--json`. The `--json` shape is unchanged.
+
 ## [21.1.2] - 2026-12-16
 
 ### Fixed
