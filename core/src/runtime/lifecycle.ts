@@ -97,6 +97,7 @@ type ModRuntime = {
   readonly permissionRoutes: () => PermissionRoutes | undefined
   readonly options: PluginOptions
   readonly nextDraw: () => number
+  readonly drawnIn: () => DrawnIn
   readonly installer: Pick<Installer, 'changed'>
   readonly serveCmodPlugin: ServeCmodPlugin | undefined
   readonly isInstalledCopy: () => Promise<boolean>
@@ -250,7 +251,7 @@ export function createLifecycle<State extends object, Declared extends Options =
   let router: Router = createRouter()
   let startingRouter: Router | undefined
   let phase: Phase = 'starting'
-  let runtime: Pick<ModRuntime, 'claude' | 'toaster'> | undefined
+  let runtime: Pick<ModRuntime, 'claude' | 'toaster' | 'drawnIn'> | undefined
   let programs: Programs | undefined
   let plugin: Plugin | undefined
   let activation: Promise<void> | undefined
@@ -723,7 +724,7 @@ export function createLifecycle<State extends object, Declared extends Options =
         },
       },
     }
-    runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version) }
+    runtime = { claude: programs.claude, toaster: createToaster(callingCmod, definition.name, () => plugin?.version), drawnIn: drawnFacts.facts }
     readStarted = read
     drawCount = (await claudeCalls.clock.now()) * drawsPerMs
     await Promise.all([drawnFacts.read(), programs.refresh().then(() => begin().catch(report))])
@@ -897,7 +898,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     after: (ms, run) => claude.clock.after(ms, run),
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
   })
-  const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided() })
+  const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn })
   leavePress = area.leavePress
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface) as InterfaceProvider<typeof filesInterface>, places, report })
   const askParent = async (): Promise<SessionId | undefined> => {

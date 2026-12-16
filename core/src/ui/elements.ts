@@ -47,7 +47,7 @@ type Drawing = { readonly table: CompletedTable; readonly markdown: ((props: Mar
 
 const tableFacts = new WeakMap<ElementTable, DrawnIn>()
 
-const plainTerminal: DrawnIn = { hasNerdFont: false, theme: 'dark' }
+export const plainTerminal: DrawnIn = { hasNerdFont: false, theme: 'dark' }
 
 let keyedDrawnIn: DrawnIn | undefined
 
@@ -108,6 +108,16 @@ function built(current: Drawing, value: unknown): unknown {
   if (typeof value !== 'object' || value === null || !(unbuilt in value)) return value
   const { name, props } = (value as Unbuilt)[unbuilt]
   return build(current, name, props)
+}
+
+export function drawnAs<Drawn>(facts: DrawnIn, draw: () => Drawn): Drawn {
+  const outerDrawnIn = keyedDrawnIn
+  keyedDrawnIn = facts
+  try {
+    return draw()
+  } finally {
+    keyedDrawnIn = outerDrawnIn
+  }
 }
 
 export function drawKeyed<Drawn>(keyPrefix: string, draw: () => Drawn): Drawn {

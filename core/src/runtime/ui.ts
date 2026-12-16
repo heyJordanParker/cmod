@@ -2,7 +2,7 @@ import type { Args, ElementTable, Frozen, MarkdownProps, PaneOpenArgs, RenderEle
 import type { Mod, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
-import { Box, drawKeyed, drawsFocusable, drawWith, elementData, Markdown, Text, type Handler } from '../ui/elements.js'
+import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
 import type { Block, MarkdownPiece, MarkdownReader } from '../ui/markdown.js'
 import { checkPane, checkPart, sizeKeys, type OpenOptions, type Pane, type PaneInit, type ScrollOptions, type ScrollTarget, type View, type ViewInit } from '../ui/panes.js'
 import { componentOf, nameOf, type Kind, type Style, type StyledAt, type StyleInit } from '../ui/styles.js'
@@ -215,6 +215,7 @@ export type UiOptions<State extends object> = {
   readonly borrowed: BorrowedMarkdown
   readonly nextDraw: () => number
   readonly provided: () => readonly string[]
+  readonly drawnIn: () => DrawnIn
 }
 
 export type UiArea<State extends object> = {
@@ -243,7 +244,7 @@ export const keptDrawInputs = 200
 
 const tellGapMs = 100
 
-export function createUi<State extends object>({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided }: UiOptions<State>): UiArea<State> {
+export function createUi<State extends object>({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn }: UiOptions<State>): UiArea<State> {
   const panes = new Map<string, AddedPane<State>>()
   const paneLogs = new Map<string, (failure: string) => void>()
   const openPanes = new Set<string>()
@@ -473,7 +474,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   const markdownDrawing = (text: string, at: StyledAt): RenderElement => {
     const pieces = read === undefined ? [] : read(text, renderOf)
     if (pieces.every((piece) => 'text' in piece)) return Markdown({ text })
-    return drawPieces(pieces.map((piece, index) => ({ drawing: drawnBlock(piece, at, Markdown, `${index}:`), isClaudesRow: false })), 'pane')
+    return drawnAs(at.surface === 'terminal' ? drawnIn() : plainTerminal, () => drawPieces(pieces.map((piece, index) => ({ drawing: drawnBlock(piece, at, Markdown, `${index}:`), isClaudesRow: false })), 'pane'))
   }
 
   const routeMarkdown = (createReader: () => MarkdownReader) => {
