@@ -13,7 +13,7 @@ export type MessagesState = { readonly memory: { senders: Readonly<Record<string
 
 export const messagesMemory: MessagesState['memory'] = { senders: {}, mods: {} }
 
-const mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/
+const mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/
 
 function snippetOf(body: string): string {
   const line = body.split('\n').find((each) => each.trim() !== '') ?? ''
@@ -61,9 +61,9 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
     return Text({ wrap: 'truncate-end', children: [badge, ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
   }
 
-  const row = (name: string, snippet: string, isSender = true) => {
+  const row = (name: string, snippet: string, isSender = true, channel?: string) => {
     const shown = isSender ? agentBadge(senderOf(name), name) : Text({ children: name })
-    return Text({ wrap: 'truncate-end', children: [shown, ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
+    return Text({ wrap: 'truncate-end', children: [shown, ...(channel === undefined ? [] : [Text({ dimColor: true, children: ` in #${channel}` })]), ...(snippet === '' ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })])] })
   }
 
   mod.styles.add({
@@ -72,8 +72,10 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
       if (isExpanded) return Default({})
       const mail = origin.kind === 'plugin' && origin.name === cmodPluginName ? mailLine.exec(text) : null
       if (mail !== null) {
-        const sender = mail[2] ?? mail[3]
-        return sender === undefined ? row(`Message ${mail[1] ?? ''}`, mail[4] ?? '', false) : row(sender, mail[4] ?? '')
+        const [, id, titled, hex, person, channel, subject = ''] = mail
+        if (person !== undefined) return row(person, subject, false, channel)
+        const sender = titled ?? hex
+        return sender === undefined ? row(`Message ${id ?? ''}`, subject, false) : row(sender, subject, true, channel)
       }
       if (origin.kind === 'plugin' && origin.name !== cmodPluginName) return modRow(origin.name, snippetOf(text))
       if (from === undefined) return Default({})

@@ -2306,11 +2306,27 @@ export function mailLineOf(text: string): string | undefined {
   const id = attribute('id') ?? /--reply-to (\d+)$/.exec(attribute('reply') ?? '')?.[1]
   if (id === undefined) return undefined
   const body = text.slice(text.indexOf('>') + 1).replace(new RegExp(`</${mailTag}>\\s*$`), '')
-  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
-  const subject = first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
+  const posted = boardPostOf(body)
+  const subject = subjectOf(posted?.text ?? body)
   const title = attribute('title')
-  const sender = from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
+  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? '' : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`
   return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
+}
+
+function subjectOf(body: string): string {
+  const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
+  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
+}
+
+function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
+  const event = /^\s*<board-event>([\s\S]*)<\/board-event>\s*$/.exec(body)?.[1]
+  if (event === undefined) return undefined
+  const parsed: unknown = JSON.parse(event)
+  if (!isObject(parsed) || parsed['type'] !== 'message.posted' || !isObject(parsed['message'])) return undefined
+  const { channel, text, author } = parsed['message']
+  if (typeof channel !== 'string' || typeof text !== 'string' || !isObject(author) || typeof author['name'] !== 'string') return undefined
+  const handle = author['kind'] === 'agent' && typeof author['handle'] === 'string' ? ` (${author['handle']})` : ''
+  return { sender: `${author['name']}${handle}`, channel, text }
 }
 
 const mailSubjectMax = 120
