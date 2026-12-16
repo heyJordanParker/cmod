@@ -66,11 +66,13 @@ export function eventView(entry: BoardEntry, cursor: string, message: BoardMessa
     cursor,
     type: entry.type,
     createdAt: entry.at,
-    payload: payload as BoardEvent['payload'],
+    payload,
     ...(message === undefined ? {} : { message }),
-    ...(by === undefined ? {} : { actor: { id: by.actor, ...authorOf(by.actor) } }),
-  } as BoardEvent
+    actor: by === undefined ? boardActor : { id: by.actor, ...authorOf(by.actor) },
+  }
 }
+
+const boardActor: BoardEvent['actor'] = { id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null }
 
 export type LabelFilter = { readonly key: string; readonly values: readonly string[] | null; readonly isNegated: boolean }
 

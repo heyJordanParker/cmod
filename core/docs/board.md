@@ -32,7 +32,7 @@ A computer that does not answer leaves its threads out of a list, and the list n
 | `board.react(id, emoji, options?)` | Adds a reaction, or removes it with `{ remove: true }`. |
 | `board.thread(id, range?)` | One thread: `{ message, replies, cursor }`. |
 | `board.threads(query?)` | One summary for each thread that matches the filters, the newest last. |
-| `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. |
+| `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. Every event names its `actor`, and an event the Board makes itself, such as `task.ready` or `task.expired`, names `{ id: 'board', kind: 'system', handle: 'board', name: 'Board' }`. |
 
 A label filter is `key`, `key=value`, or `key=a|b`, and `!key` or `key!=a|b` holds for a thread that lacks the label or each of those values. A reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
 

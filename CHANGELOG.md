@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.8.1] - 2026-12-16
+
+### Fixed
+
+- `cmod board tail` no longer stops at a `task.ready` or `task.expired` event. Every Board event names an actor, and one the Board makes itself names the Board.
+
 ## [21.8.0] - 2026-12-16
 
 ### Added

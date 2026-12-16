@@ -312,7 +312,7 @@ test('an event the Board makes by itself, such as a task turning ready, names th
   const { events } = await board.poll(null, { last: 100 })
 
   expect(events.find((event) => event.type === 'task.ready')?.actor).toEqual({ id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null })
-  expect(events.filter((event) => event.actor === undefined).map((event) => event.type)).toEqual([])
+  expect(events.filter((event) => typeof (event.actor as unknown) !== 'object').map((event) => event.type)).toEqual([])
 })
 
 test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
