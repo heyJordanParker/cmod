@@ -3126,6 +3126,24 @@ test("a Board post that wakes the session draws as the same one line: the poster
   expect(await tested.lines(Prompt, byPerson as never)).toEqual(['jordan in #loops · Timer fired: time to check back.'])
 })
 
+test('the cmod plugin answers row with the same element its chat draws for a mail line', async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  tested.fakes.serve.sessions = () => [auditor]
+  const props = { text: 'Message 7 from jordan in #loops: Timer fired', origin: { kind: 'plugin', name: 'cmod' }, isExpanded: false } as const
+  const textsOf = (tree: unknown): string[] => (typeof tree === 'string' ? [tree] : Array.isArray(tree) ? tree.flatMap(textsOf) : typeof tree === 'object' && tree !== null ? [...('props' in tree ? textsOf(tree.props) : []), ...('children' in tree ? textsOf(tree.children) : [])] : [])
+  const plain = (texts: readonly string[]) => texts.join(' ').replace(/\s+/g, ' ').trim()
+  await tested.start()
+  await tested.lines(Prompt, props as never)
+  await tested.settle()
+
+  const chat = await tested.lines(Prompt, props as never)
+  const asked = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { row: 'prompt', props, surface: 'terminal', columns: 80 }, caller: 'cmod' } as never)
+  const drawn = (asked as { readonly value: { readonly tree: unknown } | null }).value
+
+  expect(chat).toEqual(['jordan in #loops · Timer fired'])
+  expect(plain(textsOf(drawn?.tree))).toBe(plain(chat))
+})
+
 test("a prompt another mod delivers draws as the same one line: the mod's badge with its icon in its color, and the prompt's first line", async () => {
   const tested = testMod(cmodPlugin, {
     state: bound,

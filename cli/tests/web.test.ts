@@ -86,7 +86,7 @@ async function served(home: string, { env = {}, args = ['serve'], isOther }: { r
       },
       handle: async (method, params) => {
         const asked = (params as { readonly method?: string }).method ?? ''
-        if (method === '$/ui' && asked in ui) return ui[asked]
+        if (method === '$/ui' && asked in ui) return typeof ui[asked] === 'function' ? (ui[asked] as (given: unknown) => unknown)(params) : ui[asked]
         if (method !== '$/act') throw new Error(`The fake cmod plugin answers no ${method}.`)
         const { action, input } = params as { readonly action: string; readonly input: unknown }
         act(action, input)
@@ -1040,4 +1040,60 @@ test.concurrent('a session opened from the list shows alone with a way back to t
 
   expect(opened.html).toContain('data-key="back"')
   expect(back.html).toContain('data-key="row:s1"')
+})
+
+function worked(session: string, project: string) {
+  return lines([
+    { type: 'user', uuid: `${session}-u`, sessionId: session, timestamp: at(0), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Show the progress' } },
+    { type: 'assistant', uuid: `${session}-t`, sessionId: session, timestamp: at(1), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'call-1', name: 'Bash', input: { command: 'bun test' } }] } },
+    { type: 'user', uuid: `${session}-r`, sessionId: session, timestamp: at(2), cwd: project, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'ran 3 tests\n3 passed' }] } },
+    { type: 'system', subtype: 'local_command', uuid: `${session}-c`, sessionId: session, timestamp: at(3), cwd: project, content: '<command-name>/progress</command-name>\n<command-args></command-args>' },
+    { type: 'system', subtype: 'local_command', uuid: `${session}-o`, sessionId: session, timestamp: at(4), cwd: project, content: '<local-command-stdout>Tests: 3 of 5</local-command-stdout>' },
+    { type: 'assistant', uuid: `${session}-a`, sessionId: session, timestamp: at(5), cwd: project, message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Three of five tests pass.' }] } },
+    { type: 'system', subtype: 'turn_duration', uuid: `${session}-d`, sessionId: session, timestamp: at(6), cwd: project, durationMs: 6000 },
+  ])
+}
+
+async function workedHome(settings?: object) {
+  const home = await homeWith({ s1: { project: 'work/app', prompt: 'Show the progress', reply: 'Three of five tests pass.', name: 'app-1' } })
+  await writeFiles(home, { [`${projectFolder(join(home, 'work/app'))}/s1.jsonl`]: worked('s1', join(home, 'work/app')), ...(settings === undefined ? {} : { '.claude/settings.json': JSON.stringify(settings) }) })
+  return home
+}
+
+const drawnRow = (given: unknown) => {
+  const { args } = given as { readonly args: readonly [string, { readonly kind: string; readonly props: { readonly text: string } }] }
+  return args[1].kind === 'commandOutput' ? { $cmodElement: 'Text', props: { children: `DRAWN ${args[1].props.text}` } } : null
+}
+
+test.concurrent("the browser conversation draws a tool call, its result, and a command's output through the session's mod styles, as the terminal does", async () => {
+  const home = await workedHome()
+  const { base, serving, hold } = await served(home, { env: { CLAUDE_CONFIG_DIR: join(home, '.claude') } })
+  await hold('s1', 'work/app', undefined, { row: drawnRow })
+  const browser = await browsed(base, serving.printed)
+  const folded = await browser.showing('DRAWN Tests: 3 of 5', 'Called 1 tool', 'Worked for 5s')
+  await browser.press(folded, 'fold:calls:s1-t:press', 'data-press', { kind: 'press' })
+  const opened = await browser.showing('bun test', '3 passed')
+  browser.close()
+  serving.child.kill()
+
+  expect(folded.html).toContain('› /progress')
+  expect(folded.html).not.toContain('3 passed')
+  expect(opened.html).toContain('Bash')
+  expect(opened.html).toContain('ran 3 tests')
+})
+
+test.concurrent('the browser conversation in focus view shows prompts, replies, and the hidden count, and opens the hidden rows on a press', async () => {
+  const home = await workedHome({ viewMode: 'focus' })
+  const { base, serving, hold } = await served(home, { env: { CLAUDE_CONFIG_DIR: join(home, '.claude') } })
+  await hold('s1', 'work/app', undefined, { row: drawnRow })
+  const browser = await browsed(base, serving.printed)
+  const focused = await browser.showing('Show the progress', 'Three of five tests pass.', '4 messages hidden')
+  await browser.press(focused, 'fold:hidden:s1-u:press', 'data-press', { kind: 'press' })
+  const opened = await browser.showing('DRAWN Tests: 3 of 5', 'Called 1 tool')
+  browser.close()
+  serving.child.kill()
+
+  expect(focused.html).not.toContain('Called 1 tool')
+  expect(focused.html).not.toContain('DRAWN')
+  expect(opened.html).toContain('› /progress')
 })

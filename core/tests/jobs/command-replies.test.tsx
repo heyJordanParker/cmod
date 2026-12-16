@@ -90,3 +90,16 @@ test('a Markdown element in a command\'s element reply draws through the markdow
   expect([toast.includes('☑ tests pass'), toast.includes('- tests pass')]).toEqual([true, false])
   expect(drawnRow).toEqual(['☑ tests pass'])
 })
+
+test("a command's element reply draws as its element when a client asks for the command output row", async () => {
+  const tested = testMod(progress())
+  await tested.start()
+  await tested.type('/progress')
+  const ask = (text: string) => tested.fire('cmod.call', { to: 'inbox', method: 'cmod:draw', input: { row: 'commandOutput', props: { text }, surface: 'browser', columns: 60 }, caller: 'cmod' } as never)
+
+  const drawn = await ask('Tests: 3 of 5')
+  const other = await ask('Other output')
+
+  expect(drawn).toEqual({ value: { draw: expect.any(Number), tree: { $cmodElement: 'Text', props: { children: ['Tests ▓▓▓░░ 3 of 5'] } } } })
+  expect(other).toEqual({ value: null })
+})
