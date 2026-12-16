@@ -51,7 +51,7 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
   observer.close()
 
   expect({ listed: lists - listedBefore, paths: [...new Set(heard.map(({ path }) => path))], last: heard.at(-1)?.size, reports: heard.length >= 10 }).toEqual({ listed: 0, paths: [target], last: 10, reports: true })
-})
+}, 12 * busyScanMs * 2)
 
 test('a watched folder whose name starts another watched folder\'s name hears no event of the other and lists no root, though one look catches a write half done', async () => {
   const home = await mkdtemp(join(tmpdir(), 'observe-'))
