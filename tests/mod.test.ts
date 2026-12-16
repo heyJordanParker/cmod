@@ -2641,6 +2641,22 @@ async function startedWith(from: Readonly<Record<string, string>>, files: Readon
   return { tested, reloads, tick, advance }
 }
 
+test("while cmod-claude-code is loaded, the cmod plugin passes every reply block on to it, and draws them again once a reload leaves cmod-claude-code off", async () => {
+  const { tested, tick } = await startedWith({ 'cmod-claude-code@market': '1.0.0' })
+  const reply = { text: 'Press <kbd>ctrl+o</kbd> now.' } as never
+
+  const whileLoaded = (await tested.lines(Reply, reply)).join('\n')
+  await writeStoreFile(tested, installedPlugins, installedJson({}))
+  await tick()
+  await pressInBand(tested, 'Reload')
+  await tick()
+  const afterReload = (await tested.lines(Reply, reply)).join('\n')
+
+  expect(whileLoaded).toContain('<kbd>ctrl+o</kbd>')
+  expect(afterReload).toContain('ctrl+o')
+  expect(afterReload).not.toContain('<kbd>')
+})
+
 async function updated(from: Readonly<Record<string, string>>, to: Readonly<Record<string, string>>, files: Readonly<Record<string, string>> = {}) {
   const { tested, reloads, tick } = await startedWith(from, files)
 
