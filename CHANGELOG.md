@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.9.0] - 2026-12-16
+
+### Added
+
+- `sessions.start({ parent, asAgent: true })` starts a session as the parent's agent working beside it: it shares the parent's agent id, is none of the parent's subagents, answers nobody when it ends, and its sends come from the parent's session with itself as the sender. The test kit starts it the same way.
+
+### Fixed
+
+- `sessions.current.agent` holds the agent id once a lookup of the current session answered it.
+
 ## [21.8.1] - 2026-12-16
 
 ### Fixed

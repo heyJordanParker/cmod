@@ -1245,6 +1245,9 @@ create table agent_sessions (session text primary key, agent text not null, at t
 create index agent_sessions_by_agent on agent_sessions (agent, at);
 pragma user_version = 20;`
 
+const mailBranches = `alter table agent_sessions add column isBranch integer not null default 0;
+pragma user_version = 21;`
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1300,7 +1303,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1330,6 +1333,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 17) db.transaction(() => db.exec(mailRepositories))()
   if (version() === 18) db.transaction(() => db.exec(mailRoots))()
   if (version() === 19) db.transaction(() => db.exec(mailDurableAgents))()
+  if (version() === 20) db.transaction(() => db.exec(mailBranches))()
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
       const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
@@ -1355,7 +1359,14 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3 where agent != ?2').run(session, agent, at)
       return agent
     })()
-  const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
+  const joinBranch = (session: SessionId, parent: SessionId): string =>
+    db.transaction(() => {
+      const agent = agentOf(parent)
+      db.query('insert into agent_sessions (session, agent, at, isBranch) values (?1, ?2, ?3, 1) on conflict (session) do update set agent = ?2, at = ?3, isBranch = 1').run(session, agent, new Date().toISOString())
+      return agent
+    })()
+  const isBranch = (session: SessionId): boolean => db.query<{ isBranch: number }, [string]>('select isBranch from agent_sessions where session = ?').get(session)?.isBranch === 1
+  const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1412,6 +1423,8 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       agentOf,
       joinAgent,
       nameAgent,
+      joinBranch,
+      isBranch,
       agentSessions,
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),

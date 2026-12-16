@@ -633,6 +633,8 @@ export type SessionComputer = {
   agentOf(session: SessionId, forkedFrom?: SessionId): string
   joinAgent(session: SessionId, previous: SessionId): string
   nameAgent(session: SessionId, name: string): string
+  joinBranch(session: SessionId, parent: SessionId): string
+  isBranch(session: SessionId): boolean
   agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null>
   agentSessions(agent: string): readonly SessionId[]
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
@@ -1343,7 +1345,9 @@ export function routeSessions({
     if (!isObject(task) || !['id', 'title', 'prompt', 'parent'].every((field) => task[field] === undefined || typeof task[field] === 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a task whose id, title, prompt, and parent are text when it gives them.`)
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
-    const { device: named, parentDevice, ...asked } = task
+    if (task['asAgent'] !== undefined && (task['asAgent'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes asAgent: true only with the parent whose agent the session joins.`)
+    const { device: named, parentDevice, asAgent: joinsAgent, ...asked } = task
+    const asAgent = joinsAgent === true
     const mine = await device()
     const parent = typeof task['parent'] === 'string' && parentDevice === undefined ? SessionId.parse(task['parent']) : undefined
     const inherited = parent === undefined ? undefined : registrationOf(parent)?.told.permissionMode
@@ -1356,7 +1360,8 @@ export function routeSessions({
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
-      if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
+      if (parent !== undefined && asAgent) computer.joinBranch(session, parent)
+      else if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
       const forkedFrom = given.forkedFrom ?? given.fork?.source
@@ -1785,8 +1790,15 @@ export function routeSessions({
     }
   }
 
+  const asItsAgent = async (mail: SentMail & { readonly from: SessionId }): Promise<SentMail> => {
+    const instance = resolvedSession(SessionId.parse(computer.agentOf(mail.from)))
+    const title = (await computer.session(instance, registeredSession, toldAt()))?.title
+    return { ...mail, from: instance, sender: mail.sender ?? mail.from, ...(title === undefined ? {} : { fromTitle: title }) }
+  }
+
   const send = async (session: SessionId, input: unknown, context: SessionContext): Promise<SendReceipt & { readonly isHeld: boolean }> => {
-    const written = sentMail(input)
+    const mail = sentMail(input)
+    const written = mail.from !== undefined && computer.isBranch(mail.from) ? await asItsAgent({ ...mail, from: mail.from }) : mail
     const sent = asksSend(written) ? await sendersAnswer(session, written, context) : written
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt())

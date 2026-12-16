@@ -1,4 +1,4 @@
-import { MailId, MessageId, noSession, unsavedMail, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
+import { MailId, MessageId, mintAgentId, noSession, unsavedMail, ProcessId, Sequence, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import { claudeCodeHarness, holdsMetadata, isObject, runningSettings, updateOf, withMetadataEntry, type Metadata, type SessionMetadata } from '../records.js'
 import { AttachedFile, attachmentNameOf, type AttachmentType } from '../session/context/turn/message/attached-file.js'
 import { InstructionFile } from '../session/context/turn/message/instruction-file.js'
@@ -199,7 +199,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     async [conversationMethods.start](request, caller) {
       if (!['id', 'title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
       const title = typeof request['title'] === 'string' ? request['title'] : ''
-      if (current !== noSession && request['parent'] === current) {
+      if (request['asAgent'] !== undefined && (request['asAgent'] !== true || request['parent'] === undefined)) throw new Error('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
+      if (current !== noSession && request['parent'] === current && request['asAgent'] !== true) {
         const fork = isObject(request['fork']) ? request['fork'] : undefined
         const { agentType, model } = request
         const fresh = { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}), ...(fork === undefined ? {} : { forkedFrom: SessionId.parse(fork['source']) }) }
@@ -207,7 +208,13 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       }
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()
-      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}) })
+      const agentOfParent = () => {
+        const parent = sessionOf(String(request['parent']))
+        if (parent.data.agent === undefined) parent.data = { ...parent.data, agent: mintAgentId() }
+        return { agent: parent.data.agent as string }
+      }
+      const joined = request['asAgent'] === true ? agentOfParent() : {}
+      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}), ...joined })
       return started.data
     },
     [conversationMethods.search](request) {

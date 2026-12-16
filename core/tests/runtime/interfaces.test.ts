@@ -1289,7 +1289,7 @@ test('starting a single-instance agent type again ends its session that runs her
 })
 
 test("a session started asAgent joins its parent's agent with no owner: the agent still reaches the parent, the session's sends come from the parent, and nothing makes it a task", async () => {
-  const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async () => ({ id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) as never }
+  const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async () => ({ id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
   const { serve, fetch, computer: served } = servedComputer({}, {}, { computer })
   const register = async (session: string) => {
     const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
@@ -1308,13 +1308,13 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   expect((await read('branch')).agent).toBe(agent)
   expect((await read(String(agent))).id).toBe(SessionId.parse('parent'))
   expect(await served.tasks({ parent: SessionId.parse('parent') })).toEqual([])
-  expect((await served.mail(SessionId.parse('other'), {})).map((mail) => [mail.from, mail.sender])).toEqual([['parent', 'branch']])
+  expect((await served.mail(SessionId.parse('other'), {})).map((mail) => ({ from: mail.from, sender: mail.sender }))).toEqual([{ from: SessionId.parse('parent'), sender: SessionId.parse('branch') }])
   await app.close()
   serve.close()
 })
 
 test('a session start refuses asAgent with no parent, as no agent is there to join', async () => {
-  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) as never } })
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) } })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
 
   const refused = app.request(methodName(sessionsInterface, 'start'), [{ asAgent: true, title: 'Alone', prompt: 'Go.' }])

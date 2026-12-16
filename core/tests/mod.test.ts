@@ -1304,7 +1304,7 @@ test("sessions.start with asAgent starts a session on the current session's agen
   const parent = await sessions.get(sessions.current.id)
 
   expect(branch.agent).toMatch(/^ag_[a-z2-7]{12}$/)
-  expect(branch.agent).toBe(parent?.agent)
+  expect(branch.agent).toBe(parent.agent)
   expect(await sessions.current.subagents()).toEqual([])
   await expect(sessions.start({ asAgent: true, title: 'Alone' })).rejects.toThrow('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
 })

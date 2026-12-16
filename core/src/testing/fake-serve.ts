@@ -59,11 +59,11 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
-  const agentSessions: { readonly session: SessionId; agent: string }[] = []
+  const agentSessions: { readonly session: SessionId; agent: string; isBranch?: true }[] = []
   const agentOf = (session: SessionId): string => {
     const known = agentSessions.find((each) => each.session === session)
     if (known !== undefined) return known.agent
@@ -116,7 +116,15 @@ export function memoryMail(): Mailbox {
       agentSessions.unshift({ session, agent })
       return agent
     },
-    agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent).map((each) => each.session),
+    joinBranch: (session, parent) => {
+      const agent = agentOf(parent)
+      const index = agentSessions.findIndex((each) => each.session === session)
+      if (index !== -1) agentSessions.splice(index, 1)
+      agentSessions.unshift({ session, agent, isBranch: true })
+      return agent
+    },
+    isBranch: (session) => agentSessions.some((each) => each.session === session && each.isBranch === true),
+    agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
@@ -357,6 +365,8 @@ export function fakeServe(
       joinAgent: (...args) => answer('joinAgent')(...args),
       agentSessions: (...args) => answer('agentSessions')(...args),
       nameAgent: (...args) => answer('nameAgent')(...args),
+      joinBranch: (...args) => answer('joinBranch')(...args),
+      isBranch: (...args) => answer('isBranch')(...args),
       agentType: (...args) => answer('agentType')(...args),
     },
   })
