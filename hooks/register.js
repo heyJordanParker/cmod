@@ -556,7 +556,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.4.1";
+var coreVersion = "21.5.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -12826,7 +12826,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13266,7 +13266,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13324,7 +13324,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13638,7 +13638,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13711,7 +13711,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13991,7 +13991,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14144,7 +14144,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14269,7 +14269,49 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/step-aside.ts
+var replyStylesOwner = "cmod-claude-code";
+function stepsAside(mod) {
+  const added = [];
+  let isAside = false;
+  const keep = (add) => {
+    const first = add();
+    const entry = { add, handle: first };
+    added.push(entry);
+    if (isAside) {
+      first.remove();
+      entry.handle = undefined;
+    }
+    return Object.assign(Object.create(first), {
+      remove: () => {
+        entry.handle?.remove();
+        entry.handle = undefined;
+        added.splice(added.indexOf(entry), 1);
+      }
+    });
+  };
+  const styles = { add: (style) => keep(() => mod.styles.add(style)) };
+  const widgets = { add: (widget) => keep(() => mod.widgets.add(widget)) };
+  const yielding = new Proxy(mod, { get: (target, key) => key === "styles" ? styles : key === "widgets" ? widgets : Reflect.get(target, key, target) });
+  keepEngine(yielding, engineOf(mod));
+  return {
+    mod: yielding,
+    follow(isOwnerLoaded) {
+      if (isOwnerLoaded === isAside)
+        return;
+      isAside = isOwnerLoaded;
+      for (const entry of added) {
+        if (isAside) {
+          entry.handle?.remove();
+          entry.handle = undefined;
+        } else
+          entry.handle = entry.add();
+      }
+    }
+  };
+}
+
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14342,7 +14384,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14532,7 +14574,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14881,7 +14923,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const homeReadEveryMs = 2000;
@@ -14942,7 +14984,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14955,6 +14997,7 @@ function versionsByName(versions) {
 }
 var loaded = {};
 var loadedMods = new Set;
+var followReplyStyles = () => {};
 var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === "string" ? nameOf3(dependency) : isObject(dependency) ? dependency["name"] : undefined) === cmodPluginName);
 var unloaded = new Set;
 var toldParts;
@@ -15081,12 +15124,15 @@ var cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings());
     mod.hotkeys.history.onPress(() => shown.toggleHistory());
     routeAgents(mod);
-    agentWidget(mod);
-    messageRows(mod);
-    emphasis(mod);
-    blocks(mod);
-    attachments(mod);
-    code(mod);
+    const replyStyles = stepsAside(mod);
+    agentWidget(replyStyles.mod);
+    messageRows(replyStyles.mod);
+    emphasis(replyStyles.mod);
+    blocks(replyStyles.mod);
+    attachments(replyStyles.mod);
+    code(replyStyles.mod);
+    followReplyStyles = () => replyStyles.follow(Object.keys(loaded).some((id) => nameOf3(id) === replyStylesOwner));
+    followReplyStyles();
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: "warning" }));
     readCommands();
     mod.use(slashCommand({
@@ -15161,6 +15207,7 @@ var cmodPlugin = defineMod({
           unloaded.add(nameOf3(id));
       for (const id of Object.keys(loaded))
         unloaded.delete(nameOf3(id));
+      followReplyStyles();
     };
     const keepLoaded = () => readLoaded().catch((error) => report({ id: "loaded", message: "Could not read which plugins this session loaded", error }));
     keepLoaded().finally(finishRead);
@@ -15616,7 +15663,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-lG2kJA/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-cOcYCQ/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

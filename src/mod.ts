@@ -22,6 +22,7 @@ import { agentMemory, agentWidget, routeAgents, type AgentState } from './agents
 import { attachments, attachmentsMemory, type AttachmentsState } from './attachments.js'
 import { blocks, blocksSession, type BlocksState } from './blocks.js'
 import { code } from './code.js'
+import { replyStylesOwner, stepsAside } from './step-aside.js'
 import { emphasis, setCommands } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
@@ -54,6 +55,8 @@ function versionsByName(versions: Versions): ReadonlyMap<string, string> {
 let loaded: Versions = {}
 
 let loadedMods: ReadonlySet<string> = new Set()
+
+let followReplyStyles = () => {}
 
 const isMod = (dependencies: unknown) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === 'string' ? nameOf(dependency) : isObject(dependency) ? dependency['name'] : undefined) === cmodPluginName)
 
@@ -206,12 +209,15 @@ export const cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())
     routeAgents(mod)
-    agentWidget(mod)
-    messageRows(mod)
-    emphasis(mod)
-    blocks(mod)
-    attachments(mod)
-    code(mod)
+    const replyStyles = stepsAside(mod)
+    agentWidget(replyStyles.mod)
+    messageRows(replyStyles.mod)
+    emphasis(replyStyles.mod)
+    blocks(replyStyles.mod)
+    attachments(replyStyles.mod)
+    code(replyStyles.mod)
+    followReplyStyles = () => replyStyles.follow(Object.keys(loaded).some((id) => nameOf(id) === replyStylesOwner))
+    followReplyStyles()
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error: unknown) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: 'warning' }))
     readCommands()
 
@@ -286,6 +292,7 @@ export const cmodPlugin = defineMod({
       for (const check of settleWaiters) check()
       for (const id of Object.keys(previous)) if (!Object.hasOwn(loaded, id)) unloaded.add(nameOf(id))
       for (const id of Object.keys(loaded)) unloaded.delete(nameOf(id))
+      followReplyStyles()
     }
     const keepLoaded = () => readLoaded().catch((error: unknown) => report({ id: 'loaded', message: 'Could not read which plugins this session loaded', error }))
     void keepLoaded().finally(finishRead)
