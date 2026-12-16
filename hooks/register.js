@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.1.3";
+var coreVersion = "21.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -8131,6 +8131,7 @@ var partMethods = {
   stylers: "cmod:markdownStylers"
 };
 var stalePress = "that button drew before the last redraw. Press the one it shows now.";
+var drawnRows = ["prompt", "notice", "commandOutput"];
 var unmeasuredColumns = 80;
 function viewportColumns(e) {
   return e.viewport?.columns ?? unmeasuredColumns;
@@ -8271,6 +8272,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const styleReads = new Set;
   const paneReads = new Set;
   const markdownRenders = new Map;
+  const rowRenders = new Map;
+  const heldReplies = new Set;
   let read;
   let stylers = [];
   let stylersSeen = 0;
@@ -8295,10 +8298,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let queuedWaiters = [];
   const partList = () => {
     const provides = [...provided(), ...markdownRenders.size > 0 ? [styleInterface] : []];
+    const rows = [...new Set([...rowRenders.keys(), ...heldReplies.size > 0 ? ["commandOutput"] : []])];
     return {
       widgets: [...widgets.values()].map(({ id, title, areas: listed, place }) => ({ id, title, areas: listed, ...place === undefined ? {} : { place } })),
       pages: [...parts.values()].map(({ init: { id, title }, place }) => ({ id, title, ...place === undefined ? {} : { place } })),
-      ...provides.length === 0 ? {} : { provides }
+      ...provides.length === 0 ? {} : { provides },
+      ...rows.length === 0 ? {} : { rows }
     };
   };
   const hear = (listed, isRestyled) => {
@@ -8336,7 +8341,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     }
     return false;
   };
-  const changedParts = () => [...latestDraws].filter(([key, inputs]) => key !== "markdown" && isDrawingChanged(key, inputs)).map(([key]) => key.slice(key.indexOf(":") + 1));
+  const changedParts = () => [...latestDraws].filter(([key, inputs]) => key !== "markdown" && !key.startsWith("row:") && isDrawingChanged(key, inputs)).map(([key]) => key.slice(key.indexOf(":") + 1));
   const withChangedParts = ({ redraw, ...update }) => {
     if (redraw !== true)
       return update;
@@ -8747,6 +8752,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       subscription?.remove();
       if (markdown !== undefined && markdownRenders.delete(markdown.markdown))
         send({ parts: partList() });
+      if (typeof kind === "string" && drawnRows.includes(kind) && rowRenders.delete(kind))
+        send({ parts: partList() });
       styles.delete(feature);
       claude.ui.invalidate("ui.render");
     };
@@ -8757,6 +8764,10 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       return { kind, remove: stop() };
     }
     const log = logOnce(`${nameOf(kind)} style`);
+    if (typeof kind === "string" && drawnRows.includes(kind)) {
+      rowRenders.set(kind, Component);
+      send({ parts: partList() });
+    }
     const drawing = router.add("ui.render", async (e, next) => {
       if (e.component !== component)
         return next(e);
@@ -8814,6 +8825,25 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     }
     draws.set(number, { id: key, handlers });
     return { draw: number, tree };
+  };
+  const rowDrawing = async ({ row, props, surface, columns }) => {
+    if (row === "commandOutput" && typeof props["text"] === "string") {
+      for (const held of heldReplies) {
+        const data = await held(props["text"]);
+        if (data !== undefined)
+          return () => elementOf(data, `${name}/command:`, () => {
+            return;
+          });
+      }
+    }
+    const Component = rowRenders.get(row);
+    return Component === undefined ? undefined : () => Component({ ...props, surface, columns, id: "", Default: () => {
+      return;
+    } });
+  };
+  const drawRow = async (input) => {
+    const render = await rowDrawing(input);
+    return render === undefined ? null : drawPart(`row:${input.row}`, `${input.row} style`, input, render);
   };
   const draw = (input) => {
     if ("markdown" in input)
@@ -8888,8 +8918,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         return;
       if (method === partMethods.list)
         return Promise.resolve({ value: partList() });
-      if (method === partMethods.draw)
-        return Promise.resolve().then(() => ({ value: draw(input) }));
+      if (method === partMethods.draw) {
+        const asked = input;
+        if ("row" in asked)
+          return drawRow(asked).then((value) => ({ value }));
+        return Promise.resolve().then(() => ({ value: draw(asked) }));
+      }
       if (method === partMethods.press)
         return press(input, caller).then((value) => ({ value }));
       if (method === partMethods.shown) {
@@ -8904,6 +8938,11 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     },
     markdownIn,
     markdownDrawing,
+    rowDrawing,
+    keepReplies(held) {
+      heldReplies.add(held);
+      send({ parts: partList() });
+    },
     restyled: (stylers) => hear(stylers, true),
     told: async () => {
       if (queued === undefined)
@@ -10125,12 +10164,15 @@ function viewsOf(input) {
 function pagesOf(input) {
   return listedIn(input, "pages").flatMap((each) => isNamed(each) && each["place"] === undefined ? [{ id: each.id, title: each.title }] : []);
 }
+function rowsOf(listing) {
+  return isObject(listing) && Array.isArray(listing["rows"]) ? listing["rows"].filter((each) => each === "prompt" || each === "notice" || each === "commandOutput") : [];
+}
 function partsOf(mod, listing) {
-  return { mod, widgets: widgetsOf(listing), views: viewsOf(listing), pages: pagesOf(listing) };
+  return { mod, widgets: widgetsOf(listing), views: viewsOf(listing), pages: pagesOf(listing), rows: rowsOf(listing) };
 }
 function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, tellUi, tellProviders = () => {
   return;
-}, markdownDrawing }) {
+}, markdownDrawing, rowDrawing }) {
   const declared = new Map;
   const provided = new Map;
   const providersOf = (name) => [...provided.get(name) ?? []];
@@ -10367,10 +10409,36 @@ function serveParts({ claude, router, report, tellRefusedPress, widgets, parts, 
       return drawnByOthers(props, at, 0, scope);
     return withMarkdownDrawn(own, (inner) => inner.text.length < props.text.length ? styled(inner, at, scope) : drawnByOthers(inner, at, 0, scope));
   };
+  const rowFrom = async (mod, input, key) => {
+    const name = `The ${input.row} style of ${mod}`;
+    const cached = `row\x00${input.row}\x00${JSON.stringify(input.props)}\x00${input.columns}\x00${input.surface}`;
+    await parts.fill(mod, cached, { row: input.row, props: plain(input.props), columns: input.columns, surface: input.surface }, name);
+    const failure = parts.failure(mod, cached);
+    if (failure !== undefined)
+      throw new Error(`${name} could not draw: ${failure}`);
+    const drawn = parts.element(mod, cached, `${mod}/row:${key}:`, name, `row:${mod}/${input.row}`);
+    return drawn === null ? undefined : drawn;
+  };
   const ui = {
     async markdown(_session, text, { columns, surface, key }) {
       const drawn = await styled({ text }, { columns, surface }, key);
       return numbered({ mod: cmodPluginName, id: `markdown:${key}` }, "Pane", drawn);
+    },
+    async row(_session, { kind, props }, { columns, surface, key }) {
+      const input = { row: kind, props, columns, surface };
+      const own = await rowDrawing?.(input);
+      const mods = [...declared.values()].filter(({ mod, rows }) => mod !== cmodPluginName && rows.includes(kind)).map(({ mod }) => mod);
+      let drawn = own?.();
+      for (const mod of mods) {
+        if (drawn !== undefined)
+          break;
+        drawn = await rowFrom(mod, input, key);
+      }
+      if (drawn === undefined)
+        return null;
+      let scopes = 0;
+      const markdowned = await withMarkdownDrawn(drawn, (inner) => styled(inner, { columns, surface }, inner.key ?? String(scopes++)));
+      return numbered({ mod: cmodPluginName, id: `row:${key}` }, "Pane", markdowned);
     },
     widgets: () => [...declared.values()].flatMap(({ mod, widgets: listed }) => listed.map(({ id, areas }) => ({ mod, id, areas }))),
     views: () => [...declared.values()].flatMap(({ mod, views }) => views.flatMap(({ id, title, place }) => place === "sidebar" ? [{ mod, id, title }] : [])),
@@ -11796,7 +11864,7 @@ async function createMod(definition, runtime) {
     tellRefusedPress(to, error);
   });
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input) });
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, tellStylers: area.restyled });
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, rowDrawing: area.rowDrawing, tellStylers: area.restyled });
   const conversations = served?.conversations;
   const widgets = served?.widgets;
   servedParts = served?.parts;
@@ -11905,6 +11973,7 @@ async function createMod(definition, runtime) {
     hasPermissionCheck: () => runtime.permissionRoutes() !== undefined,
     answerInput: area.answerInput,
     markdownIn: area.markdownIn,
+    keepReplies: area.keepReplies,
     spawnCmod: (args, env) => spawnCmod(claude, args, session, env),
     isInstalledCopy: runtime.isInstalledCopy,
     watches,
@@ -12113,10 +12182,10 @@ function routeCallToMod(_$, eventInput, passOn) {
 function routeCallFailure(_$, eventInput, passOn) {
   return lifecycle.caught("cmod.call", withCaller(eventInput, passOn), withoutCaller(passOn), passOn);
 }
-var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, tellStylers, replies, redrawParts }) => {
+var serveCmodPlugin = ({ claude, router, store, project, report, clear, tellRefusedPress, parts, markdownIn, markdownDrawing, rowDrawing, tellStylers, replies, redrawParts }) => {
   const conversations = serveConversations({ claude, router, store, project, report, clear, sessionCode: (name) => served.providers(name), ...replies === undefined ? {} : { replies } });
   const widgets = serveWidgets({ claude, router, store, report, turnClosedBy: (rowId) => conversations.turnClosedBy(rowId), parts, markdownIn, tellStore: (part) => conversations.tellStore(part), ...redrawParts === undefined ? {} : { redrawParts } });
-  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
+  const served = serveParts({ claude, router, report, tellRefusedPress, widgets, parts, tellStylers, ...markdownDrawing === undefined ? {} : { markdownDrawing }, ...rowDrawing === undefined ? {} : { rowDrawing }, tellUi: (event, payload) => conversations.tellUi(event, payload), tellProviders: (names) => conversations.tellProviders(names) });
   conversations.serveUi(served.ui);
   conversations.onTurnClosed((turn) => served.turnClosed(turn));
   return { conversations, widgets, parts: served };
@@ -12474,7 +12543,7 @@ async function hashOf(text) {
 function repliesIn(row) {
   return row.split(": ").map((_part, index, parts) => parts.slice(index).join(": "));
 }
-function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn }) {
+function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }) {
   const held = new Map;
   const toastId = `command:${command}`;
   let isTurnRunning = false;
@@ -12501,6 +12570,7 @@ function serveCommandReplies({ claude, router, name, command, registered, isImme
     }
     return;
   };
+  keepReplies(kept);
   router.add("classic.UserPromptSubmit", async (e, next) => {
     isTurnRunning = true;
     return next(e);
@@ -12563,7 +12633,7 @@ function slashCommand(options) {
   const { name, description, argumentHint, immediate, reply } = options;
   return (job) => {
     const { mod, announce, reserveName } = job;
-    const { claude, router, report, answerInput, markdownIn } = engineOf(mod);
+    const { claude, router, report, answerInput, markdownIn, keepReplies } = engineOf(mod);
     if (!commandName.test(name))
       throw new Error(`${mod.name}: "${name}" is not a slash command name. Use 1 to 64 letters, digits, "_", or "-", without the slash.`);
     const reserved = reserveName("slashCommand", name, `${mod.name}: the slash command /${name} is already added. Give each slashCommand its own name.`);
@@ -12574,7 +12644,7 @@ function slashCommand(options) {
       report({ id: `command:${name}`, message: `/${name} is not added`, error });
     });
     announce(`/${name}`);
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn });
+    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies });
     const answering = router.add("command.run", async (e, next) => {
       if (e.command !== registered)
         return next(e);
@@ -12639,7 +12709,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13079,7 +13149,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13137,7 +13207,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13451,7 +13521,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13524,7 +13594,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13804,7 +13874,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13957,7 +14027,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14082,7 +14152,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14154,7 +14224,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14344,7 +14414,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14693,7 +14763,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14723,7 +14793,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15396,7 +15466,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-cG49qO/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-vDJDMk/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
