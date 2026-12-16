@@ -223,7 +223,7 @@ cmod sessions export <session> --output <file> [--since <cursor>] [--json]
 cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
 cmod sessions send <session> <text> [--note] [--reply-to <mail>] [--json]
 cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--task <board task>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
-cmod sessions update [<session>] [--title <title>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
+cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
 cmod sessions open <session>
 cmod sessions release <session>
 cmod sessions attach <session>

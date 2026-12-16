@@ -569,7 +569,7 @@ function readHotkeys(hotkeys: unknown): Steps {
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys as Record<string, HotkeyInit>) }
 }
 
-export const coreVersion = '21.5.2'
+export const coreVersion = '21.6.0'
 
 export const oldestCmodVersion = '20.13.0'
 
@@ -751,30 +751,30 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly metadata?: JsonValue | null; readonly release?: Partial<ReleasePolicy> | null; readonly repositoryUrl?: string | null }
 
-export type ChosenSettings = Pick<SessionUpdate, 'title' | 'model' | 'effort'>
+export type ChosenSettings = Pick<SessionUpdate, 'title' | 'model' | 'effort' | 'agentType'>
 
 export const settingCommands = { color: 'color' } as const
 
-export const chosenSettings = ['title', 'model', 'effort'] as const
+export const chosenSettings = ['title', 'model', 'effort', 'agentType'] as const
 
 export const runningSettings = ['color'] as const
 
 const textSettings = [...chosenSettings, ...Object.keys(settingCommands)]
 
 export function updateOf(input: unknown): SessionUpdate {
-  if (!isObject(input)) throw new Error('update takes { title, color, model, effort, metadata, release, repositoryUrl }.')
+  if (!isObject(input)) throw new Error('update takes { title, color, model, effort, agentType, metadata, release, repositoryUrl }.')
   const named = [...textSettings, 'metadata', 'release', 'repositoryUrl']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
-  if (unknown.length > 0) throw new Error(`update takes title, color, model, effort, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, model, effort, agentType, metadata, release, and repositoryUrl, not ${unknown.join(', ')}.`)
   if (input['release'] !== undefined && input['release'] !== null) releaseOf(input['release'])
   if (input['repositoryUrl'] !== undefined && input['repositoryUrl'] !== null && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text, or null to clear a key the folder no longer names.')
   for (const key of textSettings) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, model, effort, metadata, release, or repositoryUrl.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, model, effort, agentType, metadata, release, or repositoryUrl.')
   return input
 }
 

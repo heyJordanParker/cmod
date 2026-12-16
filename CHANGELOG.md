@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.6.0] - 2026-12-16
+
+### Added
+
+- `cmod sessions update <session> --agent-type <type>` changes the agent a session runs as, and `update({ agentType })` from a mod does the same: an idle session cmod opened reopens on the same conversation as that agent, and any other takes it at its next resume, so a session moves onto a new agent file and keeps its conversation and Board threads.
+
 ## [21.5.2] - 2026-12-16
 
 ### Fixed

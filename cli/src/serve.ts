@@ -615,16 +615,16 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (registeredSession(session) === undefined && !runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         mail.keepRelease(session, release)
       },
-      async choose(session, { title, model, effort }, context, registeredSession) {
+      async choose(session, { title, model, effort, agentType }, context, registeredSession) {
         const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions() })
         if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), sessionId: session }])]
+        const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(agentType === undefined ? [] : [{ type: 'agent-setting', agentSetting: agentType, sessionId: session }]), ...(model === undefined && effort === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), sessionId: session }])]
         await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
         await index.indexSessions([session])
         if (title !== undefined) routing.changed({ session, part: 'title' })
         const entry = newestRunning(session)
-        if ((model === undefined && effort === undefined) || entry === undefined) return null
-        const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`])].join(' and ')
+        if ((model === undefined && effort === undefined && agentType === undefined) || entry === undefined) return null
+        const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`]), ...(agentType === undefined ? [] : [`agent ${agentType}`])].join(' and ')
         if (!ownedBy(entry)) return { note: `It runs in a terminal you opened, so cmod leaves it running, and it takes ${named} the next time cmod resumes it.` }
         rolls.set(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
         void releasePending().catch((error: unknown) => report('did not reopen a session on its new model or effort', error))
@@ -1276,7 +1276,7 @@ function folderTasks(folder: string): { readonly parent: string; readonly task: 
 
 function resumedOn(found: IndexedSession): { readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly options?: Readonly<Record<string, string>> } {
   const { effort, agentType: launchedAs, compactAt, permissionMode } = found.settings ?? {}
-  const agentType = typeof launchedAs === 'string' ? launchedAs : found.agentType
+  const agentType = found.agentType ?? (typeof launchedAs === 'string' ? launchedAs : undefined)
   const model = found.chosen?.model ?? found.model
   const chosenEffort = found.chosen?.effort ?? (typeof effort === 'string' ? effort : undefined)
   const options = { ...(typeof compactAt === 'number' ? { compactAt: String(compactAt) } : {}), ...(typeof permissionMode === 'string' ? { permissionMode } : {}) }
