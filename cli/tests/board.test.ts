@@ -59,6 +59,7 @@ type Board = {
   tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
+  tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string }): Promise<BoardMessage>
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>

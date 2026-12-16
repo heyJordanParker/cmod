@@ -173,11 +173,17 @@ const firstLine = (message: BoardMessage, max = 74) => {
   return shown.length > max ? `${line.slice(0, max - 1)}…` : shown
 }
 
+const heldFor = (task: Readonly<Record<string, unknown>>) => {
+  const blocked = task['blocked'] as { readonly kind: string | null; readonly reason: string } | null
+  return blocked === null ? undefined : blocked.kind === null ? blocked.reason : `${blocked.kind}: ${blocked.reason}`
+}
+
 const taskLine = (message: BoardMessage) => {
   const task = message.task as Record<string, unknown> | undefined
   if (task === undefined) return []
   const claim = task['claim'] as { readonly actor: string; readonly until: string } | null
-  const parts = [String(task['state']), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...((task['needs'] as string[]).length === 0 ? [] : [`needs ${(task['needs'] as string[]).map((id) => `#${id}`).join(' ')}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
+  const held = heldFor(task)
+  const parts = [String(task['state']), ...(held === undefined ? [] : [held]), ...(claim === null ? [] : [`by ${claim.actor}`, `until ${claim.until}`]), ...((task['needs'] as string[]).length === 0 ? [] : [`needs ${(task['needs'] as string[]).map((id) => `#${id}`).join(' ')}`]), ...(task['for'] === null ? [] : [`for ${String(task['for'])}`])]
   return [`      task  ${parts.join(' · ')}`]
 }
 
@@ -418,7 +424,11 @@ export async function run(argv: string[]): Promise<number> {
 
 async function tasks(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void, given: Readonly<Record<string, unknown>>): Promise<number> {
   const [verb, first, ...more] = rest
-  const listed = (message: BoardMessage) => `#${message.id}  ${String((message.task as Record<string, unknown>)['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}`
+  const listed = (message: BoardMessage) => {
+    const task = message.task as Record<string, unknown>
+    const held = heldFor(task)
+    return `#${message.id}  ${String(task['state']).padEnd(9)} ${message.channel}  ${firstLine(message, 60)}${held === undefined ? '' : ` · ${held}`}`
+  }
   switch (verb) {
     case undefined:
     case 'list': {
