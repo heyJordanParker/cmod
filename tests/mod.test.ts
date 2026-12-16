@@ -3282,6 +3282,22 @@ test("a task list draws Nerd Font circles and a bullet the same set's dash, in a
   expect(await tested.lines(Reply, { text: '- [x] Badge color\n- [ ] Callouts\n- Headings' } as never)).toEqual(['', '\u{F0133}  Badge color', '\u{F0130}  Callouts', '\u{F0374}  Headings'])
 })
 
+test("another mod's markdown, such as a command's reply, draws the same Nerd Font circles and pill a reply draws, in a terminal with Nerd Font symbols", async () => {
+  const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/preferences.json`]: '{ "roundsBarEnds": true }' } })
+  await tested.start()
+  await tested.settle()
+  const texts = (data: unknown): string[] => {
+    if (typeof data === 'string') return [data]
+    if (Array.isArray(data)) return data.flatMap(texts)
+    const props = typeof data === 'object' && data !== null && 'props' in data ? (data as { readonly props: { readonly children?: unknown } }).props : undefined
+    return props === undefined ? [] : texts(props.children)
+  }
+
+  const drawn = (await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { markdown: '- [ ] deploy <mark>Pending</mark>', surface: 'terminal', columns: 80 }, caller: 'demo' } as never)) as { readonly value: { readonly tree: unknown } }
+
+  expect(texts(drawn.value.tree)).toEqual(['\u{F0130}  ', 'deploy ', '\uE0B6', '\uF017 ', 'Pending', '\uE0B4'])
+})
+
 test('a paragraph with a link and inline code draws the link as a link and the code as a chip', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
 
