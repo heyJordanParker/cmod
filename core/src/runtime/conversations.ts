@@ -635,7 +635,7 @@ export function serveConversations({
       })().catch((error: unknown) => report('branch', `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)),
     )
   }
-  let lineage: { readonly replaces?: SessionId; readonly forkedFrom?: SessionId } = {}
+  let lineage: { readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string } = {}
   const registerSession = async (client: RpcClient) => {
     if (session === '') return
     const id = session
@@ -1008,7 +1008,7 @@ export function serveConversations({
     if (id === session) return
     const previous = session
     session = id
-    lineage = previous === '' ? {} : source === 'clear' ? { replaces: previous } : source === 'fork' ? { forkedFrom: previous } : {}
+    lineage = { ...(previous === '' ? {} : source === 'clear' ? { replaces: previous } : source === 'fork' ? { forkedFrom: previous } : {}), ...(agentType === undefined ? {} : { agentType }) }
     live = []
     liveIds.clear()
     waitingRows.clear()

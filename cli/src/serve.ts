@@ -7,7 +7,7 @@ import { claudeCodeHarness, dataFolder, devicePath, eventsPath, holdsMetadata, i
 import { bunClock, bunFetch, bunYaml } from '@cmodjs/core/src/runtime/bun.js'
 import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
-import { DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
+import { agentIdOfName, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
 import { boardInterface, filesInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
@@ -672,6 +672,13 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
           delete visits[session]
         })
       },
+      agentType: async (name, cwd) => {
+        for (const harness of await localHarnesses()) {
+          const found = await harness.agentType(name, cwd)
+          if (found !== null) return found
+        }
+        return null
+      },
       ...mail.computer,
       queue: async (sent) => {
         touch(sent.session)
@@ -1293,7 +1300,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1338,6 +1345,14 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     db.transaction(() => {
       const agent = agentOf(previous)
       db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3').run(session, agent, new Date().toISOString())
+      return agent
+    })()
+  const nameAgent = (session: SessionId, name: string): string =>
+    db.transaction(() => {
+      const agent = agentIdOfName(name)
+      const at = new Date().toISOString()
+      db.query('insert into agents (id, createdAt) values (?, ?) on conflict (id) do nothing').run(agent, at)
+      db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3 where agent != ?2').run(session, agent, at)
       return agent
     })()
   const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
@@ -1396,6 +1411,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     computer: {
       agentOf,
       joinAgent,
+      nameAgent,
       agentSessions,
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),

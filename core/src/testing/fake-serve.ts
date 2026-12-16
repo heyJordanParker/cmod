@@ -1,4 +1,4 @@
-import { MailId, mintAgentId, type SessionId } from '../ids.js'
+import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
@@ -59,7 +59,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -104,6 +104,14 @@ export function memoryMail(): Mailbox {
     joinAgent: (session, previous) => {
       const agent = agentOf(previous)
       const index = agentSessions.findIndex((each) => each.session === session)
+      if (index !== -1) agentSessions.splice(index, 1)
+      agentSessions.unshift({ session, agent })
+      return agent
+    },
+    nameAgent: (session, name) => {
+      const agent = agentIdOfName(name)
+      const index = agentSessions.findIndex((each) => each.session === session)
+      if (index !== -1 && agentSessions[index]?.agent === agent) return agent
       if (index !== -1) agentSessions.splice(index, 1)
       agentSessions.unshift({ session, agent })
       return agent
@@ -224,6 +232,7 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   forgetRepository: () => Promise.resolve(),
   start: () => Promise.reject(new Error('This fake computer starts no session.')),
   ended: async () => ({ isRunning: false }),
+  agentType: async () => null,
 }
 
 const deviceLink: ProviderIdentity = { mod: 'testMod', program: 'devices' }
@@ -347,6 +356,8 @@ export function fakeServe(
       agentOf: (...args) => answer('agentOf')(...args),
       joinAgent: (...args) => answer('joinAgent')(...args),
       agentSessions: (...args) => answer('agentSessions')(...args),
+      nameAgent: (...args) => answer('nameAgent')(...args),
+      agentType: (...args) => answer('agentType')(...args),
     },
   })
   const serve: FakeServe = {

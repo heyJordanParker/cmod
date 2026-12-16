@@ -1,5 +1,6 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
+import type { JsonValue } from 'claude-code'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -90,7 +91,7 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly isHeadless?: true; readonly pid?: number }
+export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly isHeadless?: true; readonly pid?: number; readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string }
 
 export type SessionEnded = { readonly session: SessionId; readonly reason: string }
 
@@ -631,6 +632,8 @@ export type SessionComputer = {
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
   agentOf(session: SessionId, forkedFrom?: SessionId): string
   joinAgent(session: SessionId, previous: SessionId): string
+  nameAgent(session: SessionId, name: string): string
+  agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null>
   agentSessions(agent: string): readonly SessionId[]
   queue(mail: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>): Promise<MailId>
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
@@ -912,6 +915,26 @@ export function routeSessions({
     const instance = sessions.find((each) => registrationOf(each) !== undefined) ?? sessions[0]
     if (instance === undefined) throw new RpcError(rpcCodes.notHeld, `No agent ${id} on this computer.`)
     return instance
+  }
+
+  const moved = new Set<string>()
+  const moveSingleInstance = async (session: SessionId, agentType: string, cwd: string, pid: number | undefined) => {
+    const definition = await computer.agentType(agentType, cwd)
+    if (definition?.['single-instance'] !== true) return
+    const agent = computer.nameAgent(session, agentType)
+    const started = `${session} ${pid ?? ''}`
+    if (moved.has(started)) return
+    moved.add(started)
+    const here = await device()
+    const input = { message: `${agentType} moved to ${here.name}:${cwd}` }
+    const context = { caller: session }
+    for (const other of computer.agentSessions(agent)) if (other !== session && registrationOf(other) !== undefined) await call(other, 'end', input, context).catch(report)
+    for (const provider of await providers.list(sessionsInterface)) {
+      if (provider.device?.id === undefined || provider.device.id === here.id) continue
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...provider })
+      const listed = await ask('sessions', [{ everyProject: true, running: true }]).catch((error: unknown) => (report(new Error(`cmod could not ask ${nameOf(provider)} whether ${agentType} runs there, so a copy there keeps running: ${messageOf(error)}`)), []))
+      for (const other of Array.isArray(listed) ? (listed as readonly SessionData[]) : []) if (other.agent === agent && other.isRunning) await ask('end', [other.id, input, context]).catch(report)
+    }
   }
 
   const call = async (asked: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
@@ -2074,7 +2097,7 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.register || method === registerBefore12) {
-        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid, replaces, forkedFrom } = params as RegisteredSession & { readonly replaces?: SessionId; readonly forkedFrom?: SessionId }
+        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
         const olderProcess = pid === undefined ? undefined : computer.olderProcess(session, pid)
         if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
         if (replaces !== undefined && replaces !== session) computer.joinAgent(session, replaces)
@@ -2095,6 +2118,7 @@ export function routeSessions({
           await computer.moveSession(session, { pausedWith: null })
           await computer.pauseTask(session, null)
           await resumePausedTasks(session)
+          if (agentType !== undefined && forkedFrom === undefined) await moveSingleInstance(session, agentType, cwd, pid)
         })().catch(report)
         return { result: {} }
       }

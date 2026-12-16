@@ -27,6 +27,7 @@ export type Harness = {
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
   importSession(from: { readonly paths: readonly string[]; readonly cwd?: string; readonly native?: string; readonly title?: string }): Promise<{ readonly native: string }>
   readExports(exports: readonly string[], part: string, options: Readonly<Record<string, unknown>>): Promise<unknown>
+  agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null>
 }
 
 export const exportFormat = 'cmod-export'
@@ -92,6 +93,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
     exportSession: (native, to, signal) => call('exportSession', [native, to], signal) as Promise<{ readonly cursor: string }>,
     importSession: (from) => call('importSession', [from]) as Promise<{ readonly native: string }>,
     readExports: (exports, part, options) => call('readExports', [exports, part, options]),
+    agentType: (name, cwd) => call('agentType', [name, cwd]) as Promise<Readonly<Record<string, JsonValue>> | null>,
   }
 }
 

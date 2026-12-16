@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.8.0] - 2026-12-16
+
+### Added
+
+- An agent type whose frontmatter says `single-instance: true` has one agent id for the person. Starting it again ends its other running session, here or on another device, with `<type> moved to <device>:<folder>` in that session's terminal, and the new session takes its mail and wakes.
+- `cmod/Harness` answers `agentType(name, cwd)`, the frontmatter of an agent type as a session in that folder loads it.
+
 ## [21.7.1] - 2026-12-16
 
 ### Fixed

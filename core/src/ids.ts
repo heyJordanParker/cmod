@@ -117,3 +117,9 @@ export function mintAgentId(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(12))
   return `ag_${[...bytes].map((byte) => agentAlphabet[byte % 32]).join('')}`
 }
+
+export function agentIdOfName(name: string): string {
+  let hash = 0xcbf29ce484222325n
+  for (const byte of new TextEncoder().encode(name)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n)
+  return `ag_${Array.from({ length: 12 }, (_, index) => agentAlphabet[Number((hash >> BigInt(index * 5)) & 31n)]).join('')}`
+}
