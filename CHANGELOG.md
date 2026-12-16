@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.9.1] - 2026-12-16
+
+### Fixed
+
+- A single-instance agent keeps one running instance through every operation. A resumed session now ends the agent's other instance, as a fresh start does, so two copies no longer run side by side.
+- A fork of a session runs as the source's agent type, where it ran as the default agent, and stays its own agent when it is resumed later, where it took over the single-instance agent and ended its instance.
+- An `asAgent` session started as its parent's agent type no longer ends its parent.
+- An agent id reaches the agent's running session on another device. Mail to an agent that moved to another device resumed its old copy here, which ended the real instance there.
+- `cmod sessions update --title` and `Session.update({ title })` rename a running session in its Claude Code too, so its prompt and the messages it sends show the new title.
+- A session that `/clear` replaced keeps its task's title, where its task answers showed an empty one.
+- An ended `asAgent` session no longer answers its parent, and its Board posts are authored by its agent's instance.
+
 ## [21.9.0] - 2026-12-16
 
 ### Added
