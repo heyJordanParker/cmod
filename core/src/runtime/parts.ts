@@ -3,7 +3,8 @@ import type { Surface } from '../mod.js'
 import { isObject } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
 import { Dashboard, TurnEnd, type Area } from '../ui/areas.js'
-import { Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
+import { appPlaceholder, Box, elementData, elementOf, Markdown, markdownText, Text, withMarkdownDrawn, type Handler, type MarkdownProps } from '../ui/elements.js'
+import { resourceHost, type AppRef } from '../ui/resources.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
@@ -19,6 +20,7 @@ export type DrawnParts = {
   element(mod: string, cached: string, keyPrefix: string, name: string, reportId: string): RenderElement | null | undefined
   failure(mod: string, cached: string): string | undefined
   emptyReason(mod: string, cached: string): EmptyReason
+  app(mod: string, cached: string): AppRef | undefined
   forget(mod: string, ids?: readonly string[]): void
   refill(mod: string): Promise<Redraw>
 }
@@ -52,6 +54,8 @@ function shownAs(mod: string, input: Readonly<Record<string, unknown>>): string 
 }
 
 const keptDrawings = 200
+
+const treeOf = (data: DrawnPart | null | undefined) => (data === null || data === undefined ? undefined : 'tree' in data ? data.tree : data.app)
 
 export type Redraw = 'everything' | readonly RenderComponent[]
 
@@ -87,8 +91,8 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
     if (drawn.get(key)?.generation === generation) return undefined
     const keep = (data: DrawnPart | null, failure?: string, isInstalling = false): boolean => {
       const before = drawn.get(key)
-      const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree)
-      const rule = data === null ? undefined : refusal(data.tree, insideData)
+      const isChanged = before === undefined || before.failure !== failure || JSON.stringify(treeOf(before.data)) !== JSON.stringify(treeOf(data))
+      const rule = data === null || !('tree' in data) ? undefined : refusal(data.tree, insideData)
       const told = `${mod}\u0000${part ?? ''}\u0000${rule}`
       if (rule !== undefined && !toldRefusals.has(told)) {
         toldRefusals.add(told)
@@ -132,7 +136,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       const shown = shownBy.get(key) ?? ''
       if (entry !== undefined) remember(drawn, key, entry)
       const data = entry !== undefined && entry.data !== null && entry.refusal === undefined ? entry.data : lastGood.get(shown)
-      if (data === undefined) return undefined
+      if (data === undefined || !('tree' in data)) return undefined
       remember(lastGood, shown, data)
       if (data.tree === null) return null
       try {
@@ -141,6 +145,10 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
         report(reportId, `${name} could not draw`, error)
         return undefined
       }
+    },
+    app(mod, cached) {
+      const data = drawn.get(keyOf(mod, cached))?.data
+      return data !== null && data !== undefined && 'app' in data ? data.app : undefined
     },
     failure(mod, cached) {
       return drawn.get(keyOf(mod, cached))?.failure
@@ -152,7 +160,7 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       if (entry.failure !== undefined) return { kind: 'failed' }
       if (entry.refusal !== undefined) return { kind: 'refused', rule: entry.refusal }
       if (entry.isInstalling === true && entry.data === null) return { kind: 'installing' }
-      return entry.data?.tree === null ? { kind: 'null' } : { kind: 'waiting' }
+      return treeOf(entry.data) === null ? { kind: 'null' } : { kind: 'waiting' }
     },
     forget(mod, ids) {
       forgotten += 1
@@ -182,7 +190,7 @@ type UiPart = { readonly mod: string; readonly id: string }
 
 type UiHandler = UiPart & { readonly component: RenderComponent; readonly run: Handler }
 
-export type UiEvent = { readonly Change: { readonly part: 'widgets' | 'views' | 'pages' }; readonly Redraw: UiPart; readonly Open: UiPart & { readonly isAsked?: true }; readonly Close: UiPart }
+export type UiEvent = { readonly Change: { readonly part: 'widgets' | 'views' | 'pages' } | { readonly part: 'resources'; readonly uri: string }; readonly Redraw: UiPart; readonly Open: UiPart & { readonly isAsked?: true }; readonly Close: UiPart }
 
 const settingsView = 'settings'
 
@@ -201,6 +209,7 @@ export type Parts = {
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
   apply(listener: PartApply): void
+  browse(listener: (mod: string, id: string) => string | undefined): void
   onStart(listener: (mod: string) => void): void
   onDeclare(listener: (mod: string) => void): void
   turnClosed(turn: TurnData): void
@@ -217,12 +226,17 @@ const listedIn = (input: unknown, field: string) => (isObject(input) && Array.is
 
 const isNamed = (each: Readonly<Record<string, unknown>>): each is Readonly<Record<string, unknown>> & { readonly id: string; readonly title: string } => typeof each['id'] === 'string' && typeof each['title'] === 'string'
 
+function appOf(each: Readonly<Record<string, unknown>>): { readonly app?: AppRef } {
+  const app = each['app']
+  return isObject(app) && typeof app['uri'] === 'string' && typeof app['fallback'] === 'string' ? { app: { uri: app['uri'], fallback: app['fallback'] } } : {}
+}
+
 export function viewsOf(input: unknown): ViewDeclaration[] {
-  return listedIn(input, 'pages').flatMap((each) => (isNamed(each) && (each['place'] === 'sidebar' || each['place'] === 'settings') ? [{ id: each.id, title: each.title, place: each['place'] }] : []))
+  return listedIn(input, 'pages').flatMap((each) => (isNamed(each) && (each['place'] === 'sidebar' || each['place'] === 'settings') ? [{ id: each.id, title: each.title, place: each['place'], ...appOf(each) }] : []))
 }
 
 export function pagesOf(input: unknown): PageDeclaration[] {
-  return listedIn(input, 'pages').flatMap((each) => (isNamed(each) && each['place'] === undefined ? [{ id: each.id, title: each.title }] : []))
+  return listedIn(input, 'pages').flatMap((each) => (isNamed(each) && each['place'] === undefined ? [{ id: each.id, title: each.title, ...appOf(each) }] : []))
 }
 
 function rowsOf(listing: unknown): DrawnRow[] {
@@ -273,6 +287,7 @@ export function serveParts({
   let waiting: { readonly mod: string; readonly requests: readonly PartRequest[] }[] = []
   let inputDepth = 0
   let applyTo: PartApply = async () => ({ isPlaced: false })
+  let browsesTo: (mod: string, id: string) => string | undefined = () => undefined
   let started: (mod: string) => void = () => undefined
   let declaredChanged: (mod: string) => void = () => undefined
 
@@ -378,8 +393,9 @@ export function serveParts({
     return true
   }
 
-  const update = (mod: string, { parts: listing, redraw, changed, requests, isAsked, isStart }: PartsUpdate) => {
+  const update = (mod: string, { parts: listing, redraw, changed, resources, requests, isAsked, isStart }: PartsUpdate) => {
     if (isStart === true) started(mod)
+    for (const uri of resources ?? []) tellUi('Change', { part: 'resources', uri })
     if (listing !== undefined) declare(mod, listing)
     if (listing !== undefined) provide(mod, providedBy(listing))
     const isWhole = redraw === true && changed === undefined
@@ -419,6 +435,11 @@ export function serveParts({
 
   const plain = <Data,>(data: Data): Data => JSON.parse(JSON.stringify(data)) as Data
 
+  const titleOf = (mod: string, id: string) => {
+    const known = declared.get(mod)
+    return [...(known?.views ?? []), ...(known?.pages ?? [])].find((each) => each.id === id)?.title ?? id
+  }
+
   const nameOf = (mod: string, id: string) => `The ${id} ${declared.get(mod)?.pages.some((each) => each.id === id) === true ? 'page' : 'view'} of ${mod}`
 
   const element = (mod: string, id: string, params: unknown, columns: number, isFocused: boolean, surface: Surface) => {
@@ -427,6 +448,8 @@ export function serveParts({
     const name = nameOf(mod, id)
     void parts.fill(mod, cached, { page: id, params: plain(params ?? null), columns, isFocused, surface }, name)?.then((isChanged) => isChanged && claude.ui.invalidate('ui.render'))
     const failure = parts.failure(mod, cached)
+    const app = parts.app(mod, cached)
+    if (app !== undefined) return appPlaceholder({ title: titleOf(mod, id), fallback: app.fallback, href: browsesTo(mod, id) })
     return parts.element(mod, cached, `${mod}/${id}:`, name, `page:${mod}/${id}`) ?? (failure === undefined ? undefined : Text({ color: 'error', children: `${name} could not draw: ${failure}` }))
   }
 
@@ -536,11 +559,20 @@ export function serveParts({
       const { cached, name, keyPrefix, component } = drawing
       const failure = parts.failure(part.mod, cached)
       if (failure !== undefined) throw new Error(`${name} could not draw: ${failure}`)
+      const app = parts.app(part.mod, cached)
+      if (app !== undefined) return { app }
       const drawn = parts.element(part.mod, cached, keyPrefix, name, `ui:${part.mod}/${part.id}`)
       if (drawn === undefined) return null
       let scopes = 0
       const markdowned = (await withMarkdownDrawn(drawn ?? Box({}), (props) => styled(props, { columns, surface }, props.key ?? String(scopes++)))) as RenderElement
       return numbered(part, component, markdowned)
+    },
+    async readResource(_session: string, uri: string) {
+      const host = resourceHost(uri)
+      if (host === undefined) throw new Error(`cmod reads only a ui://<mod>/ resource, and ${uri} is not one.`)
+      const answer = await claude.cmod.call({ to: host, method: partMethods.readResource, input: { uri } })
+      if (!isObject(answer)) throw new Error(`${host} answered no resource ${uri}.`)
+      return answer
     },
     async press(_session: string, handler: number, { surface, key, value, kind, link }: UiPress) {
       const known = pressable.get(handler)
@@ -583,6 +615,9 @@ export function serveParts({
     },
     apply(listener) {
       applyTo = listener
+    },
+    browse(listener) {
+      browsesTo = listener
     },
     onStart(listener) {
       started = listener

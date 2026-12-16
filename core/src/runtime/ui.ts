@@ -4,6 +4,7 @@ import { browserCommand, isObject } from '../records.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
 import { Box, drawKeyed, drawnAs, drawsFocusable, drawWith, elementData, elementOf, Markdown, plainTerminal, Text, type DrawnIn, type Handler } from '../ui/elements.js'
 import type { Block, MarkdownPiece, MarkdownReader } from '../ui/markdown.js'
+import { resourceHost, type AppRef, type Resource, type ResourceInit } from '../ui/resources.js'
 import { checkPane, checkPart, sizeKeys, type OpenOptions, type Pane, type PaneInit, type ScrollOptions, type ScrollTarget, type View, type ViewInit } from '../ui/panes.js'
 import { componentOf, nameOf, type Kind, type Style, type StyledAt, type StyleInit } from '../ui/styles.js'
 import type { Subscription } from '../utils/subscription.js'
@@ -22,6 +23,7 @@ export const partMethods = {
   shown: 'cmod:shown',
   changed: 'cmod:partsChanged',
   stylers: 'cmod:markdownStylers',
+  readResource: 'cmod:readResource',
 } as const
 
 export const stalePress = 'that button drew before the last redraw. Press the one it shows now.'
@@ -30,9 +32,9 @@ export type ViewPlace = 'sidebar' | 'settings'
 
 export type WidgetDeclaration = { readonly id: string; readonly title: string; readonly areas: readonly Area[]; readonly place?: NonNullable<WidgetInit['place']> }
 
-export type ViewDeclaration = { readonly id: string; readonly title: string; readonly place: ViewPlace }
+export type ViewDeclaration = { readonly id: string; readonly title: string; readonly place: ViewPlace; readonly app?: AppRef }
 
-export type PageDeclaration = { readonly id: string; readonly title: string }
+export type PageDeclaration = { readonly id: string; readonly title: string; readonly app?: AppRef }
 
 export type PartDeclaration = PageDeclaration & { readonly place?: ViewPlace }
 
@@ -74,7 +76,9 @@ export async function openLink(claude: Claude, href: string, surface: RenderSurf
 
 export type PartPress = { readonly draw: number; readonly handler: number; readonly args: readonly unknown[] }
 
-export type DrawnPart = { readonly draw: number; readonly tree: unknown }
+export type DrawnTree = { readonly draw: number; readonly tree: unknown }
+
+export type DrawnPart = DrawnTree | { readonly draw: number; readonly app: AppRef }
 
 export type PartRequest =
   | { readonly open: string; readonly params?: unknown; readonly focus?: true }
@@ -85,7 +89,7 @@ export type PartRequest =
 
 export type SettingsTab = 'changelog' | 'permissions'
 
-export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
+export type PartsUpdate = { readonly parts?: PartList; readonly redraw?: true; readonly changed?: readonly string[]; readonly resources?: readonly string[]; readonly requests?: readonly PartRequest[]; readonly isAsked?: true; readonly isStart?: true }
 
 export type ShownParts = { readonly open: readonly { readonly id: string; readonly params: unknown }[]; readonly shown: string | null; readonly isFocused: boolean; readonly inApps?: readonly string[] }
 
@@ -197,8 +201,9 @@ export function merged(updates: readonly PartsUpdate[]): PartsUpdate {
   const requests = updates.flatMap((update) => update.requests ?? [])
   const isRedrawn = updates.some((update) => update.redraw === true)
   const changed = [...new Set(updates.flatMap((update) => update.changed ?? []))]
+  const resources = [...new Set(updates.flatMap((update) => update.resources ?? []))]
   const isStart = updates.some((update) => update.isStart === true)
-  return { ...(parts === undefined ? {} : { parts }), ...(isRedrawn ? { redraw: true } : {}), ...(changed.length === 0 ? {} : { changed }), ...(requests.length === 0 ? {} : { requests }), ...(isStart ? { isStart } : {}) }
+  return { ...(parts === undefined ? {} : { parts }), ...(isRedrawn ? { redraw: true } : {}), ...(changed.length === 0 ? {} : { changed }), ...(resources.length === 0 ? {} : { resources }), ...(requests.length === 0 ? {} : { requests }), ...(isStart ? { isStart } : {}) }
 }
 
 type MarkdownRender = {
@@ -227,6 +232,7 @@ export type UiArea<State extends object> = {
   readonly panes: Mod<State>['panes']
   readonly views: Mod<State>['views']
   readonly pages: Mod<State>['pages']
+  readonly resources: Mod<State>['resources']
   readonly settings: Mod<State>['settings']
   readonly widgets: Mod<State>['widgets']
   readonly styles: Mod<State>['styles']
@@ -302,7 +308,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
     const rows = [...new Set([...rowRenders.keys(), ...(heldReplies.size > 0 ? ['commandOutput'] : [])])] as DrawnRow[]
     return {
       widgets: [...widgets.values()].map(({ id, title, areas: listed, place }) => ({ id, title, areas: listed, ...(place === undefined ? {} : { place }) })),
-      pages: [...parts.values()].map(({ init: { id, title }, place }) => ({ id, title, ...(place === undefined ? {} : { place }) })),
+      pages: [...parts.values()].map(({ init, place }) => ({ id: init.id, title: init.title, ...(place === undefined ? {} : { place }), ...(init.app === undefined ? {} : { app: { uri: init.app, fallback: init.fallback } }) })),
       ...(provides.length === 0 ? {} : { provides }),
       ...(rows.length === 0 ? {} : { rows }),
     }
@@ -709,6 +715,22 @@ export function createUi<State extends object>({ name, claude, router, report, a
     return part
   }
 
+  const resources = new Map<string, ResourceInit>()
+
+  const addResource = (init: ResourceInit): Resource => {
+    if (!init.uri.startsWith(`ui://${name}/`)) throw new Error(`mod.resources.add takes a ui://${name}/ uri of this mod, got ${init.uri}.`)
+    if (resources.has(init.uri)) throw new Error(`${name}: the resource ${init.uri} is already added. Add each uri once.`)
+    resources.set(init.uri, init)
+    return {
+      changed() {
+        if (resources.get(init.uri) === init) void send({ resources: [init.uri] })
+      },
+      dispose() {
+        if (resources.get(init.uri) === init) resources.delete(init.uri)
+      },
+    }
+  }
+
   const addWidget = (init: WidgetInit<State>): Widget => {
     checkPart(name, 'widget', init.id, init.title, takenBy(init.id))
     widgets.set(init.id, init)
@@ -827,6 +849,18 @@ export function createUi<State extends object>({ name, claude, router, report, a
     return render === undefined ? null : drawPart(`row:${input.row}`, `${input.row} style`, input, render)
   }
 
+  const refuseApp = (): never => {
+    throw new Error("An app shows only its own mod's ui:// resources.")
+  }
+
+  const appDraws = new Map<string, number>()
+
+  const drawnApp = (app: AppRef, key: string): DrawnPart => {
+    const number = appDraws.get(key) ?? nextDraw()
+    appDraws.set(key, number)
+    return { draw: number, app }
+  }
+
   const draw = (input: Exclude<PartDraw, { readonly row: DrawnRow }>): DrawnPart | null => {
     if ('markdown' in input) return drawPart('markdown', 'markdown style', input, () => markdownDrawing(input.markdown, { surface: input.surface, columns: input.columns }))
     if ('page' in input) {
@@ -834,7 +868,10 @@ export function createUi<State extends object>({ name, claude, router, report, a
       const added = parts.get(page)
       if (added === undefined) throw new Error(`${name} has no view or page ${page}.`)
       const title = `${added.init.title} ${added.kind}`
-      return drawPart(`${added.kind}:${page}`, title, input, () => added.init.render(mod(), props), (error) => Text({ color: 'error', children: `The ${title} could not draw: ${messageOf(error)}` }))
+      const { init } = added
+      if (init.app !== undefined && resourceHost(init.app) === name) return drawnApp({ uri: init.app, fallback: init.fallback }, `${added.kind}:${page}`)
+      const render = init.app === undefined ? () => init.render(mod(), props) : refuseApp
+      return drawPart(`${added.kind}:${page}`, title, input, render, (error) => Text({ color: 'error', children: `The ${title} could not draw: ${messageOf(error)}` }))
     }
     const { widget: id, turn, ...given } = input
     const widget = widgets.get(id)
@@ -864,6 +901,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
     panes: { add: addPane },
     views: { add: (init) => addPart('view', init, 'sidebar') },
     pages: { add: (init) => addPart('page', init) },
+    resources: { add: addResource },
     settings: {
       add: (init) => addPart('view', init, 'settings'),
       open: async () => {
@@ -902,6 +940,14 @@ export function createUi<State extends object>({ name, claude, router, report, a
       if (method === partMethods.shown) {
         shownParts = input as ShownParts
         return Promise.resolve({ value: null })
+      }
+      if (method === partMethods.readResource) {
+        const uri = isObject(input) ? input['uri'] : undefined
+        const resource = typeof uri === 'string' ? resources.get(uri) : undefined
+        if (typeof uri !== 'string' || resource === undefined) return Promise.reject(new Error(`${name} has no resource ${String(uri)}.`))
+        return Promise.resolve()
+          .then(() => resource.read(uri))
+          .then((value) => ({ value }))
       }
       if (method === partMethods.stylers) {
         hear(input, true)

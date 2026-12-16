@@ -56,7 +56,7 @@ import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, t
 import { listed, messageOf } from './utils/text.js'
 import { componentOf, type KindProps, type Row, type StyledAt } from './ui/styles.js'
 import { AbovePrompt, areas, BelowPrompt, Dashboard, TurnEnd as TurnEndArea, Working, type Area } from './ui/areas.js'
-import { drawWith, elementOf, forClaudeCode } from './ui/elements.js'
+import { appPlaceholder, drawWith, elementOf, forClaudeCode } from './ui/elements.js'
 import { drawnParts, pagesOf, providedBy, serveParts, viewsOf } from './runtime/parts.js'
 import { serveWidgets, type Widgets } from './runtime/widgets.js'
 import { engineOf } from './runtime/engine.js'
@@ -336,7 +336,7 @@ export function testMod<State extends object, Declared extends Options = Options
       const drawnAt = `${at.surface}\u0000${at.columns}\u0000${props.text}`
       const drawn = ownMarkdown.get(drawnAt)
       if (drawn === undefined) missedMarkdown.set(drawnAt, { markdown: props.text, ...at })
-      if (drawn === undefined || drawn === null || drawn.tree === null) return table.Markdown(props)
+      if (drawn === undefined || drawn === null || !('tree' in drawn) || drawn.tree === null) return table.Markdown(props)
       const { draw, tree } = drawn
       return drawWith(table, () => elementOf(tree, keyPrefix, (handler, args) => void pressPart({ draw, handler, args })), inheriting(props, table.Markdown)) as RenderElement
     }
@@ -697,9 +697,10 @@ export function testMod<State extends object, Declared extends Options = Options
     if (shown?.id !== id) throw new Error(`The view or page "${id}" of ${name} no longer shows, and a user sees one only while it shows.`)
     const drawn = (await callMod(partMethods.draw, { page: id, params: shown.params, columns, isFocused: shown.isFocused, surface: 'terminal' })) as DrawnPart | null
     await fake.settle()
-    const tree = drawn?.tree ?? null
+    const tree = drawn === null || !('tree' in drawn) ? null : drawn.tree
     const table = forClaudeCode(elements, 'terminal', openFromCmod)
-    const drawing = tree === null || drawn === null ? elements.Box({}) : await withOwnMarkdown(async () => drawWith(table, () => elementOf(tree, `${name}/${id}:`, (handler, args) => void modeling(pressPart({ draw: drawn.draw, handler, args }))), markdownIn(table, { surface: 'terminal', columns })) as RenderElement)
+    const title = [...declaredViews, ...declaredPages].find((each) => each.id === id)?.title ?? id
+    const drawing = drawn !== null && 'app' in drawn ? drawWith(table, () => appPlaceholder({ title, fallback: drawn.app.fallback })) : tree === null || drawn === null ? elements.Box({}) : await withOwnMarkdown(async () => drawWith(table, () => elementOf(tree, `${name}/${id}:`, (handler, args) => void modeling(pressPart({ draw: drawn.draw, handler, args }))), markdownIn(table, { surface: 'terminal', columns })) as RenderElement)
     checkKeys(drawing, cmodPluginName, 'Pane')
     return { drawing, columns }
   }

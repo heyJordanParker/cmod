@@ -30,8 +30,36 @@ export function init({ show = "views", area = DASHBOARD, page = null, session = 
     columns: 40,
     request: 0,
     told: { session: null, parts: [] },
+    browser: null,
     now,
   };
+}
+
+const cards = new WeakMap();
+
+export const OPEN_IN_BROWSER = "Open in browser";
+
+function appCard(model, part, drawn) {
+  const app = drawn?.tree?.app;
+  if (app === undefined) return drawn;
+  const href = model.browser === null ? null : `${model.browser}?${new URLSearchParams({ session: model.target, view: keyOf(part) })}`;
+  const known = cards.get(drawn.tree);
+  if (known?.href === href && known.title === part.title) return { ...drawn, tree: known.tree };
+  const tree = {
+    $cmodElement: "Box",
+    props: {
+      borderStyle: "round",
+      flexDirection: "column",
+      paddingX: 1,
+      children: [
+        { $cmodElement: "Text", props: { bold: true, children: part.title } },
+        { $cmodElement: "Text", props: { dimColor: true, children: app.fallback } },
+        ...(href === null ? [] : [{ $cmodElement: "Button", props: { key: "open-in-browser", label: OPEN_IN_BROWSER, href } }]),
+      ],
+    },
+  };
+  cards.set(drawn.tree, { href, title: part.title, tree });
+  return { ...drawn, tree };
 }
 
 const wantedLists = (model) => (model.show === "views" ? ["views", "pages"] : model.show === "widgets" ? ["widgets"] : []);
@@ -72,7 +100,7 @@ export function screen(model) {
     if (!isLive && model.connection.attempt > 0) return { kind: "unreached", message: model.connection.error, problem: null };
     return { kind: "loading", isQuiet: model.now - (entry?.since ?? model.now) < QUIET_LOADING_MS, problem };
   }
-  const withDrawn = (part) => ({ ...part, key: keyOf(part), drawn: entry.parts[keyOf(part)] ?? null });
+  const withDrawn = (part) => ({ ...part, key: keyOf(part), drawn: appCard(model, part, entry.parts[keyOf(part)] ?? null) });
   const shown = model.show === "views" ? shownView(model, entry) : undefined;
   const all = shownParts(model).map(withDrawn);
   const parts = model.show === "views" ? all.filter((part) => shown !== undefined && part.key === keyOf(shown)) : all;
@@ -263,6 +291,8 @@ export function update(model, message) {
     case "retry":
       if (at.target === null) return [at, []];
       return refreshed(withEntry(at, at.target, (entry) => ({ ...entry, refusal: null, since: at.now })), at.target);
+    case "browser":
+      return message.home === at.browser ? [at, []] : [{ ...at, browser: message.home }, []];
     case "tick":
       return [at, []];
     default:

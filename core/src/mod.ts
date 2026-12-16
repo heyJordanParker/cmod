@@ -26,6 +26,7 @@ import { Mod as modSender } from './session/context/turn/message/sender.js'
 import type { BeforeMethod, CommandRun, CommandRunAnswer, HarnessRunning, Job as SessionJob, JsonValue, LaunchIntent, OnMethod, ProcessRunner, ProcessStatus, ReleasePolicy, SessionEnd, Sessions, SessionStart, TaskStartArgs } from './session/session.js'
 import type { Widget, WidgetInit } from './ui/areas.js'
 import type { Page, PageInit, Pane, PaneInit, View, ViewInit } from './ui/panes.js'
+import type { Resource, ResourceInit } from './ui/resources.js'
 import type { Kind, Style, StyleInit } from './ui/styles.js'
 import type { Matcher } from './utils/matcher.js'
 import type { Subscription } from './utils/subscription.js'
@@ -363,9 +364,10 @@ declare module 'claude-code' {
         press(session: string, handler: number, input: { surface: 'terminal' | 'desktop' | 'mobile' | 'vscode' | 'browser' | 'herdr'; key?: string; value?: string; kind?: 'change' | 'submit'; link?: { href: string } }): void
         open(session: string, part: { mod: string; id: string }): void
         close(session: string, part: { mod: string; id: string }): void
+        readResource(session: string, uri: string): { contents: { uri: string; mimeType: string; text: string; _meta?: { ui?: { csp?: object; permissions?: object; prefersBorder?: boolean } } }[] }
         show(session: string, client: string, parts: { mod: string; id: string }[], options?: { isHost?: boolean }): void
       }
-      events: { Change: { readonly session: string; readonly part: 'widgets' | 'views' | 'pages' }; Redraw: { readonly session: string; readonly mod: string; readonly id: string }; Open: { readonly session: string; readonly mod: string; readonly id: string; readonly isAsked?: true }; Close: { readonly session: string; readonly mod: string; readonly id: string }; Notify: { readonly session: string; readonly mod: string; readonly id: string; readonly title: string; readonly text: string } }
+      events: { Change: { readonly session: string; readonly part: 'widgets' | 'views' | 'pages' } | { readonly session: string; readonly part: 'resources'; readonly uri: string }; Redraw: { readonly session: string; readonly mod: string; readonly id: string }; Open: { readonly session: string; readonly mod: string; readonly id: string; readonly isAsked?: true }; Close: { readonly session: string; readonly mod: string; readonly id: string }; Notify: { readonly session: string; readonly mod: string; readonly id: string; readonly title: string; readonly text: string } }
     }
   }
 }
@@ -634,6 +636,7 @@ export type Mod<State extends object = Record<never, never>, Declared extends Op
   readonly panes: { add<Params = undefined>(pane: PaneInit<State, Params>): Pane<Params> }
   readonly views: { add<Params = undefined>(view: ViewInit<State, Params>): View<Params> }
   readonly pages: { add<Params = undefined>(page: PageInit<State, Params>): Page<Params> }
+  readonly resources: { add(resource: ResourceInit): Resource }
   readonly settings: {
     add<Params = undefined>(view: ViewInit<State, Params>): View<Params>
     open(): Promise<void>
@@ -691,6 +694,8 @@ export function defineMod<State extends StateGroups = Record<never, never>, Name
 
 export type { Matcher } from './utils/matcher.js'
 export type { Combo, Hotkey, HotkeyInit, Key } from './hotkeys.js'
+export type { AppViewInit, DrawnViewInit } from './ui/panes.js'
+export type { Resource, ResourceContents, ResourceInit, ResourceRead } from './ui/resources.js'
 export type { OpenOptions, Page, PageInit, PageProps, Pane, PaneClose, PaneInit, PaneProps, PaneScroll, ScrollOptions, ScrollTarget, View, ViewInit, ViewProps } from './ui/panes.js'
 export type { Kind, Row, Style, StyleInit, StyleProps } from './ui/styles.js'
 export type { Block } from './ui/markdown.js'

@@ -95,6 +95,8 @@ type Stream = {
   readonly numbers: Map<string, number>
   readonly folds: Set<string>
   shown: ShownUnit | undefined
+  link: { readonly session: string; readonly tab: string } | undefined
+  nonce: string | undefined
 }
 
 type Fetched = { value: unknown; failure: string | undefined; heldFor: number; wanted: number; isFetching: boolean }
@@ -460,6 +462,13 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     stream.renewal = setInterval(() => tellShown(stream, next.session, [next.unit]), showLeaseMs / 2)
   }
 
+  const appDrawing = (session: string, label: string, { uri }: AppRef, nonce: string | undefined): ElementData => {
+    const read = fetchedOf(`${session}\nresource\n${uri}`, () => callUi('readResource', [session, uri]))
+    if (read.failure !== undefined) return { $cmodElement: 'Text', props: { color: 'error', children: `${label} could not load its app: ${read.failure}` } }
+    const text = isObject(read.value) && Array.isArray(read.value['contents']) && isObject(read.value['contents'][0]) ? read.value['contents'][0]['text'] : undefined
+    if (typeof text !== 'string') return { $cmodElement: 'Text', props: { dimColor: true, children: `Loading ${label}…` } }
+    return { $cmodElement: 'App', props: { key: `app:${session}:${uri}`, srcdoc: withAppPolicy(text, nonce) } }
+  }
   const forwarded = (stream: Stream, tree: unknown, session: string, on: On): unknown => {
     if (Array.isArray(tree)) return tree.map((each: unknown) => forwarded(stream, each, session, on))
     if (!isObject(tree)) return tree
@@ -589,6 +598,12 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   const screenOf = (stream: Stream, on: On): Screen => {
     const listed = rows()
     const quick = quickOf(listed)
+    const linked = stream.link === undefined ? undefined : agents.get(stream.link.session as SessionId)
+    if (stream.link !== undefined && linked !== undefined) {
+      stream.cursor = linked.entry.session
+      stream.tab = stream.link.tab
+      if (unitsOf(linked) !== undefined) stream.link = undefined
+    }
     if (stream.cursor === undefined || !agents.has(stream.cursor)) stream.cursor = listed[0] === undefined ? undefined : SessionId.parse(listed[0].id)
     const agent = stream.cursor === undefined ? undefined : agents.get(stream.cursor)
     if (agent === undefined) {
@@ -602,7 +617,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     stream.tab = shown?.key ?? conversationTab
     showIn(stream, shown === undefined ? undefined : { session: agent.entry.session, unit: shown.unit })
     const drawn =shown === undefined ? undefined : drawnOf(agent.entry.session, shown.unit, columnsOf(stream))
-    const drawing = drawn === undefined ? undefined : drawn.failure !== undefined ? ({ $cmodElement: 'Text', props: { color: 'error', children: `${shown?.label ?? 'It'} could not draw: ${drawn.failure}` } } satisfies ElementData) : drawn.value === undefined || drawn.value === null ? undefined : (forwarded(stream, drawn.value, agent.entry.session, on) as ElementData)
+    const drawing = drawn === undefined ? undefined : drawn.failure !== undefined ? ({ $cmodElement: 'Text', props: { color: 'error', children: `${shown?.label ?? 'It'} could not draw: ${drawn.failure}` } } satisfies ElementData) : drawn.value === undefined || drawn.value === null ? undefined : isApp(drawn.value) ? appDrawing(agent.entry.session, shown?.label ?? 'It', drawn.value.app, stream.nonce) : (forwarded(stream, drawn.value, agent.entry.session, on) as ElementData)
     const wait = waitOf(agent)
     const contextPercent = agent.summary?.contextPercent
     return {
@@ -871,7 +886,12 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     if (!/^[\w-]{1,64}$/.test(id)) throw new Refusal(400, 'A stream names itself with ?stream=<id>.')
     const columns = Math.max(Math.floor(Number(url.searchParams.get('columns'))) || 0, listColumns + fewestColumns)
     const known = streams.get(id)
-    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), folds: new Set(), shown: undefined }
+    const linkedSession = url.searchParams.get('session')
+    const linkedTab = url.searchParams.get('view')
+    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), folds: new Set(), shown: undefined, link: undefined, nonce: undefined }
+    if (known === undefined && linkedSession !== null && linkedTab !== null) opened.link = { session: linkedSession, tab: linkedTab }
+    const nonce = url.searchParams.get('nonce') ?? ''
+    opened.nonce = /^[A-Za-z0-9+/=_-]{8,64}$/.test(nonce) ? nonce : undefined
     clearTimeout(opened.expiry)
     opened.expiry = undefined
     opened.columns = columns
@@ -956,7 +976,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     listen(port) {
       if (!isHearingUi) {
         isHearingUi = true
-        listen(uiInterface, 'Change', ({ session }: { readonly session: string }) => refetch(`${session}\nunits`))
+        listen(uiInterface, 'Change', (change: { readonly session: string; readonly part: string; readonly uri?: string }) => refetch(change.part === 'resources' ? `${change.session}\nresource\n${change.uri ?? ''}` : `${change.session}\nunits`))
         listen(uiInterface, 'Redraw', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => refetch(`${session}\ndraw\n${mod}/${id}\n`))
         listen(uiInterface, 'Open', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, true))
         listen(uiInterface, 'Close', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, false))
@@ -988,6 +1008,21 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     },
   }
 }
+
+const appPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+
+export function withAppPolicy(html: string, nonce?: string): string {
+  const head = /<head(?=[\s>])[^>]*>/i.exec(html)
+  const root = /<html(?=[\s>])[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html)
+  const at = head !== null ? head.index + head[0].length : root === null ? 0 : root.index + root[0].length
+  const policy = head !== null ? appPolicy : `<head>${appPolicy}</head>`
+  const policed = `${html.slice(0, at)}${policy}${html.slice(at)}`
+  return nonce === undefined ? policed : policed.replace(/<script(?=[\s>])/gi, `<script nonce="${nonce}"`)
+}
+
+type AppRef = { readonly uri: string; readonly fallback: string }
+
+const isApp = (value: unknown): value is { readonly app: AppRef } => isObject(value) && isObject(value['app']) && typeof value['app']['uri'] === 'string'
 
 function pressOf({ kind, key, value, href }: PressInput): object {
   const at = { surface: browserSurface, key }

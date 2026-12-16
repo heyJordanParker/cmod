@@ -291,6 +291,7 @@ body{margin:0;background:var(--background);color:var(--text);font:13px/var(--row
 #probe{position:absolute;visibility:hidden;white-space:pre}
 [data-key="list"]{overflow:auto;border-right:1px solid var(--subtle)}
 [data-key^="feed:"],[data-key^="page:"]{overflow:auto;min-height:0}
+[data-key^="page:"] iframe{flex:1;min-height:60vh}
 [data-key^="feed:"]>*,[data-key="list"]>.b>*{flex-shrink:0}
 [data-key^="open:"]{height:100%}
 [data-key^="row:"]{align-self:stretch;width:100%}
@@ -611,7 +612,10 @@ function client(): void {
 
   const readStream = async (signal: AbortSignal, onOpen: () => void) => {
     columns = measure()
-    const answer = await fetch(`/api/stream?${new URLSearchParams({ stream, columns: String(columns) })}`, { signal })
+    const linked = new URLSearchParams(location.search)
+    const link = linked.has('session') && linked.has('view') ? { session: linked.get('session') ?? '', view: linked.get('view') ?? '' } : {}
+    const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce ?? ''
+    const answer = await fetch(`/api/stream?${new URLSearchParams({ stream, columns: String(columns), nonce, ...link })}`, { signal })
     if (!answer.ok || answer.body === null) throw new TypeError(`cmod web answered ${answer.status}.`)
     onOpen()
     const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader()

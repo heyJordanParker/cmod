@@ -41,11 +41,23 @@ export type Pane<Params = undefined> = {
 
 export type ViewProps<Params> = { readonly params: Params; readonly isFocused: boolean; readonly columns: number; readonly surface: Surface }
 
-export type ViewInit<State extends object = Record<never, never>, Params = undefined> = {
+export type DrawnViewInit<State extends object = Record<never, never>, Params = undefined> = {
   readonly id: string
   readonly title: string
+  readonly app?: never
+  readonly fallback?: never
   render(mod: Mod<State>, props: ViewProps<Params>): JSX.Element
 }
+
+export type AppViewInit = {
+  readonly id: string
+  readonly title: string
+  readonly app: string
+  readonly fallback: string
+  readonly render?: never
+}
+
+export type ViewInit<State extends object = Record<never, never>, Params = undefined> = DrawnViewInit<State, Params> | AppViewInit
 
 export type View<Params = undefined> = {
   readonly id: string

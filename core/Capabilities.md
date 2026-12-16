@@ -6,6 +6,7 @@
 - A mod author can keep a mod's secrets out of its files (`mod.secrets`).
 - A mod author can declare options a person sets in `/config` (`option`).
 - A mod author can draw views, pages, and widgets that every app shows (`mod.views.add`, `mod.pages.add`, `mod.widgets.add`).
+- A mod author can show one HTML page as a view or page, live in the browser app and as a card with an Open in browser button in Claude Code and Herdr (`mod.resources.add`, a view with `app`).
 - A mod author can change how Claude Code draws a reply's blocks (`mod.styles.add`).
 - A mod author can add a slash command, a tool, permission rules, a schedule, or a program (`slashCommand`, `tool`, `permissions`, `schedule`, `program`).
 - A mod author can read, search, and follow this conversation and every other session cmod reaches, and start a session for a Board task or as a subagent of one (`sessions`, `sessions.start`).

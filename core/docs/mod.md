@@ -173,6 +173,7 @@ type Mod<State, Options, Hotkeys> = {
   readonly widgets: { add(widget): Widget }
   readonly views: { add(view): View }
   readonly pages: { add(page): Page }
+  readonly resources: { add(resource): Resource }
   readonly settings: { add(view): View; open(): Promise<void> }
   readonly panes: { add(pane): Pane }
   readonly styles: { add(style): Style }
@@ -193,6 +194,7 @@ type Mod<State, Options, Hotkeys> = {
 - `every` and `after` run a listener on a timer while the session runs.
 - `use` adds a job, such as a slash command or a tool, and returns its handle ([jobs.md](jobs.md)).
 - `log` writes a line, under the mod's name, to Claude Code's debug log.
+- `resources` adds the HTML pages that the mod's app views and pages show ([mod.resources](#mod-resources)).
 - `widgets`, `views`, `pages`, `settings`, `panes`, and `styles` add the mod's widgets, views, pages, views in Settings, panes, and styles. `toast` shows a short message and `ask` asks a question ([ui.md](ui.md)).
 - `dependencies` calls the methods of other mods ([dependencies.md](dependencies.md)).
 
@@ -216,6 +218,28 @@ import { agents, clipboard, commands, config, device, fs, http, metadata, model,
 - `clipboard` puts text on the person's clipboard ([ui.md](ui.md#toasts)).
 
 Each import works once the mod has started, in `setup` and anything it adds.
+
+### mod.resources
+
+`mod.resources.add({ uri, read })` adds one HTML page that an app view or page of this mod shows ([ui.md](ui.md#an-app-one-html-page-as-a-view-or-page)). It follows MCP Apps' `ui://` resources.
+
+```ts
+type ResourceInit = {
+  readonly uri: string
+  read(uri: string): ResourceRead | Promise<ResourceRead>
+}
+type ResourceRead = { readonly contents: readonly { readonly uri: string; readonly mimeType: 'text/html;profile=mcp-app'; readonly text: string; readonly _meta?: { readonly ui?: { readonly csp?: object; readonly permissions?: object; readonly prefersBorder?: boolean } } }[] }
+type Resource = { changed(): void; dispose(): void }
+```
+
+- `uri` is matched exactly and starts with `ui://<mod name>/`. Any other uri throws `mod.resources.add takes a ui://<name>/ uri of this mod, got <uri>.`, with the mod's name.
+- `read` returns MCP's `resources/read` result for the uri, or a promise of it. An app reads it once per session, and again after `changed()`.
+- `changed()` tells every app that the page changed, so it reads it again. `dispose()` takes the resource back.
+
+```ts
+const runs = mod.resources.add({ uri: 'ui://demo/runs', read: async (uri) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: await pageOf(mod.state.global.runs) }] }) })
+mod.after(0, () => runs.changed())
+```
 
 ### Take back what the mod added
 

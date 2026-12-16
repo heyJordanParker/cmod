@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.3.0] - 2026-12-16
+
+### Added
+
+- A mod shows one HTML page as a view or page: `mod.resources.add({ uri: 'ui://<mod>/<path>', read })` returns the page in MCP Apps' `resources/read` shape, and `mod.views.add({ id, title, app: 'ui://<mod>/<path>', fallback })` shows it. The browser app runs the page live in a sandboxed iframe, and Claude Code's Sidebar and Herdr draw a card with the title, the `fallback` text, and an Open in browser button. `changed()` on what `add` returns makes every app read the page again.
+- `cmod/UI` `readResource(session, uri)` reads a mod's page, and its `Change` tells `{ part: 'resources', uri }` when the page changed.
+
 ## [21.2.3] - 2026-12-16
 
 ### Fixed

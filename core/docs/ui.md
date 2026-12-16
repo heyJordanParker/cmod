@@ -215,6 +215,27 @@ export const myMod = defineMod({
 
 `mod.settings.add(view)` adds a view to the mod's entry in Settings, beside the Options, Hotkeys, and Changelog cmod draws for every mod. It takes the same `ViewInit` and returns the same `View`. `mod.settings.open()` shows Settings at the mod's entry. `/mods` and `meta+m` open Settings too.
 
+### An app: one HTML page as a view or page
+
+A view or a page is either drawn or an app. A drawn one has `render`, as above. An app has `app` and `fallback` and no `render`, so a view with both does not type-check:
+
+```ts
+type ViewInit<State, Params = undefined> =
+  | { readonly id: string; readonly title: string; render(mod: Mod<State>, props: ViewProps<Params>): JSX.Element }
+  | { readonly id: string; readonly title: string; readonly app: string; readonly fallback: string }
+```
+
+`app` is the `ui://<mod name>/<path>` uri of a resource the mod added with [`mod.resources.add`](mod.md#mod-resources), which returns the page's HTML. A `ui://` uri of another mod fails the part with `An app shows only its own mod's ui:// resources.`
+
+```ts
+mod.resources.add({ uri: 'ui://demo/runs', read: (uri) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: runsPage }] }) })
+mod.views.add({ id: 'runs', title: 'Runs', app: 'ui://demo/runs', fallback: 'The runs page opens in the browser app.' })
+```
+
+- The browser app runs the page live in the view's place, in `<iframe sandbox="allow-scripts">`, with the page as its `srcdoc` and never `allow-same-origin`. It puts `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">` first in the page's `<head>`, so the page loads nothing from the network, runs its inline `<script>` elements but no inline event attribute such as `onclick`, and it reads the resource once per session and uri, and again after the mod tells `changed()`.
+- Claude Code and Herdr cannot run a page. Each draws a card with the view's title in bold, the `fallback` text dimmed, and an `Open in browser` button that opens the browser app at that session and view. With no browser app running, the card has no button. Write `fallback` as the sentence a person reads there.
+- The page's resource is the whole of what it gets. No tool calls or other messages reach the mod from the page.
+
 ### Every app reaches them through cmod/UI
 
 Each session's cmod plugin answers the `cmod/UI` interface for its own session, and `cmod serve` sends each call to the plugin that holds the session the call names, so an app reaches every session's widgets, views, and pages through one `cmod serve` ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)):
@@ -229,19 +250,21 @@ row(session, { kind, props }, { columns, surface, key }): element data | null
 press(session, handler, input)
 open(session, { mod, id })
 close(session, { mod, id })
+readResource(session, uri): { contents: [{ uri, mimeType, text, _meta? }] }
 show(session, client, { mod, id }[], { isHost, isVisible })
-event Change { session, part: 'widgets' | 'views' | 'pages' }
+event Change { session, part: 'widgets' | 'views' | 'pages' } | { session, part: 'resources', uri }
 event Redraw { session, mod, id }
 event Open { session, mod, id, isAsked }
 event Close { session, mod, id }
 ```
 
 - `views` lists the views that show beside the session, and leaves out the views in Settings. The cmod plugin's own Dashboard, History, and Settings are its views `dashboard`, `history`, and `settings`, so an app lists and draws them as it does every mod's.
-- `draw` returns the part's elements as data, the shape `elementData` writes, with each handler as `{ $cmodHandler: <number> }`. A widget draws for `area`, the area the app shows it in, which its `render` reads as `context.area`, and for `surface`, which it reads as `context.surface`, and an area the widget does not list rejects. For `TurnEnd`, `context.turn` is the session's last finished turn, and the widget draws `null` until the first turn finishes, as Claude Code draws no turn's end before it. Each turn that finishes tells `Redraw` for every widget that lists `TurnEnd`. Without `area`, it draws for the Dashboard when it lists the Dashboard, else for its first area. A view or page draws with the params it was opened with. `draw` returns `null` only for a part that has not drawn yet, and a `Redraw` follows. A part that drew nothing returns an empty `Box`, and a part with an earlier drawing returns that drawing while a new one fills. Each `Markdown` element in the part comes back drawn through the session's markdown styles, the cmod plugin's first and then each other styling mod's, as Claude Code draws them, so an app draws a callout, an inline tag, or a mod's block as the terminal does.
+- `draw` returns the part's elements as data, the shape `elementData` writes, with each handler as `{ $cmodHandler: <number> }`. A widget draws for `area`, the area the app shows it in, which its `render` reads as `context.area`, and for `surface`, which it reads as `context.surface`, and an area the widget does not list rejects. For `TurnEnd`, `context.turn` is the session's last finished turn, and the widget draws `null` until the first turn finishes, as Claude Code draws no turn's end before it. Each turn that finishes tells `Redraw` for every widget that lists `TurnEnd`. Without `area`, it draws for the Dashboard when it lists the Dashboard, else for its first area. A view or page draws with the params it was opened with. An app view or page draws `{ app: { uri, fallback } }` in place of elements, and the app reads the page with `readResource`. `draw` returns `null` only for a part that has not drawn yet, and a `Redraw` follows. A part that drew nothing returns an empty `Box`, and a part with an earlier drawing returns that drawing while a new one fills. Each `Markdown` element in the part comes back drawn through the session's markdown styles, the cmod plugin's first and then each other styling mod's, as Claude Code draws them, so an app draws a callout, an inline tag, or a mod's block as the terminal does.
 - `markdown` draws a text, such as a reply, through the same styles, with each key starting with `key`, so the browser app draws a reply as the terminal does. A `Markdown` element in the answer is a part no style drew, which an app draws as plain Markdown.
 - `row` draws one conversation row, a `prompt`, a `notice`, or a `commandOutput` with its `props`, through the session's mods that style that kind, or through a slash command's element reply for a `commandOutput` text, and returns `null` when no mod draws it, so an app draws its own plain row.
 - `press` runs the handler with that number, with a `Press` whose `surface` is the one `input` gives, and `input`'s `key`, `kind`, `value`, and `link`. Its `component` is the one the part draws in within Claude Code: `'Pane'` for a view, a page, or a widget drawn for `Dashboard`, and for a widget drawn for another area, `'AbovePrompt'`, `'PromptHint'`, `'Spinner'`, or `'TurnDuration'`. A number from a drawing two draws back or older runs nothing and rejects.
 - `show` tells which views and pages one place an app draws in shows, as VS Code's workbench sets each view's visibility for the extension host, so each one counts as `isShown` in its mod. `client` names that place, a name the app picks, such as one browser tab. Each `show` replaces that client's last list for the session, and an empty list clears it. A list lapses 16 seconds after its client's last `show`, so an app sends it again before then, every 5 seconds as the browser does, and clears it when the place closes. `isHost: true` says the place hosts the session's views, as a panel beside the session's terminal does, even with no part in the list. While a place hosts the session, the cmod plugin opens Claude Code's own Sidebar for no view or page, and the place shows itself on each `Open` with `isAsked`. `isVisible: true` says the place shows the session's screen, such as a terminal tab, with no view or page, so the session counts as shown, and cmod holds off releasing its Claude Code, while its own UI stays as it is.
+- `readResource` returns the `resources/read` result of the mod the `ui://<mod>/` uri names, in MCP Apps' shape, and rejects a uri no mod added. `Change` with `part: 'resources'` and a `uri` tells that the mod called `changed()` on that resource, so an app reads it again. A computer place has no resources and rejects it.
 - `Notify` tells that a computer view's program asked to tell the person something, with `mod`, `id`, `title`, and `text` ([computer views](#computer-views-draw-with-no-session)).
 - `Change` tells that a mod added or removed a widget, view, or page, and `Redraw` that a part of a mod may draw new data, after a state change the mod drew differently. A mod names only the parts whose drawing changed, at most once every 100 ms.
 - `Open` and `Close` tell that a mod opened or closed one of its views or pages itself, with `open()` or `close()` on it, from a press, a slash command, or a timer, as a VS Code extension's `reveal` asks the workbench to show its view. An app shows the part on `Open` and takes it away on `Close`. An app's own `open` and `close` tell neither. A view in Settings, and a request for Settings, tell `Open` of the cmod plugin's `settings` view. An `Open` the person asked for, from a slash command, a hotkey, or a press in Claude Code, carries `isAsked: true`, and so does the cmod plugin's own open of its History or Settings while a place hosts the session, as VS Code's `reveal` with focus brings a view's container forward.

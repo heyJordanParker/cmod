@@ -50,7 +50,7 @@ export const computerViewsInterface = 'cmod/ComputerViews'
 
 export const computerPlace = 'computer:'
 
-export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'markdown', 'press', 'open', 'close', 'row'] as const
+export const uiMethods = ['widgets', 'views', 'pages', 'draw', 'markdown', 'press', 'open', 'close', 'row', 'readResource'] as const
 
 export const uiEvents: readonly string[] = ['Change', 'Redraw', 'Open', 'Close', 'Notify']
 
@@ -1907,6 +1907,7 @@ export function routeSessions({
     if (method === 'widgets' || method === 'pages') return []
     if (method === 'markdown') throw new RpcError(rpcCodes.invalidParams, `${computerPlace}${mod} draws no conversation, so it styles no markdown.`)
     if (method === 'row') throw new RpcError(rpcCodes.invalidParams, `${computerPlace}${mod} draws no conversation, so it styles no row.`)
+    if (method === 'readResource') throw new RpcError(rpcCodes.invalidParams, `${computerPlace}${mod} draws no app, so it reads no resource.`)
     return null
   }
 

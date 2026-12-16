@@ -1166,6 +1166,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     panes: area.panes,
     views: area.views,
     pages: area.pages,
+    resources: area.resources,
     settings: area.settings,
     widgets: area.widgets,
     styles: area.styles,

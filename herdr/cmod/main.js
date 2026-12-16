@@ -230,7 +230,10 @@ export default class Cmod extends View {
       cx.spawn(async () => swept.catch((error) => notify({ title: "cmod kept old drawings", body: messageOf(error), level: "warning" })));
     }
     this.homes = null;
-    cx.timer.every(SHOW_MS, (cx) => this.dispatch({ type: "renew" }, cx));
+    cx.timer.every(SHOW_MS, (cx) => {
+      this.dispatch({ type: "renew" }, cx);
+      cx.spawn((cx) => this.readBrowser(cx));
+    });
     this.dispatch({ type: "connect" }, cx);
   }
 
@@ -265,9 +268,21 @@ export default class Cmod extends View {
     return this.homes;
   }
 
+  async readBrowser(cx) {
+    try {
+      const { store } = await this.homesOf();
+      const text = await readTextFile(`${store}/web.json`);
+      const port = text === null ? null : JSON.parse(text).port;
+      this.dispatch({ type: "browser", home: Number.isInteger(port) ? `http://127.0.0.1:${port}/` : null }, cx);
+    } catch (error) {
+      this.dispatch({ type: "browser", home: null }, cx);
+    }
+  }
+
   async connect(cx) {
     try {
       const { store } = await this.homesOf();
+      await this.readBrowser(cx);
       const text = await readTextFile(`${store}/serve.json`);
       if (text === null) throw new Error(`cmod serve is not running: ${store}/serve.json does not exist. A Claude Code session with the cmod plugin starts it.`);
       const { url, token } = JSON.parse(text);

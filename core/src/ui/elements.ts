@@ -254,3 +254,14 @@ export const Raster = element('Raster') as unknown as ElementConstructor<RasterP
 export const Client = element('Client')
 
 const constructors = { Box, Text, Button, Link, Code, Markdown, Input, Select, Image, Svg, Raster }
+
+export const openInBrowser = 'Open in browser'
+
+export function appPlaceholder({ title, fallback, href }: { readonly title: string; readonly fallback: string; readonly href?: string | undefined }): RenderElement {
+  return Box({
+    borderStyle: 'round',
+    flexDirection: 'column',
+    paddingX: 1,
+    children: [Text({ bold: true, children: title }), Text({ dimColor: true, children: fallback }), ...(href === undefined ? [] : [Button({ key: 'open-in-browser', label: openInBrowser, href })])],
+  })
+}
