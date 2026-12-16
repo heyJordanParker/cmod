@@ -64,12 +64,12 @@ const indexFile = 'history.sqlite'
 
 const indexVersion = 28
 
-const parseVersion = 2
+const parseVersion = 3
 
 const firstMigrated = 25
 
 const migrations: Readonly<Record<number, string>> = {
-  26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default ${parseVersion};`).join('\n'),
+  26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default 2;`).join('\n'),
   27: 'alter table sessions add column repository_root text;',
   28: 'alter table sessions add column model_choice text;\nalter table sessions add column effort_choice text;',
 }

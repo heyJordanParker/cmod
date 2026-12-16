@@ -29,7 +29,7 @@ const idleSeconds = 30
 
 const redrawMs = 30
 
-const peerFraming = /^Another Claude session sent a message:\n<cross-session-message ([^>]*)>\n?([\s\S]*?)\n*(?:<artifact-content-authored-by-others\/>[\s\S]*?)?<\/cross-session-message>/
+const peerFraming = /^(?:Another Claude session sent a message:\n)?<cross-session-message ([^>]*)>\n?([\s\S]*?)\n*(?:<artifact-content-authored-by-others\/>[\s\S]*?)?<\/cross-session-message>/
 
 const peerOf = (text: string): { readonly name: string | undefined; readonly text: string } | undefined => {
   const framed = peerFraming.exec(text)

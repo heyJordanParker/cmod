@@ -14,6 +14,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - An app's page runs in its own document, so its inline scripts run under its own policy and no longer carry the browser app's nonce.
 
+### Fixed
+
+- A message from another session that arrives while the session is mid-turn reads as that session's message inside the running turn, as Claude Code draws it, where the conversation index stored it as the person's prompt opening a new turn. The index reads every session again once, so the browser app draws it as its badge row.
+
 ## [21.3.1] - 2026-12-16
 
 ### Fixed

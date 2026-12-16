@@ -1,6 +1,6 @@
 import { ContextEnd, ContextStart, type Context } from './context/context.js'
 import { deviceOf, type Device } from './context/turn/device.js'
-import { Message, messagesOf, tagOf, textOf, type Row, type Unplaced } from './context/turn/message/message.js'
+import { isQueuedPeer, Message, messagesOf, tagOf, textOf, type Row, type Unplaced } from './context/turn/message/message.js'
 import { Note } from './context/turn/message/note.js'
 import { Prompt } from './context/turn/message/prompt.js'
 import { ToolCall } from './context/turn/message/tool-call.js'
@@ -272,7 +272,7 @@ export function createConversation(start: ConversationState): Conversation {
     const ofAgent = agent === undefined ? {} : { agentType: agent }
     for (const unplaced of messagesOf(row, task !== undefined)) {
       if (task === undefined && unplaced.type === Note) device = deviceOf(unplaced) ?? device
-      if (unplaced.type === Prompt) {
+      if (unplaced.type === Prompt && !(isQueuedPeer(unplaced) && (task === undefined ? turn : taskTurns.get(task)) !== undefined)) {
         changes.push(...(task === undefined ? endTurn(row.at) : endTaskTurn(task, row.at)))
         const ranOn = task === undefined ? device : owner?.device
         const opened: TurnData = { prompt: { ...unplaced, session: start.session, context: placedIn, turn: unplaced.id, ...(task === undefined ? {} : { task }), ...ofAgent }, context: placedIn, openedAt: row.at, ...(owner?.closedAt === undefined ? {} : { closedAt: owner.closedAt }), ...(ranOn === undefined ? {} : { device: ranOn }) }

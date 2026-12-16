@@ -8,7 +8,7 @@ import { modNote, modNoteBlock, modNotesIn, Note } from './note.js'
 import { Notice } from './notice.js'
 import { Prompt, type Image } from './prompt.js'
 import { Reply } from './reply.js'
-import { Mod, senderOf, type Sender } from './sender.js'
+import { Mod, Person, senderOf, type Sender } from './sender.js'
 import { Skill } from './skill.js'
 import { ToolCall, type CallFiles } from './tool-call.js'
 import { ToolResult } from './tool-result.js'
@@ -59,6 +59,12 @@ export const messageTypes: readonly MessageType[] = [Prompt, Command, Note, Repl
 export const skillPrefix = 'Base directory for this skill:'
 
 const rowTypes: readonly string[] = ['user', 'assistant', 'attachment', 'system']
+
+const queuedPeerFraming = /^<cross-session-message [^>]*?\bfrom-name="([^"]*)"/
+
+export function isQueuedPeer(message: Pick<Prompt, 'from' | 'text'>): boolean {
+  return message.from.type === 'session' && queuedPeerFraming.test(message.text)
+}
 
 const interruption = /^\[Request interrupted by user( for tool use)?\]$/
 
@@ -167,6 +173,8 @@ function unplacedOf(row: Row, isInTask: boolean): Unplaced[] {
   }
   if (interruption.test(text)) return []
   const from = senderOf(row.origin, isInTask)
+  const queuedPeer = from.type === Person ? queuedPeerFraming.exec(text)?.[1] : undefined
+  if (queuedPeer !== undefined) return [{ ...base, type: Prompt, text, from: { type: 'session', name: queuedPeer }, images: imagesOf(row.content) }]
   if (row.type === 'user' && from.type === 'session') return [{ ...base, type: Prompt, text, from, images: imagesOf(row.content) }]
   if (row.isMeta) return appendedOf(row, text, from)
   const local = row.type === 'user' && from.type !== Mod ? commandOf(text) : undefined
