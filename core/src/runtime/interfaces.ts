@@ -2320,8 +2320,10 @@ export function subjectOf(body: string): string {
 }
 
 export function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
-  const event = /^\s*<board-event>([\s\S]*)<\/board-event>\s*$/.exec(body)?.[1]
-  if (event === undefined) return undefined
+  const opening = /^\s*<board-event>/.exec(body)?.[0]
+  const end = body.lastIndexOf('</board-event>')
+  if (opening === undefined || end < opening.length) return undefined
+  const event = body.slice(opening.length, end)
   const parsed: unknown = JSON.parse(event)
   if (!isObject(parsed) || parsed['type'] !== 'message.posted' || !isObject(parsed['message'])) return undefined
   const { channel, text, author } = parsed['message']

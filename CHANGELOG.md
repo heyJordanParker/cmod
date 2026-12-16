@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.2.3] - 2026-12-16
+
+### Fixed
+
+- A Board wake from another session draws as the poster's badge, the channel, and the post's first line in a live session, where it drew the raw `<board-event>` because Claude Code appends a notice after a message from another session.
+
 ## [21.2.2] - 2026-12-16
 
 ### Fixed
