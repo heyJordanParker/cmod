@@ -1296,6 +1296,19 @@ test('sessions.start starts a session no session owns, in the project unless the
   expect(empty.title).toBe('')
 })
 
+test("sessions.start with asAgent starts a session on the current session's agent that is none of its subagents, so it answers nobody when it ends", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+
+  const branch = await sessions.start({ parent: sessions.current.id, fork: { source: sessions.current.id }, asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' })
+  const parent = await sessions.get(sessions.current.id)
+
+  expect(branch.agent).toMatch(/^ag_[a-z2-7]{12}$/)
+  expect(branch.agent).toBe(parent?.agent)
+  expect(await sessions.current.subagents()).toEqual([])
+  await expect(sessions.start({ asAgent: true, title: 'Alone' })).rejects.toThrow('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
+})
+
 test("a send to another running session reaches cmod and resolves its receipt, as: Session names the current session as its sender, and a Prompt to the current one asks Claude for a turn", async () => {
   const receipts: unknown[] = []
   let failure = ''

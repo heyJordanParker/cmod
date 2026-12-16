@@ -1288,6 +1288,42 @@ test('starting a single-instance agent type again ends its session that runs her
   serve.close()
 })
 
+test("a session started asAgent joins its parent's agent with no owner: the agent still reaches the parent, the session's sends come from the parent, and nothing makes it a task", async () => {
+  const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async () => ({ id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) as never }
+  const { serve, fetch, computer: served } = servedComputer({}, {}, { computer })
+  const register = async (session: string) => {
+    const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app' })
+    return client
+  }
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
+  await register('parent')
+  await app.request(methodName(sessionsInterface, 'start'), [{ parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await register('branch')
+  await register('other')
+  await app.request(methodName(sessionsInterface, 'send'), ['other', { type: 'prompt', text: 'Done.', from: { session: 'branch', title: 'Answer the mail' } }])
+  const agent = (await read('parent')).agent
+
+  expect((await read('branch')).agent).toBe(agent)
+  expect((await read(String(agent))).id).toBe(SessionId.parse('parent'))
+  expect(await served.tasks({ parent: SessionId.parse('parent') })).toEqual([])
+  expect((await served.mail(SessionId.parse('other'), {})).map((mail) => [mail.from, mail.sender])).toEqual([['parent', 'branch']])
+  await app.close()
+  serve.close()
+})
+
+test('a session start refuses asAgent with no parent, as no agent is there to join', async () => {
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) as never } })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const refused = app.request(methodName(sessionsInterface, 'start'), [{ asAgent: true, title: 'Alone', prompt: 'Go.' }])
+
+  await expect(refused).rejects.toThrow('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
+  await app.close()
+  serve.close()
+})
+
 test('a fork is a new agent, and two sessions started apart are two agents', async () => {
   const { serve, plugin, read } = await agentsServed()
   await plugin('s1')
