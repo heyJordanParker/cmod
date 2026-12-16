@@ -418,6 +418,17 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
+test('cmod sessions start with a title and no prompt inside a session opens an empty session that session owns', async () => {
+  const home = await backgroundHome()
+
+  const started = await cmodWith(home, withoutHerdrCore(home), 'sessions', 'start', '--title', 'Probe', '--cwd', join(home, 'work'), '--json')
+  expect(started.stderr).toBe('')
+  const args = await lines(home, 'bg-args')
+
+  expect(JSON.parse(started.stdout)).toMatchObject({ title: 'Probe' })
+  expect(args.includes('--')).toBe(false)
+})
+
 test('cmod sessions start --fork --id starts the fork under the id it gives, so a caller names the fork before Claude Code runs it', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')

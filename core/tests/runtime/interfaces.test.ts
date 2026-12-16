@@ -223,6 +223,22 @@ test("a session-code provider's tell from inside its own method, answering anoth
   expect(await heard).toBe('eu-3')
 })
 
+test("a Board post asks only the beforePost listeners of the session that posts, so a listener stuck in another session holds no post", async () => {
+  const { serve, fetch, clock } = servedComputer({}, {}, { board: { post: async () => null } })
+  const plugin = async (session: string, answer: () => Promise<unknown>) => {
+    const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method) => (method === '$/before' ? answer() : null), clock: retriesAtOnce })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app' })
+    await client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Post', kind: 'before' })
+    return client
+  }
+  await plugin('s2', () => new Promise(() => undefined))
+  await plugin('s1', async () => ({ text: 'deployed [checked]' }))
+
+  const answers = await serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
+
+  expect(answers).toEqual([{ text: 'deployed [checked]' }])
+})
+
 test("a session-code provider's ask returns what another mod's beforeCheck listener in the same session answers", async () => {
   const { serve, connect, reported, clock } = servedComputer()
   const { client, mod: rulebook, join } = connect('rulebook')
