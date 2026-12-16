@@ -52,7 +52,7 @@ const testEpoch = 'test'
 
 type Heard = { readonly event: Listened['event']; readonly matcher: unknown }
 
-export type StartedSubagent = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: SubagentId; readonly isBackground?: true; readonly forkedFrom?: SessionId; readonly metadata?: Metadata }
+export type StartedSubagent = { readonly title: string; readonly agentType?: string; readonly model?: string; readonly openedBy?: string; readonly parent?: SubagentId; readonly isBackground?: true; readonly forkedFrom?: SessionId; readonly metadata?: Metadata; readonly id?: SessionId }
 
 
 export type FakeSessions = {
@@ -119,9 +119,9 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     return session.messages.slice(before)
   }
 
-  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom, metadata = {} }: StartedSubagent): TaskData => {
+  const openTask = (session: Kept, { title, agentType, model, openedBy = '', parent, isBackground, forkedFrom, metadata = {}, id }: StartedSubagent): TaskData => {
     const owner = forkedFrom !== undefined ? { forkedFrom } : isBackground === true ? (agentType === undefined ? {} : { agentType }) : { agentType: agentType ?? 'general-purpose' }
-    const data: TaskData = { id: SessionId.parse(`task-${(ids += 1)}`), title, ...owner, openedBy, openedAt: now(), ...(model === undefined ? {} : { model }), ...(parent === undefined ? {} : { parent }), ...(isBackground === true ? { isBackground } : {}) }
+    const data: TaskData = { id: id ?? SessionId.parse(`task-${(ids += 1)}`), title, ...owner, openedBy, openedAt: now(), ...(model === undefined ? {} : { model }), ...(parent === undefined ? {} : { parent }), ...(isBackground === true ? { isBackground } : {}) }
     if (isBackground === true) keep({ id: SessionId.parse(data.id), title, project: session.data.project, cwd: session.data.cwd, model: model ?? session.data.model, parent: session.data.id, metadata, startedAt: data.openedAt, lastAt: data.openedAt, isRunning: true, ...owner })
     record(session, session.conversation.startSubagent(data))
     return data
@@ -141,13 +141,13 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 
   const currentSession = () => sessionOf(current)
 
-  const startBackground = async (session: Kept, caller: string, title: string, fresh: Pick<TaskData, 'agentType' | 'model' | 'forkedFrom'>, metadata: unknown): Promise<TaskData> => {
+  const startBackground = async (session: Kept, caller: string, title: string, fresh: Pick<TaskData, 'agentType' | 'model' | 'forkedFrom'>, metadata: unknown, id?: SessionId): Promise<TaskData> => {
     const asked: TaskData = { id: unsavedTask, title, ...fresh, openedBy: '', openedAt: now(), isBackground: true }
     const answer = wantsBefore(caller, SubagentStart) ? await decide(SubagentStart, { type: SubagentStart, task: { ...asked, context: session.conversation.state.context } }) : undefined
     if (answer?.refuse !== undefined) throw new Error(`a beforeSubagentStart listener refused the subagent: ${answer.refuse}`)
     const owner = fresh.forkedFrom === undefined ? (answer?.owner ?? {}) : {}
     const chosen = { ...(owner.agentType === undefined ? {} : { agentType: owner.agentType }), ...(owner.model === undefined ? {} : { model: owner.model }) }
-    return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(isObject(metadata) ? { metadata: metadata as Metadata } : {}) })
+    return openTask(session, { ...fresh, ...chosen, title: answer?.title ?? title, isBackground: true, ...(isObject(metadata) ? { metadata: metadata as Metadata } : {}), ...(id === undefined ? {} : { id }) })
   }
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
@@ -203,7 +203,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         const fork = isObject(request['fork']) ? request['fork'] : undefined
         const { agentType, model } = request
         const fresh = { ...(typeof agentType === 'string' ? { agentType } : {}), ...(typeof model === 'string' ? { model } : {}), ...(fork === undefined ? {} : { forkedFrom: SessionId.parse(fork['source']) }) }
-        return sessionOf((await startBackground(currentSession(), caller, title, fresh, request['metadata'])).id).data
+        return sessionOf((await startBackground(currentSession(), caller, title, fresh, request['metadata'], typeof request['id'] === 'string' ? SessionId.parse(request['id']) : undefined)).id).data
       }
       const at = now()
       const cwd = typeof request['cwd'] === 'string' ? request['cwd'] : project()

@@ -296,7 +296,7 @@ export function openFromLastCompaction(native: NativeId, cwd: string): Promise<v
   return path === undefined ? Promise.resolve() : serialized(native, () => moveSummarized(native, path, isRunning))
 }
 
-export async function fork(source: NativeId, { at }: { readonly at?: string } = {}): Promise<NativeId> {
+export async function fork(source: NativeId, { at, native }: { readonly at?: string; readonly native?: string } = {}): Promise<NativeId> {
   const [main] = sessionTranscripts(indexedAs(source), '')
   if (main === undefined) throw new Error(`session ${source} has no transcript yet, so it has nothing to fork.`)
   const rows = transcriptText(main.path).split('\n').flatMap((line): Row[] => {
@@ -312,7 +312,8 @@ export async function fork(source: NativeId, { at }: { readonly at?: string } = 
     if (row === undefined) break
     chain.unshift(row)
   }
-  const forked = NativeId.parse(randomUUID())
+  if (native !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(native)) throw new Error(`Claude Code starts a session only under a lowercase UUID, not ${native}.`)
+  const forked = NativeId.parse(native ?? randomUUID())
   let parentUuid: unknown = null
   const lines: unknown[] = []
   for (const row of chain) {

@@ -296,7 +296,7 @@ declare module 'claude-code' {
         stop(native: string): { isStopped: boolean }
         list(): HarnessRunning[]
         launch(intent: LaunchIntent): { program: string; args: string[]; env: Record<string, string>; cwd: string; isDetached?: boolean }
-        fork(source: string, options?: { at?: string }): string
+        fork(source: string, options?: { at?: string; native?: string }): string
         exportSession(native: string, to: { path: string; since?: string }): { cursor: string }
         importSession(from: { paths: string[]; cwd?: string; native?: string; title?: string }): { native: string }
         readExports(exports: string[], part: 'messages' | 'turns' | 'contexts' | 'tasks' | 'goal' | 'usage' | 'state', options?: { project?: string; task?: string; turn?: string; context?: number; after?: string; last?: number; around?: string; surrounding?: number; all?: true }): unknown

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.6.1] - 2026-12-16
+
+### Fixed
+
+- A fork started with an id, `cmod sessions start --fork <session> --id <uuid>` or `sessions.start({ fork, id })`, runs under that id, live and in `testMod`, so a mod names the fork before it runs.
+
 ## [21.6.0] - 2026-12-16
 
 ### Added

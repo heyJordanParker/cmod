@@ -549,7 +549,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const forkPluginDirs = pluginDirsOf(values)
     if (forkPluginDirs !== undefined && values['device'] !== undefined) throw new Error('cmod sessions start --fork --plugin-dir loads folders of this computer, so it takes no --device.')
     const source = await resolved(values['fork'])
-    const fork = { ...fields, ...launches, prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
+    const fork = { ...fields, ...launches, ...(values['id'] === undefined ? {} : { id: String(values['id']) }), prompt: rest[0] as string, title: titleOf(values, 'start'), isBackground: true, ...flags(['at', 'model', 'effort', 'color', 'device', 'harness']), ...(values['cwd'] === undefined ? {} : { cwd: resolve(String(values['cwd'])) }), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...(forkPluginDirs === undefined ? {} : { pluginDirs: forkPluginDirs }), ...givenMetadata('start') }
     const forkedOnDevice = Object.fromEntries(Object.entries(fork).filter(([field]) => field !== 'at'))
     const startForked = (task: Readonly<Record<string, unknown>>) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ ...task, fork: { source, ...(typeof values['at'] === 'string' ? { at: values['at'] } : {}) } })
     const forkHere = async () => {

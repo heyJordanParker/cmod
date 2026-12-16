@@ -326,10 +326,10 @@ test('a fork sessions.start with an id and the session as its parent starts unde
   const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
   await tested.start()
 
-  const started = await sessions.start({ fork: { source: sessions.current.id }, parent: sessions.current.id, id: '86d72aff-e50c-4788-84cb-17c40c607621', title: 'Handles the mail' })
-  const read = await sessions.get('86d72aff-e50c-4788-84cb-17c40c607621')
+  const started = await sessions.start({ fork: { source: sessions.current.id }, parent: sessions.current.id, id: SessionId.parse('86d72aff-e50c-4788-84cb-17c40c607621'), title: 'Handles the mail' })
+  const read = await sessions.get(started.id)
 
-  expect({ started: started.id, forkedFrom: read.forkedFrom }).toEqual({ started: '86d72aff-e50c-4788-84cb-17c40c607621', forkedFrom: sessions.current.id })
+  expect({ started: started.id, forkedFrom: read.forkedFrom }).toEqual({ started: SessionId.parse('86d72aff-e50c-4788-84cb-17c40c607621'), forkedFrom: sessions.current.id })
 })
 
 test('a beforeMail listener awaits sessions.start for a fork and redirects the mail to it', async () => {

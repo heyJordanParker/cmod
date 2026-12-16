@@ -21,7 +21,7 @@ import { takeLock } from './store.js'
 export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
   launch(intent: LaunchIntent): Promise<LaunchSpec>
-  fork(source: NativeId, options: { readonly at?: string }): Promise<string>
+  fork(source: NativeId, options: { readonly at?: string; readonly native?: string }): Promise<string>
   stop(native: NativeId): Promise<{ readonly isStopped: boolean }>
   list(): Promise<readonly HarnessRunning[]>
   exportSession(native: NativeId, to: { readonly path: string; readonly since?: string }, signal?: AbortSignal): Promise<{ readonly cursor: string }>
@@ -128,7 +128,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const harnessId = HarnessId.parse(start.harness)
   const fields = start.fields ?? {}
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
-  const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, start.fork.at === undefined ? {} : { at: start.fork.at }))
+  const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, { ...(start.fork.at === undefined ? {} : { at: start.fork.at }), ...(start.id === undefined ? {} : { native: nativeOf(harnessId, start.id).id }) }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
   const parentTerminal = start.parent === undefined ? undefined : await terminalOfPid(await pidOf(start.parent))
   const native = forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id
