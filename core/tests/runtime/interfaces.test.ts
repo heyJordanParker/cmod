@@ -1427,6 +1427,21 @@ test("an agent whose instance runs on another device answers there: its id reads
   await devices.close()
 })
 
+test("a session started asAgent stays nobody's task when its process registers, though its parent's process started it, so it answers nobody when it ends", async () => {
+  const served = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), starter: async (pid: number) => (pid === 4242 ? SessionId.parse('parent') : undefined), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) } })
+  const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const branch = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await branch.request('$/registerSession', { session: started.id, project: '/work/app', cwd: '/work/app', pid: 4242 })
+  await branch.request('$/status', { session: started.id, status: 'idle' })
+
+  expect(await served.computer.tasks({ child: started.id })).toEqual([])
+  await app.close()
+  await branch.close()
+  served.serve.close()
+})
+
 test('a fork is a new agent, and two sessions started apart are two agents', async () => {
   const { serve, plugin, read } = await agentsServed()
   await plugin('s1')
