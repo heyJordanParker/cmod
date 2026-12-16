@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.3.1] - 2026-12-16
+
+### Fixed
+
+- A command rule sees git's `-c` and `--config-env` settings, which stay in the parsed command as git takes them, so a rule can refuse `git -c core.hooksPath=/dev/null commit`, and a `git commit` rule still matches that line.
+- The browser app's focus view reads as the terminal's: the sender badge draws at the conversation's size, a mod's prompt shows under `› Prompt from the <mod> plugin`, a turn's hidden count leaves out the calls a fold holds, and a fold reads as Claude Code's, such as `Ran 1 shell command` or `Read 2 files, ran 1 shell command`, and never draws empty.
+
 ## [21.3.0] - 2026-12-16
 
 ### Added
