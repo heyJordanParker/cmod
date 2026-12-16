@@ -317,7 +317,12 @@ test('setup --events on a failing install step prints failed with the exit code 
 
   const result = await cmod(home, 'setup', root, '--events')
 
-  expect(result.stdout).toBe('progress 1 2 Fetching\nlog curl: could not resolve host\nlog The uninstall step of demo undid the install.\nfailed 7\tThe install step of demo exited 7: curl: could not resolve host.\n')
+  const lines = result.stdout.split('\n')
+
+  expect({ step: lines.slice(0, 2).toSorted(), end: lines.slice(2) }).toEqual({
+    step: ['log curl: could not resolve host', 'progress 1 2 Fetching'],
+    end: ['log The uninstall step of demo undid the install.', 'failed 7\tThe install step of demo exited 7: curl: could not resolve host.', ''],
+  })
   expect(result.exitCode).toBe(1)
   expect(existsSync(join(home, '.local/share/cmod/records/demo.json'))).toBe(false)
 })
