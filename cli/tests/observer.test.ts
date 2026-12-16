@@ -53,14 +53,14 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
   expect({ listed: lists - listedBefore, paths: [...new Set(heard.map(({ path }) => path))], last: heard.at(-1)?.size, reports: heard.length >= 10 }).toEqual({ listed: 0, paths: [target], last: 10, reports: true })
 })
 
-test('a watched folder whose name starts another watched folder\'s name hears no event of the other and lists no root', async () => {
+test('a watched folder whose name starts another watched folder\'s name hears no event of the other and lists no root, though one look catches a write half done', async () => {
   const home = await mkdtemp(join(tmpdir(), 'observe-'))
   const roots = [join(home, 'root-1'), join(home, 'root-10')]
   for (const root of roots) await mkdir(root)
   const target = join(roots[1] ?? '', 'file-0.txt')
   await writeFile(target, 'first')
   let lists = 0
-  const heard: string[] = []
+  const heard: { readonly path: string; readonly size: number | undefined }[] = []
   let onHeard: () => void = () => undefined
   const observer = observe({
     folders: () => roots,
@@ -70,7 +70,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
       return [target]
     },
     onChange: (changed) => {
-      heard.push(...changed.keys())
+      for (const [path, stamp] of changed) heard.push({ path, size: stamp?.size })
       onHeard()
     },
     report: (error) => {
@@ -88,7 +88,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
   await observer.settled()
   observer.close()
 
-  expect({ listed: lists - listedBefore, heard }).toEqual({ listed: 0, heard: [target, target, target] })
+  expect({ listed: lists - listedBefore, paths: [...new Set(heard.map(({ path }) => path))], last: heard.at(-1)?.size, reports: heard.length >= 3 }).toEqual({ listed: 0, paths: [target], last: 3, reports: true })
 })
 
 test('a file created where no file event reaches cmod is reported within quietScanMs', async () => {
