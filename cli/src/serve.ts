@@ -334,6 +334,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
       agentOf: (session) => routing.agentOf(SessionId.parse(session)),
       actingAs: (session) => (SessionId.is(session) ? routing.actingAs(session) : session),
+      runs: async (session) => SessionId.is(session) && (runs(session) || routing.registeredSession(session) !== undefined),
       wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from: { session: SessionId.parse(from.session), title: from.title } }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))

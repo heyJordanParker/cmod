@@ -1,11 +1,12 @@
 import { rm } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import type { BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardClaim, BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listed } from '@cmodjs/core/src/utils/text.js'
 import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
+import { appendLines, readLines } from './files.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, type Holder } from './ids.js'
@@ -24,7 +25,10 @@ export type BoardSessions = {
   readonly forbids: (session: string, last: string) => Promise<string | null>
   readonly agentOf?: (session: string) => string
   readonly actingAs?: (session: string) => string
+  readonly runs?: (session: string) => Promise<boolean>
 }
+
+type HeldClaim = { readonly task: string; readonly session: string; readonly epoch: number; readonly token: string; readonly lease: number }
 
 export type BoardOptions = {
   readonly store: string
@@ -152,6 +156,33 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let scheduler: Scheduler
   let hasScheduler = false
   const closing = new AbortController()
+  const claimsFile = join(store, 'board', 'claims.jsonl')
+  const heldClaimsOf = (lines: readonly unknown[]): readonly HeldClaim[] => {
+    const latest = new Map<string, HeldClaim | null>()
+    for (const line of lines as readonly (HeldClaim | { readonly task: string; readonly dropped: true })[]) latest.set(line.task, 'dropped' in line ? null : line)
+    return [...latest.values()].filter((each) => each !== null)
+  }
+  const dropClaim = (kept: HeldClaim) => appendLines(claimsFile, [{ task: kept.task, dropped: true }])
+  const keepRenewing = (kept: HeldClaim, inMs: number) =>
+    after(inMs, () =>
+      (async () => {
+        if (closing.signal.aborted) return
+        if (!(await (sessions.runs?.(kept.session) ?? Promise.resolve(false)))) return dropClaim(kept)
+        try {
+          await onHolder(kept.task, 'tasksRenew', [kept.session, kept.task, { epoch: kept.epoch, token: kept.token }, kept.lease])
+        } catch (error) {
+          if (error instanceof RpcError && error.code === rpcCodes.invalidParams) return dropClaim(kept)
+          throw error
+        }
+        keepRenewing(kept, (kept.lease * 1000) / 3)
+      })().catch(report))
+  const renewWhileRunning = async (as: unknown, claim: unknown, lease: unknown) => {
+    if (typeof as !== 'string' || claim === null || typeof claim !== 'object' || sessions.runs === undefined || !(await sessions.runs(as))) return
+    const { task, epoch, token, until } = claim as BoardClaim
+    const kept: HeldClaim = { task: task.id, session: as, epoch, token, lease: typeof lease === 'number' ? lease : Math.round((Date.parse(until) - now()) / 1000) }
+    await appendLines(claimsFile, [kept])
+    keepRenewing(kept, (kept.lease * 1000) / 3)
+  }
   const opened = (async () => {
     engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, onWrite: heard })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
@@ -162,7 +193,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await inbox.open()
     if (closing.signal.aborted) return
     await scheduler.open()
+    for (const kept of heldClaimsOf(await readLines(claimsFile))) keepRenewing(kept, 0)
   })()
+
+
 
   const waited = async <Answer>(ms: number, read: () => Promise<Answer>, isEmpty: (answer: Answer) => boolean): Promise<Answer> => {
     const until = now() + ms
@@ -470,9 +504,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
       return wake === undefined ? local.tasksCreate(as, target, input) : onSessionHolder(wake, 'tasksCreate', [as, target, input], () => engine.tasksCreate(as as string | null, target as string, input))
     },
     tasksList: tasksMerged,
-    tasksClaim: (as, target, given) => {
+    tasksClaim: async (as, target, given) => {
       const wait = typeof target === 'object' && target !== null ? waitOf((target as Record<string, unknown>)['wait']) : 0
-      return wait === 0 ? claimAnywhere(as, target, given) : claimWithin(as, target, given, now() + wait)
+      const claim = await (wait === 0 ? claimAnywhere(as, target, given) : claimWithin(as, target, given, now() + wait))
+      const lease = (given as { readonly lease?: unknown } | undefined)?.lease ?? (typeof target === 'object' && target !== null ? (target as Record<string, unknown>)['lease'] : undefined)
+      await renewWhileRunning(as, claim, lease)
+      return claim
     },
     tasksRenew: (as, id, proof, lease) => onHolder(id as string, 'tasksRenew', [as, id, proof, lease]),
     tasksComplete: (as, id, proof, result) => onHolder(id as string, 'tasksComplete', [as, id, proof, result]),

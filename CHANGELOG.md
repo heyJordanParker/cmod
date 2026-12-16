@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.10.0] - 2026-12-16
+
+### Added
+
+- A Board claim a running session takes stays its own while the session runs: `cmod serve` renews it at a third of its lease, also after `cmod serve` restarts, and the claim lapses one lease after the session ends. Claims no longer lapse after 15 minutes in the middle of a session's work.
+
 ## [21.9.2] - 2026-12-16
 
 ### Fixed
