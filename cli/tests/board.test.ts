@@ -236,15 +236,17 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
   expect(open.labels).toEqual({ status: 'open', kind: 'bug' })
 })
 
-test('a post in a thread labeled wake=<session> wakes that session as a prompt the Board sends, except its own posts', async () => {
+test("a post in a thread labeled wake=<session> wakes that session, from the posting session when another session posts and from the Board when a person does, except its own posts", async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(worker, root.id, 'looking')
   await board.reply(lead, root.id, 'thanks')
+  await board.reply(null, root.id, 'ship it')
 
-  expect(wakes.map((wake) => [wake.session, 'from' in wake])).toEqual([
-    [worker, false],
-    [worker, false],
+  expect(wakes.map((wake) => [wake.session, wake.from ?? null])).toEqual([
+    [worker, { session: lead, title: 'Lead' }],
+    [worker, { session: lead, title: 'Lead' }],
+    [worker, null],
   ])
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })

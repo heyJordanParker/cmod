@@ -3159,6 +3159,18 @@ test("a prompt another mod delivers draws as the same one line: the mod's badge 
   expect(await tested.lines(Prompt, prompt as never)).toEqual([' ✓ inbox  · Inbox: the user approved the proposal "Badge icons".'])
 })
 
+test("a Board post that reaches the session as a message from its poster draws as the poster's badge, its channel, and the post's first line", async () => {
+  const tested = testMod(cmodPlugin, { state: bound })
+  const { agentType: _agentType, ...plain } = auditor
+  tested.fakes.serve.sessions = () => [plain]
+  const event = { type: 'message.posted', message: { id: 'thread-2', channel: 'loops', text: 'Timer fired: time to check back.\n\nMore below.', author: { kind: 'agent', handle: 'a1b2c3d4', name: auditor.title, avatar: null } } }
+  const message = { text: `<board-event>${JSON.stringify(event)}</board-event>`, origin: { kind: 'peer' }, from: { name: auditor.title }, isExpanded: false } as const
+  await tested.lines(Prompt, message as never)
+  await tested.settle()
+
+  expect(await tested.lines(Prompt, message as never)).toEqual([' Independent orchestration audit  in #loops · Timer fired: time to check back.'])
+})
+
 test("a sender cmod finds no agent for draws with no badge, and the person's own prompt draws as Claude Code draws it", async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   const { agentType: _agentType, ...plain } = auditor
