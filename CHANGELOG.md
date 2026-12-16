@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.2.1] - 2026-12-16
+
+### Fixed
+
+- A Board post by another running session wakes the labeled session as that session's message, so the woken session's chat shows the poster's badge, the channel, and the post's first line, where it showed plain text under "Prompt from the cmod plugin". A person's post and a session's own scheduled post still arrive from the Board.
+- The browser app's Conversation tab draws a message from another session as its badge row and a Board wake as its one line, where both showed their raw tags, and its focus view shows what the terminal's focus view shows: prompts, other sessions' messages, folded tool runs, replies, commands with their output, and the hidden count on the turn's end line.
+- `cmod board tasks <channel>` lists that channel's open tasks, as its help shows, where it failed with `cmod board tasks has no command <channel>`.
+
 ## [21.2.0] - 2026-12-16
 
 ### Added

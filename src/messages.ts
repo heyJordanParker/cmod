@@ -1,5 +1,6 @@
 import { fs, Prompt, sessions, type Mod } from '../node_modules/@cmodjs/core/mod.js'
 import { cmodPluginName } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
+import { boardPostOf, subjectOf } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
 import { Badge } from '../node_modules/@cmodjs/core/ui/components.js'
 import { Text } from '../node_modules/@cmodjs/core/ui/elements.js'
 import { ifMissing } from '../node_modules/@cmodjs/core/utils/paths.js'
@@ -79,7 +80,8 @@ export function messageRows<State extends MessagesState>(mod: Mod<State>): void 
       }
       if (origin.kind === 'plugin' && origin.name !== cmodPluginName) return modRow(origin.name, snippetOf(text))
       if (from === undefined) return Default({})
-      return row(from.name, snippetOf(text))
+      const posted = boardPostOf(text)
+      return posted === undefined ? row(from.name, snippetOf(text)) : row(from.name, subjectOf(posted.text), true, posted.channel)
     },
   })
 }
