@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.4.0] - 2026-12-16
+
+### Added
+
+- A mod's app acts as an MCP App: its page answers `ui/initialize`, calls its own mod's tools with `tools/call` and gets each `CallToolResult` back, opens an `https:` link with `ui/open-link`, and hears `ui/notifications/resources/updated` when the mod's page changed. The browser app serves each app at `/apps/<session>/<mod>/<view>`, a host page that holds the page as its own document with its own policy.
+
+### Changed
+
+- An app's page runs in its own document, so its inline scripts run under its own policy and no longer carry the browser app's nonce.
+
+### Fixed
+
+- A message from another session that arrives while the session is mid-turn reads as that session's message inside the running turn, as Claude Code draws it, where the conversation index stored it as the person's prompt opening a new turn. The index reads every session again once, so the browser app draws it as its badge row.
+
 ## [21.3.1] - 2026-12-16
 
 ### Fixed
