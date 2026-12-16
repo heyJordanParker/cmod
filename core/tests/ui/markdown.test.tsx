@@ -629,6 +629,39 @@ test("a pane's Markdown keeps its dim color and links in each part another mod's
   expect(pressed).toEqual([docs])
 })
 
+test("a pane's Markdown that another mod styles draws nothing until that style answers, so the person never sees the markdown as typed", async () => {
+  const lists = await started(defineMod({ name: 'other', setup: (mod) => void mod.styles.add({ kind: List, render: (_mod, props) => eachItemByDefault(props) }) }))
+  const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ key: 'steps', text: linkList }) }) }))
+  await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+  await fake.settle()
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
+
+  const first = textOf(await notes.route('ui.render', pane, drawsLikeClaude))
+  await fake.settle()
+  const styled = textOf(await notes.route('ui.render', pane, drawsLikeClaude))
+
+  expect([first, styled]).toEqual(['', `[docs](${docs})\nlater`])
+})
+
+test("a pane's Markdown whose styling mod failed to draw it shows as Claude Code draws markdown", async () => {
+  const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
+  fake.fakes.cmod.call = async () => {
+    throw new Error('other: the List style threw')
+  }
+  const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ key: 'steps', text: linkList }) }) }))
+  await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
+  await fake.settle()
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
+  await notes.route('ui.render', pane, drawsLikeClaude)
+  await fake.settle()
+
+  expect(textOf(await notes.route('ui.render', pane, drawsLikeClaude))).toBe(linkList)
+})
+
 test("a pane's Markdown keeps its dim color and links in each keyless Markdown its own style draws", async () => {
   const pressed: string[] = []
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
