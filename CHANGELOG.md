@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.11.0] - 2026-12-17
+
+### Added
+
+- A mod reaches its own `singleInstance` or `isService` program on another of the person's devices: `program(...).devices()` lists the devices whose copy runs, and `ready({ device })` gives an address on this computer that cmod serve forwards over its device link to the copy there, as VS Code's `asExternalUri` does. Only the mod that owns the program gets the address, no interface lists it, and no port opens on the network. The program reaches the same through `connect()`.
+
 ## [21.10.0] - 2026-12-16
 
 ### Added

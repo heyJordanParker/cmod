@@ -1630,7 +1630,7 @@ export function serveApps(routes: RpcRoutes, token: string, report: (doing: stri
 }
 
 export function answered(routes: RpcRoutes, request: Request): Promise<Response> | undefined {
-  const answer = routes.route({ method: request.method, path: `${new URL(request.url).pathname}${new URL(request.url).search}`, signal: request.signal, json: () => request.json() })
+  const answer = routes.route({ method: request.method, path: `${new URL(request.url).pathname}${new URL(request.url).search}`, headers: Object.fromEntries(request.headers), signal: request.signal, text: () => request.text() })
   return answer?.then(({ status, json, body }) => (body !== undefined ? new Response(body, { status, headers: { 'content-type': 'application/json' } }) : json === undefined ? new Response(null, { status }) : Response.json(json, { status })))
 }
 

@@ -309,7 +309,13 @@ declare module 'claude-code' {
       events: { Change: { readonly part: 'plugins' | 'widgets' | 'buildFailures' | 'preferences' | 'links' | 'pluginsOff' } }
     }
     'cmod/Programs': {
-      methods: { changed(mod: string, program: string): void }
+      methods: {
+        changed(mod: string, program: string): void
+        running(mod: string, program: string): boolean
+        fetch(mod: string, program: string, request: { method: string; path: string; headers: Record<string, string>; body?: string }): { status: number; text: string }
+        devices(mod: string, program: string): { id: string; name: string }[]
+        forward(mod: string, program: string, device: string): { url: string; socketPath?: string }
+      }
       events: { Change: { readonly mod: string; readonly program: string } }
     }
     'cmod/Files': {

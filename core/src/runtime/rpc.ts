@@ -198,7 +198,7 @@ type Held = {
   isUnpolled: boolean
 }
 
-export type RpcHttpRequest = { readonly method: string; readonly path: string; readonly signal: AbortSignal; json(): Promise<unknown> }
+export type RpcHttpRequest = { readonly method: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly signal: AbortSignal; text(): Promise<string> }
 
 export type RpcHttpAnswer = { readonly status: number; readonly json?: unknown; readonly body?: string }
 
@@ -309,7 +309,7 @@ export function rpcRoutes({
   const answerOnce = async (request: RpcHttpRequest): Promise<RpcHttpAnswer> => {
     let body: unknown
     try {
-      body = await request.json()
+      body = JSON.parse(await request.text())
     } catch (error) {
       return { status: 200, json: { jsonrpc: '2.0', id: null, error: { code: rpcCodes.parse, message: `cmod reads one JSON-RPC request or a batch: ${error instanceof Error ? error.message : String(error)}` } } }
     }
@@ -360,7 +360,7 @@ export function rpcRoutes({
       const each = known(id)
       if (request.method === 'GET') return { status: 200, body: await poll(each, request.signal, Number.isInteger(chars) && chars > 0 ? chars : undefined, Number.isInteger(wait) && wait > 0 ? Math.min(wait, longestPollMs) : pollMs) }
       if (request.method === 'POST') {
-        each.connection.receive(await request.json())
+        each.connection.receive(JSON.parse(await request.text()))
         return { status: 204 }
       }
       return { status: 405, json: { error: `cmod has no ${request.method} ${url.pathname}.` } }
@@ -418,9 +418,14 @@ export type HttpCall = (path: string, init: { readonly method: 'GET' | 'POST' | 
 
 export type HttpFetch = (url: string, init: { readonly method: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string; readonly timeoutMs?: number }) => Promise<{ readonly status: number; readonly text: string }>
 
-export function addressCall(fetch: HttpFetch, address: string): HttpCall {
+export function httpAddressOf(address: string): { readonly url: string; readonly socketPath?: string } {
   const socketPath = address.startsWith('unix:') ? address.slice('unix:'.length) : address.startsWith('/') ? address : undefined
-  const base = socketPath !== undefined ? 'http://localhost' : /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') : `http://${address}`
+  if (socketPath !== undefined) return { url: 'http://localhost', socketPath }
+  return { url: /^https?:\/\//.test(address) ? address.replace(/\/+$/, '') : `http://${address}` }
+}
+
+export function addressCall(fetch: HttpFetch, address: string): HttpCall {
+  const { url: base, socketPath } = httpAddressOf(address)
   return async (path, init) => {
     const answer = await fetch(`${base}${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), ...(socketPath === undefined ? {} : { socketPath }), ...(init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }) })
     return { status: answer.status, text: answer.text }

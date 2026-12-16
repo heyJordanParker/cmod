@@ -10,7 +10,8 @@ import { basename } from '../vendor.js'
 
 export type Program = {
   readonly state: 'stopped' | 'starting' | 'running' | 'backoff' | 'fatal'
-  ready(): Promise<{ url: string; socketPath?: string; tailnetUrl?: string }>
+  ready(options?: { readonly device?: string }): Promise<{ url: string; socketPath?: string; tailnetUrl?: string }>
+  devices(): Promise<readonly { readonly id: string; readonly name: string }[]>
   provider<Name extends InterfaceName>(name: Name): Promise<InterfaceProvider<Name>>
 }
 
@@ -186,12 +187,14 @@ export function program(options: {
       await track(file)
     }
 
+    const serveds = () => interfaces.serveProvider(programsInterface) as InterfaceProvider<typeof programsInterface>
+    const notElected = (call: string) => new Error(`${mod.name}: ${call} needs the ${executable} program to run as singleInstance or isService, because only one copy of a program runs on each device.`)
+
     const follow = async (file: string) => {
       isFollowing = true
       if (!isWatching) {
         isWatching = true
-        const programs = interfaces.serveProvider(programsInterface) as InterfaceProvider<typeof programsInterface>
-        programs.onChange({ mod: mod.name, program: basename(executable) }, () => following(track(file)))
+        serveds().onChange({ mod: mod.name, program: basename(executable) }, () => following(track(file)))
         claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => (isFollowing && state === 'starting' ? trackChanged(file) : undefined))))
       }
       await track(file)
@@ -260,8 +263,12 @@ export function program(options: {
       get state() {
         return state
       },
-      ready() {
+      ready(options) {
+        if (options?.device !== undefined) return isElected ? serveds().forward(mod.name, basename(executable), options.device) : Promise.reject(notElected(`ready({ device })`))
         return state === 'running' && isFollowing ? instanceFile().then(track).then(answer) : answer()
+      },
+      devices() {
+        return isElected ? serveds().devices(mod.name, basename(executable)) : Promise.reject(notElected('devices()'))
       },
       provider<Name extends InterfaceName>(name: Name) {
         if (!isElected) return Promise.reject(new Error(`${mod.name}: provider(${name}) needs the ${executable} program to run as singleInstance or isService, because only one copy of a program can provide an interface.`))

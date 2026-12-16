@@ -21,5 +21,6 @@
 - A mod author can draw a Board file where a message's markdown names it, by its type (`Attachment` in `ui/markdown.js`).
 - A mod author can provide an interface, and call whichever mods or programs provide one (`provide`, `providers`).
 - A mod author can connect a program to `cmod serve` and provide interfaces from it (`connect` in `rpc.js`).
+- A mod author can find the devices its program runs on and reach the copy on any of them by an address only that mod gets, with no public interface (`program(...).devices()`, `ready({ device })`).
 - A mod author can draw views from a service program, which the browser app shows with no session running, and tell the person something from one as a notification (`connect().views.add`, `notify`).
 - A mod author can test a mod without Claude Code (`testMod`).

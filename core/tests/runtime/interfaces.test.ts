@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
-import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
+import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
@@ -61,7 +61,7 @@ const noSessions: Computer = {
 
 function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undefined): HttpFetch {
   return async (url, init) => {
-    const answer = await routesAt(init.socketPath)?.route({ method: init.method, path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown })
+    const answer = await routesAt(init.socketPath)?.route({ method: init.method, path: `${new URL(url).pathname}${new URL(url).search}`, headers: { ...init.headers }, signal: new AbortController().signal, text: async () => String(init.body) })
     return { status: answer?.status ?? 404, text: answer?.body ?? (answer?.json === undefined ? '' : JSON.stringify(answer.json)) }
   }
 }
@@ -810,7 +810,7 @@ test('a client with no connection, such as curl, posts one JSON-RPC request or a
     },
     now: () => Date.now(),
   })
-  const posted = (body: string) => routes.route({ method: 'POST', path: '/rpc', signal: new AbortController().signal, json: async () => JSON.parse(body) as unknown }) as Promise<RpcHttpAnswer>
+  const posted = (body: string) => routes.route({ method: 'POST', path: '/rpc', headers: {}, signal: new AbortController().signal, text: async () => body }) as Promise<RpcHttpAnswer>
 
   const one = await posted('{"jsonrpc":"2.0","id":1,"method":"demo/Echo.echo","params":["ping"]}')
   const batch = await posted('[{"jsonrpc":"2.0","id":"b","method":"demo/Echo.fail"},{"jsonrpc":"2.0","method":"demo/Echo.tell","params":["heard"]},{"jsonrpc":"2.0","id":"a","method":"demo/Echo.echo","params":["pong"]}]')
@@ -828,8 +828,8 @@ test('a client with no connection, such as curl, posts one JSON-RPC request or a
 
 test('a poll that asks to wait stays held past cmod serve\'s usual answer time, up to four minutes, and answers the moment a message comes, so an idle session polls far less often', async () => {
   const routes = rpcRoutes({ handle: () => async () => null, now: () => Date.now(), pollMs: 20 })
-  const asked = (path: string) => routes.route({ method: 'GET', path, signal: new AbortController().signal, json: async () => [] }) as Promise<RpcHttpAnswer>
-  const connect = async () => ((await routes.route({ method: 'POST', path: '/rpc/connect', signal: new AbortController().signal, json: async () => [] })) as RpcHttpAnswer).json as { readonly connection: string }
+  const asked = (path: string) => routes.route({ method: 'GET', path, headers: {}, signal: new AbortController().signal, text: async () => '[]' }) as Promise<RpcHttpAnswer>
+  const connect = async () => ((await routes.route({ method: 'POST', path: '/rpc/connect', headers: {}, signal: new AbortController().signal, text: async () => '[]' })) as RpcHttpAnswer).json as { readonly connection: string }
   const waiting = (await connect()).connection
   const quick = (await connect()).connection
   let held: RpcHttpAnswer | undefined
@@ -848,7 +848,7 @@ test('a poll that asks to wait stays held past cmod serve\'s usual answer time, 
 test('a poll its client abandons drops its connection at once: cmod serve forgets it, its calls fail as closed, and its next poll answers 410', async () => {
   const closed: string[] = []
   const routes = rpcRoutes({ handle: () => async () => null, onClose: (connection) => void closed.push(connection.id), now: () => Date.now() })
-  const asked = (method: string, path: string, signal = new AbortController().signal) => routes.route({ method, path, signal, json: async () => [] }) as Promise<RpcHttpAnswer>
+  const asked = (method: string, path: string, signal = new AbortController().signal) => routes.route({ method, path, headers: {}, signal, text: async () => '[]' }) as Promise<RpcHttpAnswer>
   const id = ((await asked('POST', '/rpc/connect')).json as { readonly connection: string }).connection
   const [connection] = routes.connections()
   const left = new AbortController()
@@ -1460,9 +1460,9 @@ const macDevice = { id: DeviceId.parse('mac-id'), name: 'mac' }
 
 const devboxDevice = { id: DeviceId.parse('devbox-id'), name: 'devbox' }
 
-function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Computer = noSessions, devboxInstances: Readonly<Record<string, string>> = {}) {
+function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Computer = noSessions, devboxInstances: Readonly<Record<string, string>> = {}, devboxPrograms: Readonly<Record<string, RpcRoutes>> = {}) {
   const mac = servedComputer({}, {}, { device: macDevice, computer: macComputer })
-  const devbox = servedComputer({}, devboxInstances, { device: devboxDevice, computer: devboxComputer })
+  const devbox = servedComputer(devboxPrograms, devboxInstances, { device: devboxDevice, computer: devboxComputer })
   const sent: { readonly from: string; readonly message: unknown }[] = []
   const carriers = new Map<string, { readonly served: ServedProviders; flush(): Promise<unknown> }>()
   let answered: () => void = () => undefined
@@ -1539,6 +1539,36 @@ test("a session reaches a program on another device over the message channel a c
   expect(answer).toBe('devbox heard ping')
   expect(await heard).toBe('eu-2')
   expect([...devices.mac.reported, ...devices.devbox.reported]).toEqual([])
+  await devices.close()
+})
+
+test("a mod's session code finds the devices its program runs on, and reaches the copy on another device at an address this computer's cmod serve forwards over the device link, which no other mod is given", async () => {
+  const heard: unknown[] = []
+  const recall = {
+    route: async (request: RpcHttpRequest) => {
+      heard.push([request.method, request.path, request.headers['content-type'], await request.text()])
+      return { status: 200, json: { found: ['retry'] } }
+    },
+  } as unknown as RpcRoutes
+  const devices = linkedDevices(noSessions, noSessions, { '/store/instances/recall/recall.json': JSON.stringify({ pid: 1, started: '2026-12-17T00:00:00.000Z', address: 'unix:/run/recall.sock' }) }, { '/run/recall.sock': recall })
+  const session = devices.connect(devices.mac, 'recall')
+  await devices.linked()
+  const programs = session.mod.serveProvider('cmod/Programs') as unknown as {
+    devices(mod: string, program: string): Promise<readonly { readonly id: string; readonly name: string }[]>
+    forward(mod: string, program: string, device: string): Promise<{ readonly url: string; readonly socketPath?: string }>
+  }
+  const other = session.join('boat').serveProvider('cmod/Programs') as unknown as typeof programs
+
+  const running = await programs.devices('recall', 'recall')
+  const there = await programs.forward('recall', 'recall', 'devbox')
+  const answer = await devices.mac.fetch(`${there.url}/search?q=retry`, { method: 'POST', body: JSON.stringify({ limit: 3 }), headers: { 'content-type': 'application/json' }, ...(there.socketPath === undefined ? {} : { socketPath: there.socketPath }) })
+  const refused = await other.forward('recall', 'recall', 'devbox').then(() => 'forwarded', (error: unknown) => (error as Error).message)
+
+  expect(running).toEqual([devboxDevice])
+  expect(there.socketPath).toBe('/store/serve.sock')
+  expect(answer).toEqual({ status: 200, text: JSON.stringify({ found: ['retry'] }) })
+  expect(heard).toEqual([['POST', '/search?q=retry', 'application/json', JSON.stringify({ limit: 3 })]])
+  expect(refused).toBe("boat reaches only its own programs, so it cannot reach recall's.")
   await devices.close()
 })
 

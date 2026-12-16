@@ -1,4 +1,4 @@
-import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf, type ChosenSettings } from '../records.js'
+import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { JsonValue } from 'claude-code'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
@@ -21,7 +21,7 @@ import { conversationMethods } from './sessions.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
-import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcMessage, type RpcRoutes } from './rpc.js'
+import { addressCall, connectRpc, httpAddressOf, isConnectionGone, RpcError, rpcCodes, rpcRoutes, RpcUnreached, type HttpFetch, type Peer, type RpcClient, type RpcClock, type RpcConnection, type RpcHandler, type RpcHttpAnswer, type RpcHttpRequest, type RpcMessage, type RpcRoutes } from './rpc.js'
 
 export type InterfaceName = `${string}/${string}`
 
@@ -568,6 +568,16 @@ export function listeningOf(name: string, kind: ListenKind, event: string, args:
 
 export type ProviderIdentity = { readonly mod: string; readonly program?: string; readonly session?: string; readonly device?: Pick<Device, 'id' | 'name'> | undefined }
 
+export type ForwardedRequest = { readonly method: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly body?: string }
+
+export type ProgramAddress = { readonly url: string; readonly socketPath?: string }
+
+export const forwardPath = '/programs/'
+
+const unforwardedHeaders = new Set(['host', 'content-length', 'connection', 'authorization'])
+
+const forwardedHeaders = (headers: Readonly<Record<string, string>>) => Object.fromEntries(Object.entries(headers).filter(([name]) => !unforwardedHeaders.has(name.toLowerCase())))
+
 export type ListenTo = (kind: ListenKind, event: string, matcher: unknown, listener: Listener, options: ListenOptions) => Registering
 
 export function providerClient(name: string, identity: ProviderIdentity, call: (method: string, args: readonly unknown[]) => Promise<unknown>, listen: ListenTo): Readonly<Record<string, unknown>> {
@@ -902,6 +912,84 @@ export function routeSessions({
       await providers.programChanged(mod, program)
       return null
     },
+  }
+
+  const reachOf = () => {
+    if (programs === undefined) throw new RpcError(rpcCodes.methodNotFound, `${programsInterface} reaches a mod's programs only in cmod serve.`)
+    return programs
+  }
+  const addressHere = async (mod: string, program: string) => {
+    const reach = reachOf()
+    const instance = await instanceAt(reach.files, `${instanceFolder(reach.store, mod)}/${program}.json`)
+    const address = isObject(instance) && typeof instance['address'] === 'string' ? instance['address'] : undefined
+    return address === undefined || (await reach.hasExited(mod, program)) ? undefined : address
+  }
+  const programsOn = async (asked: string) => {
+    const found = (await providers.list(programsInterface)).find((each) => each.device !== undefined && (each.device.id === asked || each.device.name === asked))
+    if (found?.device === undefined) throw new RpcError(rpcCodes.invalidParams, `cmod reaches no device ${asked}.`)
+    return { ...found, device: found.device }
+  }
+  const forwards = new Map<string, { readonly mod: string; readonly program: string; readonly device: string }>()
+  const forwardTokens = new Map<string, string>()
+  const programMethods = {
+    running: async (mod: string, program: string) => (await addressHere(mod, program)) !== undefined,
+    fetch: async (mod: string, program: string, request: ForwardedRequest) => {
+      const address = await addressHere(mod, program)
+      if (address === undefined) return { status: 503, text: JSON.stringify({ error: `${mod}'s ${program} program does not run on ${(await device()).name}.` }) }
+      const { url, socketPath } = httpAddressOf(address)
+      return reachOf().fetch(`${url}${request.path}`, { method: request.method, headers: forwardedHeaders(request.headers), ...(request.body === undefined ? {} : { body: request.body }), ...(socketPath === undefined ? {} : { socketPath }) })
+    },
+    devices: async (mod: string, program: string) => {
+      const here = (await device()).id
+      const running = await Promise.all(
+        (await providers.list(programsInterface)).map(async ({ device: on, ...each }) => {
+          if (on === undefined) return []
+          const runs = on.id === here ? await programMethods.running(mod, program) : await providers.call({ interface: programsInterface, method: 'running', args: [mod, program], ...each, device: on }).then((answer) => answer === true, (error: unknown) => (report(new Error(`cmod could not ask ${on.name} whether ${mod}'s ${program} program runs there: ${messageOf(error)}`)), false))
+          return runs ? [{ id: on.id, name: on.name }] : []
+        }),
+      )
+      return running.flat()
+    },
+    forward: async (mod: string, program: string, asked: string): Promise<ProgramAddress> => {
+      const target = await programsOn(asked)
+      if (target.device.id === (await device()).id) {
+        const address = await addressHere(mod, program)
+        if (address === undefined) throw new RpcError(rpcCodes.invalidParams, `${mod}'s ${program} program does not run on ${target.device.name}.`)
+        return httpAddressOf(address)
+      }
+      const key = `${mod}\n${program}\n${target.device.id}`
+      const token = forwardTokens.get(key) ?? `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll('-', '')
+      forwardTokens.set(key, token)
+      forwards.set(token, { mod, program, device: target.device.id })
+      return { url: `http://localhost${forwardPath}${token}`, socketPath: serveSocketPath(reachOf().store) }
+    },
+  }
+  const programMethodOf = (method: string) => {
+    const name = method.startsWith(`${programsInterface}.`) ? method.slice(programsInterface.length + 1) : undefined
+    return name !== undefined && Object.hasOwn(programMethods, name) ? programMethods[name as keyof typeof programMethods] : undefined
+  }
+  const answerProgram = async (connection: RpcConnection, method: string, run: NonNullable<ReturnType<typeof programMethodOf>>, params: unknown) => {
+    const [mod, program, ...rest] = Array.isArray(params) ? (params as unknown[]) : []
+    if (typeof mod !== 'string' || typeof program !== 'string') throw new RpcError(rpcCodes.invalidParams, `${method} takes the mod and its program first.`)
+    const asking = providers.providerOn(connection)
+    if (asking !== undefined && asking.mod !== cmodPluginName && asking.mod !== mod) throw new RpcError(rpcCodes.invalidParams, `${asking.mod} reaches only its own programs, so it cannot reach ${mod}'s ${program}.`)
+    return { result: await (run as (...args: unknown[]) => Promise<unknown>)(mod, program, ...rest) }
+  }
+  const forwarded = async (request: RpcHttpRequest): Promise<RpcHttpAnswer> => {
+    const rest = request.path.slice(forwardPath.length)
+    const end = rest.search(/[/?]/)
+    const token = end === -1 ? rest : rest.slice(0, end)
+    const path = end === -1 ? '/' : rest[end] === '?' ? `/${rest.slice(end)}` : rest.slice(end)
+    const target = forwards.get(token)
+    if (target === undefined) return { status: 404, json: { error: `cmod serve forwards nothing at ${forwardPath}${token}, so ask the program's ready({ device }) again.` } }
+    try {
+      const on = await programsOn(target.device)
+      const sent: ForwardedRequest = { method: request.method, path, headers: request.headers, ...(request.method === 'GET' || request.method === 'HEAD' ? {} : { body: await request.text() }) }
+      const answer = (await providers.call({ interface: programsInterface, method: 'fetch', args: [target.mod, target.program, sent], ...on })) as { readonly status: number; readonly text: string }
+      return { status: answer.status, body: answer.text }
+    } catch (error) {
+      return { status: 502, json: { error: `cmod serve could not reach ${target.mod}'s ${target.program} program on another device: ${messageOf(error)}` } }
+    }
   }
 
   const isServed = (name: string) => name === storeInterface || name === programsInterface || (files !== undefined && name === filesInterface) || (board !== undefined && name === boardInterface)
@@ -2127,6 +2215,8 @@ export function routeSessions({
       if (listening.event !== 'Change') throw new RpcError(rpcCodes.methodNotFound, listening.interface === providersInterface || isServed(listening.interface) ? `${listening.interface} tells only Change.` : `${listening.interface} tells only Change, because a mod hears only the session it runs in.`)
     },
     extraMethod: async (connection, method, params) => {
+      const program = programMethodOf(method)
+      if (program !== undefined) return answerProgram(connection as RpcConnection, method, program, params)
       if (method === sessionActs.initialize) {
         const { processId, clientInfo } = (isObject(params) ? params : {}) as { readonly processId?: unknown; readonly clientInfo?: { readonly name?: unknown; readonly version?: unknown } }
         if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
@@ -2264,7 +2354,7 @@ export function routeSessions({
   })
 
   return {
-    routes,
+    routes: { ...routes, route: (request) => (request.path.startsWith(forwardPath) ? forwarded(request) : routes.route(request)) },
     interfaces,
     providers,
     registeredSession,
@@ -3269,6 +3359,7 @@ export function serveProviders({
       if (method === interfaceMethods.ask) return sessionListeners.ask(String(caller), input as ProvidedTell)
       const call = asked as Partial<ProvidedCall>
       if (method !== interfaceMethods.provided || call.program === undefined || call.mod === undefined) return undefined
+      if (call.interface === programsInterface && call.method !== 'changed' && caller !== undefined && caller !== cmodPluginName && Array.isArray(call.args) && call.args[0] !== caller) return Promise.reject(new RpcError(rpcCodes.invalidParams, `${caller} reaches only its own programs, so it cannot reach ${String(call.args[0])}'s.`))
       return beforeDeadline({ after }, callDeadline, methodName(String(call.interface), String(call.method)), (signal) => serve.request(providerActs.call, call, signal))
     },
     provide(name, methods) {

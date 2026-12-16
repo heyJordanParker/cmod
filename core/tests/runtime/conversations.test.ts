@@ -2004,7 +2004,7 @@ function sessionsProvider(name: string, { isBroken = false, stopsAtStart = false
   const provider = {
     socket,
     instance: { [`/store/instances/demo/${name}.json`]: JSON.stringify({ address: `unix:${socket}`, pid: 1, started: '', provides: [sessionsInterface] }) },
-    route: (url: string, init: { readonly method?: string; readonly body?: unknown }) => routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown }),
+    route: (url: string, init: { readonly method?: string; readonly body?: unknown }) => routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, headers: {}, signal: new AbortController().signal, text: async () => String(init.body) }),
     started,
     listened,
     read,
@@ -2671,7 +2671,7 @@ async function heldByStub(answers: Readonly<Record<string, (params: unknown) => 
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
   fake.fakes.http.fetch = async (url, init = {}) => {
-    const answer = await routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, signal: new AbortController().signal, json: async () => JSON.parse(String(init.body)) as unknown })
+    const answer = await routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, headers: {}, signal: new AbortController().signal, text: async () => String(init.body) })
     return { status: answer?.status ?? 404, ok: answer !== undefined && answer.status < 300, headers: {}, text: answer?.body ?? (answer?.json === undefined ? '' : JSON.stringify(answer.json)) }
   }
   fake.fakes.process.spawn = () => printed('[]')
