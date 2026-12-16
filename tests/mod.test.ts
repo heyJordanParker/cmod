@@ -2657,6 +2657,18 @@ test("while cmod-claude-code is loaded, the cmod plugin passes every reply block
   expect(afterReload).not.toContain('<kbd>')
 })
 
+test("cmod-claude-code run from its checkout with --plugin-dir, which installed_plugins.json never names, takes the reply blocks once it tells cmod its parts", async () => {
+  const { tested } = await startedWith({ 'other@market': '1.0.0' })
+  const reply = { text: 'Press <kbd>ctrl+o</kbd> now.' } as never
+
+  const before = (await tested.lines(Reply, reply)).join('\n')
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'cmod-claude-code' } as never)
+  const after = (await tested.lines(Reply, reply)).join('\n')
+
+  expect(before).not.toContain('<kbd>')
+  expect(after).toContain('<kbd>ctrl+o</kbd>')
+})
+
 async function updated(from: Readonly<Record<string, string>>, to: Readonly<Record<string, string>>, files: Readonly<Record<string, string>> = {}) {
   const { tested, reloads, tick } = await startedWith(from, files)
 
