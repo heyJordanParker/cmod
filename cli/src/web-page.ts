@@ -615,8 +615,7 @@ function client(): void {
     columns = measure()
     const linked = new URLSearchParams(location.search)
     const link = linked.has('session') && linked.has('view') ? { session: linked.get('session') ?? '', view: linked.get('view') ?? '' } : {}
-    const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce ?? ''
-    const answer = await fetch(`/api/stream?${new URLSearchParams({ stream, columns: String(columns), nonce, ...link })}`, { signal })
+    const answer = await fetch(`/api/stream?${new URLSearchParams({ stream, columns: String(columns), ...link })}`, { signal })
     if (!answer.ok || answer.body === null) throw new TypeError(`cmod web answered ${answer.status}.`)
     onOpen()
     const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -668,4 +667,41 @@ function client(): void {
 
 export function webPage(nonce: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cmod</title><style>${style}</style></head><body><div id="app"></div><div id="status"></div><span id="probe">0000000000</span><script nonce="${nonce}">(${client.toString()})()</script></body></html>`
+}
+
+type AppHost = { readonly base: string; readonly uri: string; readonly version: string }
+
+function appHostClient(host: AppHost): void {
+  const frame = document.querySelector('iframe')
+  if (frame === null) return
+  const post = (message: object) => frame.contentWindow?.postMessage({ jsonrpc: '2.0', ...message }, '*')
+  const fail = (id: unknown, code: number, message: string) => post({ id, error: { code, message } })
+  window.addEventListener('message', (event) => {
+    const message = event.data as { id?: unknown; method?: unknown; params?: { url?: unknown } } | null
+    if (event.source !== frame.contentWindow || message === null || typeof message !== 'object' || typeof message.method !== 'string') return
+    const { id, method, params } = message
+    if (method === 'ui/initialize') {
+      post({ id, result: { protocolVersion: '2026-01-26', hostInfo: { name: 'cmod', version: host.version }, hostCapabilities: { openLinks: {}, serverTools: {} }, hostContext: { theme: 'dark' } } })
+    } else if (method === 'tools/call') {
+      fetch(`${host.base}/tools/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })
+        .then((answer) => answer.json())
+        .then(post, (error: unknown) => fail(id, -32603, String(error)))
+    } else if (method === 'ui/open-link') {
+      const url = typeof params?.url === 'string' && URL.canParse(params.url) ? new URL(params.url) : null
+      if (url?.protocol !== 'https:') fail(id, -32602, 'ui/open-link opens only an https: url.')
+      else {
+        window.open(url.href, '_blank', 'noopener,noreferrer')
+        post({ id, result: {} })
+      }
+    } else if (id !== undefined && method !== 'ui/notifications/size-changed') fail(id, -32601, `cmod answers no ${method}.`)
+  })
+  new EventSource(`${host.base}/events`).addEventListener('updated', () => {
+    post({ method: 'ui/notifications/resources/updated', params: { uri: host.uri } })
+    setTimeout(() => void (frame.src = `${host.base}/document`), 0)
+  })
+}
+
+export function appHostPage(nonce: string, host: AppHost): string {
+  const json = JSON.stringify(host).replace(/</g, '\\u003c')
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>cmod app</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style></head><body><iframe sandbox="allow-scripts" src="${host.base}/document"></iframe><script nonce="${nonce}">(${appHostClient.toString()})(${json})</script></body></html>`
 }

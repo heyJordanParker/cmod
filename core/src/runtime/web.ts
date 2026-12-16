@@ -130,7 +130,7 @@ const elements: Readonly<Record<string, (props: Props, drawing: Drawing) => stri
     const language = typeof props['language'] === 'string' ? props['language'] : typeof props['path'] === 'string' && props['path'].includes('.') ? props['path'].split('.').pop() : undefined
     return codeHtml(source, typeof props['startLine'] === 'number' ? props['startLine'] : undefined, props['format'] === 'diff', props['wrap'] === 'truncate-end', language === undefined ? undefined : drawing.highlight(source, language))
   },
-  App: (props) => `<iframe sandbox="allow-scripts" srcdoc="${escaped(typeof props['srcdoc'] === 'string' ? props['srcdoc'] : '')}" style="width:100%;border:0;height:100%"${attribute('data-key', keyOf(props))}></iframe>`,
+  App: (props) => `<iframe src="${escaped(typeof props['src'] === 'string' ? props['src'] : '')}" style="width:100%;border:0;height:100%"${attribute('data-key', keyOf(props))}></iframe>`,
   Markdown: (props, drawing) => {
     const text = typeof props['text'] === 'string' ? props['text'] : ''
     const pressable = Array.isArray(props['pressableLinks']) ? props['pressableLinks'].filter((href): href is string => typeof href === 'string') : undefined

@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
-import { cmodPluginName, isObject, type LogLevel } from '@cmodjs/core/src/records.js'
+import { cmodPluginName, coreVersion, isObject, type LogLevel } from '@cmodjs/core/src/records.js'
 import { computerPlace, computerViewsInterface, findSession, listeningOf, mailLineOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange, type SessionStatusData } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { parse } from 'jsonc-parser'
@@ -22,7 +22,7 @@ import { callSummary, messageOf } from '@cmodjs/core/src/utils/text.js'
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { Running } from './running.js'
 import type { SessionServer } from './serve.js'
-import { appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type QuickEntry, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
+import { appHostPage, appScreen, conversationTab, groupOrder, listColumns, visibleRows, webPage, type AgentRow, type FeedItem, type Group, type On, type PressInput, type QuickEntry, type Screen, type ScreenActions, type UiUnit, type UnitTab } from './web-page.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 
 const idleSeconds = 30
@@ -119,7 +119,6 @@ type Stream = {
   readonly folds: Set<string>
   shown: ShownUnit | undefined
   link: { readonly session: string; readonly tab: string } | undefined
-  nonce: string | undefined
 }
 
 type Fetched = { value: unknown; failure: string | undefined; heldFor: number; wanted: number; isFetching: boolean }
@@ -161,6 +160,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   let watched: readonly Subscription[] | undefined
   let isHearingUi = false
   const following = new AbortController()
+  const appWatchers = new Set<(session: string, uri: string) => void>()
 
   const oneAtATime = (doing: string, run: () => Promise<void>) => {
     let isRunning = false
@@ -488,12 +488,11 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     stream.renewal = setInterval(() => tellShown(stream, next.session, [next.unit]), showLeaseMs / 2)
   }
 
-  const appDrawing = (session: string, label: string, { uri }: AppRef, nonce: string | undefined): ElementData => {
+  const appDrawing = (session: string, label: string, { uri }: AppRef, { mod, id }: UiUnit): ElementData => {
     const read = fetchedOf(`${session}\nresource\n${uri}`, () => callUi('readResource', [session, uri]))
     if (read.failure !== undefined) return { $cmodElement: 'Text', props: { color: 'error', children: `${label} could not load its app: ${read.failure}` } }
-    const text = isObject(read.value) && Array.isArray(read.value['contents']) && isObject(read.value['contents'][0]) ? read.value['contents'][0]['text'] : undefined
-    if (typeof text !== 'string') return { $cmodElement: 'Text', props: { dimColor: true, children: `Loading ${label}…` } }
-    return { $cmodElement: 'App', props: { key: `app:${session}:${uri}`, srcdoc: withAppPolicy(text, nonce) } }
+    if (resourceText(read.value) === undefined) return { $cmodElement: 'Text', props: { dimColor: true, children: `Loading ${label}…` } }
+    return { $cmodElement: 'App', props: { key: `app:${session}:${uri}`, src: appPath(session, mod, id) } }
   }
   const forwarded = (stream: Stream, tree: unknown, session: string, on: On): unknown => {
     if (Array.isArray(tree)) return tree.map((each: unknown) => forwarded(stream, each, session, on))
@@ -643,7 +642,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     stream.tab = shown?.key ?? conversationTab
     showIn(stream, shown === undefined ? undefined : { session: agent.entry.session, unit: shown.unit })
     const drawn =shown === undefined ? undefined : drawnOf(agent.entry.session, shown.unit, columnsOf(stream))
-    const drawing = drawn === undefined ? undefined : drawn.failure !== undefined ? ({ $cmodElement: 'Text', props: { color: 'error', children: `${shown?.label ?? 'It'} could not draw: ${drawn.failure}` } } satisfies ElementData) : drawn.value === undefined || drawn.value === null ? undefined : isApp(drawn.value) ? appDrawing(agent.entry.session, shown?.label ?? 'It', drawn.value.app, stream.nonce) : (forwarded(stream, drawn.value, agent.entry.session, on) as ElementData)
+    const drawing = drawn === undefined ? undefined : drawn.failure !== undefined ? ({ $cmodElement: 'Text', props: { color: 'error', children: `${shown?.label ?? 'It'} could not draw: ${drawn.failure}` } } satisfies ElementData) : drawn.value === undefined || drawn.value === null ? undefined : isApp(drawn.value) && shown !== undefined ? appDrawing(agent.entry.session, shown.label, drawn.value.app, shown.unit) : (forwarded(stream, drawn.value, agent.entry.session, on) as ElementData)
     const wait = waitOf(agent)
     const contextPercent = agent.summary?.contextPercent
     return {
@@ -914,10 +913,8 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const known = streams.get(id)
     const linkedSession = url.searchParams.get('session')
     const linkedTab = url.searchParams.get('view')
-    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), folds: new Set(), shown: undefined, link: undefined, nonce: undefined }
+    const opened: Stream = known ?? { id, send: undefined, columns, cursor: undefined, tab: conversationTab, isIdleOpen: false, isPlaceShown: false, focus: 'row', sent: 0, notice: undefined, draw: 0, html: '', expiry: undefined, renewal: undefined, timer: undefined, controls: new Map(), numbers: new Map(), folds: new Set(), shown: undefined, link: undefined }
     if (known === undefined && linkedSession !== null && linkedTab !== null) opened.link = { session: linkedSession, tab: linkedTab }
-    const nonce = url.searchParams.get('nonce') ?? ''
-    opened.nonce = /^[A-Za-z0-9+/=_-]{8,64}$/.test(nonce) ? nonce : undefined
     clearTimeout(opened.expiry)
     opened.expiry = undefined
     opened.columns = columns
@@ -941,6 +938,74 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     return new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
   }
 
+  const appUriOf = async (session: string, mod: string, id: string): Promise<string> => {
+    const drawn = await callUi('draw', [session, { mod, id }, { columns: 80, surface: browserSurface }])
+    if (!isApp(drawn)) throw new Refusal(404, `${mod}/${id} of ${session} is not an app.`)
+    return drawn.app.uri
+  }
+  const appHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }
+  const rpcFailure = (id: unknown, code: number, message: string) => Response.json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } })
+
+  const callAppTool = async (session: string, mod: string, text: string): Promise<Response> => {
+    const body: unknown = text.startsWith('{') ? JSON.parse(text) : undefined
+    const request = isObject(body) ? body : {}
+    const params = isObject(request['params']) ? request['params'] : {}
+    const name = params['name']
+    const input = params['arguments'] ?? {}
+    if (request['method'] !== 'tools/call' || typeof name !== 'string' || !/^[\w-]{1,128}$/.test(name) || !isObject(input)) return rpcFailure(request['id'], -32602, 'tools/call takes { name, arguments } with a tool name of letters, digits, _, and -.')
+    const agent = agents.get(session as SessionId)
+    if (agent === undefined) return rpcFailure(request['id'], -32602, `${session} is not a session cmod web knows.`)
+    const tool = `mcp__${mod}__${name}`
+    try {
+      const result = await callSessions<{ readonly output?: unknown; readonly isError?: boolean }>(agent.store, 'callTool', [session, { name: tool, input }, { project: agent.entry.cwd }])
+      const text = typeof result.output === 'string' ? result.output : JSON.stringify(result.output ?? null)
+      return Response.json({ jsonrpc: '2.0', id: request['id'] ?? null, result: { content: [{ type: 'text', text }], isError: result.isError === true } })
+    } catch (error) {
+      return rpcFailure(request['id'], -32000, `${tool} failed: ${messageOf(error)}`)
+    }
+  }
+
+  const appRoute = async (request: Request, server: Server<undefined>, session: string, mod: string, id: string, rest: string): Promise<Response> => {
+    const uri = await appUriOf(session, mod, id)
+    const base = appPath(session, mod, id)
+    if (rest === '/tools/call') {
+      if (request.method !== 'POST') throw new Refusal(404, `cmod web has no ${request.method} ${base}${rest}.`)
+      const body = await request.text()
+      return callAppTool(session, mod, body)
+    }
+    if (request.method !== 'GET') throw new Refusal(404, `cmod web has no ${request.method} ${base}${rest}.`)
+    if (rest === '/document') {
+      if (request.headers.get('sec-fetch-dest') !== 'iframe') throw new Refusal(403, 'cmod web gives an app its document only to the iframe of its host page.')
+      const read = await callUi('readResource', [session, uri])
+      const text = resourceText(read)
+      if (text === undefined) throw new Refusal(404, `${uri} has no text.`)
+      return new Response(text, { headers: { ...appHeaders, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': appPolicy } })
+    }
+    if (rest === '/events') {
+      server.timeout(request, 0)
+      let watching: ((changed: string, at: string) => void) | undefined
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            watching = (changed, at) => {
+              if (changed === session && at === uri) controller.enqueue(encoder.encode('event: updated\ndata: {}\n\n'))
+            }
+            appWatchers.add(watching)
+            controller.enqueue(encoder.encode(': open\n\n'))
+          },
+          cancel() {
+            if (watching !== undefined) appWatchers.delete(watching)
+          },
+        }),
+        { headers: { ...appHeaders, 'content-type': 'text/event-stream' } },
+      )
+    }
+    const nonce = randomBytes(16).toString('base64')
+    return new Response(appHostPage(nonce, { base, uri, version: coreVersion }), {
+      headers: { ...appHeaders, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'` },
+    })
+  }
+
   const route = async (request: Request, url: URL, server: Server<undefined>): Promise<Response> => {
     if (request.method === 'GET' && url.pathname === '/') {
       const nonce = randomBytes(16).toString('base64')
@@ -958,6 +1023,8 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       press(await request.json())
       return Response.json({})
     }
+    const appMatch = /^\/apps\/([^/]+)\/([^/]+)\/([^/]+)(\/document|\/events|\/tools\/call)?$/.exec(url.pathname)
+    if (appMatch !== null) return await appRoute(request, server, decodeURIComponent(appMatch[1] ?? ''), decodeURIComponent(appMatch[2] ?? ''), decodeURIComponent(appMatch[3] ?? ''), appMatch[4] ?? '')
     throw new Refusal(404, `cmod web has no ${request.method} ${url.pathname}.`)
   }
 
@@ -1002,7 +1069,10 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     listen(port) {
       if (!isHearingUi) {
         isHearingUi = true
-        listen(uiInterface, 'Change', (change: { readonly session: string; readonly part: string; readonly uri?: string }) => refetch(change.part === 'resources' ? `${change.session}\nresource\n${change.uri ?? ''}` : `${change.session}\nunits`))
+        listen(uiInterface, 'Change', (change: { readonly session: string; readonly part: string; readonly uri?: string }) => {
+          refetch(change.part === 'resources' ? `${change.session}\nresource\n${change.uri ?? ''}` : `${change.session}\nunits`)
+          if (change.part === 'resources') for (const each of appWatchers) each(change.session, change.uri ?? '')
+        })
         listen(uiInterface, 'Redraw', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => refetch(`${session}\ndraw\n${mod}/${id}\n`))
         listen(uiInterface, 'Open', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, true))
         listen(uiInterface, 'Close', ({ session, mod, id }: { readonly session: string; readonly mod: string; readonly id: string }) => shownIn(SessionId.parse(session), `${mod}/${id}`, false))
@@ -1035,15 +1105,13 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
   }
 }
 
-const appPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+const appPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:"
 
-export function withAppPolicy(html: string, nonce?: string): string {
-  const head = /<head(?=[\s>])[^>]*>/i.exec(html)
-  const root = /<html(?=[\s>])[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html)
-  const at = head !== null ? head.index + head[0].length : root === null ? 0 : root.index + root[0].length
-  const policy = head !== null ? appPolicy : `<head>${appPolicy}</head>`
-  const policed = `${html.slice(0, at)}${policy}${html.slice(at)}`
-  return nonce === undefined ? policed : policed.replace(/<script(?=[\s>])/gi, `<script nonce="${nonce}"`)
+const appPath = (session: string, mod: string, id: string) => `/apps/${[session, mod, id].map((part) => encodeURIComponent(part).replace(/%3A/g, ':')).join('/')}`
+
+const resourceText = (value: unknown): string | undefined => {
+  const text = isObject(value) && Array.isArray(value['contents']) && isObject(value['contents'][0]) ? value['contents'][0]['text'] : undefined
+  return typeof text === 'string' ? text : undefined
 }
 
 type AppRef = { readonly uri: string; readonly fallback: string }

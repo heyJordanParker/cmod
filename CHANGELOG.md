@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.4.0] - 2026-12-16
+
+### Added
+
+- A mod's app acts as an MCP App: its page answers `ui/initialize`, calls its own mod's tools with `tools/call` and gets each `CallToolResult` back, opens an `https:` link with `ui/open-link`, and hears `ui/notifications/resources/updated` when the mod's page changed. The browser app serves each app at `/apps/<session>/<mod>/<view>`, a host page that holds the page as its own document with its own policy.
+
+### Changed
+
+- An app's page runs in its own document, so its inline scripts run under its own policy and no longer carry the browser app's nonce.
+
 ## [21.3.1] - 2026-12-16
 
 ### Fixed
