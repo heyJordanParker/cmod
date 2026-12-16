@@ -3199,7 +3199,7 @@ test('the cmod plugin tells the mods that listen to mail each step of it a tellM
   expect(told).toMatchObject([{ to: 'demo', method: conversationMethods.changed, input: { session: 'test-session', change: { type: 'mail', mail: { id: 3, deliveredAt: '2026-12-11T10:00:01.000Z' } } } }])
 })
 
-test("the cmod plugin registers a session /clear starts as the one it replaces, and a /branch fork as forked from it, so cmod serve keeps the agent across /clear", async () => {
+test("the cmod plugin registers a session with its agent type, one /clear starts as the one it replaces, and a /branch fork as forked from it, so cmod serve keeps the agent across /clear", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
   const router = createRouter()
   fake.fakes.fs = fakeFiles({})
@@ -3211,19 +3211,19 @@ test("the cmod plugin registers a session /clear starts as the one it replaces, 
   }
   fake.fakes.process.spawn = () => printed('[]')
   serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/a', report: () => {}, clear: () => {} })
-  await router.dispatch('classic.SessionStart', { session_id: 'first', source: 'startup' } as never, async () => ({}))
+  await router.dispatch('classic.SessionStart', { session_id: 'first', source: 'startup', agent_type: 'jarvis' } as never, async () => ({}))
   await fake.settle()
   await router.dispatch('classic.SessionStart', { session_id: 'second', source: 'clear' } as never, async () => ({}))
   await fake.settle()
   await router.dispatch('classic.SessionStart', { session_id: 'third', source: 'fork' } as never, async () => ({}))
   await fake.settle()
-  const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly session?: string; readonly replaces?: string; readonly forkedFrom?: string } }[]
-  const lineages = [...new Set(registered.filter((message) => message.method === '$/registerSession').map(({ params }) => JSON.stringify([params?.session, params?.replaces ?? null, params?.forkedFrom ?? null])))].map((each) => JSON.parse(each) as unknown)
+  const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly session?: string; readonly replaces?: string; readonly forkedFrom?: string; readonly agentType?: string } }[]
+  const lineages = [...new Set(registered.filter((message) => message.method === '$/registerSession').map(({ params }) => JSON.stringify([params?.session, params?.replaces ?? null, params?.forkedFrom ?? null, params?.agentType ?? null])))].map((each) => JSON.parse(each) as unknown)
 
   expect(lineages).toEqual([
-    ['first', null, null],
-    ['second', 'first', null],
-    ['third', null, 'second'],
+    ['first', null, null, 'jarvis'],
+    ['second', 'first', null, null],
+    ['third', null, 'second', null],
   ])
 })
 

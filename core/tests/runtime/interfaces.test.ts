@@ -4,8 +4,8 @@ import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
-import { DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
-import { claudeCodeHarness } from '../../src/records.js'
+import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
+import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
 import { testMod } from '../../src/testing.js'
@@ -56,6 +56,7 @@ const noSessions: Computer = {
   forgetRepository: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
+  agentType: async () => null,
 }
 
 function fetchOf(routesAt: (socketPath: string | undefined) => RpcRoutes | undefined): HttpFetch {
@@ -1247,6 +1248,42 @@ test("a session list gives each session of this computer its agent id, and leave
     { id: SessionId.parse('near'), hasAgent: true },
     { id: SessionId.parse('far'), hasAgent: false },
   ])
+  await app.close()
+  serve.close()
+})
+
+test('starting a single-instance agent type again ends its session that runs here with where the agent moved, and both sessions keep the one agent its name gives', async () => {
+  const types: Readonly<Record<string, Readonly<Record<string, JsonValue>>>> = { jarvis: { name: 'jarvis', 'single-instance': true }, cto: { name: 'cto' } }
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), agentType: async (name) => types[name] ?? null } })
+  const ended: { readonly session: string; readonly input: unknown }[] = []
+  let heardEnd = () => undefined as void
+  const endHeard = new Promise<void>((done) => (heardEnd = done))
+  const plugin = async (session: string, agentType: string) => {
+    const client = connectRpc({
+      call: addressCall(fetch, 'unix:/store/serve.sock'),
+      handle: async (method, params) => {
+        if (method === '$/act' && isObject(params) && params['action'] === 'end') {
+          ended.push({ session, input: params['input'] })
+          heardEnd()
+        }
+        return null
+      },
+      clock: retriesAtOnce,
+    })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', agentType, pid: 100 + ended.length })
+    return client
+  }
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
+  await plugin('first-cto', 'cto')
+  await plugin('first', 'jarvis')
+  await plugin('second-cto', 'cto')
+  await plugin('second', 'jarvis')
+  await endHeard
+
+  expect(ended).toEqual([{ session: 'first', input: { message: 'jarvis moved to mac:/work/app' } }])
+  expect([(await read('first')).agent, (await read('second')).agent]).toEqual([agentIdOfName('jarvis'), agentIdOfName('jarvis')])
+  expect((await read('first-cto')).agent).not.toBe((await read('second-cto')).agent)
   await app.close()
   serve.close()
 })

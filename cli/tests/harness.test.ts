@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
 import type { HarnessChange } from '@cmodjs/core/src/session/session.js'
 import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
-import { exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
+import { agentType, exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
 import * as fake from '../src/harness/fake.js'
 import { cmodBinary } from './cmod-binary.js'
 import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
@@ -239,6 +239,30 @@ test('a launch passes the arguments after -- to Claude Code, and --disable-plugi
     const { args } = launch({ kind: 'start', native: session, cwd: '/work/shop', prompt: 'Probe it', pluginDirs: [join(home, 'checkout')], disablesInstalledPlugins: true, args: ['--debug-file', '/tmp/probe.log'] })
 
     expect(args.slice(args.indexOf('--settings'))).toEqual(['--settings', JSON.stringify({ enabledPlugins: { 'modes@modes': false, 'inbox@linked': false } }), '--debug-file', '/tmp/probe.log', '--', 'Probe it'])
+  } finally {
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+})
+
+test("the Claude Code adapter reads an agent type's frontmatter by its name from the nearest project's agents, a folder's AGENT.md included, before the person's own", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'work/app/.claude/agents/jarvis/AGENT.md': '---\nname: jarvis\nsingle-instance: true\n---\nThe CTO.\n',
+    'work/.claude/agents/cto.md': '---\nname: cto\n---\n',
+    '.claude/agents/renamed.md': '---\nname: reviewer\nmodel: opus\n---\n',
+    '.claude/agents/jarvis.md': '---\nname: jarvis\n---\n',
+  })
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  try {
+    const cwd = join(home, 'work/app/src')
+    mkdirSync(cwd, { recursive: true })
+
+    expect(await agentType('jarvis', cwd)).toEqual({ name: 'jarvis', 'single-instance': true })
+    expect(await agentType('cto', cwd)).toEqual({ name: 'cto' })
+    expect(await agentType('reviewer', cwd)).toEqual({ name: 'reviewer', model: 'opus' })
+    expect(await agentType('nobody', cwd)).toBeNull()
   } finally {
     if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
     else process.env['CLAUDE_CONFIG_DIR'] = before
