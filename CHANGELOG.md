@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.1.1] - 2026-12-16
+
+### Fixed
+
+- Markdown another mod draws through cmod's styles, such as a command's reply in its row and in the toast while a turn runs, now draws its task list as Nerd Font circles and its `<mark>` as a rounded pill with the word's icon, in a terminal with Nerd Font symbols, as a reply does. It drew plain boxes and square pills.
+- The 21.1.0 notes said a Board post that wakes a session shows the poster's agent badge. It shows the poster's title or a person's name, the channel, and the post's first line, as text: Claude Code draws a prompt the cmod plugin sends under its own label, and runs no plugin's styles on that row.
+
 ## [21.1.0] - 2026-12-16
 
 ### Changed
