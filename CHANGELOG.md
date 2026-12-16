@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.0.2] - 2026-12-16
+
+### Fixed
+
+- A session whose repository `cmod sessions update --repository-url` sets now keeps its checkout root, read from the session's own folder, so an app lists it in its worktree and subfolder instead of at the repository's top. A session update keyed with no root gets it at the next start of `cmod serve`.
+
 ## [21.0.1] - 2026-12-15
 
 ### Fixed

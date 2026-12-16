@@ -32,7 +32,7 @@ import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTermi
 import { hasExited, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
-import { cachedRepository, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
+import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
 import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
@@ -104,6 +104,15 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     if (placed === null) return
     const found = await lookupRepository(placed.folder)
     if (found !== undefined && (found.repository !== placed.kept?.repository || found.repositoryUrl !== placed.kept.repositoryUrl || found.root !== placed.kept.root)) await keepKey(session, found)
+    if (found !== undefined || placed.kept === undefined || placed.kept.root !== undefined) return
+    const rooted = await rootedIn(placed.folder, placed.kept)
+    if (rooted.root !== undefined) await keepKey(session, rooted)
+  }
+
+  const rootedIn = async (folder: string, found: Repository): Promise<Repository> => {
+    if (found.root !== undefined) return found
+    const root = await checkoutRootOf(folder)
+    return root === undefined ? found : { ...found, root }
   }
 
   const seeded = index.seedRepositories(mail.repositories()).catch((error: unknown) => report('start with the repository keys the index kept', error))
@@ -598,6 +607,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
         if (placed === null) throw new Error(`The conversation index holds no session ${session}.`)
         if (placed.kept !== undefined) throw new Error(`Session ${session} already belongs to ${placed.kept.repository}, which its folder names, so cmod sessions update leaves it.`)
         await keepKey(session, found)
+        void discover(session).catch((error: unknown) => report('read the checkout root of a session update keyed', error))
       },
       async keepRelease(session, release, registeredSession) {
         if (registeredSession(session) === undefined && !runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)

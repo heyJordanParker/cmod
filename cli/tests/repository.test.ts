@@ -535,7 +535,7 @@ test('sessions update keeps the checkout root of the session\'s folder, whether 
   rmSync(join(home, 'gone'), { recursive: true })
 
   const updated = await Promise.all(['tree', 'plain', 'gone'].map((id) => cmod(home, 'sessions', 'update', id, '--repository-url', dent)))
-  const listed = await json(home, 'list', '--every-project')
+  const listed = await settles(() => json(home, 'list', '--every-project'), (rows) => rows.every((row) => row['root'] !== undefined))
 
   expect(updated.map((each) => [each.exitCode, each.stderr])).toEqual([[0, ''], [0, ''], [0, '']])
   expect(listed.map((each) => [each['id'], each['repository'], each['root']]).toSorted()).toEqual([

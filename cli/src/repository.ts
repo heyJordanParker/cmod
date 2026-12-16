@@ -85,6 +85,13 @@ async function presentRepository(folder: string): Promise<Repository | undefined
 }
 
 async function goneRepository(gone: string): Promise<Repository | undefined> {
+  const placed = await goneRoot(gone)
+  if (placed === undefined) return undefined
+  const found = await lookupRepository(placed.ancestor)
+  return found === undefined ? undefined : { ...found, root: placed.root }
+}
+
+async function goneRoot(gone: string): Promise<{ readonly ancestor: string; readonly root: string } | undefined> {
   const remainder: string[] = []
   let ancestor = gone
   while (!isGuarded(ancestor) && !existsSync(ancestor)) {
@@ -94,15 +101,20 @@ async function goneRepository(gone: string): Promise<Repository | undefined> {
     ancestor = parent
   }
   if (isGuarded(ancestor)) return undefined
-  const found = await lookupRepository(ancestor)
-  if (found === undefined) return undefined
   const path = join(realpathSync(ancestor), ...remainder)
   const worktrees = ((await git(ancestor, 'worktree', 'list', '--porcelain')) ?? '').split('\n\n')
-  if (worktrees.some((block) => block.split('\n').includes(`worktree ${path}`) && block.split('\n').some((line) => line.startsWith('prunable')))) return { ...found, root: path }
+  if (worktrees.some((block) => block.split('\n').includes(`worktree ${path}`) && block.split('\n').some((line) => line.startsWith('prunable')))) return { ancestor, root: path }
   const top = await git(ancestor, 'rev-parse', '--show-toplevel')
   const inside = top === undefined ? '' : relative(top, path)
   if (top === undefined || inside === '' || inside.startsWith('..')) return undefined
-  return ((await git(top, 'ls-files', '--', inside)) ?? '') === '' ? undefined : { ...found, root: top }
+  return ((await git(top, 'ls-files', '--', inside)) ?? '') === '' ? undefined : { ancestor, root: top }
+}
+
+export async function checkoutRootOf(folder: string): Promise<string | undefined> {
+  if (folder === '') return undefined
+  if (isGuarded(folder)) return folder
+  if (!existsSync(folder)) return (await goneRoot(folder))?.root ?? folder
+  return (await git(folder, 'rev-parse', '--show-toplevel')) ?? folder
 }
 
 export async function findCheckout(folders: readonly string[]): Promise<string | undefined> {
