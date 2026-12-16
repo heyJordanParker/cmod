@@ -519,3 +519,50 @@ test('a session keyed before keys carried a root gets its root at the next start
 
   expect(listed.find((row) => row['id'] === 'old')?.['root']).toBe(realpathSync(main))
 })
+
+test('sessions update keeps the checkout root of the session\'s folder, whether the folder is in a work tree, in none, or gone', async () => {
+  const home = await temporaryHome()
+  const local = checkout(join(home, 'local'))
+  mkdirSync(join(local, 'src'))
+  const plain = join(home, 'plain')
+  mkdirSync(plain)
+  const gone = join(home, 'gone', 'design')
+  mkdirSync(gone, { recursive: true })
+  await sessionIn(home, 'tree', join(local, 'src'))
+  await sessionIn(home, 'plain', plain)
+  await sessionIn(home, 'gone', gone)
+  await indexed(home, 'tree', 'plain', 'gone')
+  rmSync(join(home, 'gone'), { recursive: true })
+
+  const updated = await Promise.all(['tree', 'plain', 'gone'].map((id) => cmod(home, 'sessions', 'update', id, '--repository-url', dent)))
+  const listed = await json(home, 'list', '--every-project')
+
+  expect(updated.map((each) => [each.exitCode, each.stderr])).toEqual([[0, ''], [0, ''], [0, '']])
+  expect(listed.map((each) => [each['id'], each['repository'], each['root']]).toSorted()).toEqual([
+    ['gone', 'github.com/alice/dent', gone],
+    ['plain', 'github.com/alice/dent', plain],
+    ['tree', 'github.com/alice/dent', realpathSync(local)],
+  ])
+})
+
+test('a session that update keyed with no root gets its folder\'s root at the next start of cmod serve', async () => {
+  const home = await temporaryHome()
+  const plain = join(home, 'plain')
+  mkdirSync(plain)
+  await sessionIn(home, 'imported', plain)
+  await indexed(home, 'imported')
+  await cmod(home, 'sessions', 'update', 'imported', '--repository-url', dent)
+  const serving = serves.get(home)
+  serves.delete(home)
+  serving?.child.kill()
+  await serving?.done
+  for (const [file, statement] of [['history.sqlite', 'update sessions set repository_root = null'], ['mail.sqlite', 'update repositories set root = null']] as const) {
+    const db = new Database(join(home, '.local/share/cmod', file))
+    db.exec(statement)
+    db.close()
+  }
+
+  const listed = await settles(() => json(home, 'list', '--every-project'), (rows) => rows.find((row) => row['id'] === 'imported')?.['root'] !== undefined)
+
+  expect(listed.find((row) => row['id'] === 'imported')?.['root']).toBe(plain)
+})
