@@ -322,6 +322,16 @@ test('a fork sessions.start starts as an agent type with a model reads both back
   expect({ agentType: read.agentType, model: read.model, forkedFrom: read.forkedFrom }).toEqual({ agentType: 'recallprobe', model: 'claude-haiku-5-5', forkedFrom: sessions.current.id })
 })
 
+test('a fork sessions.start with an id and the session as its parent starts under that id, so a mod names the fork before it runs', async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }))
+  await tested.start()
+
+  const started = await sessions.start({ fork: { source: sessions.current.id }, parent: sessions.current.id, id: '86d72aff-e50c-4788-84cb-17c40c607621', title: 'Handles the mail' })
+  const read = await sessions.get('86d72aff-e50c-4788-84cb-17c40c607621')
+
+  expect({ started: started.id, forkedFrom: read.forkedFrom }).toEqual({ started: '86d72aff-e50c-4788-84cb-17c40c607621', forkedFrom: sessions.current.id })
+})
+
 test('a beforeMail listener awaits sessions.start for a fork and redirects the mail to it', async () => {
   const tested = testMod(
     defineMod({

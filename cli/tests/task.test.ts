@@ -418,6 +418,21 @@ test('cmod sessions start --fork outside Claude Code starts a top-level session 
   expect(existsSync(join(home, '.local/share/cmod/data/cmod/tasks'))).toBe(false)
 })
 
+test('cmod sessions start --fork --id starts the fork under the id it gives, so a caller names the fork before Claude Code runs it', async () => {
+  const home = await backgroundHome()
+  const work = join(home, 'work')
+  const chosen = '86d72aff-e50c-4788-84cb-17c40c607621'
+  const projectFolder = join(home, `.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}`)
+  await writeFiles(home, { [`.claude/projects/${work.replace(/[^A-Za-z0-9]/g, '-')}/starter.jsonl`]: starterTranscript.replaceAll('"sessionId":"starter"', `"sessionId":"starter","cwd":${JSON.stringify(work)}`) })
+
+  const forked = await cmodWith(home, { ...withoutHerdrCore(home), CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Rebuild this on SQL.', '--title', 'Try SQL', '--fork', 'starter', '--id', chosen, '--json')
+  expect(forked.stderr).toBe('')
+  const args = await lines(home, 'bg-args')
+
+  expect(args.slice(0, 3)).toEqual(['--bg', '--resume', chosen])
+  expect(existsSync(join(projectFolder, `${chosen}.jsonl`))).toBe(true)
+})
+
 test('cmod sessions start --fork --plugin-dir loads each folder in the fork, as a start does, so a mod is measured in a fork on its checkout', async () => {
   const home = await backgroundHome()
   const work = join(home, 'work')
