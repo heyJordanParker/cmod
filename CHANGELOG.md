@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.9.2] - 2026-12-16
+
+### Fixed
+
+- After `/clear` in a session cmod resumed, the old session id reads as ended. It read as running on the same process, so `cmod sessions end` on it stopped the session that replaced it.
+
 ## [21.9.1] - 2026-12-16
 
 ### Fixed
