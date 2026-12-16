@@ -240,6 +240,32 @@ esac
   expect(after).toEqual(trusted)
 })
 
+test('cmod sessions start trusts a git repository inside a trusted folder, because Claude Code asks for a repository root its parent folders do not cover', async () => {
+  const home = await backgroundHome()
+  const parent = join(home, 'checkouts')
+  const repository = join(parent, 'boardproof')
+  const plain = join(parent, 'notes')
+  await writeFiles(home, {
+    'checkouts/boardproof/.git/HEAD': 'ref: refs/heads/main\n',
+    'checkouts/boardproof/src/.keep': '',
+    'checkouts/notes/.keep': '',
+    '.claude.json': JSON.stringify({ projects: { [parent]: { hasTrustDialogAccepted: true } } }),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await Promise.all([join(repository, 'src'), plain].map((cwd) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Upgrade it.', '--title', 'Upgrade', '--cwd', cwd, '--json')))
+  const { projects } = JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')) as { readonly projects: Readonly<Record<string, { readonly hasTrustDialogAccepted?: boolean }>> }
+
+  expect(started.map((each) => [each.exitCode, each.stderr])).toEqual([[0, ''], [0, '']])
+  expect(Object.keys(projects).toSorted()).toEqual([parent, await realpath(join(repository, 'src'))].toSorted())
+})
+
 test('a session cmod sessions start just launched is found at once, before Claude Code records it', async () => {
   const home = await backgroundHome()
   await writeFiles(home, {
