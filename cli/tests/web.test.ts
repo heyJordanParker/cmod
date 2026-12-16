@@ -1149,6 +1149,36 @@ test.concurrent('the browser conversation in focus view shows a mod’s prompt u
   expect(screen.html).not.toContain('Worked for 5s')
 })
 
+function interrupted(session: string, project: string) {
+  const row = { sessionId: session, cwd: project }
+  const queued = '<cross-session-message from="uds:/tmp/x.sock" from-name="pair poster" from-mode="bypass">\nPair check: a post by the pair poster session.\n</cross-session-message>'
+  return lines([
+    { type: 'user', uuid: `${session}-u`, ...row, timestamp: at(0), origin: { kind: 'human' }, message: { role: 'user', content: 'Run ls' } },
+    { type: 'assistant', uuid: `${session}-t`, ...row, timestamp: at(1), message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'call-1', name: 'Bash', input: { command: 'ls' } }] } },
+    { type: 'user', uuid: `${session}-q`, ...row, timestamp: at(2), message: { role: 'user', content: queued } },
+    { type: 'user', uuid: `${session}-r`, ...row, timestamp: at(3), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'ok' }] } },
+    { type: 'assistant', uuid: `${session}-a`, ...row, timestamp: at(4), message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'The folder is empty.' }] } },
+    { type: 'system', subtype: 'turn_duration', uuid: `${session}-d`, ...row, timestamp: at(5), durationMs: 5000 },
+  ])
+}
+
+test.concurrent('a message from another session that arrives mid-turn draws as its badge row inside the turn, with one turn end', async () => {
+  const home = await homeWith({ s1: { project: 'work/app', prompt: 'x', reply: 'y', name: 'app-1' } })
+  await writeFiles(home, { [`${projectFolder(join(home, 'work/app'))}/s1.jsonl`]: interrupted('s1', join(home, 'work/app')) })
+  const asked: unknown[] = []
+  const { base, serving, hold } = await served(home, { env: { CLAUDE_CONFIG_DIR: join(home, '.claude') } })
+  await hold('s1', 'work/app', undefined, { row: (given: unknown) => (asked.push((given as { args: unknown[] }).args[1]), null) })
+  const browser = await browsed(base, serving.printed)
+  const screen = await browser.showing('› Run ls', '› Pair check: a post by the pair poster session.', 'The folder is empty.', 'Worked for')
+  while (asked.length < 2) await Bun.sleep(50)
+  browser.close()
+  serving.child.kill()
+
+  expect(screen.html).not.toContain('cross-session-message')
+  expect(screen.html.match(/Worked for/g)).toHaveLength(1)
+  expect(asked).toContainEqual({ kind: 'prompt', props: { text: 'Pair check: a post by the pair poster session.', origin: { kind: 'peer' }, from: { name: 'pair poster' }, isExpanded: false } })
+})
+
 function toolled(session: string, project: string) {
   const row = { sessionId: session, cwd: project }
   const call = (id: string, name: string, input: object, minute: number) => ({ type: 'assistant', uuid: `${session}-${id}`, ...row, timestamp: at(minute), message: { role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name, input }] } })
@@ -1377,47 +1407,27 @@ test('a Client reads an app\'s resource once across ten redraws, and again after
   })
 })
 
-const reportingApp = (text: string) =>
-  `<!doctype html><html><head></head><body><p>${text}</p><script>
-const call = (name, args) => parent.postMessage({ jsonrpc: '2.0', id: name, method: 'tools/call', params: { name, arguments: args } }, '*')
-addEventListener('message', (event) => { if (event.data.method === 'ui/notifications/resources/updated') call('updated', { uri: event.data.params.uri }) })
-call('loaded', { text: document.querySelector('p').textContent })
-</script></body></html>`
-
-const browserCommand = async (...args: string[]) => {
-  const run = Bun.spawn(['/Users/jordan/.bun/bin/agent-browser', '--session', 'web-test-host', ...args], { stdout: 'pipe', stderr: 'pipe' })
-  const [out, code] = await Promise.all([new Response(run.stdout).text(), run.exited])
-  if (code !== 0) throw new Error(`agent-browser ${args.join(' ')} failed: ${out}`)
-}
-
-test('after its resource changed, the host page sends ui/notifications/resources/updated and draws the new text', async () => {
-  const calls: { readonly name: string; readonly input: Record<string, unknown> }[] = []
-  let current = reportingApp('first text')
+test("after its resource changed, the host page's events stream says updated, and the app's document answers the new text", async () => {
+  let current = '<!doctype html><html><head></head><body><p>first text</p></body></html>'
   await withAppView(
     '',
     async ({ base, interfaces }) => {
       const browser = await browsed(base)
       await browser.showing('<iframe')
-      const sawCall = async (name: string, text?: string) => {
-        for (let waited = 0; waited < 15_000; waited += 50) {
-          if (calls.some((call) => call.name === `mcp__proofviews__${name}` && (text === undefined || call.input['text'] === text))) return
-          await Bun.sleep(50)
-        }
-        throw new Error(`The app never called ${name} ${text ?? ''}: ${JSON.stringify(calls)}`)
-      }
-      try {
-        await browserCommand('open', `${base}${appPath}`)
-        await sawCall('loaded', 'first text')
-        current = reportingApp('second text')
-        interfaces.emit('cmod/UI', 'Change', { session: 'computer:proofviews', part: 'resources', uri: 'ui://proofviews/runs' }, ['computer:proofviews'])
-        await sawCall('updated')
-        await sawCall('loaded', 'second text')
-      } finally {
-        browser.close()
-        await browserCommand('close')
-      }
+      const events = await fetch(`${base}${appPath}/events`)
+      const reader = (events.body as ReadableStream<Uint8Array>).getReader()
+      const opened = new TextDecoder().decode((await reader.read()).value)
+      current = '<!doctype html><html><head></head><body><p>second text</p></body></html>'
+      interfaces.emit('cmod/UI', 'Change', { session: 'computer:proofviews', part: 'resources', uri: 'ui://proofviews/runs' }, ['computer:proofviews'])
+      const told = new TextDecoder().decode((await reader.read()).value)
+      await reader.cancel()
+      const document = await fetch(`${base}${appPath}/document`, { headers: { 'sec-fetch-dest': 'iframe' } })
+      browser.close()
+
+      expect([events.headers.get('content-type'), opened, told]).toEqual(['text/event-stream', ': open\n\n', 'event: updated\ndata: {}\n\n'])
+      expect(await document.text()).toContain('second text')
     },
-    (_session, call) => (calls.push(call), { name: call.name, input: call.input, output: 'ok', isError: false }),
+    undefined,
     () => current,
   )
-}, 60_000)
+})

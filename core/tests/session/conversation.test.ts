@@ -460,6 +460,20 @@ test("a message another session sends opens a turn as a Prompt from that session
   expect(kinds(ended)).toEqual([TurnEnd])
 })
 
+test("a message from another session that Claude Code queued mid-turn reads as that session's prompt inside the running turn", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  const text = '<cross-session-message from="uds:/tmp/cc-socks/58420.sock" from-name="pair poster" from-mode="bypass">\n<board-event>{"kind":"post"}</board-event>\n</cross-session-message>'
+  const opened = conversation.add(typed('Run ls'))
+  const turn = opened.find((change) => change.type === Message)?.message.id
+
+  const queued = conversation.add(line({ type: 'user', message: { role: 'user', content: text } }))
+  const ended = conversation.add(turnEnded())
+
+  expect(kinds(queued)).toEqual([Prompt])
+  expect(queued.find((change) => change.type === Message)).toMatchObject({ message: { type: Prompt, text, from: { type: 'session', name: 'pair poster' }, turn } })
+  expect(kinds(ended)).toEqual([TurnEnd])
+})
+
 test('a prompt with a pasted image holds the image beside its text', () => {
   const conversation = createConversation(emptyConversation(s1))
   const pasted = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }
