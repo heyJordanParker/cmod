@@ -224,10 +224,12 @@ export async function trustFolder(given: string): Promise<void> {
   const config: unknown = JSON.parse(text)
   if (!isObject(config)) throw new Error(`${path} holds no JSON object, so cmod cannot record that Claude Code trusts ${cwd}.`)
   const projects = isObject(config['projects']) ? config['projects'] : {}
+  const repositoryRoot = (folder: string): string | undefined => (existsSync(join(folder, '.git')) ? folder : dirname(folder) === folder ? undefined : repositoryRoot(dirname(folder)))
+  const top = repositoryRoot(cwd)
   const isTrusted = (folder: string): boolean => {
     const project = projects[folder]
     if (isObject(project) && project['hasTrustDialogAccepted'] === true) return true
-    return dirname(folder) !== folder && isTrusted(dirname(folder))
+    return folder !== top && dirname(folder) !== folder && isTrusted(dirname(folder))
   }
   if (isTrusted(cwd)) return
   const project = projects[cwd]

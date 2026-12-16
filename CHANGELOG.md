@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.0.3] - 2026-12-16
+
+### Fixed
+
+- `cmod sessions start` in a fresh git checkout inside a trusted folder now starts the session. Claude Code asks to trust a repository's root even when a folder above it is trusted, so cmod records trust for that checkout instead of waiting forever on the trust dialog.
+
 ## [21.0.2] - 2026-12-16
 
 ### Fixed
