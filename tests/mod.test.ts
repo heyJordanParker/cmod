@@ -613,6 +613,27 @@ test("a mod's view opens as a Sidebar tab with its number, the × closes it, and
   expect(tested.shown.openPanes.has('sidebar')).toBe(false)
 })
 
+test("a view with an app draws in Claude Code's Sidebar as a card with its title, its fallback text, and an Open in browser button", async () => {
+  const { tested, declare, shown } = testSettings({ [`${store}/web.json`]: JSON.stringify({ port: 4123 }) })
+  const app = { uri: 'ui://demo/runs', fallback: 'Runs need the browser app.' }
+  const answer = tested.fakes.cmod.call
+  tested.fakes.cmod.call = async (input) => (input.method === 'cmod:draw' ? { draw: 1, app } : answer?.(input))
+  await tested.start()
+  await declare([{ id: 'runs', title: 'Runs', place: 'sidebar', app }])
+
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
+  await tested.settle()
+  await shown()
+  await tested.settle()
+  await shown()
+  await tested.settle()
+  const page = await shown()
+
+  expect(page).toContain('Runs need the browser app.')
+  expect(page).toContain('Open in browser')
+  expect(page).not.toContain('last run passed')
+})
+
 test("a mod's page fills the Sidebar's whole width with no panel around it, where a view draws inside its mod's panel", async () => {
   const { tested, declare } = testSettings()
   const drawnAt: unknown[] = []

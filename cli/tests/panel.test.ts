@@ -259,3 +259,22 @@ test('a page tab whose show was refused clears the bar at its next successful dr
 
   expect(run.screen()).toMatchObject({ kind: 'ready', problem: null, parts: [{ key: 'demo/log', drawn: { tree: tree('the log'), error: null } }] })
 })
+
+test('Herdr draws a view with an app as its title, its fallback text, and Open in browser', () => {
+  const run = driven({ client: 'herdr-test' })
+  run.send({ type: 'connected' })
+  run.send({ type: 'browser', home: 'http://127.0.0.1:4123/' })
+  run.send({ type: 'focused', session: 'valid', now: 0 })
+  run.answer(run.pending('cmod/UI.views', 'valid').at(-1) as Effect, [{ mod: 'demo', id: 'runs', title: 'Runs' }])
+  run.answer(run.pending('cmod/UI.pages', 'valid').at(-1) as Effect, [])
+  run.answer(run.pending('cmod/UI.draw', 'valid').at(-1) as Effect, { app: { uri: 'ui://demo/runs', fallback: 'Runs need the browser app.' } })
+
+  const drawn = run.screen().parts?.[0]?.drawn?.tree as { readonly props: { readonly children: readonly { readonly $cmodElement: string; readonly props: Record<string, unknown> }[] } }
+
+  expect(drawn.props.children.map(({ $cmodElement, props }) => [$cmodElement, props['children'] ?? props['label']])).toEqual([
+    ['Text', 'Runs'],
+    ['Text', 'Runs need the browser app.'],
+    ['Button', 'Open in browser'],
+  ])
+  expect(drawn.props.children[2]?.props['href']).toBe('http://127.0.0.1:4123/?session=valid&view=demo%2Fruns')
+})

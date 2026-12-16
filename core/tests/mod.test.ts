@@ -2877,3 +2877,47 @@ test("a mod's setup reads the session's metadata from its first line, as it does
 
   expect([atSetup, sessions.current.metadata]).toEqual([{ demo: { memory: 'global' } }, { demo: { memory: 'global' } }])
 })
+
+test("a view whose app names another mod's resource fails with An app shows only its own mod's ui:// resources.", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.views.add({ id: 'runs', title: 'Runs', app: 'ui://other/runs', fallback: 'Runs need the browser app.' }).open() }))
+
+  const lines = (await tested.shown.view.lines()).join('\n')
+
+  expect(lines).toContain("An app shows only its own mod's ui:// resources.")
+  expect(lines).not.toContain('Runs need the browser app.')
+})
+
+test("a view whose app names its own mod's resource draws a card with its title and fallback text in Claude Code, and no Open in browser button while no browser app is known", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.views.add({ id: 'runs', title: 'Runs', app: 'ui://demo/runs', fallback: 'Runs need the browser app.' }).open() }))
+
+  const lines = (await tested.shown.view.lines()).map((line) => line.replace(/^│ ?| *│$/g, '').trim())
+
+  expect(lines.slice(1, 3)).toEqual(['Runs', 'Runs need the browser app.'])
+  expect(lines.join('\n')).not.toContain('Open in browser')
+})
+
+test('mod.resources.add refuses a uri outside the mod\'s ui:// resources', async () => {
+  let resources: Mod['resources'] | undefined
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (resources = mod.resources) }))
+  await tested.start()
+  const read = () => ({ contents: [] })
+
+  expect(() => resources?.add({ uri: 'ui://other/runs', read })).toThrow('mod.resources.add takes a ui://demo/ uri of this mod, got ui://other/runs.')
+  expect(() => resources?.add({ uri: 'https://demo/runs', read })).toThrow('mod.resources.add takes a ui://demo/ uri of this mod, got https://demo/runs.')
+  expect(() => resources?.add({ uri: 'ui://demo/runs', read })).not.toThrow()
+})
+
+test('a mod answers a read of its resource from the cmod plugin, and changed() tells the cmod plugin the uri, once the resource is added', async () => {
+  const text = '<p>Runs</p>'
+  let resource: ReturnType<Mod['resources']['add']> | undefined
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (resource = mod.resources.add({ uri: 'ui://demo/runs', read: (uri) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text }] }) })) }))
+  await tested.start()
+
+  const read = await tested.fire('cmod.call', { to: 'demo', method: 'cmod:readResource', input: { uri: 'ui://demo/runs' }, caller: 'cmod' } as never)
+  resource?.changed()
+  await tested.settle()
+  const told = tested.calls.flatMap(({ call, args: [input] }) => (call === 'cmod.call' && (input as { readonly method: string }).method === 'cmod:partsChanged' ? [(input as { readonly input: { readonly resources?: string[] } }).input.resources] : [])).filter((each) => each !== undefined)
+
+  expect(calledAnswer('demo', read)).toEqual({ contents: [{ uri: 'ui://demo/runs', mimeType: 'text/html;profile=mcp-app', text }] })
+  expect(told).toEqual([['ui://demo/runs']])
+})

@@ -7,7 +7,7 @@ import { serveCmodPlugin } from '../../src/register.js'
 import { serveParts } from '../../src/runtime/parts.js'
 import { drawnParts } from '../../src/runtime/parts.js'
 import { createRouter } from '../../src/runtime/router.js'
-import { partMethods, type DrawnPart, type PartsUpdate } from '../../src/runtime/ui.js'
+import { partMethods, type DrawnTree, type PartsUpdate } from '../../src/runtime/ui.js'
 import { serveWidgets } from '../../src/runtime/widgets.js'
 import { BelowPrompt, defineMod, SessionId, sessions, type CwdChange, type Mod } from '../../src/mod.js'
 import { option } from '../../src/options.js'
@@ -143,7 +143,7 @@ function askedByCmod(lifecycle: Pick<Lifecycle<object>, 'route'>, name: string, 
 }
 
 async function installerDrawing(lifecycle: Pick<Lifecycle<object>, 'route'>, name = 'demo', columns = 60): Promise<{ readonly drawing: RenderElement; readonly pressed: () => Promise<unknown> }> {
-  const drawn = (await askedByCmod(lifecycle, name, partMethods.draw, { page: installView, params: null, columns, isFocused: true, surface: 'terminal' })) as DrawnPart
+  const drawn = (await askedByCmod(lifecycle, name, partMethods.draw, { page: installView, params: null, columns, isFocused: true, surface: 'terminal' })) as DrawnTree
   let pending: Promise<unknown> = Promise.resolve()
   const drawing = drawWith(elements, () => elementOf(drawn.tree, '', (handler, args) => void (pending = askedByCmod(lifecycle, name, partMethods.press, { draw: drawn.draw, handler, args })))) as RenderElement
   return { drawing, pressed: () => pending }
@@ -1103,7 +1103,7 @@ test("a restarted module refuses a press on a draw number an earlier module of t
         for (const id of ['runs', 'logs']) void mod.views.add({ id, title: id, render: () => Button({ key: id, label: id, onPress: () => void ranIn.push(`${module} ${id}`) }) })
       },
     })
-  const draw = async (lifecycle: Lifecycle<object>, page: string) => (await askedByCmod(lifecycle, 'demo', partMethods.draw, { page, params: null, columns: 60, isFocused: true, surface: 'terminal' })) as DrawnPart
+  const draw = async (lifecycle: Lifecycle<object>, page: string) => (await askedByCmod(lifecycle, 'demo', partMethods.draw, { page, params: null, columns: 60, isFocused: true, surface: 'terminal' })) as DrawnTree
   const installed = given({ ...pending, isInstalled: true })
   const first = createLifecycle(withPages('first'))
   await first.start(fake.claude, installed)

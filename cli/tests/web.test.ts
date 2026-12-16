@@ -104,13 +104,13 @@ async function served(home: string, { env = {}, args = ['serve'], isOther }: { r
 
 const showingLimitMs = 45_000
 
-async function browsed(base: string, printed: () => string = () => '') {
+async function browsed(base: string, printed: () => string = () => '', query: Record<string, string> = {}) {
   const screens: { readonly draw: number; readonly html: string }[] = []
   const notices: unknown[] = []
   const shown = new Set<() => void>()
   const browsing = new AbortController()
   const stream = 'test-browser'
-  const answer = await fetch(`${base}/api/stream?${new URLSearchParams({ stream, columns: '160' })}`, { signal: browsing.signal })
+  const answer = await fetch(`${base}/api/stream?${new URLSearchParams({ stream, columns: '160', ...query })}`, { signal: browsing.signal })
   void (async () => {
     let text = ''
     for await (const chunk of answer.body ?? []) {
@@ -1143,4 +1143,90 @@ test.concurrent('the browser conversation in focus view hides a Board wake and c
 
   expect(screen.html).not.toContain('Please look at the build')
   expect(screen.html).not.toContain('Worked for 3s')
+})
+
+const appHtml = '<!doctype html><html><head><title>Runs</title></head><body><p>Runs app</p></body></html>'
+
+const defaultPolicy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">`
+
+const unescapedHtml = (html: string) => html.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)))
+
+async function withAppView(html: string, run: (given: { readonly base: string; readonly reads: string[]; readonly interfaces: ReturnType<typeof interfaceServer> }) => Promise<void>) {
+  const home = await temporaryHome()
+  const before = process.env['CLAUDE_CONFIG_DIR']
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const reads: string[] = []
+  const interfaces = interfaceServer({
+    implementations: {
+      'cmod/Sessions': { sessions: () => [] },
+      'cmod/Providers': {},
+      'cmod/UI': {
+        views: () => [{ mod: 'proofviews', id: 'runs', title: 'Runs' }],
+        pages: () => [],
+        draw: () => ({ app: { uri: 'ui://proofviews/runs', fallback: 'Runs need the browser app.' } }),
+        readResource: (_session: string, uri: string) => (reads.push(uri), { contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: html }] }),
+        show: () => null,
+      },
+    },
+  })
+  const sessions = {
+    interfaces,
+    providers: { list: () => Promise.resolve([]), hear: () => Promise.resolve({ remove: () => undefined }), call: () => Promise.resolve([]) },
+    call: () => Promise.reject(new Error('The test takes no session action.')),
+    visits: () => Promise.resolve({}),
+    running: () => [],
+    computerViewMods: () => Promise.resolve(['proofviews']),
+  } satisfies Pick<SessionServer, 'interfaces' | 'providers' | 'call' | 'visits' | 'running' | 'computerViewMods'>
+  const web = webApp({ sessions, report: () => undefined })
+  try {
+    await run({ base: `http://127.0.0.1:${web.listen(0)}`, reads, interfaces })
+  } finally {
+    await web.stop()
+    if (before === undefined) delete process.env['CLAUDE_CONFIG_DIR']
+    else process.env['CLAUDE_CONFIG_DIR'] = before
+  }
+}
+
+test('a view with an app reaches the browser app as an iframe with sandbox allow-scripts and no allow-same-origin, its resource\'s text as srcdoc with the default CSP first in its head', async () => {
+  await withAppView(appHtml, async ({ base }) => {
+    const browser = await browsed(base)
+    const screen = await browser.showing('<iframe')
+    browser.close()
+
+    const iframe = /<iframe [^>]*>/.exec(screen.html)?.[0] ?? ''
+    expect(iframe).toContain('sandbox="allow-scripts"')
+    expect(iframe).not.toContain('allow-same-origin')
+    expect(iframe).toContain('style="width:100%;border:0;height:100%"')
+    const srcdoc = unescapedHtml(/srcdoc="([^"]*)"/.exec(iframe)?.[1] ?? '')
+    expect(srcdoc).toBe(appHtml.replace('<head>', `<head>${defaultPolicy}`))
+  })
+})
+
+test('a Client reads an app\'s resource once across ten redraws, and again after its resource changed', async () => {
+  await withAppView(appHtml, async ({ base, reads, interfaces }) => {
+    const browser = await browsed(base)
+    let screen = await browser.showing('<iframe')
+    for (let redraw = 0; redraw < 10; redraw += 1) {
+      interfaces.emit('cmod/UI', 'Redraw', { session: 'computer:proofviews', mod: 'proofviews', id: 'runs' }, ['computer:proofviews'])
+      screen = await browser.showingAfter(screen.draw - 1, '<iframe')
+      await Bun.sleep(40)
+    }
+    const readsBefore = reads.length
+
+    interfaces.emit('cmod/UI', 'Change', { session: 'computer:proofviews', part: 'resources', uri: 'ui://proofviews/runs' }, ['computer:proofviews'])
+    for (let waited = 0; reads.length === readsBefore && waited < 5000; waited += 20) await Bun.sleep(20)
+    browser.close()
+
+    expect([readsBefore, reads.length]).toEqual([1, 2])
+  })
+})
+
+test("a page's nonce on the stream reaches each script of an app, because the app's srcdoc inherits the page's script-src", async () => {
+  await withAppView('<!doctype html><html><head></head><body><script>1</script></body></html>', async ({ base }) => {
+    const browser = await browsed(base, undefined, { nonce: 'nonce1234abcd' })
+    const screen = await browser.showing('<iframe')
+    browser.close()
+
+    expect(unescapedHtml(/srcdoc="([^"]*)"/.exec(screen.html)?.[1] ?? '')).toContain('<script nonce="nonce1234abcd">1</script>')
+  })
 })
