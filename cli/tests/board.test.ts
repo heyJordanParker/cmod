@@ -251,6 +251,19 @@ test("a post in a thread labeled wake=<session> wakes that session, from the pos
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })
 
+test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {
+  const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
+  const { board, wakes } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  await board.reply(branch, root.id, 'looked at it in a branch')
+  await board.reply(lead, root.id, 'thanks')
+
+  expect(wakes.map((wake) => [wake.session, wake.from?.session ?? null])).toEqual([
+    [worker, lead],
+    [worker, lead],
+  ])
+})
+
 test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
   const home = await temporaryHome()
   const id = '7e57ab1e-0000-4000-8000-000000000003'

@@ -1607,7 +1607,7 @@ test('a lookup of one session asks cmod serve for that id and lists no session, 
   const found = await ask('worker')
   const missing = await ask('gone')
 
-  expect(found).toEqual({ value: worker })
+  expect(found).toEqual({ value: { ...worker, agent: expect.stringMatching(/^ag_[a-z2-7]{12}$/) } })
   expect(missing).toEqual({ deny: 'no session gone on any of your devices.' })
   expect(lists).toBe(0)
 })
@@ -3197,6 +3197,34 @@ test('the cmod plugin tells the mods that listen to mail each step of it a tellM
   await tested.settle()
 
   expect(told).toMatchObject([{ to: 'demo', method: conversationMethods.changed, input: { session: 'test-session', change: { type: 'mail', mail: { id: 3, deliveredAt: '2026-12-11T10:00:01.000Z' } } } }])
+})
+
+test("the cmod plugin registers a session /clear starts as the one it replaces, and a /branch fork as forked from it, so cmod serve keeps the agent across /clear", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  const fetched = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+  const bodies: string[] = []
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return fetched(url, init)
+  }
+  fake.fakes.process.spawn = () => printed('[]')
+  serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/a', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'first', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+  await router.dispatch('classic.SessionStart', { session_id: 'second', source: 'clear' } as never, async () => ({}))
+  await fake.settle()
+  await router.dispatch('classic.SessionStart', { session_id: 'third', source: 'fork' } as never, async () => ({}))
+  await fake.settle()
+  const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly session?: string; readonly replaces?: string; readonly forkedFrom?: string } }[]
+  const lineages = [...new Set(registered.filter((message) => message.method === '$/registerSession').map(({ params }) => JSON.stringify([params?.session, params?.replaces ?? null, params?.forkedFrom ?? null])))].map((each) => JSON.parse(each) as unknown)
+
+  expect(lineages).toEqual([
+    ['first', null, null],
+    ['second', 'first', null],
+    ['third', null, 'second'],
+  ])
 })
 
 test("the cmod plugin reads its folder's Git remote and checkout top level in the background, sends both in its status, and reads each folder once", async () => {

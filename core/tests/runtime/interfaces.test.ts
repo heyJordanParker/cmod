@@ -1210,6 +1210,44 @@ test("an app that asks for the views of a session that runs on this computer wit
   serve.close()
 })
 
+async function agentsServed() {
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true) } })
+  const plugin = async (session: string, lineage: Readonly<Record<string, string>> = {}) => {
+    const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', ...lineage })
+    return client
+  }
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
+  return { serve, plugin, read }
+}
+
+test("a session that replaces another, as after /clear, keeps that session's agent id, and the agent id reaches the newer session", async () => {
+  const { serve, plugin, read } = await agentsServed()
+  await plugin('s1')
+  await plugin('s2', { replaces: 's1' })
+
+  const [first, second] = [await read('s1'), await read('s2')]
+  const byAgent = await read(String(first.agent))
+
+  expect(first.agent).toMatch(/^ag_[a-z2-7]{12}$/)
+  expect(second.agent).toBe(first.agent)
+  expect(byAgent.id).toBe(SessionId.parse('s2'))
+  serve.close()
+})
+
+test('a fork is a new agent, and two sessions started apart are two agents', async () => {
+  const { serve, plugin, read } = await agentsServed()
+  await plugin('s1')
+  await plugin('s2', { forkedFrom: 's1' })
+  await plugin('s3')
+
+  const agents = [(await read('s1')).agent, (await read('s2')).agent, (await read('s3')).agent]
+
+  expect(new Set(agents).size).toBe(3)
+  serve.close()
+})
+
 type Echo = { readonly mod: string; readonly program?: string; readonly device?: { readonly id: DeviceId; readonly name: string }; echo(text: string): Promise<string>; onChange(listener: (change: { readonly text: string }) => void): { remove(): void } }
 
 const macDevice = { id: DeviceId.parse('mac-id'), name: 'mac' }
