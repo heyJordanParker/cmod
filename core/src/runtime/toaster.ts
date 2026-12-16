@@ -1,6 +1,6 @@
 import type { ElementTable, RenderElement, RenderPropsOf, Timer } from 'claude-code'
 import type { Toast, ToastId, ToastOptions, ToastType } from '../mod.js'
-import { Box, Button, drawWith, Text } from '../ui/elements.js'
+import { Box, Button, drawWith, Text, type MarkdownProps } from '../ui/elements.js'
 import { coreVersion, installFix, isObject, secretFix, type Contact, type LogLevel } from '../records.js'
 import { firstLine, messageOf } from '../utils/text.js'
 import type { Claude } from './claude.js'
@@ -34,7 +34,7 @@ export type Toaster = {
   fail(failure: Failure): ToastId
   warn(id: string, text: string): void
   readonly shown: readonly ShownToast[]
-  draw(drawn: RenderElement, table: ElementTable, band: RenderPropsOf['AbovePrompt'], bandId: string): RenderElement
+  draw(drawn: RenderElement, table: ElementTable, band: RenderPropsOf['AbovePrompt'], bandId: string, markdown?: (props: MarkdownProps) => RenderElement): RenderElement
 }
 
 type Action = { readonly label: string; readonly onClick: () => unknown }
@@ -415,7 +415,7 @@ export function createToaster(claude: Claude, name: string, version: () => strin
     get shown() {
       return [...entries.values()].map(({ type, message, options }) => ({ type, message, ...(typeof options.description === 'string' ? { description: options.description } : {}) }))
     },
-    draw(drawn, table, band, drawnIn) {
+    draw(drawn, table, band, drawnIn, markdown) {
       bandId = drawnIn
       isHeld = band.hasSurvey === true
       if (isHeld || entries.size === 0) return drawn
@@ -432,7 +432,7 @@ export function createToaster(claude: Claude, name: string, version: () => strin
           changed()
         },
       })
-      return drawWith(table, () => Box({ flexDirection: 'column', children: [drawn, ...(hidden > 0 ? [more] : []), ...all.slice(hidden).map((entry) => row(entry, band.bodyColumns))] }))
+      return drawWith(table, () => Box({ flexDirection: 'column', children: [drawn, ...(hidden > 0 ? [more] : []), ...all.slice(hidden).map((entry) => row(entry, band.bodyColumns))] }), markdown)
     },
   }
 }

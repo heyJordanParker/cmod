@@ -26,7 +26,7 @@ export function slashCommand<State extends object = Record<never, never>>(option
   const { name, description, argumentHint, immediate, reply } = options
   return (job) => {
     const { mod, announce, reserveName } = job
-    const { claude, router, report, answerInput } = engineOf(mod)
+    const { claude, router, report, answerInput, markdownIn } = engineOf(mod)
     if (!commandName.test(name)) throw new Error(`${mod.name}: "${name}" is not a slash command name. Use 1 to 64 letters, digits, "_", or "-", without the slash.`)
     const reserved = reserveName('slashCommand', name, `${mod.name}: the slash command /${name} is already added. Give each slashCommand its own name.`)
 
@@ -40,7 +40,7 @@ export function slashCommand<State extends object = Record<never, never>>(option
       },
     )
     announce(`/${name}`)
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast })
+    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn })
 
     const answering = router.add('command.run', async (e, next) => {
       if (e.command !== registered) return next(e)

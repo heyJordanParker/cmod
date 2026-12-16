@@ -36,7 +36,7 @@ import { createHotkeys } from './hotkeys.js'
 import { boardInterface, createProviders, filesInterface, sessionsInterface, type Registering, type SequencedChange } from './interfaces.js'
 import { drawnParts, type DrawnParts, type Parts } from './parts.js'
 import { createWatches, type FilesWatcher } from './watches.js'
-import { createUi, openLink, partMethods, stalePress, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
+import { createUi, openLink, partMethods, stalePress, styledAt, type BorrowedMarkdown, type PartDraw, type PartPress, type PartsUpdate, type ShownParts, type UiArea } from './ui.js'
 import type { PartsRedrawn, Widgets } from './widgets.js'
 import { Progress } from '../ui/components.js'
 import { Box, forClaudeCode, Text, type DrawnIn } from '../ui/elements.js'
@@ -262,6 +262,7 @@ export function createLifecycle<State extends object, Declared extends Options =
   let raise: SessionsClient['raise'] | undefined
   let settingsLoaded: (() => Promise<void>) | undefined
   let told: (() => Promise<void>) | undefined
+  let markdownIn: UiArea<object>['markdownIn'] | undefined
   let failure: unknown
   let pluginOptions = options
   let drawCount = 0
@@ -479,6 +480,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     raise = active.raise
     settingsLoaded = active.settingsLoaded
     told = active.area.told
+    markdownIn = active.area.markdownIn
     router = activeRouter
     phase = 'active'
     stopWatchingRecord()
@@ -788,7 +790,8 @@ export function createLifecycle<State extends object, Declared extends Options =
     const answer = router.dispatch(event, e, next, signal)
     const render = e as Frozen<Args<'ui.render'>>
     if (event !== 'ui.render' || render.component !== 'AbovePrompt' || runtime === undefined) return answer
-    return runtime.toaster.draw((await answer) as EventResult<'ui.render'>, runtime.claude.ui.resolve(render), render.props, render.requestId) as EventResult<N>
+    const table = runtime.claude.ui.resolve(render)
+    return runtime.toaster.draw((await answer) as EventResult<'ui.render'>, table, render.props, render.requestId, markdownIn?.(table, styledAt(render, render.props.bodyColumns))) as EventResult<N>
   }
 
   return {
@@ -1358,6 +1361,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     report,
     hasPermissionCheck: () => runtime.permissionRoutes() !== undefined,
     answerInput: area.answerInput,
+    markdownIn: area.markdownIn,
     spawnCmod: (args, env) => spawnCmod(claude, args, session, env),
     isInstalledCopy: runtime.isInstalledCopy,
     watches,

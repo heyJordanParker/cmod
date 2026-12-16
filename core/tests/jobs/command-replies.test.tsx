@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
-import { AbovePrompt, CommandOutput, defineMod } from '../../src/mod.js'
+import { CommandOutput, defineMod } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf, storeOf } from '../../src/testing/claude-code.js'
+import { textOf } from '../../src/testing/fake-elements.js'
 import { Markdown, Text } from '../../src/ui/elements.js'
 import { List } from '../../src/ui/markdown.js'
 
@@ -62,11 +63,11 @@ test('an immediate command answered while no turn runs draws only its row', asyn
 test("a command's element reply draws over its row whatever Claude Code puts before the reply's text, one plugin's name, several, or none", async () => {
   const tested = testMod(progress())
   await tested.type('/progress')
-  const unanswered = { unanswered: true }
+  const unanswered = Text({ children: 'unanswered' })
 
-  const drawn = await Promise.all(['inbox: Tests: 3 of 5', 'inbox, cmod: Tests: 3 of 5', 'Tests: 3 of 5'].map((text) => claudeCodeOf(tested).fire('ui.render', { surface: 'terminal', component: 'CommandOutput', requestId: text, props: { ...row, text } } as never, unanswered)))
+  const drawn = await Promise.all(['inbox: Tests: 3 of 5', 'inbox, cmod: Tests: 3 of 5', 'Tests: 3 of 5'].map((text) => claudeCodeOf(tested).fire('ui.render', { surface: 'terminal', component: 'CommandOutput', requestId: text, props: { ...row, text } } as never, unanswered as never)))
 
-  expect(drawn.map((each) => JSON.stringify(each).includes('Tests ▓▓▓░░ 3 of 5'))).toEqual([true, true, true])
+  expect(drawn.map((each) => textOf(each))).toEqual(['Tests ▓▓▓░░ 3 of 5', 'Tests ▓▓▓░░ 3 of 5', 'Tests ▓▓▓░░ 3 of 5'])
 })
 
 test('a Markdown element in a command\'s element reply draws through the markdown styles, in its row and in the toast while a turn runs', async () => {
@@ -82,9 +83,10 @@ test('a Markdown element in a command\'s element reply draws through the markdow
   await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Run the tests' })
 
   await tested.type('/progress')
-  const toast = await tested.lines(AbovePrompt)
+  const band = { surface: 'terminal', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false, isWorking: true, maxRows: 40, bodyColumns: 100 }, viewport: { columns: 100, rows: 30 } }
+  const toast = textOf(await claudeCodeOf(tested).fire('ui.render', band as never, Text({ children: '>' }) as never))
   const drawnRow = await tested.lines(CommandOutput, { ...row, text: 'tests pass' })
 
-  expect(toast.some((line) => line.includes('☑ tests pass'))).toBe(true)
+  expect([toast.includes('☑ tests pass'), toast.includes('- tests pass')]).toEqual([true, false])
   expect(drawnRow).toEqual(['☑ tests pass'])
 })

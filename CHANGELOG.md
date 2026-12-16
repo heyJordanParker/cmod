@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.1.0] - 2026-12-16
+
+### Changed
+
+- A Board post that wakes a session now shows as one line, as a message from another session does: the poster's agent badge and title, or a person's name, then ` in #<channel>` and the post's first line. Claude still reads the whole event.
+
+### Fixed
+
+- A slash command that answers with an element now draws the element in its output row, between turns and after a resume. Claude Code puts the plugin's name before the reply's text in that row, and cmod now finds the reply whatever comes before it.
+- A `Markdown` element in a command's element reply now draws through the markdown styles, in its row and in the toast while a turn runs, as it does in a pane.
+- The test kit draws a `CommandOutput` row with the mod's name before the text, as Claude Code does, so a mod's tests meet the row Claude Code sends.
+
 ## [21.0.3] - 2026-12-16
 
 ### Fixed

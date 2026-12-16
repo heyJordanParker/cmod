@@ -6,6 +6,7 @@ import type { Router } from './router.js'
 import type { Failure } from './toaster.js'
 import type { ToolCalls } from './tool-calls.js'
 import type { Watches } from './watches.js'
+import type { UiArea } from './ui.js'
 import type { Widgets } from './widgets.js'
 
 export type Engine = {
@@ -15,6 +16,7 @@ export type Engine = {
   readonly report: (failure: Failure) => void
   readonly hasPermissionCheck: () => boolean
   readonly answerInput: <Answer>(run: () => Promise<Answer>, passOn: () => Promise<unknown>) => Promise<Answer>
+  readonly markdownIn: UiArea<object>['markdownIn']
   readonly spawnCmod: (args: readonly string[], env?: Readonly<Record<string, string>>) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>
   readonly isInstalledCopy: () => Promise<boolean>
   readonly watches: Watches

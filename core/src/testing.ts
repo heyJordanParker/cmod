@@ -23,7 +23,7 @@ import type { CommandReply } from './jobs/slash-command.js'
 import { DeviceId, SessionId, unsavedMail, unsavedTask, type SubagentId } from './ids.js'
 import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from './mod.js'
 import type { Options, OptionValues } from './options.js'
-import { hotkeyCommand, readSteps, type Steps } from './records.js'
+import { hotkeyCommand, isObject, readSteps, type Steps } from './records.js'
 import { heldInput, type Claude } from './runtime/claude.js'
 import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
@@ -806,7 +806,8 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const drawSlot = async (component: RenderComponent, props: object, requestId = `${component}_${(slotDraws += 1)}`) => {
     await start()
-    const input = { surface: 'terminal', component, requestId, props } as Frozen<Args<'ui.render'>>
+    const shown = component === 'CommandOutput' && isObject(props) && typeof props['text'] === 'string' ? { ...props, text: `${name}: ${props['text']}` } : props
+    const input = { surface: 'terminal', component, requestId, props: shown } as Frozen<Args<'ui.render'>>
     const drawing = await lifecycle.route('ui.render', input, async (e) => plainOutput(e as Args<'ui.render'>))
     await fake.settle()
     checkKeys(drawing, name, component)

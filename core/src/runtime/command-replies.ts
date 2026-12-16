@@ -1,10 +1,12 @@
-import type { EventResult } from 'claude-code'
+import type { ElementTable, EventResult, RenderElement } from 'claude-code'
 import type { Toast } from '../mod.js'
-import { drawWith, elementData, elementOf, Markdown } from '../ui/elements.js'
+import { drawWith, elementData, elementOf, Markdown, type MarkdownProps } from '../ui/elements.js'
 import { isObject } from '../records.js'
 import type { Claude } from './claude.js'
 import type { Router } from './router.js'
 import { sessionKeyOf } from './state.js'
+import type { StyledAt } from '../ui/styles.js'
+import { styledAt } from './ui.js'
 
 export type CommandReplies = { answered(text: string, element: JSX.Element | undefined): Promise<void> }
 
@@ -15,7 +17,11 @@ async function hashOf(text: string): Promise<string> {
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast }: { readonly claude: Claude; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast }): CommandReplies {
+function repliesIn(row: string): string[] {
+  return row.split(': ').map((_part, index, parts) => parts.slice(index).join(': '))
+}
+
+export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn }: { readonly claude: Claude; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined }): CommandReplies {
   const held = new Map<string, unknown>()
   const toastId = `command:${command}`
   let isTurnRunning = false
@@ -26,10 +32,17 @@ export function serveCommandReplies({ claude, router, name, command, registered,
     toast.dismiss(toastId)
   }
   const storeKey = async () => sessionKeyOf(name, 'commandReplies', await claude.session.id())
-  const kept = async (text: string): Promise<unknown> => {
-    if (held.has(text)) return held.get(text)
+  const kept = async (row: string): Promise<unknown> => {
+    const replies = repliesIn(row)
+    const reply = replies.find((each) => held.has(each))
+    if (reply !== undefined) return held.get(reply)
     const stored = await claude.store.get(await storeKey())
-    return isObject(stored) ? stored[await hashOf(text)] : undefined
+    if (!isObject(stored)) return undefined
+    for (const each of replies) {
+      const data = stored[await hashOf(each)]
+      if (data !== undefined) return data
+    }
+    return undefined
   }
   router.add('classic.UserPromptSubmit', async (e, next) => {
     isTurnRunning = true
@@ -42,10 +55,11 @@ export function serveCommandReplies({ claude, router, name, command, registered,
   })
   router.add('ui.render', async (e, next) => {
     if (e.component !== 'CommandOutput' || e.props.command !== registered()) return next(e)
-    if (e.props.text === toasted) dismiss()
+    if (toasted !== undefined && repliesIn(e.props.text).includes(toasted)) dismiss()
     const data = await kept(e.props.text)
     if (data === undefined) return next(e)
-    return drawWith(claude.ui.resolve(e), () => elementOf(data, `${name}/command:`, () => undefined)) as EventResult<'ui.render'>
+    const table = claude.ui.resolve(e)
+    return drawWith(table, () => elementOf(data, `${name}/command:`, () => undefined), markdownIn(table, styledAt(e))) as EventResult<'ui.render'>
   })
   return {
     async answered(text, element) {
