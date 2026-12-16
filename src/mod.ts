@@ -216,7 +216,7 @@ export const cmodPlugin = defineMod({
     blocks(replyStyles.mod)
     attachments(replyStyles.mod)
     code(replyStyles.mod)
-    followReplyStyles = () => replyStyles.follow(Object.keys(loaded).some((id) => nameOf(id) === replyStylesOwner))
+    followReplyStyles = () => replyStyles.follow(Object.keys(loaded).some((id) => nameOf(id) === replyStylesOwner) || (!unloaded.has(replyStylesOwner) && parts?.declared().some((told) => told.mod === replyStylesOwner) === true))
     followReplyStyles()
     const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error: unknown) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: 'warning' }))
     readCommands()
@@ -427,7 +427,10 @@ export const cmodPlugin = defineMod({
         })
         .catch((error: unknown) => report({ id: reloadToast, message: 'Could not read which plugins this session loaded', error }))
     })
-    parts?.onDeclare(() => void shown.refreshSettings())
+    parts?.onDeclare(() => {
+      followReplyStyles()
+      void shown.refreshSettings()
+    })
     const reloaded = (state: typeof loadedState) => {
       loadedState = state
       loading = keepLoaded().then(() => widgets.recheck(new Set(unloaded)))
