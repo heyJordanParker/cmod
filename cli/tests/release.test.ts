@@ -412,6 +412,31 @@ esac
   expect(listed.map(({ id, process: running }) => [id, running.id])).toEqual([['ended', openedId]])
 })
 
+test('a session cmod sessions open resumed reads as ended once its process runs another session, as after /clear, and the process reads as that session', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${copy.pid}}]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'work/.keep': '',
+    [transcriptPath(home)]: endedTranscript(home),
+  })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  await cmod(home, 'sessions', 'open', 'ended')
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
+  await cmod(home, 'sessions', 'wait', 'cleared', '--condition', 'ready', '--timeout', '5s')
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string }[]
+
+  expect(listed.map(({ id }) => id)).toEqual(['cleared'])
+})
+
 test('a wait right after cmod sessions open reads the process open started as starting, before Claude Code records itself', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
