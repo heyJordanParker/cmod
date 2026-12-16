@@ -889,7 +889,9 @@ async function createMod<State extends object, Declared extends Options>(definit
   const borrowed: BorrowedMarkdown = (styler, cached, input, scope) => {
     const name = `The markdown style of ${styler}`
     void parts?.fill(styler, cached, input, name)?.then(() => claude.ui.invalidate('ui.render'))
-    return parts?.element(styler, cached, `${styler}/markdown:${scope}:`, name, `markdown:${styler}`) ?? undefined
+    const drawn = parts?.element(styler, cached, `${styler}/markdown:${scope}:`, name, `markdown:${styler}`)
+    if (drawn !== undefined) return drawn ?? undefined
+    return parts?.emptyReason(styler, cached).kind === 'waiting' ? Box({}) : undefined
   }
   const provided = createProviders({
     name: definition.name,

@@ -146,8 +146,9 @@ export function drawnParts({ claude, report, press }: { readonly claude: Claude;
       return drawn.get(keyOf(mod, cached))?.failure
     },
     emptyReason(mod, cached) {
-      const entry = drawn.get(keyOf(mod, cached))
-      if (entry === undefined) return { kind: 'waiting' }
+      const key = keyOf(mod, cached)
+      const entry = drawn.get(key)
+      if (entry === undefined) return { kind: unanswered.has(key) ? 'failed' : 'waiting' }
       if (entry.failure !== undefined) return { kind: 'failed' }
       if (entry.refusal !== undefined) return { kind: 'refused', rule: entry.refusal }
       if (entry.isInstalling === true && entry.data === null) return { kind: 'installing' }
