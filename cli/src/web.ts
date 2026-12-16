@@ -2,8 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { Server } from 'bun'
-import { isObject, type LogLevel } from '@cmodjs/core/src/records.js'
-import { computerPlace, computerViewsInterface, findSession, listeningOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange, type SessionStatusData } from '@cmodjs/core/src/runtime/interfaces.js'
+import { cmodPluginName, isObject, type LogLevel } from '@cmodjs/core/src/records.js'
+import { computerPlace, computerViewsInterface, findSession, listeningOf, mailLineOf, listenMethod, methodName, onMethod, providersInterface, sessionsInterface, showLeaseMs, uiInterface, unlistenMethod, type Heard, type Listening, type ProviderIdentity, type Registering, type SessionsChange, type SessionStatusData } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { Peer } from '@cmodjs/core/src/runtime/rpc.js'
 import { parse } from 'jsonc-parser'
 import { highlighted } from './highlight.js'
@@ -28,6 +28,15 @@ import { SessionId } from '@cmodjs/core/src/ids.js'
 const idleSeconds = 30
 
 const redrawMs = 30
+
+const peerFraming = /^Another Claude session sent a message:\n<cross-session-message ([^>]*)>\n?([\s\S]*?)\n*(?:<artifact-content-authored-by-others\/>[\s\S]*?)?<\/cross-session-message>/
+
+const peerOf = (text: string): { readonly name: string | undefined; readonly text: string } | undefined => {
+  const framed = peerFraming.exec(text)
+  return framed === null ? undefined : { name: /(?:^| )from-name="([^"]*)"/.exec(framed[1] ?? '')?.[1], text: (framed[2] ?? '').trim() }
+}
+
+const isHiddenInFocus = (message: SessionMessage) => message.type === ToolCall || message.type === ToolResult || message.type === Notice || (message.type === Prompt && message.from.type === Mod)
 
 const optionalDrawing = (drawing: ElementData | undefined) => (drawing === undefined ? {} : { drawing })
 
@@ -359,7 +368,7 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     })
 
   const resultRow = (result: ToolResult): FeedItem => ({ id: result.id, kind: 'row', text: outputOf(result.output), ...(result.isError ? { isError: true as const } : {}) })
-  const callsOf = (stream: Stream, run: readonly (ToolCall | ToolResult)[], on: On): FeedItem => {
+  const callsOf = (stream: Stream, run: readonly (ToolCall | ToolResult)[], on: On, isOpened: boolean): FeedItem => {
     const calls = run.filter((message): message is ToolCall => message.type === ToolCall)
     const results = run.filter((message): message is ToolResult => message.type === ToolResult)
     const fold = `calls:${run[0]?.id}`
@@ -368,14 +377,14 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       return [{ id: call.id, kind: 'tool', text: `${call.name}  ${callSummary(call.input)}` }, ...(result === undefined ? [] : [resultRow(result)])]
     })
     const orphans = results.filter((result) => !calls.some((call) => call.callId === result.callId)).map(resultRow)
-    return { id: fold, kind: 'fold', text: `⏺ Called ${calls.length} ${calls.length === 1 ? 'tool' : 'tools'}`, onPress: toggled(stream, fold, on), items: stream.folds.has(fold) ? [...own, ...orphans] : [] }
+    return { id: fold, kind: 'fold', text: `⏺ Called ${calls.length} ${calls.length === 1 ? 'tool' : 'tools'}`, onPress: toggled(stream, fold, on), items: isOpened || stream.folds.has(fold) ? [...own, ...orphans] : [] }
   }
 
-  const rowsOf = (stream: Stream, agent: Agent, messages: readonly SessionMessage[], on: On): FeedItem[] => {
+  const rowsOf = (stream: Stream, agent: Agent, messages: readonly SessionMessage[], on: On, isOpened = false): FeedItem[] => {
     const items: FeedItem[] = []
     let run: (ToolCall | ToolResult)[] = []
     const flush = () => {
-      if (run.length > 0) items.push(callsOf(stream, run, on))
+      if (run.length > 0) items.push(callsOf(stream, run, on, isOpened))
       run = []
     }
     for (const message of messages) {
@@ -386,8 +395,11 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
       flush()
       if (message.type === Prompt) {
         const origin = message.from.type === Mod ? { kind: 'plugin', name: message.from.name } : message.from.type === 'session' ? { kind: 'peer' } : { kind: 'human' }
-        const from = message.from.type === 'session' && message.from.name !== undefined ? { from: { name: message.from.name } } : {}
-        items.push({ id: message.id, kind: 'prompt', text: message.text, ...optionalDrawing(styledRow(stream, agent, message.id, 'prompt', { text: message.text, origin, ...from, isExpanded: false }, on)) })
+        const peer = message.from.type === 'session' ? peerOf(message.text) : undefined
+        const name = peer?.name ?? message.from.name
+        const text = peer?.text ?? (message.from.type === Mod && message.from.name === cmodPluginName ? mailLineOf(message.text) : undefined) ?? message.text
+        const from = message.from.type === 'session' && name !== undefined ? { from: { name } } : {}
+        items.push({ id: message.id, kind: 'prompt', text, ...optionalDrawing(styledRow(stream, agent, message.id, 'prompt', { text, origin, ...from, isExpanded: false }, on)) })
       } else if (message.type === Reply) {
         items.push({ id: message.id, kind: 'reply', text: message.text, ...optionalDrawing(stream.tab === conversationTab ? styledReply(stream, agent, message.id, message.text, on) : undefined) })
       } else if (message.type === Notice) {
@@ -411,21 +423,17 @@ export function webApp({ sessions, report }: { readonly sessions: Pick<SessionSe
     const isFocus = viewModeOf() === 'focus'
     return turns.flatMap((turn, index): FeedItem[] => {
       const drawn = turn.messages.filter((message) => [Prompt, Reply, ToolCall, ToolResult, Notice, Command].includes(message.type as typeof Prompt))
-      const isShown = (message: SessionMessage) => message.type === Prompt || message.type === Reply
-      const hidden = isFocus && turn.id !== undefined ? drawn.filter((message) => !isShown(message)) : []
+      const hidden = isFocus && turn.id !== undefined ? drawn.filter(isHiddenInFocus).length : 0
       const fold = `hidden:${turn.id}`
-      const rows =
-        hidden.length === 0
-          ? rowsOf(stream, agent, drawn, on)
-          : [
-              ...rowsOf(stream, agent, drawn.filter(isShown), on),
-              { id: fold, kind: 'fold' as const, text: `${hidden.length} messages hidden`, onPress: toggled(stream, fold, on), items: stream.folds.has(fold) ? rowsOf(stream, agent, hidden, on) : [] },
-            ]
+      const isOpen = stream.folds.has(fold)
+      const rows = hidden === 0 || isOpen ? rowsOf(stream, agent, drawn, on, hidden > 0) : rowsOf(stream, agent, drawn.filter((message) => message.type !== Notice && !(message.type === Prompt && message.from.type === Mod)), on)
       const first = turn.messages[0]
       const last = turn.messages.at(-1)
       const isEnded = index < turns.length - 1 || !isWorking(agent)
-      if (turn.id === undefined || !isEnded || first === undefined || last === undefined) return rows
-      return [...rows, { id: `end:${turn.id}`, kind: 'row', text: `✻ Worked for ${durationOf(first.at, last.at)} · done ${clockOf(last.at)}` }]
+      const ended = turn.id === undefined || !isEnded || first === undefined || last === undefined ? undefined : `✻ Worked for ${durationOf(first.at, last.at)} · done ${clockOf(last.at)}`
+      if (hidden === 0) return ended === undefined ? rows : [...rows, { id: `end:${turn.id}`, kind: 'row', text: ended }]
+      const count = `${hidden} messages hidden`
+      return [...rows, { id: fold, kind: 'fold', text: ended === undefined ? count : `${ended} · ${count}`, onPress: toggled(stream, fold, on), items: [] }]
     })
   }
 

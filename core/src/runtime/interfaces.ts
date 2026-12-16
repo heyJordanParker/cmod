@@ -2314,12 +2314,12 @@ export function mailLineOf(text: string): string | undefined {
   return `Message ${id}${sender}${subject === '' ? '' : `: ${subject}`}`
 }
 
-function subjectOf(body: string): string {
+export function subjectOf(body: string): string {
   const first = body.split('\n').find((line) => line.trim() !== '')?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim() ?? ''
   return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first
 }
 
-function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
+export function boardPostOf(body: string): { readonly sender: string; readonly channel: string; readonly text: string } | undefined {
   const event = /^\s*<board-event>([\s\S]*)<\/board-event>\s*$/.exec(body)?.[1]
   if (event === undefined) return undefined
   const parsed: unknown = JSON.parse(event)

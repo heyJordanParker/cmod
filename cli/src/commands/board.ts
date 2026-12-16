@@ -286,9 +286,12 @@ function filtersOf(values: Values, channel: string | undefined): Record<string, 
 }
 
 
+const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'complete', 'fail', 'block', 'unblock', 'cancel', 'assign'])
+
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options })
-  const [command, ...rest] = positionals
+  const [command, ...given] = positionals
+  const rest = command === 'tasks' && given.length === 1 && !taskVerbs.has(given[0] as string) ? ['list', ...given] : given
   if (command === undefined || command === 'help') {
     process.stdout.write(`${help}\n`)
     return 0
