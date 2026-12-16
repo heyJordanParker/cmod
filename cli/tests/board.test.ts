@@ -302,6 +302,19 @@ test('completing a task makes the task that needs it ready', async () => {
   expect(await board.tasksClaim(worker, { channel: 'work' })).toMatchObject({ task: { id: review.id } })
 })
 
+test('an event the Board makes by itself, such as a task turning ready, names the Board as its actor, so every event a feed reads has one', async () => {
+  const { board } = await boardOn()
+  const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
+  await board.tasksCreate(lead, 'work', { text: 'review it', needs: [fix.id] })
+  const claim = (await board.tasksClaim(worker, fix.id)) as BoardClaim
+  await board.tasksComplete(worker, fix.id, { epoch: claim.epoch, token: claim.token }, 'fixed in a1b2c3')
+
+  const { events } = await board.poll(null, { last: 100 })
+
+  expect(events.find((event) => event.type === 'task.ready')?.actor).toEqual({ id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null })
+  expect(events.filter((event) => event.actor === undefined).map((event) => event.type)).toEqual([])
+})
+
 test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')
