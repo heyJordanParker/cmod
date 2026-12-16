@@ -22,6 +22,7 @@ declare function setTimeout(run: () => void, ms: number): unknown
 declare module 'claude-code' {
   interface CmodInterfaces {
     'demo/Echo': { methods: { echo(text: string): string }; events: { Change: { readonly text: string } } }
+    'demo/Pool': { methods: { status(): unknown }; events: Record<never, never> }
     'demo/Platform': { methods: { machines(region: string): string[] }; events: { MachineChange: { readonly name: string } } }
     'demo/Rules': { events: { Check: { readonly tool: string } } }
   }
@@ -161,6 +162,39 @@ test("a mod's session code provides an interface, and providers names the mod an
 
   expect(found.map((each) => each.mod)).toEqual(['demo'])
   expect(await found[0]?.echo('ping')).toBe('heard ping')
+})
+
+test("a provider method that returns a mod.state value answers its plain copy, because Claude Code clones each answer it passes to another plugin", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      state: { memory: { pool: { accounts: [{ name: 'main', isActive: true }] } } },
+      setup(mod) {
+        provide('demo/Pool', { status: () => mod.state.memory.pool })
+      },
+    }),
+  )
+  await tested.start()
+
+  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' } as never)
+
+  expect(answer).toEqual({ value: { accounts: [{ name: 'main', isActive: true }] } })
+})
+
+test("a provider method that returns a value Claude Code cannot pass between plugins rejects naming the method and the value, not as an unanswered call", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'demo',
+      setup() {
+        provide('demo/Pool', { status: () => ({ accounts: [], refresh: () => undefined }) })
+      },
+    }),
+  )
+  await tested.start()
+
+  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' } as never)
+
+  expect(answer).toEqual({ deny: 'demo/Pool.status returned a value Claude Code cannot pass between plugins: refresh is a function.' })
 })
 
 test("a session-code provider's tell reaches an onChange listener in the same session, and only one its matcher matches", async () => {

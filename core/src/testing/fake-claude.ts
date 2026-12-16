@@ -69,9 +69,20 @@ export type FakeClaude = {
   isInOwnToolCall(): boolean
 }
 
+declare const process: { getBuiltinModule(name: 'node:util'): { readonly types: { isProxy(value: unknown): boolean } } }
+
+const { types } = process.getBuiltinModule('node:util')
+
 export function calledAnswer(caller: string, answer: EventResult<'cmod.call'>): unknown {
   if (isObject(answer) && typeof answer['deny'] === 'string') throw new Error(`${caller}: $.cmod.call: ${answer['deny']}`)
   return isObject(answer) ? answer['value'] : undefined
+}
+
+export function uncloneableIn(value: unknown, path: string): string | undefined {
+  if (types.isProxy(value) || typeof value === 'function' || typeof value === 'symbol') return path
+  if (Array.isArray(value)) return value.map((item, index) => uncloneableIn(item, `${path}[${index}]`)).find((found) => found !== undefined)
+  if (!isObject(value) || Object.getPrototypeOf(value) !== Object.prototype) return undefined
+  return Object.entries(value).map(([field, item]) => uncloneableIn(item, `${path}.${field}`)).find((found) => found !== undefined)
 }
 
 export function fakeClaude(plugin: { readonly name: string; readonly root: string }, served: { readonly board?: Implementation } = {}): FakeClaude {

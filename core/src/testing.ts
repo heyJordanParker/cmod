@@ -49,7 +49,7 @@ import { TurnEnd, type Turn } from './session/context/turn/turn.js'
 import { beforeEvents, Mail, processEvents, Send, sessionEvents, type AnswerOf, type BeforeEvent, type BeforeName, type CommandRun, type CommandRunAnswer, type Placement, type ProcessAnswer, type ProcessAsked, type ProcessName, type ProcessPayload } from './session/session.js'
 import { ContextEnd } from './session/context/context.js'
 import { SubagentStart } from './session/subagent.js'
-import { calledAnswer, fakeAgent, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
+import { calledAnswer, fakeAgent, uncloneableIn, fakeClaude, type Fakes, type Shown as ShownByClaude, type TestCall } from './testing/fake-claude.js'
 import { checkKeys, elements, findElement, focusableKey, rowsOf } from './testing/fake-elements.js'
 import { fakeFiles } from './testing/fake-files.js'
 import { fakeSessions, type FakeSession, type FakeSessions, type MessageDraft, type StartedSubagent } from './testing/fake-sessions.js'
@@ -639,8 +639,12 @@ export function testMod<State extends object, Declared extends Options = Options
     const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal))), signal)
     await fake.settle()
     if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)
+    const called = input as Args<'cmod.call'> & { readonly caller?: string }
+    if (event === 'cmod.call' && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventResult<N>
     return answer
   }
+
+  const crossedPlugins = (value: unknown): EventResult<'cmod.call'> => (uncloneableIn(value, 'the answer') === undefined ? { value: structuredClone(value) } : { deny: didNotAnswer(name) })
 
   const claudeCodeRuns = async (event: RoutedEvent, e: unknown, below: unknown): Promise<unknown> => {
     if (event === 'session.compact' && (e as Args<'session.compact'>).trigger !== 'precompute') {
