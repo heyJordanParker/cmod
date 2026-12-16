@@ -1236,6 +1236,21 @@ test("a session that replaces another, as after /clear, keeps that session's age
   serve.close()
 })
 
+test("a session list gives each session of this computer its agent id, and leaves a session another device runs to that device", async () => {
+  const elsewhere = { ...sessionNamed('far', true), device: { id: DeviceId.parse('studio-id'), name: 'studio' } }
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, sessions: () => [sessionNamed('near', true), elsewhere] } })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const listed = await app.request<readonly SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])
+
+  expect(listed.map((each) => ({ id: each.id, hasAgent: /^ag_[a-z2-7]{12}$/.test(each.agent ?? '') }))).toEqual([
+    { id: SessionId.parse('near'), hasAgent: true },
+    { id: SessionId.parse('far'), hasAgent: false },
+  ])
+  await app.close()
+  serve.close()
+})
+
 test('a fork is a new agent, and two sessions started apart are two agents', async () => {
   const { serve, plugin, read } = await agentsServed()
   await plugin('s1')
