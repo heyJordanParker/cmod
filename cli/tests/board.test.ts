@@ -616,6 +616,17 @@ test('a Board read from files fires no schedule', async () => {
   expect(await filesOf(copy)).toEqual(kept)
 })
 
+test('cmod board tasks lists each blocked task with who it waits on and why, as a person reads the listing', async () => {
+  const { board, store } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  const home = await temporaryHome()
+
+  const listed = await cmod(home, 'board', 'tasks', '--store', store, '--device', device, '--state', 'blocked')
+
+  expect([listed.exitCode, listed.stderr, listed.stdout]).toEqual([0, '', `#${task.id}  blocked   work  ship the release · jordan: which npm scope to publish under\n`])
+})
+
 test("cmod board --store takes every query field of a read as --cli-input-json, and a flag overrides the same field", async () => {
   const { board, store } = await boardOn()
   await board.tasksCreate(lead, 'work', 'migrate the schema')
