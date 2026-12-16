@@ -412,6 +412,31 @@ esac
   expect(listed.map(({ id, process: running }) => [id, running.id])).toEqual([['ended', openedId]])
 })
 
+test('a wait right after cmod sessions open reads the process open started as starting, before Claude Code records itself', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${copy.pid}}]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'work/.keep': '',
+    [transcriptPath(home)]: endedTranscript(home),
+  })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  await cmod(home, 'sessions', 'open', 'ended')
+  const waited = await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'starting,ready,running,waiting', '--timeout', '5s')
+  const read = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { status: string } }[]
+
+  expect([waited.exitCode, waited.stdout.trim()]).toEqual([0, 'Session ended reached starting.'])
+  expect(read.map(({ id, process: running }) => [id, running.status])).toEqual([['ended', 'starting']])
+})
+
 test('cmod sessions update --release keeps a policy in cmod serve across its restart and writes nothing into the transcript, list shows it merged over the global one, and null drops it', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
