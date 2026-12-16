@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.1.2] - 2026-12-16
+
+### Fixed
+
+- Markdown a mod draws through another mod's styles, such as a command's reply in its toast, no longer shows as typed, with `- [x]` and `<mark>` raw, for the first frame. It stays empty until the style answers and then draws styled, and it shows as Claude Code draws markdown only when the style failed to draw it.
+
 ## [21.1.1] - 2026-12-16
 
 ### Fixed
