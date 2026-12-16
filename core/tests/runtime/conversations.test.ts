@@ -3227,6 +3227,45 @@ test("the cmod plugin registers a session with its agent type, one /clear starts
   ])
 })
 
+test('a cmod plugin that loads into a running session registers it with the agent type the session runs as, and a session cmod started as a fork registers as forked from its source', async () => {
+  const registrations = async (env: Readonly<Record<string, string>>) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({ '/test/transcripts/test-session.jsonl': '' })
+    fake.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'jarvis' }) as never
+    fake.fakes.settings.read = async () => ({ env }) as never
+    const fetched = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
+    const bodies: string[] = []
+    fake.fakes.http.fetch = async (url, init) => {
+      bodies.push(String(init?.body ?? ''))
+      return fetched(url, init)
+    }
+    fake.fakes.process.spawn = () => printed('[]')
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/a', report: () => {}, clear: () => {} })
+    await fake.settle()
+    const registered = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly session?: string; readonly forkedFrom?: string; readonly agentType?: string } }[]
+    return [...new Set(registered.filter((message) => message.method === '$/registerSession').map(({ params }) => JSON.stringify([params?.session, params?.forkedFrom ?? null, params?.agentType ?? null])))].map((each) => JSON.parse(each) as unknown)
+  }
+
+  expect(await registrations({})).toEqual([['test-session', null, 'jarvis']])
+  expect(await registrations({ CMOD_TASK: JSON.stringify({ session: '', title: 'Fork', forkedFrom: 'origin', openedBy: '', openedAt: '' }) })).toEqual([['test-session', 'origin', 'jarvis']])
+})
+
+test('a rename runs /rename in the session, so Claude Code shows the new title, once a running turn ends', async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  await code.fire('turn.start', { text: 'Port the parser', turnId: 'turn-1' } as never)
+
+  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'rename', input: 'Ship the release' }, caller: 'cmod' } as never)
+  const duringTurn = tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])
+  await code.fire('Stop', { stop_hook_active: false, last_assistant_message: 'Ported it.' } as never)
+  await tested.settle()
+
+  expect(duringTurn).toEqual([])
+  expect(tested.calls.filter((call) => call.call === 'command.run').map((call) => call.args[0])).toEqual([{ command: 'rename', args: 'Ship the release' }])
+})
+
 test("the cmod plugin reads its folder's Git remote and checkout top level in the background, sends both in its status, and reads each folder once", async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
   const router = createRouter()

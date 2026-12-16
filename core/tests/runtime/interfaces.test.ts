@@ -1324,6 +1324,109 @@ test('a session start refuses asAgent with no parent, as no agent is there to jo
   serve.close()
 })
 
+function singleInstanceServed(computer: Computer = noSessions, served = servedComputer({}, {}, { computer: { ...computer, session: computer.session === noSessions.session ? (session) => sessionNamed(session, true) : computer.session, agentType: async (name) => (name === 'jarvis' ? { name: 'jarvis', 'single-instance': true } : null) } })) {
+  const ended: string[] = []
+  const waits: { readonly caller: string; readonly resolve: () => void }[] = []
+  const plugin = async (session: string, pid: number, lineage: Readonly<Record<string, string>> = {}) => {
+    const client = connectRpc({
+      call: addressCall(served.fetch, 'unix:/store/serve.sock'),
+      handle: async (method, params) => {
+        if (method === '$/act' && isObject(params) && params['action'] === 'end') {
+          ended.push(`${session} by ${String(params['caller'])}`)
+          for (const wait of waits) if (wait.caller === params['caller']) wait.resolve()
+        }
+        return null
+      },
+      clock: retriesAtOnce,
+    })
+    await client.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', agentType: 'jarvis', pid, ...lineage })
+    return client
+  }
+  const endedBy = (caller: string) => new Promise<void>((resolve) => waits.push({ caller, resolve }))
+  const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
+  return { served, plugin, ended, endedBy, app, read }
+}
+
+test("a session started asAgent beside a single-instance agent's instance, as that agent type, ends no session, and the next start of the type ends only the instance", async () => {
+  const { served, plugin, ended, endedBy, app } = singleInstanceServed({ ...noSessions, start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) })
+  await plugin('first', 1)
+  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'first', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await plugin('branch', 2)
+  const moved = endedBy('second')
+  await plugin('second', 3)
+  await moved
+
+  expect(ended).toEqual(['first by second'])
+  await app.close()
+  served.serve.close()
+})
+
+test("a fork of a single-instance agent stays its own agent when it registers again after a resume, and ends no session of the agent it came from", async () => {
+  const { served, plugin, ended, endedBy, app, read } = singleInstanceServed()
+  await plugin('first', 1)
+  await plugin('fork', 2, { forkedFrom: 'first' })
+  await plugin('fork', 3)
+  const moved = endedBy('second')
+  await plugin('second', 4)
+  await moved
+
+  expect(ended).toEqual(['first by second'])
+  expect((await read('fork')).agent).not.toBe(agentIdOfName('jarvis'))
+  await app.close()
+  served.serve.close()
+})
+
+test('a session renamed while it runs takes the new title in its Claude Code too, through the cmod plugin that holds it', async () => {
+  const served = servedComputer({}, {}, { computer: { ...noSessions, session: (session) => sessionNamed(session, true), choose: async () => null } })
+  const held = heldBy(served.fetch, 's1')
+  await held.hold(true)
+  const app = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'update'), ['s1', { title: 'Ship the release' }])
+
+  expect(held.acted).toEqual([['rename', 'Ship the release']])
+  await app.close()
+  await held.plugin.close()
+  served.serve.close()
+})
+
+test("a session that replaces a task, as after /clear, stays that task under the task's title", async () => {
+  const served = servedComputer({}, {}, { computer: { ...noSessions, starter: async (pid: number) => (pid === 4242 ? SessionId.parse('planner') : undefined) } })
+  await served.computer.keepTask({ child: SessionId.parse('before'), parent: SessionId.parse('planner'), title: 'Release', openedAt: '2026-12-16T18:00:00.000Z' })
+  const plugin = connectRpc({ call: addressCall(served.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await plugin.request('$/registerSession', { session: 'after', project: '/work/app', cwd: '/work/app', pid: 4242, replaces: 'before' })
+  await plugin.request('$/status', { session: 'after', status: 'idle' })
+
+  expect((await served.computer.tasks({ child: SessionId.parse('after') })).map((task) => task.title)).toEqual(['Release'])
+  await plugin.close()
+  served.serve.close()
+})
+
+test("an agent whose instance runs on another device answers there: its id reads that device's session, and an action on it reaches that session, never the copy that ended here", async () => {
+  const instance = { ...sessionNamed('there', true), device: devboxDevice }
+  const types = async (name: string) => (name === 'jarvis' ? { name: 'jarvis', 'single-instance': true } : null)
+  const devices = linkedDevices({ ...noSessions, sessions: () => [instance], session: (id) => (id === 'there' ? instance : undefined), agentType: types }, { ...noSessions, session: (id) => (id === 'here' ? sessionNamed('here', false) : undefined), agentType: types })
+  devices.devbox.computer.nameAgent(SessionId.parse('there'), 'jarvis')
+  devices.mac.computer.nameAgent(SessionId.parse('here'), 'jarvis')
+  const held = heldBy(devices.devbox.fetch, 'there')
+  await held.hold(true)
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const agent = agentIdOfName('jarvis')
+
+  const read = await app.request<SessionData>(methodName(sessionsInterface, 'session'), [agent])
+  await app.request(methodName(sessionsInterface, 'compact'), [agent, {}])
+
+  expect([read.id, read.device?.id]).toEqual([SessionId.parse('there'), devboxDevice.id])
+  expect(held.acted).toEqual([['compact', {}]])
+  await app.close()
+  await held.plugin.close()
+  await devices.close()
+})
+
 test('a fork is a new agent, and two sessions started apart are two agents', async () => {
   const { serve, plugin, read } = await agentsServed()
   await plugin('s1')
@@ -4759,6 +4862,27 @@ const forkedStarts = () => {
   }
   return { started, start }
 }
+
+test("a fork runs as its source's agent type, here and on another device, unless the start names another", async () => {
+  const { started, start } = forkedStarts()
+  const origin = { ...sessionNamed('origin', false), agentType: 'jarvis' }
+  const devices = linkedDevices({ ...noSessions, start }, { ...noSessions, start, session: (id: string) => (id === 'origin' ? origin : undefined), read: (id: string, part: string) => (id === 'origin' && part === 'messages' ? forkedMessages : []) })
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Here', prompt: 'Go on.', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'There', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' } }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Named', prompt: 'Go on.', fork: { source: 'origin' }, agentType: 'cto' }])
+
+  expect(started.map((task) => [(task as { readonly title: string }).title, (task as { readonly agentType?: string }).agentType])).toEqual([
+    ['Here', 'jarvis'],
+    ['There', 'jarvis'],
+    ['Named', 'cto'],
+  ])
+  await app.close()
+  await devices.close()
+})
 
 test("a fork onto another device starts a fresh session there whose first prompt carries the source's prompts and replies as T3 Code's handoff writes them", async () => {
   const { started, start } = forkedStarts()

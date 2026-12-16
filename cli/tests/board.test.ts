@@ -264,6 +264,15 @@ test("a post by an agent's branch wakes no session of that agent, as a post by t
   ])
 })
 
+test("a post by an agent's branch is authored by the agent's instance, as every write of the branch is", async () => {
+  const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
+  const { board } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session), actingAs: (session) => (session === branch ? worker : session) } })
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  const reply = await board.reply(branch, root.id, 'looked at it in a branch')
+
+  expect([reply.author.handle, reply.author.name]).toEqual([worker.slice(0, 8), 'Fix the login bug'])
+})
+
 test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
   const home = await temporaryHome()
   const id = '7e57ab1e-0000-4000-8000-000000000003'
