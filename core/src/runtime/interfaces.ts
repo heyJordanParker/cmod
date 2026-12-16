@@ -1,5 +1,5 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, updateOf, type ChosenSettings } from '../records.js'
-import { agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
+import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
 import type { JsonValue } from 'claude-code'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
@@ -704,6 +704,7 @@ export type SessionRouting = {
   changed(change: SessionsChange): void
   askSession(name: string, event: string, payload: unknown, session: SessionId, after: Claude['clock']['after']): Promise<unknown[]>
   resolvedSession(id: SessionId): SessionId
+  actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
   changeWork(): { readonly calls: number; readonly ms: number }
   callWork(): readonly { readonly key: string; readonly count: number }[]
@@ -919,11 +920,32 @@ export function routeSessions({
     return instance
   }
 
+  type RunningElsewhere = { readonly session: SessionData; readonly ask: (method: string, args: readonly unknown[]) => Promise<unknown> }
+  const runningElsewhere = async (agent: string, unasked: (provider: ProviderIdentity, error: unknown) => void): Promise<readonly RunningElsewhere[]> => {
+    const here = (await device()).id
+    const found: RunningElsewhere[] = []
+    for (const provider of await providers.list(sessionsInterface)) {
+      if (provider.device?.id === undefined || provider.device.id === here) continue
+      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...provider })
+      const listed = await ask('sessions', [{ everyProject: true, running: true }]).catch((error: unknown) => (unasked(provider, error), []))
+      for (const other of Array.isArray(listed) ? (listed as readonly SessionData[]) : []) if (other.agent === agent && other.isRunning) found.push({ session: other, ask })
+    }
+    return found
+  }
+
+  const agentElsewhere = async (asked: SessionId): Promise<RunningElsewhere | undefined> => {
+    if (computer.agentSessions(asked).some((each) => registrationOf(each) !== undefined)) return undefined
+    const [found] = await runningElsewhere(asked, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether agent ${asked} runs there, so it reaches the agent on this computer: ${messageOf(error)}`)))
+    return found
+  }
+
   const moved = new Set<string>()
   const moveSingleInstance = async (session: SessionId, agentType: string, cwd: string, pid: number | undefined) => {
+    if (computer.isBranch(session)) return
     const definition = await computer.agentType(agentType, cwd)
     if (definition?.['single-instance'] !== true) return
     const agent = computer.nameAgent(session, agentType)
+    if (agent !== agentIdOfName(agentType)) return
     const started = `${session} ${pid ?? ''}`
     if (moved.has(started)) return
     moved.add(started)
@@ -931,15 +953,13 @@ export function routeSessions({
     const input = { message: `${agentType} moved to ${here.name}:${cwd}` }
     const context = { caller: session }
     for (const other of computer.agentSessions(agent)) if (other !== session && registrationOf(other) !== undefined) await call(other, 'end', input, context).catch(report)
-    for (const provider of await providers.list(sessionsInterface)) {
-      if (provider.device?.id === undefined || provider.device.id === here.id) continue
-      const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...provider })
-      const listed = await ask('sessions', [{ everyProject: true, running: true }]).catch((error: unknown) => (report(new Error(`cmod could not ask ${nameOf(provider)} whether ${agentType} runs there, so a copy there keeps running: ${messageOf(error)}`)), []))
-      for (const other of Array.isArray(listed) ? (listed as readonly SessionData[]) : []) if (other.agent === agent && other.isRunning) await ask('end', [other.id, input, context]).catch(report)
-    }
+    const elsewhere = await runningElsewhere(agent, (provider, error) => report(new Error(`cmod could not ask ${nameOf(provider)} whether ${agentType} runs there, so a copy there keeps running: ${messageOf(error)}`)))
+    for (const other of elsewhere) await other.ask('end', [other.session.id, input, context]).catch(report)
   }
 
   const call = async (asked: SessionId, action: string, input: unknown, context: SessionContext = {}): Promise<unknown> => {
+    const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
+    if (elsewhere !== undefined) return elsewhere.ask(action, [elsewhere.session.id, input, context])
     const session = resolvedSession(asked)
     if (!(sessionActions as readonly string[]).includes(action)) throw new RpcError(rpcCodes.methodNotFound, `A session takes no ${action}.`)
     if (action === 'visit') {
@@ -1002,6 +1022,7 @@ export function routeSessions({
       changed({ session, part: 'release' })
     }
     const told = Object.keys(chosen).length > 0 ? await computer.choose(session, chosen, context, registeredSession) : null
+    if (chosen.title !== undefined && registrationOf(session) !== undefined) await acted(session, 'rename', chosen.title, context).catch((error: unknown) => (error instanceof RpcError && error.code === rpcCodes.methodNotFound ? null : Promise.reject(error)))
     if (Object.keys(rest).length === 0) return told
     const acting = await acted(session, 'update', rest, context)
     return told ?? acting
@@ -1046,11 +1067,12 @@ export function routeSessions({
     return started
   }
 
-  const adoptStarted = async (session: SessionId, pid: number) => {
-    if ((await computer.tasks({ child: session })).length > 0) return
+  const adoptStarted = async (session: SessionId, pid: number, replaces: SessionId | undefined) => {
+    if (computer.isBranch(session) || (await computer.tasks({ child: session })).length > 0) return
     const parent = await computer.starter(pid)
     if (parent === undefined || parent === session) return
-    await computer.keepTask({ child: session, parent, title: '', openedAt: new Date(now()).toISOString() })
+    const [replaced] = replaces === undefined ? [] : await computer.tasks({ child: replaces })
+    await computer.keepTask({ child: session, parent, title: replaced?.title ?? '', openedAt: new Date(now()).toISOString() })
     changed({ session: parent, part: 'tasks' })
   }
 
@@ -1333,12 +1355,14 @@ export function routeSessions({
     throw new RpcError(rpcCodes.notHeld, `No device holds session ${source}, so its fork starts nowhere. cmod sessions list names each session's device.`)
   }
 
+  const typedAs = (held: HeldSource) => (held.data.agentType === undefined ? {} : { agentType: held.data.agentType })
+
   const forkedStart = async (task: Record<string, unknown>, held: HeldSource): Promise<Record<string, unknown>> => {
     const { fork, ...rest } = task
     if (!isObject(fork) || typeof task['prompt'] !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a prompt with a fork, because the fork's first prompt carries the conversation.`)
     const source = SessionId.parse(fork['source'])
     const spoken = spokenIn((await held.messages()) as Message[], typeof fork['at'] === 'string' ? fork['at'] : undefined)
-    return { ...(held.data.model === '' ? {} : { model: held.data.model }), harness: held.data.harness, cwd: held.data.cwd, ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
+    return { ...(held.data.model === '' ? {} : { model: held.data.model }), harness: held.data.harness, cwd: held.data.cwd, ...typedAs(held), ...rest, prompt: historyPrompt({ source, spoken, prompt: task['prompt'] }), forkedFrom: source }
   }
 
   const begin = async (task: unknown): Promise<SessionData> => {
@@ -1355,13 +1379,15 @@ export function routeSessions({
     const held = isObject(fork) ? await sourceOf(SessionId.parse(fork['source'])) : undefined
     const copiesOn = (target: string) => held === undefined || (held.data.device?.id ?? mine.id) === target
     if (named === undefined || named === mine.name || named === mine.id) {
-      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
-      const given = { ...sent, ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
+      const sent = held === undefined ? here : copiesOn(mine.id) ? { ...typedAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
+      const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
+      if (branch !== undefined && parent !== undefined) computer.joinBranch(branch, parent)
+      const given = { ...sent, ...(branch === undefined ? {} : { id: branch }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
-      if (parent !== undefined && asAgent) computer.joinBranch(session, parent)
-      else if (parent !== undefined) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
+      if (branch !== undefined && branch !== session) throw new Error(`${given.harness ?? claudeCodeHarness} started the asAgent session as ${session}, not the id ${branch} cmod gave it.`)
+      if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
       changed({ session, part: 'running' })
       const cwd = given.cwd ?? ''
       const forkedFrom = given.forkedFrom ?? given.fork?.source
@@ -1378,7 +1404,7 @@ export function routeSessions({
     }
     for (const runner of runners) {
       try {
-        const sent = held === undefined || copiesOn(String(runner.device?.id)) ? here : await forkedStart(here, held)
+        const sent = held === undefined ? here : copiesOn(String(runner.device?.id)) ? { ...typedAs(held), ...here } : await forkedStart(here, held)
         return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [parent === undefined ? sent : { ...sent, parentDevice: mine.id }], ...runner })) as SessionData, runner)
       } catch (error) {
         if (!isNotHeld(error)) throw error
@@ -1790,8 +1816,10 @@ export function routeSessions({
     }
   }
 
+  const actingAs = (session: SessionId): SessionId => (computer.isBranch(session) ? resolvedSession(SessionId.parse(computer.agentOf(session))) : session)
+
   const asItsAgent = async (mail: SentMail & { readonly from: SessionId }): Promise<SentMail> => {
-    const instance = resolvedSession(SessionId.parse(computer.agentOf(mail.from)))
+    const instance = actingAs(mail.from)
     const title = (await computer.session(instance, registeredSession, toldAt()))?.title
     return { ...mail, from: instance, sender: mail.sender ?? mail.from, ...(title === undefined ? {} : { fromTitle: title }) }
   }
@@ -1897,6 +1925,8 @@ export function routeSessions({
   const implementation: Implementation = {
     sessions: listSessions,
     session: async (asked: SessionId) => {
+      const elsewhere = agentIdPattern.test(asked) ? await agentElsewhere(asked) : undefined
+      if (elsewhere !== undefined) return elsewhere.session
       const session = resolvedSession(asked)
       const found = await computer.session(session, registeredSession, toldAt())
       if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -2125,7 +2155,7 @@ export function routeSessions({
         tellShown(session)
         void deliver(session).catch(report)
         void (async () => {
-          if (pid !== undefined) await adoptStarted(session, pid)
+          if (pid !== undefined) await adoptStarted(session, pid, replaces)
           if (isHeadless !== true) await computer.keepSession(session, new Date(now()).toISOString())
           await computer.moveSession(session, { pausedWith: null })
           await computer.pauseTask(session, null)
@@ -2251,6 +2281,7 @@ export function routeSessions({
     call: (session, action, input, context) => call(session, action, input, context) as never,
     changed,
     resolvedSession,
+    actingAs,
     agentOf: (id) => (agentIdPattern.test(id) ? id : computer.agentOf(id)),
     askSession: (name, event, payload, session, timers) =>
       askListeners(

@@ -14,7 +14,7 @@ import { resolve } from '../vendor.js'
 import { ifMissing } from '../utils/paths.js'
 import { callSummary, messageOf, questionOf, replyPreview } from '../utils/text.js'
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
-import type { Claude } from './claude.js'
+import { heldInput, type Claude } from './claude.js'
 import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
@@ -54,6 +54,7 @@ const permissionPrompt = 'permission prompt'
 const carryOn = 'The conversation was compacted. Carry on with the work from before the compaction.'
 
 const devCommands = { reloadPlugins: 'reload-plugins', reloadSkills: 'reload-skills', restart: 'restart' } as const
+const renameCommand = 'rename'
 
 type DevCommand = (typeof devCommands)[keyof typeof devCommands]
 
@@ -641,7 +642,9 @@ export function serveConversations({
     const id = session
     const pid = await processId()
     const isHeadless = !(await claude.session.isInteractive())
-    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    const { forkedFrom } = startedMetadata((await claude.settings.read())['env'], isHeadless)
+    const forked = lineage.replaces === undefined && lineage.forkedFrom === undefined && forkedFrom !== undefined && forkedFrom !== id ? { forkedFrom } : {}
+    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
     readRepository(await claude.session.cwd())
   }
@@ -1164,8 +1167,9 @@ export function serveConversations({
   void (async () => {
     const id = await claude.session.id()
     if (id === '') return
-    const isRunning = await claude.fs.exists((await claude.session.info()).transcriptPath)
-    if (session === '' && isRunning) start(SessionId.parse(id), 'resume', undefined)
+    const info = await claude.session.info()
+    const isRunning = await claude.fs.exists(info.transcriptPath)
+    if (session === '' && isRunning) start(SessionId.parse(id), 'resume', info.agentType)
   })().catch((error: unknown) => claude.ui.warn('serve:register', `cmod: other sessions reach this one after its next prompt: ${messageOf(error)}`))
   router.add('classic.SessionEnd', async (e, next) => {
     if (subscribed.size > 0 || watched.size > 0 || served.listened().length > 0) await saveListeners(true).catch((error: unknown) => report('follow', 'Left its listeners registered', error))
@@ -1270,6 +1274,16 @@ export function serveConversations({
       const { keep } = (isObject(input) ? input : {}) as { readonly keep?: string }
       compactsAfterTurn = typeof keep === 'string' && keep.trim() !== '' ? { keep } : {}
       if (!engineTurns.has('')) claude.clock.after(0, () => void compactNow())
+      return null
+    }
+    if (action === 'rename') {
+      if (typeof input !== 'string' || input.trim() === '') throw new Error('rename takes the new title as text.')
+      if (engineTurns.has('')) settingsAfterTurn.set(renameCommand, input)
+      else
+        await claude.command.run({ command: renameCommand, args: input }).catch((error: unknown) => {
+          if (!messageOf(error).endsWith(heldInput)) throw error
+          settingsAfterTurn.set(renameCommand, input)
+        })
       return null
     }
     if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') {

@@ -1299,7 +1299,7 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
   await register('parent')
-  await app.request(methodName(sessionsInterface, 'start'), [{ parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
   await register('branch')
   await register('other')
   await app.request(methodName(sessionsInterface, 'send'), ['other', { type: 'prompt', text: 'Done.', from: { session: 'branch', title: 'Answer the mail' } }])
@@ -3080,7 +3080,7 @@ test("cmod serve keeps a session's release policy itself, and hands the session'
   serve.close()
 })
 
-test("cmod serve writes a held session's title, model, and effort itself and answers what it said, so a session whose Claude Code takes no command until the person types renames at once, and its cmod plugin hears only the color", async () => {
+test("cmod serve writes a held session's title, model, and effort itself and answers what it said, so a session whose Claude Code takes no command until the person types renames at once, and its cmod plugin renames its Claude Code and changes the color", async () => {
   const chosen: unknown[] = []
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, choose: async (session, settings) => (chosen.push([session, settings]), { note: 'It takes model sonnet the next time cmod resumes it.' }) } })
   const worker = heldBy(fetch, 'worker')
@@ -3091,7 +3091,10 @@ test("cmod serve writes a held session's title, model, and effort itself and ans
 
   expect(answer).toEqual({ note: 'It takes model sonnet the next time cmod resumes it.' })
   expect(chosen).toEqual([['worker', { title: 'design', model: 'sonnet', effort: 'medium' }]])
-  expect(worker.acted).toEqual([['update', { color: 'blue' }]])
+  expect(worker.acted).toEqual([
+    ['rename', 'design'],
+    ['update', { color: 'blue' }],
+  ])
   await app.close()
   await worker.plugin.close()
   serve.close()

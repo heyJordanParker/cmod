@@ -333,6 +333,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       titleOf,
       folderOf: async (session) => newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd,
       agentOf: (session) => routing.agentOf(SessionId.parse(session)),
+      actingAs: (session) => (SessionId.is(session) ? routing.actingAs(session) : session),
       wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from: { session: SessionId.parse(from.session), title: from.title } }) }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
@@ -1338,10 +1339,10 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     db.transaction(() => {
       const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
       if (known !== null) return known.agent
-      const source = forkedFrom === undefined ? null : db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(forkedFrom)
+      const source = forkedFrom === undefined ? null : agentOf(forkedFrom)
       const agent = mintAgentId()
       const at = new Date().toISOString()
-      db.query('insert into agents (id, createdAt, forkedFrom) values (?, ?, ?)').run(agent, at, source?.agent ?? null)
+      db.query('insert into agents (id, createdAt, forkedFrom) values (?, ?, ?)').run(agent, at, source)
       db.query('insert into agent_sessions (session, agent, at) values (?, ?, ?)').run(session, agent, at)
       return agent
     })()
@@ -1356,8 +1357,8 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       const agent = agentIdOfName(name)
       const at = new Date().toISOString()
       db.query('insert into agents (id, createdAt) values (?, ?) on conflict (id) do nothing').run(agent, at)
-      db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3 where agent != ?2').run(session, agent, at)
-      return agent
+      db.query('insert into agent_sessions (session, agent, at) values (?1, ?2, ?3) on conflict (session) do update set agent = ?2, at = ?3 where agent != ?2 and isBranch = 0 and agent not in (select id from agents where forkedFrom is not null)').run(session, agent, at)
+      return agentOf(session)
     })()
   const joinBranch = (session: SessionId, parent: SessionId): string =>
     db.transaction(() => {

@@ -23,6 +23,7 @@ export type BoardSessions = {
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
   readonly agentOf?: (session: string) => string
+  readonly actingAs?: (session: string) => string
 }
 
 export type BoardOptions = {
@@ -515,9 +516,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const implementation: Implementation = Object.fromEntries(
     Object.entries(methods).map(([name, method]) => [
       name,
-      async (...args: unknown[]) => {
+      async (as: unknown, ...rest: unknown[]) => {
         await opened
-        return method(...args)
+        return method(name !== 'local' && typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...rest)
       },
     ]),
   )

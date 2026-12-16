@@ -3232,8 +3232,8 @@ test('a cmod plugin that loads into a running session registers it with the agen
     const fake = fakeClaude({ name: 'cmod', root: '/work/a' })
     const router = createRouter()
     fake.fakes.fs = fakeFiles({ '/test/transcripts/test-session.jsonl': '' })
-    fake.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'jarvis' }) as never
-    fake.fakes.settings.read = async () => ({ env }) as never
+    fake.fakes.session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'jarvis' })
+    fake.fakes.settings.read = async () => ({ env })
     const fetched = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? null : []) }), { device: async () => testDevice }).fetch
     const bodies: string[] = []
     fake.fakes.http.fetch = async (url, init) => {

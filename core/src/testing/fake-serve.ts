@@ -64,10 +64,12 @@ export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queu
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
   const agentSessions: { readonly session: SessionId; agent: string; isBranch?: true }[] = []
-  const agentOf = (session: SessionId): string => {
+  const forks = new Set<string>()
+  const agentOf = (session: SessionId, forkedFrom?: SessionId): string => {
     const known = agentSessions.find((each) => each.session === session)
     if (known !== undefined) return known.agent
     const agent = mintAgentId()
+    if (forkedFrom !== undefined) forks.add(agent)
     agentSessions.unshift({ session, agent })
     return agent
   }
@@ -111,7 +113,8 @@ export function memoryMail(): Mailbox {
     nameAgent: (session, name) => {
       const agent = agentIdOfName(name)
       const index = agentSessions.findIndex((each) => each.session === session)
-      if (index !== -1 && agentSessions[index]?.agent === agent) return agent
+      const known = agentSessions[index]
+      if (known !== undefined && (known.agent === agent || known.isBranch === true || forks.has(known.agent))) return known.agent
       if (index !== -1) agentSessions.splice(index, 1)
       agentSessions.unshift({ session, agent })
       return agent
