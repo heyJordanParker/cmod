@@ -1174,7 +1174,11 @@ export function routeSessions({
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
-  const viewOf = async (data: SessionData): Promise<SessionData> => withTask(restoreOf(withStatus({ ...data, agent: computer.agentOf(data.id, data.forkedFrom) }, registrationOf(data.id), await waitingParents(data.id)), await keptRows(data.id)))
+  const withAgent = (data: SessionData, own: DeviceId): SessionData => (data.device !== undefined && data.device.id !== own ? data : { ...data, agent: computer.agentOf(data.id, data.forkedFrom) })
+  const viewOf = async (data: SessionData): Promise<SessionData> => {
+    const [own, parents, rows] = await Promise.all([device(), waitingParents(data.id), keptRows(data.id)])
+    return withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id), parents), rows))
+  }
 
   const acknowledge = async (child: SessionId, reader: string) => {
     const [task] = await computer.tasks({ child })
@@ -1850,7 +1854,8 @@ export function routeSessions({
     const listed = await computer.sessions(scope, registeredSession, toldAt())
     const parents = await waitingParents()
     const rows = await keptRows()
-    const views = listed.map((each) => withTask(restoreOf(withStatus(each, registrationOf(each.id), parents), rows)))
+    const own = (await device()).id
+    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows)))
     return held.size === 0 ? views : Promise.all(views)
   }
 

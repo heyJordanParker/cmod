@@ -1657,7 +1657,7 @@ test("the sessions service asks cmod serve with each request's options, and the 
   await tested.start()
   await tested.settle()
 
-  expect(await askCmod(tested, 'demo', 'cmod:sessions', { since: '2026-10-09T00:00:00.000Z', everyProject: true, running: true })).toEqual({ value: [session] })
+  expect(await askCmod(tested, 'demo', 'cmod:sessions', { since: '2026-10-09T00:00:00.000Z', everyProject: true, running: true })).toEqual({ value: [{ ...session, agent: expect.stringMatching(/^ag_[a-z2-7]{12}$/) }] })
   expect(await askCmod(tested, 'demo', 'cmod:messages', { session: 's1', task: 'a7', after: 'm9', last: 5 })).toEqual({ value: [] })
   expect(await askCmod(tested, 'demo', 'cmod:search', { text: 'deploy', before: { session: 's1', id: 'm9' } })).toEqual({ value: [] })
 
