@@ -630,6 +630,17 @@ test('cmod board tasks lists each blocked task with who it waits on and why, as 
   expect([listed.exitCode, listed.stderr, listed.stdout]).toEqual([0, '', `#${task.id}  blocked   work  ship the release · jordan: which npm scope to publish under\n`])
 })
 
+test('cmod board tasks <channel> lists that channel\'s open tasks, as its help shows', async () => {
+  const { board, store } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await board.tasksCreate(lead, 'home', 'water the plants')
+  const home = await temporaryHome()
+
+  const listed = await cmod(home, 'board', 'tasks', 'work', '--store', store, '--device', device)
+
+  expect([listed.exitCode, listed.stderr, listed.stdout]).toEqual([0, '', `#${task.id}  ready     work  ship the release\n`])
+})
+
 test("cmod board --store takes every query field of a read as --cli-input-json, and a flag overrides the same field", async () => {
   const { board, store } = await boardOn()
   await board.tasksCreate(lead, 'work', 'migrate the schema')
