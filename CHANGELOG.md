@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.7.1] - 2026-12-16
+
+### Fixed
+
+- A session list carries each session's agent id, as a lookup of one session does, for every session of this computer. A session another device runs keeps the agent id that device gives it.
+
 ## [21.7.0] - 2026-12-16
 
 ### Added
