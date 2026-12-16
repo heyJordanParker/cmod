@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.0.3";
+var coreVersion = "21.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5295,12 +5295,29 @@ function mailLineOf(text) {
   if (id === undefined)
     return;
   const body = text.slice(text.indexOf(">") + 1).replace(new RegExp(`</${mailTag}>\\s*$`), "");
+  const posted = boardPostOf(body);
+  const subject = subjectOf(posted?.text ?? body);
+  const title = attribute("title");
+  const sender = posted !== undefined ? ` from ${posted.sender} in #${posted.channel}` : from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
+  return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
+}
+function subjectOf(body) {
   const first = body.split(`
 `).find((line) => line.trim() !== "")?.replace(/^\s*(#+|[-*+>]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim() ?? "";
-  const subject = first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
-  const title = attribute("title");
-  const sender = from === undefined ? "" : ` from ${title === undefined ? from.slice(0, 8) : `${title} (${from.slice(0, 8)})`}`;
-  return `Message ${id}${sender}${subject === "" ? "" : `: ${subject}`}`;
+  return first.length > mailSubjectMax ? `${first.slice(0, mailSubjectMax - 1)}…` : first;
+}
+function boardPostOf(body) {
+  const event = /^\s*<board-event>([\s\S]*)<\/board-event>\s*$/.exec(body)?.[1];
+  if (event === undefined)
+    return;
+  const parsed = JSON.parse(event);
+  if (!isObject(parsed) || parsed["type"] !== "message.posted" || !isObject(parsed["message"]))
+    return;
+  const { channel, text, author } = parsed["message"];
+  if (typeof channel !== "string" || typeof text !== "string" || !isObject(author) || typeof author["name"] !== "string")
+    return;
+  const handle = author["kind"] === "agent" && typeof author["handle"] === "string" ? ` (${author["handle"]})` : "";
+  return { sender: `${author["name"]}${handle}`, channel, text };
 }
 var mailSubjectMax = 120;
 function providerPeer(serve, identity) {
@@ -9514,7 +9531,7 @@ ${description ?? ""}`.includes(sentence));
     get shown() {
       return [...entries.values()].map(({ type, message, options }) => ({ type, message, ...typeof options.description === "string" ? { description: options.description } : {} }));
     },
-    draw(drawn, table, band, drawnIn) {
+    draw(drawn, table, band, drawnIn, markdown) {
       bandId = drawnIn;
       isHeld = band.hasSurvey === true;
       if (isHeld || entries.size === 0)
@@ -9533,7 +9550,7 @@ ${description ?? ""}`.includes(sentence));
           changed();
         }
       });
-      return drawWith(table, () => Box({ flexDirection: "column", children: [drawn, ...hidden > 0 ? [more] : [], ...all.slice(hidden).map((entry) => row(entry, band.bodyColumns))] }));
+      return drawWith(table, () => Box({ flexDirection: "column", children: [drawn, ...hidden > 0 ? [more] : [], ...all.slice(hidden).map((entry) => row(entry, band.bodyColumns))] }), markdown);
     }
   };
 }
@@ -10757,6 +10774,7 @@ function createLifecycle(definition, permissionRoutes = () => {
   let raise;
   let settingsLoaded;
   let told;
+  let markdownIn;
   let failure;
   let pluginOptions = options;
   let drawCount = 0;
@@ -10963,6 +10981,7 @@ function createLifecycle(definition, permissionRoutes = () => {
     raise = active.raise;
     settingsLoaded = active.settingsLoaded;
     told = active.area.told;
+    markdownIn = active.area.markdownIn;
     router = activeRouter;
     phase = "active";
     stopWatchingRecord();
@@ -11280,7 +11299,8 @@ ${String(asked.input.session)}`, asked);
     const render = e;
     if (event !== "ui.render" || render.component !== "AbovePrompt" || runtime === undefined)
       return answer;
-    return runtime.toaster.draw(await answer, runtime.claude.ui.resolve(render), render.props, render.requestId);
+    const table = runtime.claude.ui.resolve(render);
+    return runtime.toaster.draw(await answer, table, render.props, render.requestId, markdownIn?.(table, styledAt(render, render.props.bodyColumns)));
   };
   return {
     get phase() {
@@ -11871,6 +11891,7 @@ async function createMod(definition, runtime) {
     report,
     hasPermissionCheck: () => runtime.permissionRoutes() !== undefined,
     answerInput: area.answerInput,
+    markdownIn: area.markdownIn,
     spawnCmod: (args, env) => spawnCmod(claude, args, session, env),
     isInstalledCopy: runtime.isInstalledCopy,
     watches,
@@ -12437,7 +12458,10 @@ async function hashOf(text) {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(new TextEncoder().encode(text))));
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast }) {
+function repliesIn(row) {
+  return row.split(": ").map((_part, index, parts) => parts.slice(index).join(": "));
+}
+function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn }) {
   const held = new Map;
   const toastId = `command:${command}`;
   let isTurnRunning = false;
@@ -12449,11 +12473,20 @@ function serveCommandReplies({ claude, router, name, command, registered, isImme
     toast.dismiss(toastId);
   };
   const storeKey = async () => sessionKeyOf(name, "commandReplies", await claude.session.id());
-  const kept = async (text) => {
-    if (held.has(text))
-      return held.get(text);
+  const kept = async (row) => {
+    const replies = repliesIn(row);
+    const reply = replies.find((each) => held.has(each));
+    if (reply !== undefined)
+      return held.get(reply);
     const stored = await claude.store.get(await storeKey());
-    return isObject(stored) ? stored[await hashOf(text)] : undefined;
+    if (!isObject(stored))
+      return;
+    for (const each of replies) {
+      const data = stored[await hashOf(each)];
+      if (data !== undefined)
+        return data;
+    }
+    return;
   };
   router.add("classic.UserPromptSubmit", async (e, next) => {
     isTurnRunning = true;
@@ -12467,14 +12500,15 @@ function serveCommandReplies({ claude, router, name, command, registered, isImme
   router.add("ui.render", async (e, next) => {
     if (e.component !== "CommandOutput" || e.props.command !== registered())
       return next(e);
-    if (e.props.text === toasted)
+    if (toasted !== undefined && repliesIn(e.props.text).includes(toasted))
       dismiss();
     const data = await kept(e.props.text);
     if (data === undefined)
       return next(e);
-    return drawWith(claude.ui.resolve(e), () => elementOf(data, `${name}/command:`, () => {
+    const table = claude.ui.resolve(e);
+    return drawWith(table, () => elementOf(data, `${name}/command:`, () => {
       return;
-    }));
+    }), markdownIn(table, styledAt(e)));
   });
   return {
     async answered(text, element) {
@@ -12516,7 +12550,7 @@ function slashCommand(options) {
   const { name, description, argumentHint, immediate, reply } = options;
   return (job) => {
     const { mod, announce, reserveName } = job;
-    const { claude, router, report, answerInput } = engineOf(mod);
+    const { claude, router, report, answerInput, markdownIn } = engineOf(mod);
     if (!commandName.test(name))
       throw new Error(`${mod.name}: "${name}" is not a slash command name. Use 1 to 64 letters, digits, "_", or "-", without the slash.`);
     const reserved = reserveName("slashCommand", name, `${mod.name}: the slash command /${name} is already added. Give each slashCommand its own name.`);
@@ -12527,7 +12561,7 @@ function slashCommand(options) {
       report({ id: `command:${name}`, message: `/${name} is not added`, error });
     });
     announce(`/${name}`);
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast });
+    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn });
     const answering = router.add("command.run", async (e, next) => {
       if (e.command !== registered)
         return next(e);
@@ -12592,7 +12626,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13032,7 +13066,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13090,7 +13124,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13404,7 +13438,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13477,7 +13511,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -13757,7 +13791,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -13910,7 +13944,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14035,9 +14069,9 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
-var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})))?(?:: (.*))?$/;
+var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
   const line = body.split(`
 `).find((each) => each.trim() !== "") ?? "";
@@ -14081,9 +14115,9 @@ function messageRows(mod) {
     const badge = Badge({ ...look.color === undefined ? {} : { color: look.color }, children: glyph === undefined ? name : `${glyph} ${name}` });
     return Text({ wrap: "truncate-end", children: [badge, ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
   };
-  const row = (name, snippet, isSender = true) => {
+  const row = (name, snippet, isSender = true, channel) => {
     const shown = isSender ? agentBadge(senderOf(name), name) : Text({ children: name });
-    return Text({ wrap: "truncate-end", children: [shown, ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
+    return Text({ wrap: "truncate-end", children: [shown, ...channel === undefined ? [] : [Text({ dimColor: true, children: ` in #${channel}` })], ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
   };
   mod.styles.add({
     kind: Prompt,
@@ -14092,8 +14126,11 @@ function messageRows(mod) {
         return Default({});
       const mail = origin.kind === "plugin" && origin.name === cmodPluginName ? mailLine.exec(text) : null;
       if (mail !== null) {
-        const sender = mail[2] ?? mail[3];
-        return sender === undefined ? row(`Message ${mail[1] ?? ""}`, mail[4] ?? "", false) : row(sender, mail[4] ?? "");
+        const [, id, titled, hex, person, channel, subject = ""] = mail;
+        if (person !== undefined)
+          return row(person, subject, false, channel);
+        const sender = titled ?? hex;
+        return sender === undefined ? row(`Message ${id ?? ""}`, subject, false) : row(sender, subject, true, channel);
       }
       if (origin.kind === "plugin" && origin.name !== cmodPluginName)
         return modRow(origin.name, snippetOf(text));
@@ -14104,7 +14141,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14294,7 +14331,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14643,7 +14680,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const openInBrowser = async () => {
@@ -14673,7 +14710,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15346,7 +15383,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-pMivm9/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-pbfeA4/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
