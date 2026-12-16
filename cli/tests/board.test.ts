@@ -299,6 +299,29 @@ test('a claimed task is fenced: once its lease lapses, the old claim completes n
   expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
 })
 
+test("a claim a running session holds stays its own while the session runs, through a restart of cmod serve, and lapses one lease after the session ends", async () => {
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  let isRunning = true
+  const runs = async (session: string) => session === worker && isRunning
+  const clock = fakeClock()
+  const { board } = await boardOn({ store, clock, sessions: { runs } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
+  await board.tasksClaim(worker, task.id, { lease: 60 })
+  await clock.advance(5 * 60_000)
+  const whileRunning = await board.tasksClaim(lead, task.id).then(() => 'claimed', (error: unknown) => (error as Error).message)
+  const restarted = fakeClock(clock.now())
+  const again = await boardOn({ store, clock: restarted, sessions: { runs } })
+  await restarted.advance(5 * 60_000)
+  const afterRestart = await again.board.tasksClaim(lead, task.id).then(() => 'claimed', (error: unknown) => (error as Error).message)
+  isRunning = false
+  await restarted.advance(61_000)
+
+  expect(whileRunning).toStartWith(`#${task.id} is claimed until`)
+  expect(afterRestart).toStartWith(`#${task.id} is claimed until`)
+  expect(await again.board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
+})
+
 test('completing a task makes the task that needs it ready', async () => {
   const { board } = await boardOn()
   const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
