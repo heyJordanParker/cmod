@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.0] - 2026-12-17
+
+### Added
+
+- Every session list shows one row per agent. A session that joined an agent through `sessions.start({ parent, asAgent: true })` sits inside the agent's row, named in its `branches`, as Cloudflare lists one Durable Object however many requests run in it. The row runs while any of them runs and reads their newest activity. An `asAgent` session's own data names the row that holds it as `instance`, and reading it by id still gives its own messages, title, end, and process.
+
 ## [21.14.4] - 2026-12-17
 
 ### Fixed
