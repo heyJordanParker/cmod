@@ -556,7 +556,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.12.0";
+var coreVersion = "21.13.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2385,6 +2385,19 @@ function bytesOf(hex) {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
 }
 
+// node_modules/@cmodjs/core/runtime/holds.js
+var longHoldMs = 200;
+function heldFor(ui, mod, label, run) {
+  const started = performance.now();
+  try {
+    return run();
+  } finally {
+    const held = performance.now() - started;
+    if (held > longHoldMs)
+      ui.warn(`held:${label}`, `${mod}: held the hooks worker ${Math.round(held)} ms in ${label} without yielding, which delays every mod's hooks in this session`);
+  }
+}
+
 // node_modules/@cmodjs/core/runtime/claude-code-process.js
 function processOf(data) {
   if (data.process === undefined)
@@ -3852,7 +3865,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     };
   };
   const refusalOf = (options, takes, error) => options.onFailure === "refuse" && takes.includes("refuse") ? { refuse: `${name}: ${messageOf(error)}` } : undefined;
-  const invoke = (method, options, cancel, run, takes = []) => withinTime(claude.clock, method, options, cancel, run).catch((error) => {
+  const invoke = (method, options, cancel, run, takes = []) => withinTime(claude.clock, method, options, cancel, (time) => heldFor(claude.ui, name, method, () => run(time))).catch((error) => {
     if (cancel.aborted || error instanceof PassedTimeout && !method.startsWith("before"))
       return;
     report(`session:${method}`, `The ${method} listener failed`, error);
@@ -5420,7 +5433,7 @@ function passable(method, value, path) {
     return value;
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === "" ? field : `${path}.${field}`)]));
 }
-function createProviders({ name, call, changed, after, report }) {
+function createProviders({ name, call, changed, after, report, held }) {
   const provided = new Map;
   const heard = new Map;
   let nextListener = 0;
@@ -5429,7 +5442,7 @@ function createProviders({ name, call, changed, after, report }) {
     const runs = provided.get(named)?.[method];
     if (runs === undefined)
       throw new Error(`${name} provides no ${named}.${method}.`);
-    return passable(`${named}.${method}`, await runs(...args) ?? null, "");
+    return passable(`${named}.${method}`, await held(`its ${named} provider's ${method}`, () => runs(...args)) ?? null, "");
   };
   const replyingTo = new Map;
   const replying = async (replyTo, run) => {
@@ -5443,7 +5456,7 @@ function createProviders({ name, call, changed, after, report }) {
   };
   const answer = (method, asked, caller, signal) => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async (within) => await heard.get(asked.id)?.(asked.payload, within) ?? null;
+      const run = async (within) => await held(`a listener of ${asked.id.split("#")[0] ?? ""}`, () => heard.get(asked.id)?.(asked.payload, within)) ?? null;
       if (asked.replyTo === undefined)
         return run(signal);
       replying(asked.replyTo, run);
@@ -9031,7 +9044,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         const asked = input;
         if ("row" in asked)
           return drawRow(asked).then((value) => ({ value }));
-        return Promise.resolve().then(() => ({ value: draw(asked) }));
+        const drawn = "widget" in asked ? `the ${asked.widget} widget` : ("page" in asked) ? `the ${asked.page} page` : "a markdown style";
+        return Promise.resolve().then(() => ({ value: heldFor(claude.ui, name, `drawing ${drawn}`, () => draw(asked)) }));
       }
       if (method === partMethods.press)
         return press(input, caller).then((value) => ({ value }));
@@ -11525,7 +11539,8 @@ ${String(asked.input.session)}`, asked);
       if (session_id === await claude().session.id())
         await replaySessionStart({ session_id, transcript_path, cwd, hook_event_name: "SessionStart", source: "resume" });
     }
-    const answer = router.dispatch(event, e, next, signal);
+    const dispatched = () => router.dispatch(event, e, next, signal);
+    const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, event === "cmod.call" ? `cmod.call ${call.method}` : event, dispatched);
     const render = e;
     if (event !== "ui.render" || render.component !== "AbovePrompt" || runtime === undefined)
       return answer;
@@ -11644,7 +11659,8 @@ async function createMod(definition, runtime) {
     call: (to, method, input) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to, method, input })))),
     changed: () => area.relisted(),
     after: (ms, run) => claude.clock.after(ms, run),
-    report: (error) => report({ id: "interfaces", message: "A provider listener failed", error })
+    report: (error) => report({ id: "interfaces", message: "A provider listener failed", error }),
+    held: (label, run) => heldFor(claude.ui, definition.name, label, run)
   });
   const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn });
   leavePress = area.leavePress;
@@ -12782,7 +12798,8 @@ import { basename as basename6 } from "./cmod-vendor.js";
 
 // node_modules/@cmodjs/core/jobs/context.js
 function withinDeadline(mod, deadline, subject, run) {
-  return beforeDeadline(engineOf(mod).claude.clock, deadline, subject, () => Promise.resolve().then(run));
+  const { claude } = engineOf(mod);
+  return beforeDeadline(claude.clock, deadline, subject, () => Promise.resolve().then(() => heldFor(claude.ui, mod.name, subject, run)));
 }
 
 // node_modules/@cmodjs/core/jobs/slash-command.js
@@ -12868,7 +12885,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13308,7 +13325,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13366,7 +13383,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13680,7 +13697,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13753,7 +13770,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14033,7 +14050,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14186,7 +14203,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14311,7 +14328,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14353,7 +14370,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14426,7 +14443,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14616,7 +14633,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14965,7 +14982,7 @@ function sidebar(mod, settings, history, openInBrowser) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/web.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/web.ts
 function webUi(mod, server) {
   const { claude, report } = engineOf(mod);
   const homeReadEveryMs = 2000;
@@ -15026,7 +15043,7 @@ function webUi(mod, server) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15708,7 +15725,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-XlF08C/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-xq3Nph/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
