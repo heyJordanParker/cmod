@@ -139,7 +139,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     })
     const answering = served
     const join = (named: string) => {
-      const made = createProviders({ name: named, call: async (_to, method, input) => answering.answer(method, input, named), changed: () => undefined, after: clock.after, report })
+      const made = createProviders({ held: (_label, run) => run(), name: named, call: async (_to, method, input) => answering.answer(method, input, named), changed: () => undefined, after: clock.after, report })
       mods.set(named, made)
       return made
     }
@@ -5671,7 +5671,7 @@ test("a mod's provider list and listener wait while the cmod plugin installs, an
     return null
   }
   const reported: unknown[] = []
-  const made = createProviders({ name: 'modes', call, changed: () => undefined, after: firesAtOnce, report: (error) => void reported.push(error) })
+  const made = createProviders({ held: (_label, run) => run(), name: 'modes', call, changed: () => undefined, after: firesAtOnce, report: (error) => void reported.push(error) })
 
   const [rulebook] = await made.providers('rulebook/Rules')
   const listen = rulebook?.['onChange'] as ((listener: () => void) => { readonly ready: Promise<void> }) | undefined
@@ -5679,7 +5679,7 @@ test("a mod's provider list and listener wait while the cmod plugin installs, an
 
   expect(asked).toEqual([interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.providers, interfaceMethods.listen, interfaceMethods.listen])
   expect(reported).toEqual([])
-  await expect(createProviders({ name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
+  await expect(createProviders({ held: (_label, run) => run(), name: 'modes', call: async () => Promise.reject(new Error('cmod: no such method')), changed: () => undefined, after: firesAtOnce, report: () => undefined }).providers('rulebook/Rules')).rejects.toThrow('no such method')
 })
 
 
@@ -5693,7 +5693,7 @@ test("a mod's call to a provider reaches it only after the listener the mod adde
     return null
   }
   const neverFires = () => ({ cancel: () => undefined }) as never
-  const made = createProviders({ name: 'modes', call, changed: () => undefined, after: neverFires, report: () => undefined })
+  const made = createProviders({ held: (_label, run) => run(), name: 'modes', call, changed: () => undefined, after: neverFires, report: () => undefined })
   const [rulebook] = (await made.providers('rulebook/Rules')) as unknown as readonly { readonly beforeCheck: (listener: () => undefined) => unknown; readonly check: (tool: string) => Promise<unknown> }[]
   if (rulebook === undefined) throw new Error('rulebook provides no demo/Rules')
 

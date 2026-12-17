@@ -1,4 +1,5 @@
 import { SessionId } from '../ids.js'
+import { heldFor } from './holds.js'
 import type { Args, Caught, ClassicHookInputs, EventResult, Frozen, PluginOptions, RenderElement, Timer, UiPressArgument } from 'claude-code'
 import type { Step } from '../installer.js'
 
@@ -789,7 +790,8 @@ export function createLifecycle<State extends object, Declared extends Options =
       const { session_id, transcript_path, cwd } = e as Frozen<Args<'classic.UserPromptSubmit'>>
       if (session_id === (await claude().session.id())) await replaySessionStart({ session_id, transcript_path, cwd, hook_event_name: 'SessionStart', source: 'resume' })
     }
-    const answer = router.dispatch(event, e, next, signal)
+    const dispatched = () => router.dispatch(event, e, next, signal)
+    const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, event === 'cmod.call' ? `cmod.call ${call.method}` : event, dispatched)
     const render = e as Frozen<Args<'ui.render'>>
     if (event !== 'ui.render' || render.component !== 'AbovePrompt' || runtime === undefined) return answer
     const table = runtime.claude.ui.resolve(render)
@@ -900,6 +902,7 @@ async function createMod<State extends object, Declared extends Options>(definit
     changed: () => area.relisted(),
     after: (ms, run) => claude.clock.after(ms, run),
     report: (error) => report({ id: 'interfaces', message: 'A provider listener failed', error }),
+    held: (label, run) => heldFor(claude.ui, definition.name, label, run),
   })
   const area = createUi<State>({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn })
   leavePress = area.leavePress

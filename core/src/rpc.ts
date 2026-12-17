@@ -71,7 +71,7 @@ export async function connect(): Promise<Connection> {
     return { cancel: () => clearTimeout(timer) }
   }
   const served = serveProviders({ serve: client, listeners, provider: { mod, program: process.env[programVariable] || mod, ...(developing === '' ? {} : { session: developing }) }, session: () => (developing === '' ? undefined : developing), tell: async (_caller, heard, signal) => provided.answer(interfaceMethods.heard, heard, cmodPluginName, signal), sessionCode: () => [], after, report })
-  const provided = createProviders({ name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod}'s program reaches no ${method}.`)), changed: () => undefined, after, report })
+  const provided = createProviders({ name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod}'s program reaches no ${method}.`)), changed: () => undefined, after, report, held: (_label, run) => run() })
   bind(importsOnly({ provide: (name, methods) => served.provide(name, methods), providers: (name) => provided.providers(name) as never }, `${mod}'s program`))
   await isConnected
   return { ...programConnection({ client, listeners, served, after }), views: computerViews({ mod, isService: process.env[serviceVariable] === '1', provide: (name, methods) => served.provide(name, methods) }) }

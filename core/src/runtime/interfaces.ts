@@ -3163,7 +3163,7 @@ function passable(method: string, value: unknown, path: string): unknown {
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
 }
 
-export function createProviders({ name, call, changed, after, report }: { readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
+export function createProviders({ name, call, changed, after, report, held }: { readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
   let nextListener = 0
@@ -3171,7 +3171,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
   const run = async ({ interface: named, method, args }: ProvidedCall) => {
     const runs = provided.get(named)?.[method] as ((...each: readonly unknown[]) => unknown) | undefined
     if (runs === undefined) throw new Error(`${name} provides no ${named}.${method}.`)
-    return passable(`${named}.${method}`, (await runs(...args)) ?? null, '')
+    return passable(`${named}.${method}`, (await held(`its ${named} provider's ${method}`, () => runs(...args))) ?? null, '')
   }
   const replyingTo = new Map<string, AbortController>()
   const replying = async (replyTo: string, run: (signal: AbortSignal) => Promise<unknown>) => {
@@ -3187,7 +3187,7 @@ export function createProviders({ name, call, changed, after, report }: { readon
   }
   const answer = (method: string, asked: ProvidedCall & ProvidedHeard, caller: string, signal: AbortSignal): Promise<unknown> | undefined => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async (within: AbortSignal) => (await heard.get(asked.id)?.(asked.payload as never, within)) ?? null
+      const run = async (within: AbortSignal) => (await held(`a listener of ${asked.id.split('#')[0] ?? ''}`, () => heard.get(asked.id)?.(asked.payload as never, within))) ?? null
       if (asked.replyTo === undefined) return run(signal)
       void replying(asked.replyTo, run)
       return Promise.resolve({ isReplying: true })

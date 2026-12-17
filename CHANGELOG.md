@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.13.0] - 2026-12-17
+
+### Added
+
+- A mod that holds a session's hooks worker past 200 ms without yielding leaves a warning in the Log naming the mod and the listener, hook, slash command, tool, draw, or provider call that held it, as Chrome's Long Tasks name the script that blocked the page. Claude Code restarts the worker, and every mod in it, after 20 s of such holds, and the Log said only that it was wedged.
+
 ## [21.12.0] - 2026-12-17
 
 ### Added

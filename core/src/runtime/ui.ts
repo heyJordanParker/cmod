@@ -1,4 +1,5 @@
 import type { Args, ElementTable, Frozen, MarkdownProps, PaneOpenArgs, RenderElement, RenderSurface } from 'claude-code'
+import { heldFor } from './holds.js'
 import type { Mod, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
 import { TurnEnd, type Area, type Widget, type WidgetContext, type WidgetInit } from '../ui/areas.js'
@@ -934,7 +935,8 @@ export function createUi<State extends object>({ name, claude, router, report, a
       if (method === partMethods.draw) {
         const asked = input as PartDraw
         if ('row' in asked) return drawRow(asked).then((value) => ({ value }))
-        return Promise.resolve().then(() => ({ value: draw(asked) }))
+        const drawn = 'widget' in asked ? `the ${asked.widget} widget` : 'page' in asked ? `the ${asked.page} page` : 'a markdown style'
+        return Promise.resolve().then(() => ({ value: heldFor(claude.ui, name, `drawing ${drawn}`, () => draw(asked)) }))
       }
       if (method === partMethods.press) return press(input as PartPress, caller).then((value) => ({ value }))
       if (method === partMethods.shown) {

@@ -397,7 +397,7 @@ export function testMod<State extends object, Declared extends Options = Options
   })
   const inSession = (index: number) => {
     const { name: named, mod, methods } = given[index] as FakeProvider
-    const made = sessionMods.get(mod) ?? createProviders({ name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod} reaches no ${method} in the test kit.`)), changed: () => undefined, after, report })
+    const made = sessionMods.get(mod) ?? createProviders({ held: (_label, run) => run(), name: mod, call: (_to, method, input) => served.answer(method, input, mod) ?? Promise.reject(new Error(`${mod} reaches no ${method} in the test kit.`)), changed: () => undefined, after, report })
     sessionMods.set(mod, made)
     return made.provide(named, methods)
   }

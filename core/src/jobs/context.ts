@@ -1,4 +1,5 @@
 import type { JobContext } from '../mod.js'
+import { heldFor } from '../runtime/holds.js'
 import { beforeDeadline, type Deadline } from '../runtime/deadline.js'
 import { engineOf } from '../runtime/engine.js'
 import { toolInputOf } from '../runtime/tool-calls.js'
@@ -51,7 +52,8 @@ export async function inFolder(call: Call, folder: string, workspace: Workspace)
 }
 
 export function withinDeadline<Value>(mod: object, deadline: Deadline, subject: string, run: () => Value | Promise<Value>): Promise<Value> {
-  return beforeDeadline(engineOf(mod).claude.clock, deadline, subject, () => Promise.resolve().then(run))
+  const { claude } = engineOf(mod)
+  return beforeDeadline(claude.clock, deadline, subject, () => Promise.resolve().then(() => heldFor(claude.ui, (mod as { readonly name: string }).name, subject, run)))
 }
 
 export function targetWords(target: Target): string {

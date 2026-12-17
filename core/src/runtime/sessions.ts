@@ -1,4 +1,5 @@
 import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MailId, type MessageId, type SubagentId } from '../ids.js'
+import { heldFor } from './holds.js'
 import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
@@ -290,7 +291,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
   const refusalOf = (options: ListenOptions, takes: readonly string[], error: unknown) => (options.onFailure === 'refuse' && takes.includes('refuse') ? { refuse: `${name}: ${messageOf(error)}` } : undefined)
 
   const invoke = (method: string, options: ListenOptions, cancel: AbortSignal, run: (time: ListenTime) => unknown, takes: readonly string[] = []): Promise<unknown> =>
-    withinTime(claude.clock, method, options, cancel, run).catch((error: unknown) => {
+    withinTime(claude.clock, method, options, cancel, (time) => heldFor(claude.ui, name, method, () => run(time))).catch((error: unknown) => {
       if (cancel.aborted || (error instanceof PassedTimeout && !method.startsWith('before'))) return undefined
       report(`session:${method}`, `The ${method} listener failed`, error)
       return refusalOf(options, takes, error)

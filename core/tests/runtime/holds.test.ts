@@ -31,7 +31,7 @@ test("a listener that holds the hooks worker past 200 ms without yielding leaves
   expect(tested.shown.debug.filter((line) => line.includes('held the hooks worker'))).toEqual([expect.stringMatching(/^recall: held the hooks worker \d+ ms in onTurnEnd without yielding, which delays every mod's hooks in this session$/)])
 })
 
-test("a hook that holds the hooks worker past 200 ms without yielding leaves a warning naming its mod and the event", async () => {
+test("a slash command that holds the hooks worker past 200 ms without yielding leaves a warning naming its mod and the command", async () => {
   const tested = testMod(
     defineMod({
       name: 'recall',
@@ -44,5 +44,5 @@ test("a hook that holds the hooks worker past 200 ms without yielding leaves a w
 
   await tested.type('/slow')
 
-  expect(tested.shown.debug.filter((line) => line.includes('held the hooks worker'))).toEqual([expect.stringMatching(/^recall: held the hooks worker \d+ ms in command\.run without yielding, which delays every mod's hooks in this session$/)])
+  expect(tested.shown.debug.filter((line) => line.includes('held the hooks worker'))).toEqual([expect.stringMatching(/^recall: held the hooks worker \d+ ms in \/slow without yielding, which delays every mod's hooks in this session$/)])
 })
