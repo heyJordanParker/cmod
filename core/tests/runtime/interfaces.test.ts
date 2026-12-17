@@ -1342,6 +1342,22 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   serve.close()
 })
 
+test("a session started asAgent names no parent, so no client shows it as the parent's subagent, and its instance names the session it joined", async () => {
+  const launched: SessionStart[] = []
+  const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async (start) => (launched.push(start), { id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
+  const { serve, fetch } = servedComputer({}, {}, { computer })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await app.request('$/registerSession', { session: 'parent', project: '/work/app', cwd: '/work/app' })
+
+  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+
+  expect(launched.map((each) => each.parent)).toEqual([undefined])
+  expect(started.parent).toBeUndefined()
+  expect((await app.request<SessionData>(methodName(sessionsInterface, 'session'), ['branch'])).instance).toBe(SessionId.parse('parent'))
+  await app.close()
+  serve.close()
+})
+
 test("a session list shows one row per agent: sessions that joined it asAgent sit inside its instance's row, which runs while any of them runs and reads the newest activity, and a read by id stays the session's own", async () => {
   const at = (hour: number) => `2026-12-17T${String(hour).padStart(2, '0')}:00:00.000Z`
   const kept = new Map<string, SessionData>([
