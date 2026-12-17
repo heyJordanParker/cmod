@@ -10,6 +10,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A hold warning for a `ui.render` hook names the component it drew, such as `ui.render AbovePrompt`, so a slow Sidebar, widget area, and reply style read apart.
 
+### Fixed
+
+- `cmod serve` no longer writes a failure to the Log for work its own stop cut short, such as `The conversation index closed`.
+
 ## [21.13.0] - 2026-12-17
 
 ### Added

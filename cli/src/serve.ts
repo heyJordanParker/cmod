@@ -51,7 +51,9 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, adapters, report }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ index, adapters, report: reportOpen }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+  let isClosed = false
+  const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')
   let visited: Promise<VisitedAt> | undefined
   let writes = Promise.resolve()
@@ -312,7 +314,6 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
       void refreshRunning().then(() => check(false))
     })
 
-  let isClosed = false
   const supervised = new Map<string, Supervised>()
   const reportBoard = (error: unknown) => report('missed a message of the Board', error, 'warning')
   const titles = new Map<string, string>()
@@ -424,7 +425,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
     device: async () => (await device).device ?? { id: noDevice, name: '' },
     now: () => Date.now(),
     after: (ms, run) => setTimeout(run, ms).unref(),
-    report: (error) => (isClosed ? undefined : report('missed a message between sessions, programs, and devices', error, 'warning')),
+    report: (error) => report('missed a message between sessions, programs, and devices', error, 'warning'),
     aliases: olderPluginNames,
     terminals: herdrTerminals(pidOf),
     files: serveFiles({ fs: nodeFiles, yaml: bunYaml, warn: (message) => report('skipped a file while it found files for a mod', new Error(message), 'warning') }),
@@ -806,7 +807,7 @@ export function serveSessions({ index, adapters, report }: { readonly index: His
   const updated = async (name: string) => {
     if (updating.signal.aborted) return
     const { exitCode, stdout, stderr } = await capture([...cmodArgv(), 'update', name], { signal: updating.signal })
-    if (exitCode !== 0 && !isClosed) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
+    if (exitCode !== 0) report(`did not update ${name} for the mods that need a newer one`, new Error((stderr || stdout).trim()), 'warning')
   }
   const checkPlugins = () => {
     if (pluginsCheck !== undefined) return void (isPluginsCheckDue = true)
