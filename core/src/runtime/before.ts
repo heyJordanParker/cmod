@@ -1,4 +1,4 @@
-import type { Args, EventResult, Frozen } from 'claude-code'
+import type { EventInput, EventAnswer } from '../harness.js'
 import type { Subscription } from '../utils/subscription.js'
 import { agentOf, AgentId, MessageId, unsavedMessage, unsavedTask, type SessionId, type SubagentId } from '../ids.js'
 import { ContextEnd } from '../session/context/context.js'
@@ -17,7 +17,7 @@ import { TurnEnd } from '../session/context/turn/turn.js'
 import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, type RunningTask, type SessionChange, type TurnData } from '../session/conversation.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Mail, Offer, Send, sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { messageOf } from '../utils/text.js'
 import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
@@ -63,19 +63,19 @@ const withNote = (below: unknown, note: string | undefined): ClassicFields => {
   return note === undefined ? fields : { ...fields, additionalContext: [...((fields['additionalContext'] as readonly string[] | undefined) ?? []), note] }
 }
 
-const withContext = (ran: EventResult<'tool.call'>, note: string | undefined): EventResult<'tool.call'> =>
+const withContext = (ran: EventAnswer<'tool.call'>, note: string | undefined): EventAnswer<'tool.call'> =>
   note === undefined || ran.deny !== undefined ? ran : { ...ran, context: [...(ran.context ?? []), note] }
 
 const relayTag =/^(?:<cross-session-message[^>]*>\s*)?<cmod-relay>([\s\S]*)<\/cmod-relay>(?:\s*<\/cross-session-message>[\s\S]*)?$/
 
-export function relayOf(e: Frozen<Args<'session.receive'>>): string | undefined {
+export function relayOf(e: EventInput<'session.receive'>): string | undefined {
   const isFromCmod = e.origin.kind === 'peer' && !('teammate' in e.origin) && e.origin.plugin === cmodPluginName
   return isFromCmod ? relayTag.exec(e.text)?.[1] : undefined
 }
 
 export type InstalledBefore = Subscription & { invalidateOffers(agentIds: readonly string[], breakPromptCache: boolean): void }
 
-export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): InstalledBefore {
+export function installBefore({ claude, router, hooks }: { readonly claude: ModSession; readonly router: Router; readonly hooks: BeforeHooks }): InstalledBefore {
   const { place, wants, fold, failedBefore } = hooks
   const unlisted = new Set<string>()
   const summaries = new Set<string>()
@@ -85,12 +85,12 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
   const now = () => new Date().toISOString()
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
-  const submitted = (e: Frozen<Args<'prompt.submit'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false)
-  const received = (e: Frozen<Args<'session.receive'>>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: 'session' }, images: [] }, agentOf(e.agentId), false)
+  const submitted = (e: EventInput<'prompt.submit'>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: senderOf(e.origin, false), images: [] }, undefined, false)
+  const received = (e: EventInput<'session.receive'>) => (where: Place) => message(where, { id: unsavedMessage, at: now(), type: Prompt, text: e.text, from: { type: 'session' }, images: [] }, agentOf(e.agentId), false)
   const refusedOnFailure = (event: BeforeEvent, change: (where: Place) => SessionChange | undefined, error: Error, next: { readonly called: boolean }) => (next.called ? undefined : failedBefore(event, change, error)?.refuse)
-  const toolCalled = (e: Frozen<Args<'tool.call'>>, cwd: string) => (where: Place) => message(where, { id: MessageId.parse(e.tool_use_id), at: now(), type: ToolCall, callId: e.tool_use_id, name: e.tool, input: toolInputOf(e), cwd, files: noFiles }, agentOf(e.agentId))
+  const toolCalled = (e: EventInput<'tool.call'>, cwd: string) => (where: Place) => message(where, { id: MessageId.parse(e.tool_use_id), at: now(), type: ToolCall, callId: e.tool_use_id, name: e.tool, input: toolInputOf(e), cwd, files: noFiles }, agentOf(e.agentId))
   const cwdOf = async (agentId: string | undefined) => (agentId === undefined ? undefined : agentFolders.get(agentId)) ?? (await claude.session.cwd())
-  const startedTask = (e: Frozen<Args<'agent.spawn'>>, where: Place): RunningTask => ({ id: unsavedTask, title: e.description, ...ownerOfSpawn(e.subagentType, where.session), model: e.model ?? e.parentModel, openedBy: e.tool_use_id, openedAt: now(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }), context: where.context })
+  const startedTask = (e: EventInput<'agent.spawn'>, where: Place): RunningTask => ({ id: unsavedTask, title: e.description, ...ownerOfSpawn(e.subagentType, where.session), model: e.model ?? e.parentModel, openedBy: e.tool_use_id, openedAt: now(), ...(e.parentAgentId === undefined ? {} : { parent: AgentId.parse(e.parentAgentId) }), context: where.context })
   const refusedOffer = async (kind: Offer['kind'], name: string, agentId: string | undefined, signal: AbortSignal): Promise<string | undefined> => {
     if (!(await wants(Offer))) return undefined
     const where = await place()
@@ -99,18 +99,18 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
     const offer: Offer = { session: where.session, ...(task === undefined ? {} : { task }), ...(agentType === undefined ? {} : { agentType }), kind, name }
     return (await asked(Offer, { type: Offer, offer }, fold(signal))).refuse
   }
-  const withOfferedSkills = async (e: Frozen<Args<'prompt.attachment'>>, signal: AbortSignal): Promise<Frozen<Args<'prompt.attachment'>>> => {
+  const withOfferedSkills = async (e: EventInput<'prompt.attachment'>, signal: AbortSignal): Promise<EventInput<'prompt.attachment'>> => {
     if (e.type !== 'skill_listing' || !(await wants(Offer))) return e
     const entries = skillEntriesOf(e.text)
     const refused = await Promise.all(entries.map(({ name }) => (name === undefined ? undefined : refusedOffer('skill', name, e.agentId, signal))))
     return { ...e, text: entries.filter((_entry, index) => refused[index] === undefined).map(({ lines }) => lines.join('\n')).join('\n') }
   }
-  const attachmentOf = (e: Frozen<Args<'prompt.attachment'>>): { readonly event: BeforeEvent; readonly found: Unplaced } | undefined => {
+  const attachmentOf = (e: EventInput<'prompt.attachment'>): { readonly event: BeforeEvent; readonly found: Unplaced } | undefined => {
     if (e.type === 'nested_memory') return { event: InstructionFile, found: { id: unsavedMessage, at: now(), type: InstructionFile, path: instructionPathOf(e.text), text: e.text, isRule: isRulePath(instructionPathOf(e.text)) } }
     const attachmentType = attachmentTypeOf(e.type)
     return attachmentType === undefined ? undefined : { event: AttachedFile, found: { id: unsavedMessage, at: now(), type: AttachedFile, path: attachedPathOf(e.text), attachmentType, text: e.text } }
   }
-  const contextClosed = (e: Frozen<Args<'session.compact'>>) => (where: Place): SessionChange | undefined => {
+  const contextClosed = (e: EventInput<'session.compact'>) => (where: Place): SessionChange | undefined => {
     const task = e.agentId === undefined ? undefined : where.tasks[e.agentId]
     return e.agentId !== undefined && task === undefined ? undefined : { type: ContextEnd, context: closingContext(where, task, now()) }
   }
@@ -251,7 +251,7 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       if (answer.input === undefined) return withContext(await next(e), answer.note)
       const input = toolInputOf(e)
       const reserved = Object.fromEntries(Object.entries(e).filter(([key]) => !(key in input)))
-      return withContext(await next({ ...reserved, ...answer.input } as Frozen<Args<'tool.call'>>), answer.note)
+      return withContext(await next({ ...reserved, ...answer.input } as EventInput<'tool.call'>), answer.note)
     }, async (e, error, next) => {
       const refusal = refusedOnFailure(ToolCall, toolCalled(e, await cwdOf(e.agentId)), error, next)
       return refusal === undefined ? undefined : { deny: refusal }

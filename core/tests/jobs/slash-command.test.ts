@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
 import { defineMod, http } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 test('/tree a b reaches reply with the args and their words, and the string reply is shown', async () => {
   const seen: unknown[] = []

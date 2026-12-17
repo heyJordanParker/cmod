@@ -5,10 +5,10 @@ import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import { BelowPrompt, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
-import type { Claude } from '../src/runtime/claude.js'
+import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
-import { claudeCodeOf } from '../src/testing/claude-code.js'
+import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
 import { Box, Button, Image, Input, Markdown, Select, Text } from '../src/ui/elements.js'
 import { Heading, List } from '../src/ui/markdown.js'
 
@@ -783,7 +783,7 @@ async function showGitLetters(mod: Mod): Promise<void> {
 const gitAnswer = (argv: readonly string[]): ProcessRunResult => ({ exitCode: 0, stdout: argv[1] === 'rev-parse' ? '/work/app\n' : ' M README.md\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 
 test("settle runs a handler's unawaited work that chains two macrotasks", async () => {
-  let clock: Claude['clock'] | undefined
+  let clock: ModSession['clock'] | undefined
   const tested = testMod(
     defineMod({
       name: 'demo',
@@ -862,7 +862,7 @@ test("after /cd while Claude Code still reports the old cwd, the mod's cwd is th
 })
 
 test('after moveTo another project, Claude Code reports the new root at once and the old cwd until the next prompt', async () => {
-  let session: Claude['session'] | undefined
+  let session: ModSession['session'] | undefined
   const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (session = engineOf(mod).claude.session) }), { projectRoot: '/work/a' })
   const reported = async () => [await session?.root(), await session?.cwd()]
 

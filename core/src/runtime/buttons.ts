@@ -1,4 +1,4 @@
-import type { RenderElement } from 'claude-code'
+import type { RenderElement } from '../ui/types.js'
 import { Button, Text } from '../ui/elements.js'
 
 export type FilledButton = {

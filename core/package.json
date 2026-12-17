@@ -16,6 +16,7 @@
     "*.js",
     "*.d.ts",
     "*.d.ts.map",
+    "claude-code/",
     "jobs/",
     "runtime/",
     "session/",

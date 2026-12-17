@@ -4,8 +4,8 @@ import { BelowPrompt, defineMod, Reply, type ModDefinition, type StyleProps } fr
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { partMethods } from '../../src/runtime/ui.js'
 import { testMod } from '../../src/testing.js'
-import { calledAnswer, fakeClaude } from '../../src/testing/fake-claude.js'
-import { checkKeys, elements, findElement, textOf } from '../../src/testing/fake-elements.js'
+import { calledAnswer, fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
+import { checkKeys, elements, findElement, textOf } from '../../src/claude-code/testing/fake-elements.js'
 import * as vendorMarkdown from '../../src/vendor-markdown.js'
 import { Box, Button, Input, Markdown, Text } from '../../src/ui/elements.js'
 import { Attachment, BlockQuote, CodeBlock, Details, Heading, HtmlBlock, List, markdownBlocks, Paragraph, Table, ThematicBreak } from '../../src/ui/markdown.js'
@@ -413,11 +413,11 @@ test("a reply drawn by two mods keeps every block under the bullet's text", asyn
 test("a pane of one mod draws another mod's markdown style once that mod draws it, and Claude Code's markdown while it does", async () => {
   const diagrams = await started(defineMod({ name: 'other', setup: (mod) => void mod.styles.add({ kind: CodeBlock, render: (_mod, props) => drawDiagram(props) }) }))
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await diagrams.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await diagrams.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ text: '```mermaid\ngraph TD\n```\n\nDone.' }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
 
   expect(textOf(await notes.route('ui.render', pane, drawsLikeClaude))).not.toContain('diagram: graph TD')
@@ -436,7 +436,7 @@ test("a pane whose other mod's markdown style fails to draw draws Claude Code's 
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ text: 'Done.' }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
 
   await notes.route('ui.render', pane, drawsLikeClaude)
@@ -453,7 +453,7 @@ test('hearing which mods style markdown redraws only a mod with a pane, because 
     await lifecycle.start(fake.claude, async () => ({ name: definition.name, root: `/test/plugins/${definition.name}`, version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
     await fake.settle()
     const before = fake.calls.filter(({ call }) => call === 'ui.invalidate').length
-    await lifecycle.route('cmod.call', { to: definition.name, method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+    await lifecycle.route('cmod.call', { to: definition.name, method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
     return fake.calls.filter(({ call }) => call === 'ui.invalidate').length - before
   }
 
@@ -470,12 +470,12 @@ test("another mod's markdown drawing stays while this mod's own parts change and
   fake.fakes.cmod.call = async (call) => {
     if (call.to === 'cmod') return { isHeld: false, stylers: ['other'] }
     if (call.method === partMethods.draw) draws += 1
-    return calledAnswer('demo', await diagrams.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+    return calledAnswer('demo', await diagrams.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   }
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ text: '```mermaid\ngraph TD\n```\n\nDone.' }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
   await notes.route('ui.render', pane, drawsLikeClaude)
   await fake.settle()
@@ -612,11 +612,11 @@ test("a pane's Markdown keeps its dim color and links in each part another mod's
   const lists = await started(defineMod({ name: 'other', setup: (mod) => void mod.styles.add({ kind: List, render: (_mod, props) => eachItemByDefault(props) }) }))
   const pressed: string[] = []
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ key: 'steps', text: linkList, dimColor: true, pressableLinks: [docs], onLinkPress: ({ href }) => void pressed.push(href) }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
   await notes.route('ui.render', pane, drawsLikeClaude)
   await fake.settle()
@@ -632,11 +632,11 @@ test("a pane's Markdown keeps its dim color and links in each part another mod's
 test("a pane's Markdown that another mod styles draws nothing until that style answers, so the person never sees the markdown as typed", async () => {
   const lists = await started(defineMod({ name: 'other', setup: (mod) => void mod.styles.add({ kind: List, render: (_mod, props) => eachItemByDefault(props) }) }))
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ key: 'steps', text: linkList }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
 
   const first = textOf(await notes.route('ui.render', pane, drawsLikeClaude))
@@ -654,7 +654,7 @@ test("a pane's Markdown whose styling mod failed to draw it shows as Claude Code
   const notes = createLifecycle(defineMod({ name: 'demo', setup: (mod) => void mod.panes.add({ id: 'demo', title: 'Notes', render: () => Markdown({ key: 'steps', text: linkList }) }) }))
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
   await notes.route('ui.render', pane, drawsLikeClaude)
   await fake.settle()
@@ -689,7 +689,7 @@ test("a pane's Markdown keeps its dim color and links in each keyless Markdown i
 test("a pane's Markdown that its own style and another mod's style both split through Default gives every part its own key", async () => {
   const lists = await started(defineMod({ name: 'other', setup: (mod) => void mod.styles.add({ kind: List, render: (_mod, props) => eachItemByDefault(props) }) }))
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   const notes = createLifecycle(
     defineMod({
       name: 'demo',
@@ -701,7 +701,7 @@ test("a pane's Markdown that its own style and another mod's style both split th
   )
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
   await notes.route('ui.render', pane, drawsLikeClaude)
   await fake.settle()
@@ -871,7 +871,7 @@ test("a pane draws three blocks of another mod's style that keys by index, each 
     }),
   )
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
-  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' } as never, async () => ({ deny: 'no mod answers it' })))
+  fake.fakes.cmod.call = async (call) => calledAnswer('demo', await lists.route('cmod.call', { ...call, caller: 'demo' }, async () => ({ deny: 'no mod answers it' })))
   const notes = createLifecycle(
     defineMod({
       name: 'demo',
@@ -885,7 +885,7 @@ test("a pane draws three blocks of another mod's style that keys by index, each 
   )
   await notes.start(fake.claude, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   await fake.settle()
-  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' } as never, async () => ({ deny: 'no mod answers it' }))
+  await notes.route('cmod.call', { to: 'demo', method: partMethods.stylers, input: ['other'], caller: 'cmod' }, async () => ({ deny: 'no mod answers it' }))
   const pane = { surface: 'terminal', component: 'Pane', requestId: 'demo', props: { isFocused: false } } as unknown as Frozen<Args<'ui.render'>>
   await notes.route('ui.render', pane, drawsLikeClaude)
   await fake.settle()

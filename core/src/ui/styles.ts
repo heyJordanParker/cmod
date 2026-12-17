@@ -1,4 +1,4 @@
-import type { Frozen, RenderComponent, RenderPropsOf } from 'claude-code'
+import type { Frozen, RenderComponent, RenderPropsOf } from './types.js'
 import type { Mod, Surface } from '../mod.js'
 import { TurnEnd, Working } from './areas.js'
 import type { Block, BlockProps } from './markdown.js'

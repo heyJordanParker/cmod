@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { coreVersion, serveSocketPath, storeFolder } from '@cmodjs/core/src/records.js'
 import { isConnectionGone, RpcUnreached, type RpcClient, type RpcHandler } from '@cmodjs/core/src/runtime/rpc.js'
 import { bunFetch, connectServe } from '@cmodjs/core/src/runtime/bun.js'
-import type { Claude } from '@cmodjs/core/src/runtime/claude.js'
+import type { ModSession } from '@cmodjs/core/src/harness.js'
 import { serveConversations } from '@cmodjs/core/src/runtime/conversations.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { createProviders, interfaceMethods, sessionsInterface, type Registering, type SequencedChange } from '@cmodjs/core/src/runtime/interfaces.js'
@@ -98,7 +98,7 @@ export async function withScript<Value>(name: string, project: string, run: (scr
   }
 }
 
-function scriptClaude(name: string, call: (input: { readonly to: string; readonly method: string; readonly input?: unknown }) => Promise<unknown>): Claude {
+function scriptClaude(name: string, call: (input: { readonly to: string; readonly method: string; readonly input?: unknown }) => Promise<unknown>): ModSession {
   const claude = {
     plugin: { name, root: process.cwd() },
     http: { fetch: bunFetch },
@@ -148,7 +148,7 @@ function scriptClaude(name: string, call: (input: { readonly to: string; readonl
     agent: { list: async () => [] },
     cmod: { call },
   }
-  return absentAs(claude, 'claude') as unknown as Claude
+  return absentAs(claude, 'claude') as unknown as ModSession
 }
 
 function absentAs<Value extends object>(value: Value, path: string): Value {

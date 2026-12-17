@@ -1,19 +1,19 @@
-import type { Args, EventResult, Frozen } from 'claude-code'
+import type { EventInput, EventAnswer } from '../harness.js'
 import type { Subscription } from '../utils/subscription.js'
 import type { RoutedEvent } from './hooks.js'
 
-export type RouterNext<N extends RoutedEvent> = (e: Frozen<Args<N>>) => Promise<EventResult<N>>
+export type RouterNext<N extends RoutedEvent> = (e: EventInput<N>) => Promise<EventAnswer<N>>
 
 export type RoutedNext<N extends RoutedEvent> = RouterNext<N> & { readonly signal: AbortSignal }
 
-export type RoutedHook<N extends RoutedEvent> = (e: Frozen<Args<N>>, next: RoutedNext<N>) => EventResult<N> | Promise<EventResult<N>>
+export type RoutedHook<N extends RoutedEvent> = (e: EventInput<N>, next: RoutedNext<N>) => EventAnswer<N> | Promise<EventAnswer<N>>
 
-export type RoutedFailure<N extends RoutedEvent> = (e: Frozen<Args<N>>, error: Error, next: RoutedNext<N> & { readonly called: boolean }) => EventResult<N> | undefined | Promise<EventResult<N> | undefined>
+export type RoutedFailure<N extends RoutedEvent> = (e: EventInput<N>, error: Error, next: RoutedNext<N> & { readonly called: boolean }) => EventAnswer<N> | undefined | Promise<EventAnswer<N> | undefined>
 
 export type Router = {
   add<N extends RoutedEvent>(event: N, hook: RoutedHook<N>, failed?: RoutedFailure<N>): Subscription
-  dispatch<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventResult<N>>
-  dispatchFailure<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, error: Error, next: RouterNext<N>, called: boolean): Promise<EventResult<N>>
+  dispatch<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventAnswer<N>>
+  dispatchFailure<N extends RoutedEvent>(event: N, e: EventInput<N>, error: Error, next: RouterNext<N>, called: boolean): Promise<EventAnswer<N>>
 }
 
 type Next = ((e: unknown) => Promise<unknown>) & { readonly signal: AbortSignal }
@@ -37,24 +37,24 @@ export function createRouter(): Router {
         },
       }
     },
-    dispatch<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, signal = unaborted): Promise<EventResult<N>> {
+    dispatch<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, signal = unaborted): Promise<EventAnswer<N>> {
       const chain = routes.get(event)
       const call = async (index: number, current: unknown): Promise<unknown> => {
         const route = chain?.[index]
-        if (route === undefined) return next(current as Frozen<Args<N>>)
+        if (route === undefined) return next(current as EventInput<N>)
         return route.hook(current, Object.assign((passed: unknown) => call(index + 1, passed), { signal }))
       }
-      return call(0, e) as Promise<EventResult<N>>
+      return call(0, e) as Promise<EventAnswer<N>>
     },
-    dispatchFailure<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, error: Error, next: RouterNext<N>, called: boolean): Promise<EventResult<N>> {
+    dispatchFailure<N extends RoutedEvent>(event: N, e: EventInput<N>, error: Error, next: RouterNext<N>, called: boolean): Promise<EventAnswer<N>> {
       const chain = routes.get(event)
       const fail = async (index: number, current: unknown): Promise<unknown> => {
         const route = chain?.[index]
-        if (route === undefined) return next(current as Frozen<Args<N>>)
+        if (route === undefined) return next(current as EventInput<N>)
         const answer = await route.failed?.(current, error, Object.assign((passed: unknown) => fail(index + 1, passed), { signal: unaborted, called }))
         return answer === undefined ? fail(index + 1, current) : answer
       }
-      return fail(0, e) as Promise<EventResult<N>>
+      return fail(0, e) as Promise<EventAnswer<N>>
     },
   }
 }

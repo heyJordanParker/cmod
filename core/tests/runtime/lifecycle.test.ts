@@ -1,5 +1,6 @@
 import { beforeEach, expect, setSystemTime, test } from 'bun:test'
-import type { Args, ClassicHookInputs, EventResult, Frozen, FsEntry, HookStream, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, RenderElement, RenderPropsOf } from 'claude-code'
+import type { Args, ClassicHookInputs, Frozen, FsEntry, HookStream, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, RenderElement, RenderPropsOf } from 'claude-code'
+import type { EventAnswer, EventInput } from '../../src/harness.js'
 import { installView } from '../../src/runtime/installer.js'
 import { permissions } from '../../src/jobs/permissions.js'
 import { slashCommand } from '../../src/jobs/slash-command.js'
@@ -21,8 +22,8 @@ import { runCmod } from '../../src/runtime/programs.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { createToaster } from '../../src/runtime/toaster.js'
 import type { ShownToast } from '../../src/testing.js'
-import { calledAnswer, fakeClaude } from '../../src/testing/fake-claude.js'
-import { elements, findElement, rowsOf, textOf } from '../../src/testing/fake-elements.js'
+import { calledAnswer, fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
+import { elements, findElement, rowsOf, textOf } from '../../src/claude-code/testing/fake-elements.js'
 import { fakeFiles } from '../../src/testing/fake-files.js'
 import { Button, drawWith, elementOf, Text } from '../../src/ui/elements.js'
 import { messageOf } from '../../src/utils/text.js'
@@ -108,7 +109,7 @@ function failed(message: string, description?: string): ShownToast[] {
 }
 
 function fire<N extends RoutedEvent>(lifecycle: Pick<Lifecycle<object>, 'route'>, event: N, input: unknown, below: unknown) {
-  return lifecycle.route(event, input as Frozen<Args<N>>, async () => below as EventResult<N>)
+  return lifecycle.route(event, input as EventInput<N>, async () => below as EventAnswer<N>)
 }
 
 function trackedMod() {
@@ -447,7 +448,7 @@ test("Claude's call to a mod's own tool that comes before the mod's session.star
   )
   const unanswered = async () => ({ result: 'demo registered the tool restore but no tool.call hook answered this call' }) as never
 
-  const answer = lifecycle.route('tool.call', { tool: 'mcp__demo__restore', tool_use_id: 't1' } as never, unanswered)
+  const answer = lifecycle.route('tool.call', { tool: 'mcp__demo__restore', tool_use_id: 't1' }, unanswered)
   await lifecycle.start(fake.claude, given({ ...pending, isInstalled: true }))
 
   expect(await answer).toEqual({ result: 'restored' } as never)

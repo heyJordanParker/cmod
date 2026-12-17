@@ -4,7 +4,7 @@ import { prompt } from '../../src/jobs/prompt.js'
 import { defineMod, process, type Job } from '../../src/mod.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 const answered = { result: { stdout: '', stderr: '', interrupted: false }, text: '' } as Extract<EventResult<'tool.call'>, { result: unknown; isError?: undefined }>
 const bash = (command: string, toolUseId: string) => ({ tool: 'Bash', command, tool_use_id: toolUseId }) as never

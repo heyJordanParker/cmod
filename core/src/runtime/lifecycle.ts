@@ -1,6 +1,7 @@
 import { SessionId } from '../ids.js'
 import { heldFor } from './holds.js'
-import type { Args, Caught, ClassicHookInputs, EventResult, Frozen, PluginOptions, RenderElement, Timer, UiPressArgument } from 'claude-code'
+import type { RenderElement, UiPressArgument } from '../ui/types.js'
+import type { Caught, ClassicHookInputs, PluginOptions, Timer, EventInput, EventAnswer } from '../harness.js'
 import type { Step } from '../installer.js'
 
 import type { Imports, InterfaceProvider, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
@@ -8,7 +9,7 @@ import type { Options, OptionValues } from '../options.js'
 import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
 import { firstLine, formatExit, messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, hookMs, settledAfterAbort } from './deadline.js'
 import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
@@ -63,9 +64,9 @@ export type Lifecycle<State extends object> = {
   readonly mod: Mod<State> | undefined
   readonly failure: unknown
   readonly toasts: readonly ShownToast[]
-  start(claude: Claude, read: (claude: Claude) => Promise<Plugin>): Promise<void>
-  route<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventResult<N>>
-  caught<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, failure: Caught): Promise<EventResult<N>>
+  start(claude: ModSession, read: (claude: ModSession) => Promise<Plugin>): Promise<void>
+  route<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventAnswer<N>>
+  caught<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, failure: Caught): Promise<EventAnswer<N>>
   raise(method: string, payload: Readonly<Record<string, unknown>>): Promise<unknown>
   settingsLoaded(): Promise<void>
   told(): Promise<void>
@@ -74,7 +75,7 @@ export type Lifecycle<State extends object> = {
 export type CmodPlugin = { readonly conversations: Conversations; readonly widgets: Widgets; readonly parts: Parts }
 
 export type ServeCmodPlugin = (served: {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly store: string
   readonly project: () => string
@@ -91,7 +92,7 @@ export type ServeCmodPlugin = (served: {
 }) => CmodPlugin
 
 type ModRuntime = {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly toaster: Toaster
   readonly dataFolder: string
@@ -157,13 +158,13 @@ const shellTools: readonly string[] = ['Bash', 'PowerShell']
 
 const factsMs = 2000
 
-async function roundsBarEnds(claude: Claude): Promise<boolean> {
+async function roundsBarEnds(claude: ModSession): Promise<boolean> {
   const path = preferencesPath(await cmodStore(claude))
   const text = await claude.fs.read(path).catch(ifMissing(undefined))
   return parsePreferences(text === undefined ? undefined : (JSON.parse(text) as unknown), path).roundsBarEnds
 }
 
-function followDrawnIn(claude: Claude, name: string): { readonly facts: () => DrawnIn; read(): Promise<void>; drawn(): void } {
+function followDrawnIn(claude: ModSession, name: string): { readonly facts: () => DrawnIn; read(): Promise<void>; drawn(): void } {
   let facts: DrawnIn = { hasNerdFont: false, theme: 'dark' }
   let isNerdFont: Promise<boolean> | undefined
   let readAt = Number.NEGATIVE_INFINITY
@@ -197,7 +198,7 @@ function followDrawnIn(claude: Claude, name: string): { readonly facts: () => Dr
   }
 }
 
-export async function readPlugin(claude: Claude): Promise<Plugin> {
+export async function readPlugin(claude: ModSession): Promise<Plugin> {
   const { name, root } = claude.plugin
   const read: ReadFile = (path) => claude.fs.read(path).catch(ifMissing(undefined))
   const [manifest, packageJson, store] = await Promise.all([readJson(read, `${root}/.claude-plugin/plugin.json`), readJson(read, `${root}/package.json`), cmodStore(claude)])
@@ -221,7 +222,7 @@ export async function readPlugin(claude: Claude): Promise<Plugin> {
   return { ...plugin, isInstalled, shouldRecord: isInstalled && (record.version !== version || isProgramNewer(record, modifiedMs)) }
 }
 
-async function filesBelow(claude: Claude, folder: string): Promise<string[]> {
+async function filesBelow(claude: ModSession, folder: string): Promise<string[]> {
   const entries = await claude.fs.list(folder)
   const paths = await Promise.all(
     entries.map(async ({ name, kind, isLink }) => {
@@ -284,9 +285,9 @@ export function createLifecycle<State extends object, Declared extends Options =
   )
   let shouldRecord = false
   let recording: Promise<void> | undefined
-  let missedSessionStart: Frozen<Args<'classic.SessionStart'>> | undefined
+  let missedSessionStart: EventInput<'classic.SessionStart'> | undefined
   let hasHeardSessionStart = false
-  const heldListens = new Map<string, Frozen<Args<'cmod.call'>> & { readonly caller?: string }>()
+  const heldListens = new Map<string, EventInput<'cmod.call'> & { readonly caller?: string }>()
   let settleStart: () => void = () => undefined
   const startSettled = new Promise<void>((resolve) => (settleStart = resolve))
   let installSettled: Promise<void> | undefined
@@ -508,7 +509,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     toaster.toast.success(message, { id: installId, duration: announcementMs, ...options })
   }
 
-  const replaySessionStart = async (e: Frozen<Args<'classic.SessionStart'>>) => {
+  const replaySessionStart = async (e: EventInput<'classic.SessionStart'>) => {
     hasHeardSessionStart = true
     const answer = await router.dispatch('classic.SessionStart', e, async () => ({})).catch((error: unknown) => {
       toastFailure({ id: 'classic.SessionStart', message: 'The SessionStart hook failed', error })
@@ -641,7 +642,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     return stat?.kind === 'file' ? stat.mtimeMs : 0
   }
   let recordMs = 0
-  let readStarted: ((claude: Claude) => Promise<Plugin>) | undefined
+  let readStarted: ((claude: ModSession) => Promise<Plugin>) | undefined
   const isNewlyInstalled = async (): Promise<boolean> => {
     if (plugin === undefined || readStarted === undefined) return false
     const modifiedMs = await stampOf(recordPath(plugin.store, plugin.name))
@@ -697,14 +698,14 @@ export function createLifecycle<State extends object, Declared extends Options =
 
   const hasRuntime = () => runtime !== undefined
 
-  const startWith = async (claudeCalls: Claude, read: (claude: Claude) => Promise<Plugin>) => {
+  const startWith = async (claudeCalls: ModSession, read: (claude: ModSession) => Promise<Plugin>) => {
     const open = (href: string, press: UiPressArgument) =>
       void openLink(claudeCalls, href, press.surface).then(
         (done) => done === 'copied' && runtime?.toaster.toast.success('Copied the link', { description: 'Paste it in your browser.' }),
         (error: unknown) => toastFailure({ id: 'open-link', message: 'Could not open the link', error, isCritical: true }),
       )
     const drawnFacts = followDrawnIn(claudeCalls, definition.name)
-    const naming: Claude = {
+    const naming: ModSession = {
       ...claudeCalls,
       ui: {
         ...claudeCalls.ui,
@@ -717,7 +718,7 @@ export function createLifecycle<State extends object, Declared extends Options =
       session: { ...claudeCalls.session, id: async () => startingSession ?? claudeCalls.session.id() },
     }
     programs = locatingPrograms(naming)
-    const callingCmod: Claude = {
+    const callingCmod: ModSession = {
       ...naming,
       cmod: {
         async call(input) {
@@ -741,62 +742,62 @@ export function createLifecycle<State extends object, Declared extends Options =
     return activation !== undefined && phase !== 'active' ? held(activating, signal) : activating.then(() => false)
   }
 
-  const routed = async <N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventResult<N>> => {
+  const routed = async <N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventAnswer<N>> => {
     if (imports !== undefined) bind(imports)
-    const asked = e as Frozen<Args<'cmod.call'>> & { readonly caller?: string }
+    const asked = e as EventInput<'cmod.call'> & { readonly caller?: string }
     if (event === 'cmod.call' && asked.to === definition.name && asked.caller === cmodPluginName) {
       if (asked.method === partMethods.shown) installer.hear(asked.input as ShownParts)
       const answered = installer.answer(asked.method, asked.input)
-      if (answered !== undefined) return (await answered.catch((error: unknown) => ({ deny: `${definition.name}: ${messageOf(error)}` }))) as EventResult<N>
-      if (asked.method === partMethods.shown && phase !== 'active') return { value: null } as EventResult<N>
+      if (answered !== undefined) return (await answered.catch((error: unknown) => ({ deny: `${definition.name}: ${messageOf(error)}` }))) as EventAnswer<N>
+      if (asked.method === partMethods.shown && phase !== 'active') return { value: null } as EventAnswer<N>
     }
     if (event === 'classic.SessionStart') {
       missedSessionStart = undefined
       hasHeardSessionStart = true
     }
     if (event === 'classic.SessionStart' && runtime === undefined) {
-      missedSessionStart = e as Frozen<Args<'classic.SessionStart'>>
+      missedSessionStart = e as EventInput<'classic.SessionStart'>
       return next(e)
     }
     if (shouldRecord && event === 'classic.UserPromptSubmit') record()
     if (event === 'classic.UserPromptSubmit' || event === 'classic.SessionStart') await recover().catch((error: unknown) => claude().ui.warn('recover', `${definition.name} stays stopped: ${messageOf(error)}`))
     const tool = (e as { readonly tool?: unknown }).tool
-    const isCallToThisMod = (event === 'cmod.call' && (e as Frozen<Args<'cmod.call'>>).to === definition.name) || (event === 'tool.call' && typeof tool === 'string' && tool.startsWith(`mcp__${definition.name}__`))
+    const isCallToThisMod = (event === 'cmod.call' && (e as EventInput<'cmod.call'>).to === definition.name) || (event === 'tool.call' && typeof tool === 'string' && tool.startsWith(`mcp__${definition.name}__`))
     if (event === 'cmod.call' && !isCallToThisMod) return next(e)
     const isListen = isCallToThisMod && event === 'cmod.call' && listenMethods.includes(asked.method)
     if (isListen && phase !== 'active') {
       heldListens.set(`${asked.caller}\n${asked.method}\n${String((asked.input as { readonly session?: unknown }).session)}`, asked)
       void startSettled.then(whenInstalled).then(whenActive)
-      return { value: null } as EventResult<N>
+      return { value: null } as EventAnswer<N>
     }
     const waitsForInstall = isCallToThisMod && !(event === 'cmod.call' && answeredAtOnce.includes(asked.method))
     const isLate = await (waitsForInstall ? holdUntilInstalled(signal) : event === 'classic.SessionStart' || event === 'session.append' || isCallToThisMod ? holdUntilStarted(signal) : holdUntilActive(signal))
     if (event === 'classic.SessionStart' && phase !== 'active') {
-      missedSessionStart = e as Frozen<Args<'classic.SessionStart'>>
+      missedSessionStart = e as EventInput<'classic.SessionStart'>
       return next(e)
     }
-    if (isCallToThisMod && phase !== 'active') return { deny: phase === 'failed' ? notSetUp() : stillInstalling(definition.name) } as EventResult<N>
+    if (isCallToThisMod && phase !== 'active') return { deny: phase === 'failed' ? notSetUp() : stillInstalling(definition.name) } as EventAnswer<N>
     if (isLate && phase !== 'active') return (startingRouter ?? router).dispatchFailure(event, e, new Error(`it was still starting after ${startHoldMs / 1000} s`), next, false)
-    const call = e as Frozen<Args<'cmod.call'>>
+    const call = e as EventInput<'cmod.call'>
     if (event === 'cmod.call' && call.to === definition.name && mod !== undefined) {
-      if (call.method === pendingStepsMethod) return { value: await pendingSteps(mod) } as EventResult<N>
+      if (call.method === pendingStepsMethod) return { value: await pendingSteps(mod) } as EventAnswer<N>
       if (call.method === finishStepsMethod) {
         const active = mod
         const opened = await installer.collect(() => Promise.race([runSteps(active).catch((error: unknown) => void toastFailure({ id: 'cmod:steps', message: 'Could not finish the setup', error, isCritical: true })), installer.shown()]))
-        return { value: opened } as EventResult<N>
+        return { value: opened } as EventAnswer<N>
       }
     }
     if (event === 'classic.UserPromptSubmit' && phase === 'active' && !hasHeardSessionStart) {
-      const { session_id, transcript_path, cwd } = e as Frozen<Args<'classic.UserPromptSubmit'>>
+      const { session_id, transcript_path, cwd } = e as EventInput<'classic.UserPromptSubmit'>
       if (session_id === (await claude().session.id())) await replaySessionStart({ session_id, transcript_path, cwd, hook_event_name: 'SessionStart', source: 'resume' })
     }
     const dispatched = () => router.dispatch(event, e, next, signal)
-    const render = e as Frozen<Args<'ui.render'>>
+    const render = e as EventInput<'ui.render'>
     const hook = event === 'cmod.call' ? `cmod.call ${call.method}` : event === 'ui.render' ? `ui.render ${render.component}` : event
     const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, hook, dispatched)
     if (event !== 'ui.render' || render.component !== 'AbovePrompt' || runtime === undefined) return answer
     const table = runtime.claude.ui.resolve(render)
-    return runtime.toaster.draw((await answer) as EventResult<'ui.render'>, table, render.props, render.requestId, markdownIn?.(table, styledAt(render, render.props.bodyColumns))) as EventResult<N>
+    return runtime.toaster.draw((await answer) as EventAnswer<'ui.render'>, table, render.props, render.requestId, markdownIn?.(table, styledAt(render, render.props.bodyColumns))) as EventAnswer<N>
   }
 
   return {
@@ -837,9 +838,9 @@ export function createLifecycle<State extends object, Declared extends Options =
         settleStart()
       }
     },
-    async route<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventResult<N>> {
+    async route<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, signal?: AbortSignal): Promise<EventAnswer<N>> {
       if (event !== 'classic.SessionStart') return settledAfterAbort(routed(event, e, next, signal), signal)
-      const started = (e as Frozen<Args<'classic.SessionStart'>>).session_id
+      const started = (e as EventInput<'classic.SessionStart'>).session_id
       startingSession = started
       try {
         return await settledAfterAbort(routed(event, e, next, signal), signal)
@@ -847,12 +848,12 @@ export function createLifecycle<State extends object, Declared extends Options =
         if (startingSession === started) startingSession = undefined
       }
     },
-    async caught<N extends RoutedEvent>(event: N, e: Frozen<Args<N>>, next: RouterNext<N>, { error: { kind, message }, called }: Caught): Promise<EventResult<N>> {
-      const call = e as Frozen<Args<'cmod.call'>>
+    async caught<N extends RoutedEvent>(event: N, e: EventInput<N>, next: RouterNext<N>, { error: { kind, message }, called }: Caught): Promise<EventAnswer<N>> {
+      const call = e as EventInput<'cmod.call'>
       const isAsk = event === 'cmod.call' && call.to === definition.name && beforeAskOf(call) !== undefined
       const reasons: Readonly<Record<string, string>> = { timeout: overranHook, throw: message ?? 'it threw' }
       const reason = reasons[kind]
-      if (reason === undefined) return isAsk ? ({ value: null } as EventResult<N>) : next(e)
+      if (reason === undefined) return isAsk ? ({ value: null } as EventAnswer<N>) : next(e)
       const error = new Error(reason)
       const failedBeneath = called && kind === 'throw' ? await next(e).then(() => undefined, messageOf) : undefined
       if (failedBeneath === undefined || failedBeneath !== message) toastFailure({ id: `stopped:${event}`, message: `Claude Code stopped its ${event.replace(/^classic\./, '')} hook`, error })
@@ -861,9 +862,9 @@ export function createLifecycle<State extends object, Declared extends Options =
   }
 }
 
-function afterPress(claude: Claude, leavePress: () => Promise<void>): Claude {
+function afterPress(claude: ModSession, leavePress: () => Promise<void>): ModSession {
   if (claude.plugin.name === cmodPluginName) return claude
-  const call: Claude['cmod']['call'] = async (input) => {
+  const call: ModSession['cmod']['call'] = async (input) => {
     if (input.to === cmodPluginName) await leavePress()
     return claude.cmod.call(input)
   }
@@ -1200,7 +1201,7 @@ async function createMod<State extends object, Declared extends Options>(definit
       if (!hasMovedRoot) area.changed()
       if (nextCwd === oldCwd) return
       const moved = { session_id: await claude.session.id(), cwd: nextCwd, hook_event_name: 'CwdChanged', old_cwd: oldCwd, new_cwd: nextCwd }
-      await router.dispatch('classic.CwdChanged', moved as unknown as Frozen<Args<'classic.CwdChanged'>>, async () => ({}))
+      await router.dispatch('classic.CwdChanged', moved as unknown as EventInput<'classic.CwdChanged'>, async () => ({}))
     } catch (error) {
       report({ id: 'cmod:follow', message: `Keeps the state of ${modState.root} until the next prompt or folder move`, error })
     }
@@ -1440,7 +1441,7 @@ function checkedMs(name: string, subject: string, ms: number): number {
 
 type BeforeAsk = { readonly session: SessionId; readonly event: BeforeEvent; readonly change: SessionChange; readonly process?: SessionData['process']; readonly replyTo?: string }
 
-function beforeAskOf(call: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): BeforeAsk | undefined {
+function beforeAskOf(call: EventInput<'cmod.call'> & { readonly caller?: string }): BeforeAsk | undefined {
   return call.method === conversationMethods.before && call.caller === cmodPluginName ? (call.input as BeforeAsk) : undefined
 }
 

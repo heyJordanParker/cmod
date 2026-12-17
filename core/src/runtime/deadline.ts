@@ -1,5 +1,5 @@
-import type { HookBudget } from 'claude-code'
-import type { Claude } from './claude.js'
+import type { HookBudget } from '../harness.js'
+import type { ModSession } from '../harness.js'
 
 export type Deadline = { readonly ms: number; readonly job?: string }
 
@@ -32,7 +32,7 @@ export function listenerOf<Listener = (payload: never, time: ListenTime) => unkn
   return { matcher: hasMatcher ? args[0] : undefined, listener, options }
 }
 
-export async function withinTime<Value>(clock: Pick<Claude['clock'], 'now'>, method: string, { timeoutMs = listenerMs }: ListenOptions, cancel: AbortSignal, run: (time: ListenTime) => Value | Promise<Value>): Promise<Value> {
+export async function withinTime<Value>(clock: Pick<ModSession['clock'], 'now'>, method: string, { timeoutMs = listenerMs }: ListenOptions, cancel: AbortSignal, run: (time: ListenTime) => Value | Promise<Value>): Promise<Value> {
   const controller = new AbortController()
   const deadline = (await clock.now()) + timeoutMs
   cancel.throwIfAborted()
@@ -70,7 +70,7 @@ export function settledAfterAbort<Value>(work: Promise<Value>, signal: AbortSign
   })
 }
 
-export function beforeDeadline<Value>(clock: Pick<Claude['clock'], 'after'>, { ms, job }: Deadline, call: string, run: (signal: AbortSignal) => Promise<Value>): Promise<Value> {
+export function beforeDeadline<Value>(clock: Pick<ModSession['clock'], 'after'>, { ms, job }: Deadline, call: string, run: (signal: AbortSignal) => Promise<Value>): Promise<Value> {
   const passed = new AbortController()
   return new Promise<Value>((resolve, reject) => {
     const deadline = job === undefined ? `its ${ms / 1000} s deadline` : `the ${ms / 1000} s deadline of ${job}`

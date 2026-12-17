@@ -1,24 +1,4 @@
-import type {
-  BoxProps as ClaudeBoxProps,
-  ButtonProps as ClaudeButtonProps,
-  ClientProps as ClaudeClientProps,
-  CodeProps as ClaudeCodeProps,
-  Color as ClaudeColor,
-  ElementConstructor,
-  ElementName,
-  ElementTable,
-  Elements,
-  ImageProps as ClaudeImageProps,
-  InputProps as ClaudeInputProps,
-  MarkdownProps as ClaudeMarkdownProps,
-  RasterProps as ClaudeRasterProps,
-  RenderElement,
-  RenderSurface,
-  SelectProps as ClaudeSelectProps,
-  SvgProps as ClaudeSvgProps,
-  TextProps as ClaudeTextProps,
-  UiPressArgument,
-} from 'claude-code'
+import type { BoxProps as ClaudeBoxProps, ButtonProps as ClaudeButtonProps, ClientProps as ClaudeClientProps, CodeProps as ClaudeCodeProps, Color as ClaudeColor, ElementConstructor, ElementName, ElementTable, Elements, ImageProps as ClaudeImageProps, InputProps as ClaudeInputProps, MarkdownProps as ClaudeMarkdownProps, RasterProps as ClaudeRasterProps, RenderElement, RenderSurface, SelectProps as ClaudeSelectProps, SvgProps as ClaudeSvgProps, TextProps as ClaudeTextProps, UiPressArgument } from './types.js'
 import type { Surface } from '../mod.js'
 
 export type Fallback = { readonly fallback?: RenderElement | 'drop' }

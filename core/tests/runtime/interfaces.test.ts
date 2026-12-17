@@ -10,9 +10,9 @@ import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
 import type { SessionStart } from '../../src/session/session.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
-import { testDevice } from '../../src/testing/fake-claude.js'
+import { testDevice } from '../../src/claude-code/testing/fake-claude.js'
 import { memoryMail, retriesAtOnce, type Mailbox } from '../../src/testing/fake-serve.js'
 import { NotHeld } from '../../src/rpc.js'
 import { computerViews } from '../../src/runtime/computer.js'
@@ -178,7 +178,7 @@ test("a provider method that returns a mod.state value answers its plain copy, b
   )
   await tested.start()
 
-  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' } as never)
+  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' })
 
   expect(answer).toEqual({ value: { accounts: [{ name: 'main', isActive: true }] } })
 })
@@ -194,7 +194,7 @@ test("a provider method that returns a value Claude Code cannot pass between plu
   )
   await tested.start()
 
-  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' } as never)
+  const answer = await tested.fire('cmod.call', { to: 'demo', method: interfaceMethods.provided, input: { interface: 'demo/Pool', method: 'status', args: [], mod: 'demo' }, caller: 'other' })
 
   expect(answer).toEqual({ deny: 'demo/Pool.status returned a value Claude Code cannot pass between plugins: refresh is a function.' })
 })

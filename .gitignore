@@ -4,6 +4,7 @@ node_modules/
 core/*.js
 core/*.d.ts
 core/*.d.ts.map
+core/claude-code/
 core/runtime/
 core/jobs/
 core/session/

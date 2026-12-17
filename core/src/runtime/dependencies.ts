@@ -1,7 +1,7 @@
-import type { Args, CmodDependencies, EventResult, Frozen } from 'claude-code'
+import type { CmodDependencies, EventInput, EventAnswer } from '../harness.js'
 import { cmodPluginName, installFix } from '../records.js'
 import { messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { callDeadline, hookMs } from './deadline.js'
 import type { Router } from './router.js'
 
@@ -9,7 +9,7 @@ export { cmodPluginName } from '../records.js'
 
 export const loadedMethod = 'cmod:isLoaded'
 
-export async function answerCall(name: string, api: { readonly [method: string]: (input: never) => unknown }, e: Frozen<Args<'cmod.call'>>): Promise<EventResult<'cmod.call'>> {
+export async function answerCall(name: string, api: { readonly [method: string]: (input: never) => unknown }, e: EventInput<'cmod.call'>): Promise<EventAnswer<'cmod.call'>> {
   const method = Object.hasOwn(api, e.method) ? api[e.method] : undefined
   if (method === undefined) return { deny: noMethod(name, e.method) }
   try {
@@ -19,7 +19,7 @@ export async function answerCall(name: string, api: { readonly [method: string]:
   }
 }
 
-export function dependencyCalls(claude: Claude, within: (call: string, task: Promise<unknown>) => Promise<unknown>): CmodDependencies {
+export function dependencyCalls(claude: ModSession, within: (call: string, task: Promise<unknown>) => Promise<unknown>): CmodDependencies {
   const methodsOf = (to: string) =>
     new Proxy(
       {},
@@ -28,9 +28,9 @@ export function dependencyCalls(claude: Claude, within: (call: string, task: Pro
   return new Proxy({}, { get: (_dependencies, to) => (typeof to === 'string' && to !== 'then' ? methodsOf(to) : undefined) }) as CmodDependencies
 }
 
-export function withBareRefusals(claude: Claude): Claude {
+export function withBareRefusals(claude: ModSession): ModSession {
   const prefix = `${claude.plugin.name}: $.cmod.call: `
-  const call: Claude['cmod']['call'] = (input) =>
+  const call: ModSession['cmod']['call'] = (input) =>
     claude.cmod.call(input).catch((error: unknown) => {
       const message = messageOf(error)
       throw message.startsWith(prefix) ? new Error(message.slice(prefix.length), { cause: error }) : error
@@ -38,11 +38,11 @@ export function withBareRefusals(claude: Claude): Claude {
   return { ...claude, cmod: { call } }
 }
 
-export function answeringOwnCalls(claude: Claude, router: Router): Claude {
+export function answeringOwnCalls(claude: ModSession, router: Router): ModSession {
   const name = claude.plugin.name
-  const call: Claude['cmod']['call'] = async (input) => {
+  const call: ModSession['cmod']['call'] = async (input) => {
     if (input.to !== name) return claude.cmod.call(input)
-    const answer = await router.dispatch('cmod.call', { ...input, caller: name } as Frozen<Args<'cmod.call'>>, async () => ({ deny: noMethod(name, input.method) }))
+    const answer = await router.dispatch('cmod.call', { ...input, caller: name }, async () => ({ deny: noMethod(name, input.method) }))
     if (answer.deny !== undefined) throw new Error(answer.deny)
     return answer.value
   }

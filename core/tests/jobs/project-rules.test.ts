@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { EventResult } from 'claude-code'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { projectRules } from './project-rules-mod.js'
 
 type Use = { tool: string; input: Record<string, unknown> }

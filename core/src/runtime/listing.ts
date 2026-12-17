@@ -3,7 +3,7 @@ import type { JsonValue } from '../session/session.js'
 import { developmentPath } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
 import type { Subscription } from '../utils/subscription.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { ModFiles, Places } from './metadata.js'
 import { cmodStore } from './programs.js'
 import type { Failure } from './toaster.js'
@@ -39,7 +39,7 @@ export function createListing({
   run,
   report,
 }: {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly files: ModFiles
   readonly places: Places
   readonly watches: Watches

@@ -1,4 +1,4 @@
-import type { RenderElement } from 'claude-code'
+import type { RenderElement } from '../ui/types.js'
 import type { Step } from '../installer.js'
 import type { Mod } from '../mod.js'
 import type { Option } from '../options.js'
@@ -7,7 +7,7 @@ import { Box, elementData, Input, Text, type Handler } from '../ui/elements.js'
 import { filledButton } from './buttons.js'
 import type { ViewProps } from '../ui/panes.js'
 import { messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { cmodPluginName, withBareRefusals } from './dependencies.js'
 import { merged, partMethods, stalePress, type DrawnPart, type PartPress, type PartsUpdate, type ShownParts } from './ui.js'
 
@@ -31,7 +31,7 @@ export type Installer = {
 
 const keptDraws = 8
 
-export function createInstaller(name: string, claude: () => Claude, waiting: { show(open: () => Promise<void>, next: string): void; hide(): void }, nextDraw: () => number): Installer {
+export function createInstaller(name: string, claude: () => ModSession, waiting: { show(open: () => Promise<void>, next: string): void; hide(): void }, nextDraw: () => number): Installer {
   let question: Question | undefined
   let isOpen = false
   let isSeen = false

@@ -1,5 +1,5 @@
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
-import type { Args, EventResult, Frozen } from 'claude-code'
+import type { EventInput, EventAnswer } from '../harness.js'
 import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
@@ -14,7 +14,8 @@ import { resolve } from '../vendor.js'
 import { ifMissing } from '../utils/paths.js'
 import { callSummary, messageOf, questionOf, replyPreview } from '../utils/text.js'
 import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type Place } from './before.js'
-import { heldInput, type Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
+import { heldInput } from './held.js'
 import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
@@ -87,7 +88,7 @@ export type Replies = {
 
 export const isReplying = (answer: unknown) => isObject(answer) && answer['isReplying'] === true
 
-export function createReplies(after: Claude['clock']['after'], cancelled: (mod: string, replyTo: string) => void): Replies {
+export function createReplies(after: ModSession['clock']['after'], cancelled: (mod: string, replyTo: string) => void): Replies {
   const expected = new Map<string, Expected>()
   const waited = (slot: Expected, mod: string, method: string, ms: number, cancel: AbortSignal | undefined) => {
     let timer: { cancel(): void } | undefined
@@ -135,7 +136,7 @@ export function createReplies(after: Claude['clock']['after'], cancelled: (mod: 
 }
 
 export type Conversations = {
-  answer(e: Frozen<Args<'cmod.call'>> & { readonly caller?: string }): Promise<EventResult<'cmod.call'> | undefined>
+  answer(e: EventInput<'cmod.call'> & { readonly caller?: string }): Promise<EventAnswer<'cmod.call'> | undefined>
   moved(): void
   turnClosedBy(rowId: string): TurnData | undefined
   onTurnClosed(listener: (turn: TurnData) => void): void
@@ -184,7 +185,7 @@ export function serveConversations({
   tell: toldBy,
   replies: given,
 }: {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly store: string
   readonly project: () => string
@@ -243,7 +244,7 @@ export function serveConversations({
   let repliedWith: string | undefined
   let permissionMode: string | undefined
   const openCalls = new Map<string, ToolCallArgs>()
-  type Entered = Awaited<ReturnType<Claude['prompt']['submit']>>
+  type Entered = Awaited<ReturnType<ModSession['prompt']['submit']>>
   const intoTurn: { readonly text: string; readonly enter: (entered: Entered | Promise<Entered>) => void }[] = []
   const submitMail = async (text: string): Promise<Entered> => {
     const line = mailLineOf(text)
@@ -253,7 +254,7 @@ export function serveConversations({
     void take(rowOfAppend({ uuid: appended.uuid, door: 'note', origin: { kind: 'plugin', name: cmodPluginName }, message: appended.message }, new Date().toISOString(), ''), undefined).catch((error: unknown) => report('append', 'Missed a message', error))
     return claude.prompt.submit({ text: line })
   }
-  type BackgroundTaskSummary = NonNullable<Args<'classic.Stop'>['background_tasks']>[number]
+  type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
   const jobOf = (summary: BackgroundTaskSummary): Job => ({
     id: summary.id,

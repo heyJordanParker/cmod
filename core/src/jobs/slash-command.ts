@@ -1,4 +1,4 @@
-import type { CommandRunResult } from 'claude-code'
+import type { CommandRunResult } from '../harness.js'
 import type { Job, Mod } from '../mod.js'
 import { parse } from '../vendor.js'
 import type { Deadline } from '../runtime/deadline.js'

@@ -1,14 +1,14 @@
 import { isObject } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
 import { listed } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Plugin } from './lifecycle.js'
 
 export type Announcement = { readonly message: string; readonly description?: string; readonly action: { readonly label: string; readonly onClick: () => unknown } }
 
 export const announcementMs = 10_000
 
-export async function announcementOf(claude: Claude, plugin: Plugin, added: readonly string[], openSettings: () => Promise<void>): Promise<Announcement> {
+export async function announcementOf(claude: ModSession, plugin: Plugin, added: readonly string[], openSettings: () => Promise<void>): Promise<Announcement> {
   const manifest = jsonOf(await claude.fs.read(`${plugin.root}/.claude-plugin/plugin.json`).catch(ifMissing(undefined)))
   const { program, hotkeys } = plugin.steps
   const rules = (await claude.fs.list(`${plugin.root}/rules`).catch(ifMissing([]))).filter((entry) => entry.kind === 'file' && entry.name.endsWith('.md')).map((entry) => entry.name.slice(0, -'.md'.length)).toSorted()

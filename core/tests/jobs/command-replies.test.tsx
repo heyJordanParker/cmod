@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
 import { CommandOutput, defineMod } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf, storeOf } from '../../src/testing/claude-code.js'
-import { textOf } from '../../src/testing/fake-elements.js'
+import { claudeCodeOf, storeOf } from '../../src/claude-code/testing/claude-code.js'
+import { textOf } from '../../src/claude-code/testing/fake-elements.js'
 import { Markdown, Text } from '../../src/ui/elements.js'
 import { List } from '../../src/ui/markdown.js'
 
@@ -95,7 +95,7 @@ test("a command's element reply draws as its element when a client asks for the 
   const tested = testMod(progress())
   await tested.start()
   await tested.type('/progress')
-  const ask = (text: string) => tested.fire('cmod.call', { to: 'inbox', method: 'cmod:draw', input: { row: 'commandOutput', props: { text }, surface: 'browser', columns: 60 }, caller: 'cmod' } as never)
+  const ask = (text: string) => tested.fire('cmod.call', { to: 'inbox', method: 'cmod:draw', input: { row: 'commandOutput', props: { text }, surface: 'browser', columns: 60 }, caller: 'cmod' })
 
   const drawn = await ask('Tests: 3 of 5')
   const other = await ask('Other output')

@@ -6,8 +6,8 @@ import { engineOf } from '../../src/runtime/engine.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { conversationMethods } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 
 function titles() {
   const seen: { current: string; listed: string }[] = []

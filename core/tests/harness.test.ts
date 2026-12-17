@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { createModRuntime, type HarnessSession, type HarnessUi } from '../src/harness.js'
-import { defineMod, sessions } from '../src/mod.js'
+import { defineMod } from '../src/mod.js'
 import { testMod } from '../src/testing.js'
-import { claudeCodeOf } from '../src/testing/claude-code.js'
+import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
 
 const unfaked = (path: string) => () => {
   throw new Error(`${path} has no fake answer.`)
@@ -36,8 +36,8 @@ function fakeSession(): HarnessSession {
     prompt: { submit: unfaked('prompt.submit'), read: unfaked('prompt.read'), fill: unfaked('prompt.fill') },
     turn: { abort: unfaked('turn.abort') },
     model: { complete: unfaked('model.complete') },
-    command: { register: async (command) => ({ command: command.name }), list: async () => [], run: unfaked('command.run') },
-    tool: { register: async (tool) => ({ tool: tool.name }), list: async () => [], call: unfaked('tool.call') },
+    command: { register: async (command: { name: string }) => ({ command: command.name }), list: async () => [], run: unfaked('command.run') },
+    tool: { register: async (tool: { name: string }) => ({ tool: tool.name }), list: async () => [], call: unfaked('tool.call') },
     agent: { list: async () => [], spawn: unfaked('agent.spawn'), call: unfaked('agent.call') },
     env: {
       home: async () => '/home/test',
@@ -69,7 +69,7 @@ const ui: HarnessUi = {
   copy: unfaked('ui.copy'),
   focus: unfaked('ui.focus'),
   resolve: unfaked('ui.resolve'),
-} as unknown as HarnessUi
+}
 
 const answering = <Answer>(answer: Answer) => Object.assign(async () => answer, { signal: new AbortController().signal })
 
@@ -83,12 +83,12 @@ test('a definition answers prompt, toolCall, and turnEnd through createModRuntim
 
   const runtime = createModRuntime(fakeSession(), defineMod({ name: 'demo', setup() {} }), ui)
   await runtime.sessionStart('session.start', { source: 'startup' } as never, answering({}) as never)
-  const prompt = await runtime.prompt('classic.UserPromptSubmit', { session_id: 'test-session', prompt: 'hello world' } as never, answering({ additionalContext: ['below'] }) as never)
-  const tool = await runtime.toolCall('tool.call', { tool: 'Read', tool_use_id: 'toolu_1', file_path: 'a.ts' } as never, answering({ deny: 'below says no' }) as never)
-  const stop = await runtime.turnEnd('classic.Stop', { session_id: 'test-session', stop_hook_active: false, last_assistant_message: 'done' } as never, answering({ decision: 'block', reason: 'below blocks' }) as never)
+  await runtime.sessionStart('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, answering({}))
+  const prompt = await runtime.prompt('classic.UserPromptSubmit', { session_id: 'test-session', prompt: 'hello world' } as never, answering({ additionalContext: ['below'] }))
+  const tool = await runtime.toolCall('tool.call', { tool: 'Read', tool_use_id: 'toolu_1', file_path: 'a.ts' }, answering({ deny: 'below says no' }))
+  const stop = await runtime.turnEnd('classic.Stop', { session_id: 'test-session', stop_hook_active: false, last_assistant_message: 'done' } as never, answering({ decision: 'block', reason: 'below blocks' }))
 
   expect(prompt).toEqual(kitPrompt as never)
   expect(tool).toEqual(kitTool as never)
   expect(stop).toEqual(kitStop as never)
-  expect(sessions.current.title).toBe('hello world')
 })

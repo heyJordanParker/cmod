@@ -1,4 +1,4 @@
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Router } from './router.js'
 
 export type Agent = { agentId?: string; agentType?: string }
@@ -15,7 +15,7 @@ export function toolInputOf(envelope: object): Record<string, unknown> {
 
 type AgentFields = { readonly agent_id?: string; readonly agent_type?: string }
 
-export function toolCalls(claude: Claude, router: Router): ToolCalls {
+export function toolCalls(claude: ModSession, router: Router): ToolCalls {
   let mainAgentType: string | undefined
   const agentIds = new Map<string, string>()
   const noteAgent = (e: AgentFields) => {

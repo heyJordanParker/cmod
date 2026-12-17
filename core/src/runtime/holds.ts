@@ -1,8 +1,8 @@
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 
 export const longHoldMs = 200
 
-export function heldFor<Value>(ui: Pick<Claude['ui'], 'warn'>, mod: string, label: string, run: () => Value): Value {
+export function heldFor<Value>(ui: Pick<ModSession['ui'], 'warn'>, mod: string, label: string, run: () => Value): Value {
   const started = performance.now()
   try {
     return run()

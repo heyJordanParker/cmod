@@ -1,4 +1,4 @@
-import type { Args, Frozen } from 'claude-code'
+import type { EventInput } from '../harness.js'
 import type { Job, Mod } from '../mod.js'
 import type { Deadline } from '../runtime/deadline.js'
 import { engineOf } from '../runtime/engine.js'
@@ -26,7 +26,7 @@ export function permissions<State extends object = Record<never, never>>(rules: 
     if (!hasPermissionCheck()) throw new Error(withoutPermissionCheck(job.mod.name, 'the permissions job'))
     const readWorkspace = workspaceReader(job)
 
-    const verdictOf = async (e: Frozen<Args<'tool.check'>>): Promise<Verdict | undefined> => {
+    const verdictOf = async (e: EventInput<'tool.check'>): Promise<Verdict | undefined> => {
       let current: PermissionRules<State>
       try {
         current = typeof rules === 'function' ? rules(job.mod.state) : rules

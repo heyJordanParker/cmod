@@ -1,6 +1,5 @@
-import type { ClassicHookEvent, ClassicHookInputs } from 'claude-code'
 import { configFolders } from '../records.js'
-import type { Claude } from './claude.js'
+import type { ClassicHookInputs, Hook, ModSession, RoutedEvent } from '../harness.js'
 import type { RoutedFailure, RoutedHook } from './router.js'
 import type { Failure } from './toaster.js'
 import { callEffects, InvalidCall, type CallBase, type FileAccess } from '../utils/call-effects.js'
@@ -8,37 +7,11 @@ import { dynamicPattern } from '../utils/parse-shell.js'
 import { isMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
 
-export type Hook = Exclude<ClassicHookEvent, 'PreToolUse'>
+export type { Hook, RoutedEvent }
 
 export type HookFields = Readonly<Record<string, unknown>>
 
 export type HookListener<H extends Hook> = (input: ClassicHookInputs[H], signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>
-
-export type RoutedEvent =
-  | `classic.${Hook}`
-  | 'tool.check'
-  | 'tool.call'
-  | 'tool.list'
-  | 'tool.offer'
-  | 'agent.offer'
-  | 'prompt.submit'
-  | 'prompt.context'
-  | 'prompt.attachment'
-  | 'command.run'
-  | 'session.measure'
-  | 'skill.prompt'
-  | 'ui.render'
-  | 'ui.press'
-  | 'ui.scroll'
-  | 'ui.close'
-  | 'cmod.call'
-  | 'session.append'
-  | 'session.compact'
-  | 'session.receive'
-  | 'session.end'
-  | 'agent.spawn'
-  | 'turn.start'
-  | 'turn.complete'
 
 type CallFiles = { readonly read: string[]; readonly changed: string[] }
 
@@ -68,7 +41,7 @@ const frontmatter = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/
 
 const baseDirectoryLine = /^Base directory for this skill: [^\n]*\n\n/
 
-export function userSkillHook(claude: Claude): RoutedHook<'skill.prompt'> {
+export function userSkillHook(claude: ModSession): RoutedHook<'skill.prompt'> {
   return async (e, next) => {
     const { name, root } = claude.plugin
     if (!e.skill.startsWith(`${name}:`)) return next(e)
@@ -87,7 +60,7 @@ export function userSkillHook(claude: Claude): RoutedHook<'skill.prompt'> {
 
 export type HomeFolders = { readonly home: string | undefined; readonly configRoot: string | undefined }
 
-export async function callFiles(name: string, claude: Claude, folders: Promise<HomeFolders>, use: CallBase, cwd: string): Promise<CallFiles> {
+export async function callFiles(name: string, claude: ModSession, folders: Promise<HomeFolders>, use: CallBase, cwd: string): Promise<CallFiles> {
   try {
     const { home, configRoot } = await folders
     if (home === undefined) throw new Error('HOME is not set, so ~ in a path has no meaning.')

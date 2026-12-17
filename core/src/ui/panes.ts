@@ -1,4 +1,4 @@
-import type { Frozen, PaneCloseInput, RenderPropsOf, UiScrollInput } from 'claude-code'
+import type { Frozen, PaneCloseInput, RenderPropsOf, UiScrollInput } from './types.js'
 import type { Mod, Surface } from '../mod.js'
 
 export type PaneScroll = Frozen<UiScrollInput>

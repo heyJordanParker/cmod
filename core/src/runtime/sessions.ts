@@ -1,6 +1,6 @@
 import { AgentId, nativeOf, noSession, Sequence, SessionId, unsavedMessage, unsavedTask, type MailId, type MessageId, type SubagentId } from '../ids.js'
 import { heldFor } from './holds.js'
-import type { Args, CommandRunResult, EventResult, SessionCompactResult } from 'claude-code'
+import type { CommandRunResult, EventInput, EventAnswer, SessionCompactResult } from '../harness.js'
 import type { Subscription } from '../utils/subscription.js'
 import { ContextEnd, ContextStart, type Context } from '../session/context/context.js'
 import { Message, noFiles } from '../session/context/turn/message/message.js'
@@ -15,7 +15,7 @@ import { beforeEvents, Offer, processEvents, Session, sessionEvents, type Before
 import { matches, sentMatcher, type Matcher, type SentMatcher } from '../utils/matcher.js'
 import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type Answers, type Place } from './before.js'
 import { claudeCodeHarness, updateOf, withMetadataEntry, type SessionMetadata, type SessionUpdate } from '../records.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { processOf } from './claude-code-process.js'
 import { defaultReleasePolicy, withRelease } from './release-policy.js'
 import type { SessionEndRequest, SessionProcess, WaitOptions } from '../session/session.js'
@@ -26,7 +26,7 @@ import { callFiles, type HomeFolders, type HookFields } from './hooks.js'
 import type { PermissionRoutes } from './permission-check.js'
 import type { ProviderIdentity, Registering, SequencedChange, SessionSubscribed } from './interfaces.js'
 
-type Timer = ReturnType<Claude['clock']['after']>
+type Timer = ReturnType<ModSession['clock']['after']>
 
 export type Listened = { readonly event: RecordEvent; readonly matcher: SentMatcher | undefined; readonly onFailure?: 'refuse'; readonly scope?: Scope; readonly timeoutMs?: number }
 
@@ -99,7 +99,7 @@ type Listening = { scope: Scope; readonly event: RecordEvent; readonly method: s
 
 type Owned = { readonly session: SessionId; readonly task: SubagentId }
 
-export async function usageOf(claude: Pick<Claude, 'session'>): Promise<Usage> {
+export async function usageOf(claude: Pick<ModSession, 'session'>): Promise<Usage> {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()])
   const { tokens, window, percent } = usage.context
   const rateLimits = usage.rateLimits.map(({ kind, percentUsed, resetsAt }) => ({ type: kind, percent: percentUsed, ...(resetsAt === undefined ? {} : { resetsAt }) }))
@@ -170,7 +170,7 @@ export function withoutPermissionCheck(name: string, hearer: string): string {
 
 export type HookOn = (hook: string, listener: (input: unknown, signal: AbortSignal) => HookFields | undefined | Promise<HookFields | undefined>, failed?: (input: unknown, error: Error) => HookFields | undefined) => Subscription
 
-export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
+export function createSessionsClient({ name, claude, report, hearChanges, hookOn, routeOn, permissionRoutes }: { readonly name: string; readonly claude: ModSession; readonly report: (id: string, message: string, error: unknown) => void; readonly hearChanges?: (session: SessionId, provider: ProviderIdentity | undefined, heard: (change: SequencedChange) => void) => Registering; readonly hookOn?: HookOn; readonly routeOn?: RouteOn; readonly permissionRoutes?: () => PermissionRoutes | undefined }): SessionsClient {
   const call = async <Answer>(method: string, input: unknown): Promise<Answer> => (await claude.cmod.call({ to: cmodPluginName, method, input })) as Answer
   const listening = new Map<string, Set<Listening>>()
   const deciding = new Map<string, Set<Listening>>()
@@ -648,7 +648,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const refusalFor = (method: string, payload: HookFields, error: Error) => processHearers(method, payload).map((entry) => refusalOf(entry.options, takesOf(method), error)).find((answer) => answer !== undefined)
 
-  const commandRun = async (e: Args<'command.run'>): Promise<HookFields> => {
+  const commandRun = async (e: EventInput<'command.run'>): Promise<HookFields> => {
     const source = (await claude.command.list()).find((command) => command.name === e.command)?.source
     return { session: current.id, cwd: current.cwd, name: e.command, args: e.args, ...defined({ source }), from: senderOf(e.origin, false) }
   }
@@ -717,9 +717,9 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const modelNotes: string[] = []
 
-  let compacting: Args<'session.compact'> | undefined
+  let compacting: EventInput<'session.compact'> | undefined
 
-  const trackCompaction = async (e: Args<'session.compact'>, next: (e: Args<'session.compact'>) => Promise<SessionCompactResult>): Promise<SessionCompactResult> => {
+  const trackCompaction = async (e: EventInput<'session.compact'>, next: (e: EventInput<'session.compact'>) => Promise<SessionCompactResult>): Promise<SessionCompactResult> => {
     compacting = e
     try {
       return await next(e)
@@ -840,9 +840,9 @@ export type ToolCheck = { readonly tool: string; readonly input: unknown; readon
 
 export type RouteOn = {
   (event: 'tool.check', hook: (e: ToolCheck, next: ((e: ToolCheck) => Promise<unknown>) & { readonly signal: AbortSignal }) => Promise<unknown>, failed?: (e: ToolCheck, error: Error, next: (e: ToolCheck) => Promise<unknown>) => Promise<{ readonly decision: 'deny'; readonly reason: string } | undefined>): Subscription
-  (event: 'command.run', hook: (e: Args<'command.run'>, next: ((e: Args<'command.run'>) => Promise<CommandRunResult>) & { readonly signal: AbortSignal }) => Promise<CommandRunResult>, failed?: (e: Args<'command.run'>, error: Error) => Promise<CommandRunResult | undefined>): Subscription
-  (event: 'tool.call', hook: (e: Args<'tool.call'>, next: (e: Args<'tool.call'>) => Promise<EventResult<'tool.call'>>) => Promise<EventResult<'tool.call'>>): Subscription
-  (event: 'session.compact', hook: (e: Args<'session.compact'>, next: (e: Args<'session.compact'>) => Promise<SessionCompactResult>) => Promise<SessionCompactResult>): Subscription
+  (event: 'command.run', hook: (e: EventInput<'command.run'>, next: ((e: EventInput<'command.run'>) => Promise<CommandRunResult>) & { readonly signal: AbortSignal }) => Promise<CommandRunResult>, failed?: (e: EventInput<'command.run'>, error: Error) => Promise<CommandRunResult | undefined>): Subscription
+  (event: 'tool.call', hook: (e: EventInput<'tool.call'>, next: (e: EventInput<'tool.call'>) => Promise<EventAnswer<'tool.call'>>) => Promise<EventAnswer<'tool.call'>>): Subscription
+  (event: 'session.compact', hook: (e: EventInput<'session.compact'>, next: (e: EventInput<'session.compact'>) => Promise<SessionCompactResult>) => Promise<SessionCompactResult>): Subscription
 }
 
 export const recordOf = (value: unknown): Readonly<Record<string, unknown>> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
@@ -919,7 +919,7 @@ const processFields: { readonly [Name in ProcessFieldsName]: (input: HookFields)
   ReplyDisplay: (input) => ({ replyId: input['message_id'], index: input['index'], isLast: input['final'], text: input['delta'] }),
 }
 
-export async function spawnTask(claude: Pick<Claude, 'agent'>, task: TaskStartArgs, forkedFrom?: SessionId): Promise<TaskData> {
+export async function spawnTask(claude: Pick<ModSession, 'agent'>, task: TaskStartArgs, forkedFrom?: SessionId): Promise<TaskData> {
   if (task.title.trim() === '') throw new Error('a task needs a title.')
   if (task.metadata !== undefined) throw new Error('metadata belongs to a session, so a task with metadata runs as a background session. Add isBackground: true.')
   const { agentType, model, cwd }: TaskStartArgs = forkedFrom === undefined ? task : { prompt: task.prompt, title: task.title, agentType: forkAgentType }
@@ -956,7 +956,7 @@ function hookAnswerOf(name: string, named: string, answer: HookFields): HookFiel
   return refuse === undefined ? undefined : { block: refuse }
 }
 
-export function resultOf(where: Pick<Place, 'session' | 'context' | 'turn'>, call: ToolCallArgs & { readonly cwd: string }, answered: Awaited<ReturnType<Claude['tool']['call']>>): ToolResult {
+export function resultOf(where: Pick<Place, 'session' | 'context' | 'turn'>, call: ToolCallArgs & { readonly cwd: string }, answered: Awaited<ReturnType<ModSession['tool']['call']>>): ToolResult {
   const base: Omit<ToolResult, 'output' | 'isError'> = { id: unsavedMessage, type: ToolResult, at: new Date().toISOString(), session: where.session, context: where.context, ...(where.turn === undefined ? {} : { turn: where.turn.prompt.id }), callId: '', name: call.name, input: call.input, cwd: call.cwd, files: noFiles, images: [], loadedTools: [] }
   if (answered.deny !== undefined) return { ...base, output: answered.deny, isError: true }
   return { ...base, output: answered.result ?? answered.text, isError: answered.isError === true }

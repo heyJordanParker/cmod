@@ -6,7 +6,7 @@ import { slashCommand } from '../../src/jobs/slash-command.js'
 import { tool } from '../../src/jobs/tool.js'
 import { defineMod, process, sessions } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 const root = '/work/app'
 const files = {

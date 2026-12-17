@@ -8,9 +8,9 @@ import type { ProcessStatus, SessionEvent } from '../../src/session/session.js'
 import type { SessionData } from '../../src/session/conversation.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { textOf } from '../../src/testing/fake-elements.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
+import { textOf } from '../../src/claude-code/testing/fake-elements.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 
 test("a subagent's owner is a session: its agent type, its model, and its own turns", async () => {
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))

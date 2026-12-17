@@ -1,4 +1,4 @@
-import type { JsonValue } from 'claude-code'
+import type { JsonValue } from './harness.js'
 import { HarnessId, SessionId } from './ids.js'
 import { checkHotkeys, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { listed, messageOf } from './utils/text.js'

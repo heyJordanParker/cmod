@@ -4,7 +4,7 @@ import { check } from '../../src/jobs/check.js'
 import { defineMod, type Job } from '../../src/mod.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 const root = '/test/plugins/typed'
 const answered = { result: { filePath: `${root}/a.ts` }, text: 'The file was updated.' } as Extract<EventResult<'tool.call'>, { result: unknown; isError?: undefined }>

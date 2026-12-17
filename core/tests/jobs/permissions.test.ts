@@ -4,8 +4,8 @@ import { permissions, type PermissionRules } from '../../src/jobs/permissions.js
 import { defineMod, process, type Job } from '../../src/mod.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { fakeAgent } from '../../src/testing/fake-claude.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
+import { fakeAgent } from '../../src/claude-code/testing/fake-claude.js'
 
 const bashCheck = (command: string, toolUseId: string) => ({ tool: 'Bash', input: { command }, tool_use_id: toolUseId })
 const allowedInBypassMode: EventResult<'tool.check'> = { decision: 'allow' }

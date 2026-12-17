@@ -1,7 +1,7 @@
-import type { Claude } from '../runtime/claude.js'
+import type { ModSession } from '../harness.js'
 import { resolve } from '../vendor.js'
 
-export function fakeFiles(files: Readonly<Record<string, string>>, links: Readonly<Record<string, string>> = {}): Claude['fs'] {
+export function fakeFiles(files: Readonly<Record<string, string>>, links: Readonly<Record<string, string>> = {}): ModSession['fs'] {
   const contents = new Map(Object.entries(files).map(([path, text]) => [resolve('/', path), text]))
   const realPathOf = (path: string): string => {
     const absolute = resolve('/', path)

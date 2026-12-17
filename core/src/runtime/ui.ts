@@ -1,4 +1,5 @@
-import type { Args, ElementTable, Frozen, MarkdownProps, PaneOpenArgs, RenderElement, RenderSurface } from 'claude-code'
+import type { ElementTable, MarkdownProps, PaneOpenArgs, RenderElement, RenderSurface } from '../ui/types.js'
+import type { EventInput } from '../harness.js'
 import { heldFor } from './holds.js'
 import type { Mod, Surface, Turn } from '../mod.js'
 import { browserCommand, isObject } from '../records.js'
@@ -10,7 +11,7 @@ import { checkPane, checkPart, sizeKeys, type OpenOptions, type Pane, type PaneI
 import { componentOf, nameOf, type Kind, type Style, type StyledAt, type StyleInit } from '../ui/styles.js'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { styleInterface } from './interfaces.js'
 import { cmodPluginName, isStillInstalling } from './dependencies.js'
 import type { Router } from './router.js'
@@ -55,15 +56,15 @@ export type BorrowedMarkdown = (mod: string, cached: string, input: { readonly m
 
 const unmeasuredColumns = 80
 
-export function viewportColumns(e: Frozen<Args<'ui.render'>>): number {
+export function viewportColumns(e: EventInput<'ui.render'>): number {
   return e.viewport?.columns ?? unmeasuredColumns
 }
 
-export function styledAt(e: Frozen<Args<'ui.render'>>, columns = viewportColumns(e)): StyledAt {
+export function styledAt(e: EventInput<'ui.render'>, columns = viewportColumns(e)): StyledAt {
   return { surface: e.surface, columns: Math.max(columns, 0) }
 }
 
-export async function openLink(claude: Claude, href: string, surface: RenderSurface): Promise<'opened' | 'copied'> {
+export async function openLink(claude: ModSession, href: string, surface: RenderSurface): Promise<'opened' | 'copied'> {
   if (surface === 'terminal') {
     const [browser, sshConnection, display, waylandDisplay] = await Promise.all([claude.env.browser(), claude.env.sshConnection(), claude.env.display(), claude.env.waylandDisplay()])
     const os = browser || sshConnection ? '' : (await claude.process.run(['uname', '-s'])).stdout.trim().toLowerCase()
@@ -218,7 +219,7 @@ type AddedPart<State extends object> = { readonly init: ViewInit<State, unknown>
 
 export type UiOptions<State extends object> = {
   readonly name: string
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly report: (failure: Failure) => void
   readonly announce: (feature: string) => void

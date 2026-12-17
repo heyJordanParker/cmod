@@ -1,4 +1,4 @@
-import type { JsonValue } from 'claude-code'
+import type { JsonValue } from '../harness.js'
 
 export type MetadataFormat = { readonly type: 'frontmatter' } | { readonly type: 'comment'; readonly prefix: string } | { readonly type: 'sidecar' }
 

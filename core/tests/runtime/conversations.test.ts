@@ -8,7 +8,7 @@ import type { CurrentSession } from '../../src/session/session.js'
 import { claudeCodeHarness, coreVersion, sessionMetadataOf, sessionMetadataText } from '../../src/records.js'
 import { SessionId } from '../../src/ids.js'
 import { serveCmodPlugin } from '../../src/register.js'
-import type { Claude } from '../../src/runtime/claude.js'
+import type { ModSession } from '../../src/harness.js'
 import { serveConversations } from '../../src/runtime/conversations.js'
 import { interfaceListeners, interfaceMethods, interfaceServer, listeningOf, methodName, onMethod, providerActs, sessionActs, sessionsInterface, uiInterface, type ProvidedCall, type SessionComputer } from '../../src/runtime/interfaces.js'
 import { createLifecycle, type Lifecycle } from '../../src/runtime/lifecycle.js'
@@ -17,10 +17,10 @@ import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type RpcConnect
 import { partMethods } from '../../src/runtime/ui.js'
 import { conversationMethods, createSessionsClient } from '../../src/runtime/sessions.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 import { createConversation, emptyConversation, type ConversationState, type SessionData, type TaskData } from '../../src/session/conversation.js'
 import { rowOfLine } from '../../src/session/context/turn/message/message.js'
-import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/testing/fake-claude.js'
+import { calledAnswer, fakeAgent, fakeClaude, testDevice, type FakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { BelowPrompt, Dashboard, TurnEnd, Working } from '../../src/ui/areas.js'
 import { Box, Button, Markdown, Text } from '../../src/ui/elements.js'
 import { Heading } from '../../src/ui/markdown.js'
@@ -361,7 +361,7 @@ test("a mod's as: Session send to another session goes through cmod serve, which
   expect(tested.calls.filter((call) => call.call === 'session.send' || call.call === 'prompt.submit')).toEqual([])
 })
 
-test("a long message between sessions that reaches a session while it runs a tool rides on that tool's result, read only by Claude, and never waits on screen as a queued prompt", async () => {
+test("a long message between sessions that reaches a session while it runs a tool rides on that tool's result, read only by ModSession, and never waits on screen as a queued prompt", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const code = claudeCodeOf(tested)
   await code.fire('SessionStart', { source: 'startup' })
@@ -750,7 +750,7 @@ test("a message from another session meets a mod's before(Prompt) once, at its d
   expect({ asked, titled }).toEqual({ asked: ['Rerun the deploy', 'Rerun the deploy on staging'], titled: expect.objectContaining({ sessionTitle: 'Staging deploy' }) })
 })
 
-async function resumedOnLockedIndex(fetch?: Claude['http']['fetch']) {
+async function resumedOnLockedIndex(fetch?: ModSession['http']['fetch']) {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   Object.assign(fake.fakes.fs, fakeFiles({}))
   fake.fakes.serve.read = (_session, part) => (part === 'state' ? new Promise<never>(() => undefined) : [])
@@ -768,7 +768,7 @@ const stopped = (called: boolean): Caught => ({ error: { kind: 'timeout', budget
 
 test("a refusing beforePrompt listener drops the prompt when Claude Code stops the cmod plugin's prompt hook before it answered", async () => {
   const lifecycle = await resumedOnLockedIndex()
-  await lifecycle.route('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt', onFailure: 'refuse' }] }, caller: 'demo' } as never, async () => ({ deny: 'unanswered' }))
+  await lifecycle.route('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt', onFailure: 'refuse' }] }, caller: 'demo' }, async () => ({ deny: 'unanswered' }))
   void lifecycle.route('prompt.submit', typed, entered)
   const delivered = { origin: { kind: 'peer' }, text: 'Deploy to prod' } as unknown as Frozen<Args<'session.receive'>>
 
@@ -791,7 +791,7 @@ test("a prompt is dropped when Claude Code stops the cmod plugin's prompt hook b
 })
 
 const refusingOnFailure = (lifecycle: Awaited<ReturnType<typeof resumedOnLockedIndex>>, event: string) =>
-  lifecycle.route('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event, onFailure: 'refuse' }] }, caller: 'demo' } as never, async () => ({ deny: 'unanswered' }))
+  lifecycle.route('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event, onFailure: 'refuse' }] }, caller: 'demo' }, async () => ({ deny: 'unanswered' }))
 
 const ranPast = 'it ran past the 10 s Claude Code gives a hook'
 const deletion = { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' } as unknown as Frozen<Args<'tool.call'>>
@@ -1048,7 +1048,7 @@ test('a session whose permission prompt waits on a tool call lists as waiting on
   let allow: (answer: never) => void = () => undefined
   await router.dispatch('turn.start', { text: 'Clean up', turnId: 'turn-1' }, async () => ({}) as never)
 
-  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' } as never, () => new Promise((resolve) => void (allow = resolve)))
+  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' }, () => new Promise((resolve) => void (allow = resolve)))
   await router.dispatch('classic.Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' } as never, async () => ({}))
   const waiting = await listed()
   allow({} as never)
@@ -1064,7 +1064,7 @@ test('a session lists the tool call its main agent runs, as its tool and the fir
   let finish: (answer: never) => void = () => undefined
   await router.dispatch('turn.start', { text: 'Run the tests', turnId: 'turn-1' }, async () => ({}) as never)
 
-  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test\nbun run check' } as never, () => new Promise((resolve) => void (finish = resolve)))
+  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test\nbun run check' }, () => new Promise((resolve) => void (finish = resolve)))
   const running = await row()
   finish({} as never)
   await called
@@ -1097,7 +1097,7 @@ test('a tool call whose 10,000-character input names no summary key lists a summ
   let finish: (answer: never) => void = () => undefined
   await router.dispatch('turn.start', { text: 'Write the notes', turnId: 'turn-1' }, async () => ({}) as never)
 
-  const called = router.dispatch('tool.call', { tool: 'Write', tool_use_id: 'toolu_1', content: 'x'.repeat(10_000) } as never, () => new Promise((resolve) => void (finish = resolve)))
+  const called = router.dispatch('tool.call', { tool: 'Write', tool_use_id: 'toolu_1', content: 'x'.repeat(10_000) }, () => new Promise((resolve) => void (finish = resolve)))
   const running = await row()
   finish({} as never)
   await called
@@ -1109,7 +1109,7 @@ test("a session lists the context fill its usage() reads at each measure", async
   const { fake, router, listed } = await servedHere()
   fake.fakes.session.usage = async () => ({ startedAt: 0, context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [], cost: { usd: 0 } })
 
-  await router.dispatch('session.measure', { context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [], changed: ['context'] } as never, async () => ({ changed: ['context'] }) as never)
+  await router.dispatch('session.measure', { context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [], changed: ['context'] }, async () => ({ changed: ['context'] }))
 
   expect(await listed()).toEqual([{ status: 'ready', contextPercent: 42 }])
 })
@@ -1368,7 +1368,7 @@ test("a compaction a mod's summary answers, where no model runs, still moves the
   })
   await fake.settle()
 
-  expect(compacted).toEqual({ messages: [{ role: 'user', text: 'The tree pane is drawn in src/tree.tsx.', toolUses: [] }] })
+  expect(compacted).toEqual({ messages: [{ role: 'user', text: 'The tree pane is drawn in src/tree.tsx.', toolUses: [] }] } as never)
   const contexts = (await served.answer({ to: 'cmod', method: conversationMethods.contexts, input: { session: 'mine' }, caller: 'demo' }))?.value as { number: number }[]
   expect(contexts.map((each) => each.number)).toEqual([2])
 })
@@ -2139,7 +2139,7 @@ test("a session tells cmod serve its status at each main-agent tool call that op
     emit(name, event, payload, args)
   }
   const returns: ((answer: never) => void)[] = []
-  const call = (id: string, command: string) => here.router.dispatch('tool.call', { tool: 'Bash', tool_use_id: id, command } as never, () => new Promise((resolve) => void returns.push(resolve)))
+  const call = (id: string, command: string) => here.router.dispatch('tool.call', { tool: 'Bash', tool_use_id: id, command }, () => new Promise((resolve) => void returns.push(resolve)))
 
   await here.router.dispatch('turn.start', { text: 'Run the tests', turnId: 'turn-1' }, async () => ({}) as never)
   await settled(here)
@@ -2201,7 +2201,7 @@ test("a main-agent tool call sends the session's own cmod plugin no $/on, becaus
   await settled(here)
   const before = polled.length
 
-  await here.router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' } as never, async () => ({}) as never)
+  await here.router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'bun test' }, async () => ({}) as never)
   await settled(here)
 
   expect(polled.slice(before).filter((text) => text.includes(`"${onMethod}"`))).toEqual([])
@@ -2413,7 +2413,7 @@ async function uiOnServe<State extends object>(definition: ModDefinition<State>,
   const askedBy =
     (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
     async ({ to, method, input }: { readonly to: string; readonly method: string; readonly input: unknown }) =>
-      calledAnswer(caller, await lifecycle.route('cmod.call', { to, method, input, caller } as never, async () => ({ deny: notInstalled(to) })))
+      calledAnswer(caller, await lifecycle.route('cmod.call', { to, method, input, caller }, async () => ({ deny: notInstalled(to) })))
   cmod.fakes.cmod.call = (call) => askedBy('cmod', call.to === definition.name ? mod : plugin)(call)
   demo.fakes.cmod.call = askedBy(definition.name, plugin)
   await plugin.start(cmod.claude, startedAs('cmod'))
@@ -2643,7 +2643,7 @@ test('a listener on cmod serve hears Open and Close when a mod opens and closes 
 test("cmod/UI lists a released core's mod.sidebar.add page as a view, and its Settings page as neither", async () => {
   const { ui, plugin, close } = await uiOnServe(runsAndLog([]))
 
-  await plugin.route('cmod.call', { to: 'cmod', method: partMethods.changed, input: { parts: { widgets: [], pages: [{ id: 'trash', title: 'Trash', place: 'sidebar' }, { id: 'rules', title: 'Rules', place: 'settings' }] } }, caller: 'older' } as never, async () => ({ deny: 'unanswered' }))
+  await plugin.route('cmod.call', { to: 'cmod', method: partMethods.changed, input: { parts: { widgets: [], pages: [{ id: 'trash', title: 'Trash', place: 'sidebar' }, { id: 'rules', title: 'Rules', place: 'settings' }] } }, caller: 'older' }, async () => ({ deny: 'unanswered' }))
 
   expect(await ui.views('test-session')).toEqual([
     { mod: 'demo', id: 'runs', title: 'Runs' },
@@ -2713,7 +2713,7 @@ async function modsOfOneSession(source: 'startup' | 'resume', configure: (cmod: 
   const askedBy =
     (caller: string, lifecycle: Pick<Lifecycle<object>, 'route'>) =>
     async ({ to, method, input }: { readonly to: string; readonly method: string; readonly input: unknown }) =>
-      calledAnswer(caller, await lifecycle.route('cmod.call', { to, method, input, caller } as never, async () => ({ deny: notInstalled(to) })))
+      calledAnswer(caller, await lifecycle.route('cmod.call', { to, method, input, caller }, async () => ({ deny: notInstalled(to) })))
   cmod.fakes.cmod.call = (call) => askedBy('cmod', mods.get(call.to)?.lifecycle ?? plugin)(call)
   for (const [name, { fake }] of mods) fake.fakes.cmod.call = askedBy(name, plugin)
   await plugin.start(cmod.claude, startedAs('cmod'))
@@ -2947,7 +2947,7 @@ test("a session lists its process as running, ready, and waiting from its cmod p
   await router.dispatch('turn.start', { text: 'Clean up', turnId: 'turn-1' }, async () => ({}) as never)
   const running = (await listed()).process?.status
   let allow: (answer: never) => void = () => undefined
-  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' } as never, () => new Promise((resolve) => void (allow = resolve)))
+  const called = router.dispatch('tool.call', { tool: 'Bash', tool_use_id: 'toolu_1', command: 'rm -rf build' }, () => new Promise((resolve) => void (allow = resolve)))
   await router.dispatch('classic.Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' } as never, async () => ({}))
   const waiting = (await listed()).process?.status
   allow({} as never)

@@ -1,9 +1,10 @@
-import type { ElementTable, RenderElement, RenderPropsOf, Timer } from 'claude-code'
+import type { ElementTable, RenderElement, RenderPropsOf } from '../ui/types.js'
+import type { Timer } from '../harness.js'
 import type { Toast, ToastId, ToastOptions, ToastType } from '../mod.js'
 import { Box, Button, drawWith, Text, type MarkdownProps } from '../ui/elements.js'
 import { coreVersion, installFix, isObject, secretFix, type Contact, type LogLevel } from '../records.js'
 import { firstLine, messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { beforeDeadline } from './deadline.js'
 import { cmodPluginName, isUnanswered } from './dependencies.js'
 import { isStoppedFromOutside } from './programs.js'
@@ -85,7 +86,7 @@ const icons: Record<Exclude<ToastType, 'loading'>, { readonly glyph: string; rea
   error: { glyph: '✗', color: 'error' },
 }
 
-export function createToaster(claude: Claude, name: string, version: () => string | undefined): Toaster {
+export function createToaster(claude: ModSession, name: string, version: () => string | undefined): Toaster {
   const entries = new Map<ToastId, Entry>()
   const hidden = new Map<string, string>()
   const sent = new Map<string, string>()
@@ -446,7 +447,7 @@ function describe(error: unknown): string {
   return messages.join('\n')
 }
 
-async function contactOf(claude: Claude): Promise<Contact | undefined> {
+async function contactOf(claude: ModSession): Promise<Contact | undefined> {
   const manifest: Record<string, unknown> = await claude.fs
     .read(`${claude.plugin.root}/.claude-plugin/plugin.json`)
     .then((text) => JSON.parse(text) as Record<string, unknown>)

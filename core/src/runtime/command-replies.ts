@@ -1,8 +1,9 @@
-import type { ElementTable, EventResult, RenderElement } from 'claude-code'
+import type { ElementTable, RenderElement } from '../ui/types.js'
+import type { EventAnswer } from '../harness.js'
 import type { Toast } from '../mod.js'
 import { drawWith, elementData, elementOf, Markdown, type MarkdownProps } from '../ui/elements.js'
 import { isObject } from '../records.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Router } from './router.js'
 import { sessionKeyOf } from './state.js'
 import type { StyledAt } from '../ui/styles.js'
@@ -21,7 +22,7 @@ function repliesIn(row: string): string[] {
   return row.split(': ').map((_part, index, parts) => parts.slice(index).join(': '))
 }
 
-export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: Claude; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
+export function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }: { readonly claude: ModSession; readonly router: Router; readonly name: string; readonly command: string; readonly registered: () => string | undefined; readonly isImmediate: boolean; readonly toast: Toast; readonly markdownIn: (table: ElementTable, at: StyledAt) => ((props: MarkdownProps) => RenderElement) | undefined; readonly keepReplies: (held: (text: string) => Promise<unknown>) => void }): CommandReplies {
   const held = new Map<string, unknown>()
   const toastId = `command:${command}`
   let isTurnRunning = false
@@ -60,7 +61,7 @@ export function serveCommandReplies({ claude, router, name, command, registered,
     const data = await kept(e.props.text)
     if (data === undefined) return next(e)
     const table = claude.ui.resolve(e)
-    return drawWith(table, () => elementOf(data, `${name}/command:`, () => undefined), markdownIn(table, styledAt(e))) as EventResult<'ui.render'>
+    return drawWith(table, () => elementOf(data, `${name}/command:`, () => undefined), markdownIn(table, styledAt(e))) as EventAnswer<'ui.render'>
   })
   return {
     async answered(text, element) {

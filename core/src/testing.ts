@@ -1,30 +1,12 @@
-import type {
-  Args,
-  ClassicHookInputs,
-  CmodDependencies,
-  CommandPresentation,
-  CommandRunResult,
-  ElementTable,
-  EventResult,
-  Frozen,
-  MarkdownProps,
-  PaneOpenArgs,
-  PluginOptions,
-  PressedLink,
-  RenderChildren,
-  RenderComponent,
-  RenderElement,
-  RenderPropsOf,
-  UiInputArgument,
-  UiPressArgument,
-  UiSelectArgument,
-} from 'claude-code'
+import type { ElementTable, Frozen, MarkdownProps, PaneOpenArgs, PressedLink, RenderChildren, RenderComponent, RenderElement, RenderPropsOf, UiInputArgument, UiPressArgument, UiSelectArgument } from './ui/types.js'
+import type { ClassicHookInputs, CmodDependencies, CommandPresentation, CommandRunResult, PluginOptions, EventInput, EventAnswer } from './harness.js'
 import type { CommandReply } from './jobs/slash-command.js'
 import { DeviceId, SessionId, unsavedMail, unsavedTask, type SubagentId } from './ids.js'
 import type { InterfaceMethods, InterfaceName, ModDefinition, Provided } from './mod.js'
 import type { Options, OptionValues } from './options.js'
 import { hotkeyCommand, isObject, readSteps, type Steps } from './records.js'
-import { heldInput, type Claude } from './runtime/claude.js'
+import type { ModSession } from './harness.js'
+import { heldInput } from './runtime/held.js'
 import { answerCall, cmodPluginName, didNotAnswer, loadedMethod, noMethod, notInstalled } from './runtime/dependencies.js'
 import { closingContext, foldBefore, installBefore, withAnswer, type Answers, type Decide } from './runtime/before.js'
 import { permissionRoutes } from './runtime/permission-check.js'
@@ -150,7 +132,7 @@ type FiredEvent = 'ui.render' | 'ui.scroll' | 'ui.close' | 'cmod.call' | 'tool.c
 export type TestedMod<State extends object, Given extends readonly FakeProvider[] = readonly FakeProvider[]> = {
   start(): Promise<void>
   readonly raise: Raise
-  fire<N extends FiredEvent>(event: N, input: Args<N>, below?: EventResult<N>): Promise<EventResult<N>>
+  fire<N extends FiredEvent>(event: N, input: EventInput<N>, below?: EventAnswer<N>): Promise<EventAnswer<N>>
   settle(): Promise<void>
   add(message: MessageDraft, options?: { readonly task?: SubagentId }): Promise<Message[]>
   endTurn(ending?: Pick<Turn, 'answer' | 'failure'>, options?: { readonly task?: SubagentId }): Promise<void>
@@ -161,7 +143,7 @@ export type TestedMod<State extends object, Given extends readonly FakeProvider[
   lines<K extends Row>(kind: K, props: KindProps<K>, requestId?: string): Promise<string[]>
   type(line: string): Promise<CommandReply>
   hotkey(name: string): Promise<void>
-  callTool(name: string, input: Record<string, unknown>): Promise<EventResult<'tool.call'>>
+  callTool(name: string, input: Record<string, unknown>): Promise<EventAnswer<'tool.call'>>
   press(area: Area, key: string): Promise<void>
   moveTo(projectRoot: string, cwd?: string): Promise<void>
   readonly api: Readonly<Record<string, (input?: unknown) => Promise<unknown>>>
@@ -239,14 +221,14 @@ export function testMod<State extends object, Declared extends Options = Options
     changed: (session, part) => fake.serve.routing.changed({ session, part }),
     push: (mod, session, change) => {
       if (mod !== name) return
-      const pushed = { to: mod, method: conversationMethods.changed, input: { session, change }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
+      const pushed = { to: mod, method: conversationMethods.changed, input: { session, change }, caller: cmodPluginName } as unknown as EventInput<'cmod.call'>
       void lifecycle.route('cmod.call', pushed, async () => ({ deny: notInstalled(mod) }))
     },
   })
   conversations.start(sessionId)
   for (const kept of options.mail ?? []) conversations.keepMail({ to: kept.session, type: Prompt, text: '', asUser: false, sentAt: new Date().toISOString(), via: [], ...kept })
   const callMod = async (method: string, input: unknown, caller = cmodPluginName) => {
-    const route = () => lifecycle.route('cmod.call', { to: name, method, input, caller } as unknown as Frozen<Args<'cmod.call'>>, async () => ({ deny: notInstalled(name) }))
+    const route = () => lifecycle.route('cmod.call', { to: name, method, input, caller }, async () => ({ deny: notInstalled(name) }))
     return calledAnswer(caller, await (caller === cmodPluginName ? asCmodPlugin(route) : route()))
   }
   const tellColor = async (told: SessionColor) => {
@@ -357,7 +339,7 @@ export function testMod<State extends object, Declared extends Options = Options
     fake.claude.ui.log(`cmod: ${message}: ${messageOf(error)}`, { to: 'debug' })
   }
   const openFromCmod = (href: string, press: UiPressArgument) => void openLink(fake.claude, href, press.surface).catch((error: unknown) => reportPart('open-link', 'Could not open the link', error))
-  const cmodClaude: Claude = {
+  const cmodClaude: ModSession = {
     ...fake.claude,
     ui: { ...fake.claude.ui, resolve: (e) => forClaudeCode(fake.claude.ui.resolve(e), e.surface, openFromCmod) },
     cmod: { call: async (input) => (input.to === name ? callMod(input.method, input.input) : fake.claude.cmod.call(input)) },
@@ -381,7 +363,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const cmodBeneath = createRouter()
   const servedParts = serveParts({ claude: cmodClaude, router: cmodBeneath, report: reportPart, tellRefusedPress, widgets: { update: (mod, update) => void widgetsOf().then((served) => served.update(mod, update)) }, parts, tellStylers: () => undefined, tellUi: () => undefined, tellProviders: (names) => void Promise.all(names.map((named) => served.providersChanged(named))).catch(report) })
   servedParts.apply(async (_mod, requests) => (await applyRequests(requests), { isPlaced: true }))
-  const after: Claude['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
+  const after: ModSession['clock']['after'] = (ms, run) => fake.claude.clock.after(ms, run)
   const replies = createReplies(after, (_mod, replyTo) => void asCmodPlugin(() => callMod(conversationMethods.cancel, { replyTo })).catch(report))
   const report = (error: unknown) => reportPart('interfaces', 'A provider listener failed', error)
   const sessionMods = new Map<string, Providers>()
@@ -594,7 +576,7 @@ export function testMod<State extends object, Declared extends Options = Options
   const askMod = async (event: BeforeEvent, change: SessionChange, signal?: AbortSignal) => {
     const process = event === Mail ? conversations.process() : undefined
     const ask = async (replyTo: string) => {
-      const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), replyTo }, caller: cmodPluginName } as unknown as Frozen<Args<'cmod.call'>>
+      const asked = { to: name, method: conversationMethods.before, input: { session: sessionId, event, change, ...(process === undefined ? {} : { process }), replyTo }, caller: cmodPluginName } as unknown as EventInput<'cmod.call'>
       return calledAnswer(cmodPluginName, await asCmodPlugin(() => lifecycle.route('cmod.call', asked, async () => ({ deny: notInstalled(name) }), signal)))
     }
     return replies.ask(name, conversationMethods.before, longestMs + callDeadline.ms, signal, ask)
@@ -620,51 +602,51 @@ export function testMod<State extends object, Declared extends Options = Options
 
   const invalidations = () => fake.calls.filter(({ call }) => call === 'ui.invalidate').length
 
-  const route = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventResult<N>> => {
-    if (event !== 'ui.render' || !widgetComponents.has((input as Args<'ui.render'>).component)) return routeOnce(event, input, below, signal)
+  const route = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventAnswer<N>> => {
+    if (event !== 'ui.render' || !widgetComponents.has((input as EventInput<'ui.render'>).component)) return routeOnce(event, input, below, signal)
     const before = invalidations()
     const first = await routeOnce(event, input, below, signal)
     return invalidations() === before ? first : routeOnce(event, input, below, signal)
   }
 
-  const routeOnce = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventResult<N>> => {
+  const routeOnce = async <N extends RoutedEvent>(event: N, input: unknown, below: unknown, signal?: AbortSignal): Promise<EventAnswer<N>> => {
     await start()
-    if ((event === 'turn.complete' && (input as Args<'turn.complete'>).isAborted) || (event === 'classic.Stop' && signal?.aborted === true)) isInputHeld = true
+    if ((event === 'turn.complete' && (input as EventInput<'turn.complete'>).isAborted) || (event === 'classic.Stop' && signal?.aborted === true)) isInputHeld = true
     if ((event === 'prompt.submit' || event === 'command.run' || event === 'ui.press') && (input as { readonly origin?: { readonly kind?: string } }).origin?.kind !== 'plugin') isInputHeld = false
     if (event === 'ui.render') {
-      const { component, requestId } = input as Args<'ui.render'>
+      const { component, requestId } = input as EventInput<'ui.render'>
       if (component === 'Pane') fake.placePane(requestId)
       await widgetsOf()
       await fake.settle()
     }
     const origin = (input as { readonly origin?: { readonly kind?: string; readonly name?: string } }).origin
     const isOwnRaise = event === 'prompt.submit' && origin?.kind === 'plugin' && origin.name === name
-    if (event === 'cmod.call' && (input as Args<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventResult<N>
-    const answer = await cmodPlugin.dispatch(event, input as Frozen<Args<N>>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventResult<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventResult<N>, signal))), signal)
+    if (event === 'cmod.call' && (input as EventInput<'cmod.call'>).to === name && fake.isInOwnToolCall()) return { deny: didNotAnswer(name) } as EventAnswer<N>
+    const answer = await cmodPlugin.dispatch(event, input as EventInput<N>, (passed) => (isOwnRaise ? (claudeCodeRuns(event, passed, below) as Promise<EventAnswer<N>>) : fromCmodPlugin(event, input, () => lifecycle.route(event, passed, async (e) => (await claudeCodeRuns(event, e, below)) as EventAnswer<N>, signal))), signal)
     await fake.settle()
-    if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as Args<'ui.render'>).component)
-    const called = input as Args<'cmod.call'> & { readonly caller?: string }
-    if (event === 'cmod.call' && called.method === interfaceMethods.provided && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventResult<N>
+    if (event === 'ui.render') checkKeys(answer as RenderElement, name, (input as EventInput<'ui.render'>).component)
+    const called = input as EventInput<'cmod.call'> & { readonly caller?: string }
+    if (event === 'cmod.call' && called.method === interfaceMethods.provided && called.to === name && called.caller !== name && isObject(answer) && Object.hasOwn(answer, 'value')) return crossedPlugins((answer as { readonly value: unknown }).value) as EventAnswer<N>
     return answer
   }
 
-  const crossedPlugins = (value: unknown): EventResult<'cmod.call'> => (uncloneableIn(value, 'the answer') === undefined ? { value: structuredClone(value) } : { deny: didNotAnswer(name) })
+  const crossedPlugins = (value: unknown): EventAnswer<'cmod.call'> => (uncloneableIn(value, 'the answer') === undefined ? { value: structuredClone(value) } : { deny: didNotAnswer(name) })
 
   const claudeCodeRuns = async (event: RoutedEvent, e: unknown, below: unknown): Promise<unknown> => {
-    if (event === 'session.compact' && (e as Args<'session.compact'>).trigger !== 'precompute') {
+    if (event === 'session.compact' && (e as EventInput<'session.compact'>).trigger !== 'precompute') {
       const started = await fire('SessionStart', { source: 'compact' })
       fake.shown.notes.push(...(started.additionalContext ?? []).map(untagged))
     }
     if (below !== undefined) return below
     const answer = claudeCodeAnswer(event, e)
     if (event === 'ui.close') {
-      const { id, origin } = e as Args<'ui.close'>
+      const { id, origin } = e as EventInput<'ui.close'>
       if (origin.kind === 'person' && fake.shown.openPanes.has(id)) await drawPane(id)
       fake.shown.openPanes.delete(id)
       forgetFocus(`pane:${id}`)
     }
     if (event === 'agent.spawn') {
-      const started = await route('classic.SubagentStart', { hook_event_name: 'SubagentStart', agent_id: (answer as { agentId: string }).agentId, agent_type: (e as Args<'agent.spawn'>).subagentType }, undefined)
+      const started = await route('classic.SubagentStart', { hook_event_name: 'SubagentStart', agent_id: (answer as { agentId: string }).agentId, agent_type: (e as EventInput<'agent.spawn'>).subagentType }, undefined)
       fake.shown.notes.push(...(started.additionalContext ?? []).map(untagged))
     }
     return answer
@@ -816,14 +798,14 @@ export function testMod<State extends object, Declared extends Options = Options
   const drawSlot = async (component: RenderComponent, props: object, requestId = `${component}_${(slotDraws += 1)}`) => {
     await start()
     const shown = component === 'CommandOutput' && isObject(props) && typeof props['text'] === 'string' ? { ...props, text: `${name}: ${props['text']}` } : props
-    const input = { surface: 'terminal', component, requestId, props: shown } as Frozen<Args<'ui.render'>>
-    const drawing = await lifecycle.route('ui.render', input, async (e) => plainOutput(e as Args<'ui.render'>))
+    const input = { surface: 'terminal', component, requestId, props: shown } as EventInput<'ui.render'>
+    const drawing = await lifecycle.route('ui.render', input, async (e) => plainOutput(e))
     await fake.settle()
     checkKeys(drawing, name, component)
     return { drawing, columns: defaultColumns }
   }
 
-  const loadSettings = async (answer: EventResult<'classic.ConfigChange'>) => {
+  const loadSettings = async (answer: EventAnswer<'classic.ConfigChange'>) => {
     if (answer.block === undefined) await lifecycle.settingsLoaded()
     await fake.settle()
     return answer
@@ -923,8 +905,8 @@ export function testMod<State extends object, Declared extends Options = Options
   const firePreToolUse = async ({ tool_name, tool_input, tool_use_id, agent_id, agent_type }: ClassicHookInputs['PreToolUse'], below: { deny?: string } | undefined) => {
     await start()
     if (agent_id !== undefined && agent_type !== undefined) firedAgents.set(agent_id, agent_type)
-    const envelope = { ...(tool_input as object), tool: tool_name, tool_use_id, ...(agent_id === undefined ? {} : { agentId: agent_id }) } as Frozen<Args<'tool.call'>>
-    const asks: EventResult<'tool.check'> = below?.deny === undefined ? { decision: 'ask' } : { decision: 'deny', reason: below.deny }
+    const envelope = { ...(tool_input as object), tool: tool_name, tool_use_id, ...(agent_id === undefined ? {} : { agentId: agent_id }) } as EventInput<'tool.call'>
+    const asks: EventAnswer<'tool.check'> = below?.deny === undefined ? { decision: 'ask' } : { decision: 'deny', reason: below.deny }
     let reached = envelope
     let check = asks
     const answer = await lifecycle.route('tool.call', envelope, async (e) => {
@@ -938,7 +920,7 @@ export function testMod<State extends object, Declared extends Options = Options
       ...(answer.deny === undefined ? decided : { deny: answer.deny }),
       ...(JSON.stringify(updatedInput) === JSON.stringify(tool_input) ? {} : { updatedInput }),
       ...(answer.context === undefined || answer.context.length === 0 ? {} : { additionalContext: [...answer.context] }),
-    } as EventResult<'classic.PreToolUse'>
+    } as EventAnswer<'classic.PreToolUse'>
   }
 
   const settled = async <Value>(value: Value) => {
@@ -995,7 +977,7 @@ export function testMod<State extends object, Declared extends Options = Options
       const check = await route('tool.check', { tool, input, tool_use_id }, { decision: 'allow' })
       if (check.decision === 'deny') return { deny: check.reason ?? '' }
       if (check.decision === 'ask') throw new Error(`The permission rules of ${name} ask the user before ${toolName} runs: ${check.reason ?? 'no reason given'}. callTool answers only a call Claude Code allows or denies without asking.`)
-      const unanswered: EventResult<'tool.call'> = { deny: '' }
+      const unanswered: EventAnswer<'tool.call'> = { deny: '' }
       const answer = await route('tool.call', { ...input, tool, tool_use_id }, unanswered)
       if (answer === unanswered) throw new Error(`${name} has no tool ${toolName}. Add it in setup with mod.use(tool({ name: '${toolName}', … })).`)
       return answer
@@ -1061,19 +1043,19 @@ export function testMod<State extends object, Declared extends Options = Options
   return tested
 }
 
-function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<object>['dependencies']>, conversations: FakeSessions, served: ServedProviders, sessionMods: ReadonlyMap<string, Providers>): Claude['cmod']['call'] {
+function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<object>['dependencies']>, conversations: FakeSessions, served: ServedProviders, sessionMods: ReadonlyMap<string, Providers>): ModSession['cmod']['call'] {
   const cmod = {
     forkParent: () => null,
     updateSettings: () => null,
     [loadedMethod]: ({ name }: { readonly name: string }) => name === caller || name === cmodPluginName || Object.hasOwn(dependencies, name) || sessionMods.has(name),
   }
   const apis = { [cmodPluginName]: cmod, ...dependencies } as Readonly<Record<string, Parameters<typeof answerCall>[1] | undefined>>
-  const provided = ({ to, method, input }: Parameters<Claude['cmod']['call']>[0]) => (to === cmodPluginName ? served.answer(method, input, caller) : sessionMods.get(to)?.answer(method, input, caller, new AbortController().signal))
+  const provided = ({ to, method, input }: Parameters<ModSession['cmod']['call']>[0]) => (to === cmodPluginName ? served.answer(method, input, caller) : sessionMods.get(to)?.answer(method, input, caller, new AbortController().signal))
   return async (call) => {
     const told = call.to === cmodPluginName ? conversations.answer(caller, call.method, call.input) : undefined
-    if (told !== undefined) return calledAnswer(caller, told as EventResult<'cmod.call'>)
+    if (told !== undefined) return calledAnswer(caller, told as EventAnswer<'cmod.call'>)
     const answered = provided(call)
-    if (answered !== undefined) return calledAnswer(caller, await answered.then((value): EventResult<'cmod.call'> => ({ value }), (error: unknown) => ({ deny: messageOf(error) })))
+    if (answered !== undefined) return calledAnswer(caller, await answered.then((value): EventAnswer<'cmod.call'> => ({ value }), (error: unknown) => ({ deny: messageOf(error) })))
     const api = apis[call.to]
     return calledAnswer(caller, api === undefined ? { deny: sessionMods.has(call.to) ? noMethod(call.to, call.method) : notInstalled(call.to) } : await answerCall(call.to, api, call))
   }
@@ -1081,21 +1063,21 @@ function fakeDependencies(caller: string, dependencies: NonNullable<TestOptions<
 
 function claudeCodeAnswer(event: RoutedEvent, e: unknown): unknown {
   if (event === 'agent.spawn') {
-    const { model, parentModel } = e as Args<'agent.spawn'>
+    const { model, parentModel } = e as EventInput<'agent.spawn'>
     return { agentId: 'agent-1', model: model ?? parentModel }
   }
   if (event === 'session.append') {
-    const { message, uuid } = e as Args<'session.append'>
+    const { message, uuid } = e as EventInput<'session.append'>
     return { message, uuid }
   }
   if (event === 'tool.offer' || event === 'agent.offer') return { isOffered: true }
-  if (event === 'prompt.attachment') return { text: (e as Args<'prompt.attachment'>).text }
+  if (event === 'prompt.attachment') return { text: (e as EventInput<'prompt.attachment'>).text }
   if (event !== 'prompt.submit') return {}
-  const { text, context, origin } = e as Args<'prompt.submit'>
+  const { text, context, origin } = e as EventInput<'prompt.submit'>
   return { text, ...(context === undefined ? {} : { context }), origin }
 }
 
-function plainOutput({ component, props }: Args<'ui.render'>): RenderElement {
+function plainOutput({ component, props }: EventInput<'ui.render'>): RenderElement {
   const rows = Object.entries(props).map(([key, value]) => elements.Text({ children: `${key}: ${JSON.stringify(value)}` }))
   return elements.Box({ flexDirection: 'column', children: [elements.Text({ children: component }), elements.Box({ flexDirection: 'column', paddingLeft: 2, children: rows })] })
 }

@@ -1,10 +1,10 @@
-import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from 'claude-code'
+import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from '../harness.js'
 import { readCmodVersion, storeFolder } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
 import { formatExit, messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 
-export type Programs = { readonly claude: Claude; refresh(): Promise<void>; waitFor(download: Promise<void>): void }
+export type Programs = { readonly claude: ModSession; refresh(): Promise<void>; waitFor(download: Promise<void>): void }
 
 export function lastLineOf(text: string): string | undefined {
   const trimmed = text.trim()
@@ -46,22 +46,22 @@ export function isStoppedFromOutside(error: unknown): boolean {
   return stopSignals.some((signal) => message.endsWith(stoppedBy(signal)))
 }
 
-export function spawnCmod(claude: Claude, args: readonly string[], session: string, env: Readonly<Record<string, string>> = {}): HookStream<ProcessSpawnChunk, ProcessSpawnResult> {
+export function spawnCmod(claude: ModSession, args: readonly string[], session: string, env: Readonly<Record<string, string>> = {}): HookStream<ProcessSpawnChunk, ProcessSpawnResult> {
   return claude.process.spawn({ argv: ['cmod', ...args], env: { ...env, CLAUDE_CODE_SESSION_ID: session } })
 }
 
-export async function isHeld(claude: Claude, lock: string, staleMs: number): Promise<boolean> {
+export async function isHeld(claude: ModSession, lock: string, staleMs: number): Promise<boolean> {
   const now = await claude.clock.now()
   const holders = await claude.fs.list(lock).catch(ifMissing([]))
   const touched = await Promise.all(holders.map(async ({ name }) => (await claude.fs.stat(`${lock}/${name}`).catch(ifMissing(undefined)))?.mtimeMs ?? 0))
   return touched.some((at) => now - at < staleMs)
 }
 
-export async function cmodStore(claude: Claude): Promise<string> {
+export async function cmodStore(claude: ModSession): Promise<string> {
   return storeFolder({ HOME: await claude.env.home(), XDG_DATA_HOME: await claude.env.dataHome() })
 }
 
-export async function newestCmodVersion(claude: Claude): Promise<string | undefined> {
+export async function newestCmodVersion(claude: ModSession): Promise<string | undefined> {
   const store = await cmodStore(claude)
   return readCmodVersion(
     {
@@ -72,7 +72,7 @@ export async function newestCmodVersion(claude: Claude): Promise<string | undefi
   )
 }
 
-export async function runCmod(claude: Claude, args: readonly string[], session: string): Promise<string> {
+export async function runCmod(claude: ModSession, args: readonly string[], session: string): Promise<string> {
   const lines: string[] = []
   const { code, signal, lastError } = await readLines(spawnCmod(claude, args, session), (line) => void lines.push(line))
   const command = `cmod ${args.slice(0, 2).join(' ')}`
@@ -102,7 +102,7 @@ function spawnedAfter(ready: Promise<void>, spawn: () => HookStream<ProcessSpawn
   return Object.assign(stream, { result })
 }
 
-export function locatingPrograms(claude: Claude): Programs {
+export function locatingPrograms(claude: ModSession): Programs {
   let folder: string | undefined
   let names: ReadonlySet<string> = new Set()
   let downloading: Promise<void> | undefined

@@ -1,4 +1,4 @@
-import type { JsonValue } from 'claude-code'
+import type { JsonValue } from '../harness.js'
 import type { FileMatch, InterfaceProvider } from '../mod.js'
 import { expandHome, homePrefix } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'

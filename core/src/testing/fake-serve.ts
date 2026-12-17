@@ -1,7 +1,7 @@
 import { agentIdOfName, MailId, mintAgentId, type SessionId } from '../ids.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
-import type { HttpInit, HttpResponse } from 'claude-code'
-import type { Claude } from '../runtime/claude.js'
+import type { HttpInit, HttpResponse } from '../harness.js'
+import type { ModSession } from '../harness.js'
 import { callDeadline } from '../runtime/deadline.js'
 import { devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
@@ -17,7 +17,7 @@ export type ServeConnection = {
   readonly tell?: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>
   readonly sessionCode?: (name: string) => readonly string[]
   readonly device?: () => Promise<Here>
-  readonly after: Claude['clock']['after']
+  readonly after: ModSession['clock']['after']
   readonly report: (error: unknown) => void
 }
 
@@ -272,7 +272,7 @@ export function fakeServe(
     report = (error) => {
       throw error
     },
-  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: Claude['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
+  }: { readonly device: () => Promise<Here>; readonly programs?: Partial<ProgramReach>; readonly clock?: ServeClock; readonly terminals?: SessionTerminals; readonly files?: FileSystem; readonly filesEvery?: ModSession['clock']['every']; readonly board?: Implementation; readonly report?: (error: unknown) => void },
 ): FakeServe {
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]

@@ -3,7 +3,7 @@ import type { ToolCallArgs } from 'claude-code'
 import { schedule } from '../../src/jobs/schedule.js'
 import { defineMod } from '../../src/mod.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { testMod } from '../../src/testing.js'
 
 test('a schedule from the state makes one Claude Code cron, replaces it when the state changes it, and deletes it when the state turns it off', async () => {

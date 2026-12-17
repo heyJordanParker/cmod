@@ -5,7 +5,7 @@ import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
 import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
-import type { Claude } from '../src/runtime/claude.js'
+import type { ModSession } from '../src/harness.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
 import { writebackMs } from '../src/runtime/state.js'
 import { option } from '../src/options.js'
@@ -13,9 +13,9 @@ import { installRetryMs } from '../src/runtime/dependencies.js'
 import { installView } from '../src/runtime/installer.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type FakeSession, type TestedMod } from '../src/testing.js'
-import { claudeCodeOf } from '../src/testing/claude-code.js'
-import { calledAnswer, fakeClaude, type TestCall } from '../src/testing/fake-claude.js'
-import { findElement, textOf } from '../src/testing/fake-elements.js'
+import { claudeCodeOf } from '../src/claude-code/testing/claude-code.js'
+import { calledAnswer, fakeClaude, type TestCall } from '../src/claude-code/testing/fake-claude.js'
+import { findElement, textOf } from '../src/claude-code/testing/fake-elements.js'
 import { Progress } from '../src/ui/components.js'
 import { Box, Button, Input, Text } from '../src/ui/elements.js'
 import type { Signature } from './provider.js'
@@ -146,7 +146,7 @@ test('a before listener past its timeoutMs answers as if it were absent and show
   expect(tested.shown.toasts).toContainEqual({ type: 'error', message: 'The beforeSessionStart listener failed', description: 'beforeSessionStart passed its 0.02 s timeout' })
 })
 
-test('two beforeToolBatch notes both reach Claude, joined in the order the listeners were added', async () => {
+test('two beforeToolBatch notes both reach ModSession, joined in the order the listeners were added', async () => {
   const tested = testMod(
     defineMod({
       name: 'demo',
@@ -574,7 +574,7 @@ test("a failure toast's Report choices copy the mod and core versions, message, 
   expect(textOf(await tested.fire('ui.render', toastBand as never, belowBand))).toContain('Copied the error.')
 })
 
-test("Report opens its choices in the toast with the keys on Ask Claude, which asks Claude to report it to the mod's GitHub issues", async () => {
+test("Report opens its choices in the toast with the keys on Ask ModSession, which asks Claude to report it to the mod's GitHub issues", async () => {
   const tested = failingStop('{ "name": "keep-going", "version": "1.4.0", "repository": "https://github.com/acme/keep-going" }')
   await tested.raise.beforeSessionStart({ source: 'startup' })
 
@@ -595,7 +595,7 @@ test('an install view a reload left in the Sidebar says the mod needs nothing, a
   const tested = testMod(defineMod({ name: 'demo', setup() {} }))
   await tested.start()
 
-  const drawn = await tested.fire('cmod.call', { to: 'demo', method: 'cmod:draw', input: { page: installView, params: null, columns: 60, isFocused: false, surface: 'terminal' }, caller: 'cmod' } as never)
+  const drawn = await tested.fire('cmod.call', { to: 'demo', method: 'cmod:draw', input: { page: installView, params: null, columns: 60, isFocused: false, surface: 'terminal' }, caller: 'cmod' })
   await tested.settle()
 
   expect(drawn).toEqual({ value: { draw: expect.any(Number), tree: { $cmodElement: 'Text', props: { dimColor: true, children: 'demo needs nothing from you now.' } } } })
@@ -606,7 +606,7 @@ test("one mod's install view is its own, so another mod never draws in it", asyn
   const tested = testMod(defineMod({ name: 'probe', setup() {} }))
   await tested.start()
 
-  const drawn = await tested.fire('cmod.call', { to: 'keep-going', method: 'cmod:draw', input: { page: installView, params: null, columns: 60, isFocused: false, surface: 'terminal' }, caller: 'cmod' } as never, { value: 'keep-going draws this' })
+  const drawn = await tested.fire('cmod.call', { to: 'keep-going', method: 'cmod:draw', input: { page: installView, params: null, columns: 60, isFocused: false, surface: 'terminal' }, caller: 'cmod' }, { value: 'keep-going draws this' })
 
   expect(drawn).toEqual({ value: 'keep-going draws this' })
 })
@@ -2206,7 +2206,7 @@ const consumerMod = defineMod({
   },
 })
 
-function relayTo(provider: Pick<TestedMod<object>, 'fire'>): Claude['cmod']['call'] {
+function relayTo(provider: Pick<TestedMod<object>, 'fire'>): ModSession['cmod']['call'] {
   return async (call) => calledAnswer('consumer', await claudeCodeOf(provider).fire('cmod.call', call, { deny: `${call.to} is not installed. Install it in Plugins.` }))
 }
 
@@ -2604,13 +2604,13 @@ async function stateOnHeldStore(refusals: number) {
   const fake = fakeClaude({ name: 'demo', root: '/test/plugins/demo' })
   let left = refusals
   const set = fake.claude.store.set
-  const lockHeld: Claude['store']['set'] = async (key, value) => {
+  const lockHeld: ModSession['store']['set'] = async (key, value) => {
     if (key !== 'demo.count' || left === 0) return set(key, value)
     left -= 1
     throw new Error('demo: $.store.set failed: Lock file is already being held')
   }
   const later: (() => void)[] = []
-  const after: Claude['clock']['after'] = (ms, run) => (ms === writebackMs ? (later.push(run), { cancel: () => undefined }) : fake.claude.clock.after(ms, run))
+  const after: ModSession['clock']['after'] = (ms, run) => (ms === writebackMs ? (later.push(run), { cancel: () => undefined }) : fake.claude.clock.after(ms, run))
   await lifecycle.start({ ...fake.claude, store: { ...fake.claude.store, set: lockHeld }, clock: { ...fake.claude.clock, after } }, async () => ({ name: 'demo', root: '/test/plugins/demo', version: '1.0.0', store: '/test/store', isInstalled: true, shouldRecord: false, steps: {} }))
   if (held === undefined) throw new Error('demo did not set up')
   const mod = held
@@ -2926,7 +2926,7 @@ test('a mod answers a read of its resource from the cmod plugin, and changed() t
   const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (resource = mod.resources.add({ uri: 'ui://demo/runs', read: (uri) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text }] }) })) }))
   await tested.start()
 
-  const read = await tested.fire('cmod.call', { to: 'demo', method: 'cmod:readResource', input: { uri: 'ui://demo/runs' }, caller: 'cmod' } as never)
+  const read = await tested.fire('cmod.call', { to: 'demo', method: 'cmod:readResource', input: { uri: 'ui://demo/runs' }, caller: 'cmod' })
   resource?.changed()
   await tested.settle()
   const told = tested.calls.flatMap(({ call, args: [input] }) => (call === 'cmod.call' && (input as { readonly method: string }).method === 'cmod:partsChanged' ? [(input as { readonly input: { readonly resources?: string[] } }).input.resources] : [])).filter((each) => each !== undefined)

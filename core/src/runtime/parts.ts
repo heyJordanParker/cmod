@@ -1,4 +1,4 @@
-import type { RenderComponent, RenderElement } from 'claude-code'
+import type { RenderComponent, RenderElement } from '../ui/types.js'
 import type { Surface } from '../mod.js'
 import { isObject } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
@@ -7,7 +7,7 @@ import { appPlaceholder, Box, elementData, elementOf, Markdown, markdownText, Te
 import { resourceHost, type AppRef } from '../ui/resources.js'
 import type { StyledAt } from '../ui/styles.js'
 import { listed, messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { cmodPluginName, isNotInstalled, isStillInstalling, isUnanswered } from './dependencies.js'
 import { insideData, refusal } from './drawing-rules.js'
 import { styleInterface, uiParts, type Implementation } from './interfaces.js'
@@ -68,7 +68,7 @@ function remember<Value>(kept: Map<string, Value>, key: string, value: Value): v
   if (kept.size > keptDrawings && oldest !== undefined) kept.delete(oldest)
 }
 
-export function drawnParts({ claude, report, press }: { readonly claude: Claude; readonly report: (id: string, message: string, error: unknown) => void; readonly press: (mod: string, press: PartPress) => void }): DrawnParts {
+export function drawnParts({ claude, report, press }: { readonly claude: ModSession; readonly report: (id: string, message: string, error: unknown) => void; readonly press: (mod: string, press: PartPress) => void }): DrawnParts {
   const drawn = new Map<string, Drawn>()
   const drawing = new Map<string, Promise<boolean>>()
   const shownBy = new Map<string, string>()
@@ -260,7 +260,7 @@ export function serveParts({
   markdownDrawing,
   rowDrawing,
 }: {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly report: (id: string, message: string, error: unknown) => void
   readonly tellRefusedPress: (mod: string, error: unknown) => void

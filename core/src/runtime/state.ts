@@ -1,7 +1,7 @@
-import type { ClassicHookInputs } from 'claude-code'
 import type { Subscription } from '../utils/subscription.js'
 import { messageOf } from '../utils/text.js'
-import { heldLock, type Claude } from './claude.js'
+import type { ClassicHookInputs, ModSession } from '../harness.js'
+import { heldLock } from './held.js'
 import type { Failure } from './toaster.js'
 
 type Lifetime = 'memory' | 'session' | 'project' | 'global'
@@ -15,7 +15,7 @@ export type StateOptions = {
   readonly initial: object
   readonly session: string
   readonly root: string
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly report: (failure: Failure) => void
   readonly changed: (key?: string) => void
   readonly forkParent: () => Promise<string | undefined>

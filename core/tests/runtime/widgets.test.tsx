@@ -7,9 +7,9 @@ import { drawnParts, serveParts } from '../../src/runtime/parts.js'
 import { messageOf } from '../../src/utils/text.js'
 import { claudeHint, claudeModes, layoutOf, moved, neverDrawnMs, serveWidgets, toggled, type PartsRedrawn, type PlacedWidget, type WidgetLayout } from '../../src/runtime/widgets.js'
 import { testMod } from '../../src/testing.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { fakeFiles } from '../../src/testing/fake-files.js'
-import { elements, rowsOf } from '../../src/testing/fake-elements.js'
+import { elements, rowsOf } from '../../src/claude-code/testing/fake-elements.js'
 import { Box, Button, Client, elementData, elementOf, Raster, Text } from '../../src/ui/elements.js'
 
 declare const Bun: { sleep(ms: number): Promise<void> }
@@ -162,7 +162,7 @@ test('a widget that throws is reported and draws nothing, and the widgets beside
 
   expect(await tested.lines(BelowPrompt)).toEqual(['main'])
   expect(tested.shown.toasts.map((toast) => toast.message)).toContain('The Broken widget could not draw')
-  expect(await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'broken', area: BelowPrompt, columns: 80 }, caller: 'cmod' } as never)).toEqual({ value: { draw: expect.any(Number), tree: null } } as never)
+  expect(await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'broken', area: BelowPrompt, columns: 80 }, caller: 'cmod' })).toEqual({ value: { draw: expect.any(Number), tree: null } } as never)
 })
 
 test('a widget that draws a Client is reported and draws nothing, and a Raster draws as data the cmod plugin draws', async () => {
@@ -226,11 +226,11 @@ test('a press runs the button of the drawing the person saw, after the widget dr
     }),
   )
   await tested.start()
-  const draw = async (columns: number) => (await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'choice', area: BelowPrompt, columns }, caller: 'cmod' } as never)) as { readonly value: { readonly draw: number } }
+  const draw = async (columns: number) => (await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'choice', area: BelowPrompt, columns }, caller: 'cmod' })) as { readonly value: { readonly draw: number } }
   const narrow = await draw(30)
   await draw(80)
 
-  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: narrow.value.draw, handler: 0, args: [] }, caller: 'cmod' } as never)
+  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: narrow.value.draw, handler: 0, args: [] }, caller: 'cmod' })
   await tested.settle()
 
   expect(tested.state.session.picked).toBe('narrow')
@@ -512,8 +512,8 @@ test('a page keeps the handlers of its newest 200 params, so a page shown again 
   let pressed = 0
   const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void mod.pages.add<{ readonly run: number }>({ id: 'runs', title: 'Runs', render: () => Button({ key: 'go', label: 'Go', onPress: () => void (pressed += 1) }) }) }))
   await tested.start()
-  const draw = async (run: number) => ((await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { page: 'runs', params: { run }, columns: 80, isFocused: false, surface: 'terminal' }, caller: 'cmod' } as never)) as { readonly value: { readonly draw: number } }).value.draw
-  const press = (draw: number) => tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw, handler: 0, args: [] }, caller: 'cmod' } as never)
+  const draw = async (run: number) => ((await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { page: 'runs', params: { run }, columns: 80, isFocused: false, surface: 'terminal' }, caller: 'cmod' })) as { readonly value: { readonly draw: number } }).value.draw
+  const press = (draw: number) => tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw, handler: 0, args: [] }, caller: 'cmod' })
   const first = await draw(0)
   const second = await draw(1)
   for (let run = 2; run <= 200; run += 1) await draw(run)
@@ -548,7 +548,7 @@ test('two presses whose handlers overlap leave the mod telling the cmod plugin a
   }
   await tested.start()
   await tested.settle()
-  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller } as never) as Promise<{ readonly value: { readonly draw: number } }>
+  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller }) as Promise<{ readonly value: { readonly draw: number } }>
   const { draw } = (await call(partMethods.draw, { page: 'runs', params: null, columns: 40, isFocused: true, surface: 'terminal' })).value
 
   const pressSlow = call(partMethods.press, { draw, handler: 0, args: [] })
@@ -595,7 +595,7 @@ test('a state change that leaves every drawing the same tells the cmod plugin no
   }
   await tested.start()
   await tested.settle()
-  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller } as never) as Promise<{ readonly value: { readonly draw: number } }>
+  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller }) as Promise<{ readonly value: { readonly draw: number } }>
   const { draw } = (await call(partMethods.draw, { page: 'runs', params: null, columns: 40, isFocused: true, surface: 'terminal' })).value
   heard.length = 0
 
@@ -642,7 +642,7 @@ test('a state change tells the cmod plugin each part whose drawing changed, and 
   }
   await tested.start()
   await tested.settle()
-  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller } as never)
+  const call = (method: string, input: unknown, caller = 'cmod') => tested.fire('cmod.call', { to: 'demo', method, input, caller })
   for (const page of ['runs', 'logs']) await call(partMethods.draw, { page, params: null, columns: 40, isFocused: true, surface: 'terminal' })
   await cooled()
   heard.length = 0
@@ -732,18 +732,18 @@ test("a widget's button keeps working however many other drawings come after it"
     }),
   )
   await tested.start()
-  const drawn = (await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'choice', area: BelowPrompt, columns: 80 }, caller: 'cmod' } as never)) as { readonly value: { readonly draw: number } }
-  const turnEnd = (turn: number) => tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'clock', area: TurnEnd, columns: 80, turn: { prompt: { id: `p${turn}` } } }, caller: 'cmod' } as never) as Promise<{ readonly value: { readonly draw: number } }>
+  const drawn = (await tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'choice', area: BelowPrompt, columns: 80 }, caller: 'cmod' })) as { readonly value: { readonly draw: number } }
+  const turnEnd = (turn: number) => tested.fire('cmod.call', { to: 'demo', method: partMethods.draw, input: { widget: 'clock', area: TurnEnd, columns: 80, turn: { prompt: { id: `p${turn}` } } }, caller: 'cmod' }) as Promise<{ readonly value: { readonly draw: number } }>
   const first = await turnEnd(0)
   for (let turn = 1; turn <= keptDrawInputs; turn += 1) await turnEnd(turn)
   const recent = await turnEnd(keptDrawInputs + 1)
 
-  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: drawn.value.draw, handler: 0, args: [] }, caller: 'cmod' } as never)
-  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: recent.value.draw, handler: 0, args: [] }, caller: 'cmod' } as never)
+  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: drawn.value.draw, handler: 0, args: [] }, caller: 'cmod' })
+  await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: recent.value.draw, handler: 0, args: [] }, caller: 'cmod' })
   await tested.settle()
 
   expect(pressed).toBe(1)
-  expect(await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: first.value.draw, handler: 0, args: [] }, caller: 'cmod' } as never)).toEqual({ deny: expect.stringContaining('that button drew before the last redraw') } as never)
+  expect(await tested.fire('cmod.call', { to: 'demo', method: partMethods.press, input: { draw: first.value.draw, handler: 0, args: [] }, caller: 'cmod' })).toEqual({ deny: expect.stringContaining('that button drew before the last redraw') } as never)
 })
 
 test('a page keeps its last drawing on screen through two redraws that come before the next drawing lands', async () => {

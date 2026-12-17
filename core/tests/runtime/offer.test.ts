@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, sessions, type Offer } from '../../src/mod.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
 
 const startedWith = async (setup: () => void) => {
   const tested = testMod(defineMod({ name: 'demo', setup }))

@@ -3,7 +3,7 @@ import type { RenderElement, RenderPropsOf } from 'claude-code'
 import { AbovePrompt, defineMod, Reply, ToolCall, TurnEnd, type Kind, type Mod, type Pane } from '../../src/mod.js'
 import { Heading } from '../../src/ui/markdown.js'
 import { testMod } from '../../src/testing.js'
-import { rowsOf, textOf } from '../../src/testing/fake-elements.js'
+import { rowsOf, textOf } from '../../src/claude-code/testing/fake-elements.js'
 import { Progress } from '../../src/ui/components.js'
 import { Box, Button, Text } from '../../src/ui/elements.js'
 

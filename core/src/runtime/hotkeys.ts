@@ -2,11 +2,11 @@ import type { Hotkey, Hotkeys } from '../hotkeys.js'
 import { boundCombos, hotkeyCommand } from '../records.js'
 import { ifMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Router } from './router.js'
 import type { Failure } from './toaster.js'
 
-export async function readCombos(claude: Claude, configRoot: string | undefined): Promise<Map<string, string>> {
+export async function readCombos(claude: ModSession, configRoot: string | undefined): Promise<Map<string, string>> {
   if (configRoot === undefined) return new Map()
   const text = await claude.fs.read(`${configRoot}/keybindings.json`).catch(ifMissing('{}'))
   try {
@@ -29,7 +29,7 @@ export async function createHotkeys({
   readonly name: string
   readonly declared: Hotkeys
   readonly configRoot: string | undefined
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly answerInput: <Answer>(run: () => Promise<Answer>, passOn: () => Promise<unknown>) => Promise<Answer>
   readonly report: (failure: Failure) => void

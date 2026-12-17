@@ -15,8 +15,8 @@ import { ToolCall } from '../session/context/turn/message/tool-call.js'
 import { ToolResult } from '../session/context/turn/message/tool-result.js'
 import { createConversation, emptyConversation, placedMessage, searchLimit, tasksWithAgents, type ContextData, type Conversation, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import type { Decide, Place } from '../runtime/before.js'
-import type { Claude } from '../runtime/claude.js'
-import { testDevice } from './fake-claude.js'
+import type { ModSession } from '../harness.js'
+import { testDevice } from '../claude-code/testing/fake-claude.js'
 import { conversationMethods, isHeardBy, resultOf, type Listened, type SessionColor, type ToldMetadata } from '../runtime/sessions.js'
 import { receivedMatcher } from '../utils/matcher.js'
 import { firstLine, messageOf } from '../utils/text.js'
@@ -76,7 +76,7 @@ export type FakeSessions = {
   nextMailId(): MailId
 }
 
-export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running' | 'title' | 'metadata') => void; readonly callTool: Claude['agent']['call']; readonly listAgents: Claude['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
+export function fakeSessions({ project, cwd, given, push, changed, callTool, listAgents, decide, invalidateOffers }: { readonly project: () => string; readonly cwd: () => string; readonly given: readonly FakeSession[]; readonly push: (mod: string, session: SessionId, change: SessionChange) => void; readonly changed: (session: SessionId, part: 'running' | 'title' | 'metadata') => void; readonly callTool: ModSession['agent']['call']; readonly listAgents: ModSession['agent']['list']; readonly decide: Decide; readonly invalidateOffers: (agentIds: readonly string[], breakPromptCache: boolean) => void }): FakeSessions {
   const kept = new Map<string, Kept>()
   const mailed: Mail[] = []
   const ended: FakeSessions['ended'] = []

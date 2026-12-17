@@ -4,8 +4,8 @@ import { tool } from '../../src/jobs/tool.js'
 import { defineMod, http, process } from '../../src/mod.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { testMod } from '../../src/testing.js'
-import { claudeCodeOf } from '../../src/testing/claude-code.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { claudeCodeOf } from '../../src/claude-code/testing/claude-code.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 
 test('a call without the required title is denied with title named, and execute never runs', async () => {
   const executed: unknown[] = []

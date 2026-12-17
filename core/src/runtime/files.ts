@@ -1,14 +1,14 @@
-import type { JsonValue } from 'claude-code'
+import type { JsonValue } from '../harness.js'
 import { pluginName } from '../records.js'
 import { formatOf, MetadataError, readMetadata, sidecarSuffix, writeMetadata, type Entries, type MetadataFormat, type ReadFile, type Yaml } from '../utils/metadata.js'
 import { ifMissing, isMissing } from '../utils/paths.js'
 import { messageOf } from '../utils/text.js'
 import { picomatch } from '../vendor.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Implementation } from './interfaces.js'
 import { RpcError, rpcCodes } from './rpc.js'
 
-export type FileSystem = Pick<Claude['fs'], 'read' | 'write' | 'list' | 'stat'>
+export type FileSystem = Pick<ModSession['fs'], 'read' | 'write' | 'list' | 'stat'>
 
 export type FoundFile = { readonly path: string; readonly name?: string; readonly description?: string; readonly body?: string; readonly metadata: Entries; readonly data: Entries; readonly error?: string; readonly errorLine?: number }
 

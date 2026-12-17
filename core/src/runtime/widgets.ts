@@ -1,11 +1,11 @@
-import type { ElementTable, MarkdownProps, RenderComponent, RenderElement } from 'claude-code'
+import type { ElementTable, MarkdownProps, RenderComponent, RenderElement } from '../ui/types.js'
 import { isObject, storeChangedPath, widgetsPath } from '../records.js'
 import type { TurnData } from '../session/conversation.js'
 import { AbovePrompt, areas, BelowPrompt, TurnEnd, Working, type Area } from '../ui/areas.js'
 import { Box, drawWith } from '../ui/elements.js'
 import type { StyledAt } from '../ui/styles.js'
 import { ifMissing } from '../utils/paths.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { StorePart } from './interfaces.js'
 import type { DrawnParts, EmptyReason } from './parts.js'
 import type { Router } from './router.js'
@@ -124,7 +124,7 @@ export function serveWidgets({
   tellStore = () => undefined,
   redrawParts: redrawSubscribed,
 }: {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly store: string
   readonly report: (id: string, message: string, error: unknown) => void

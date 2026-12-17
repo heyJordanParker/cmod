@@ -3,7 +3,7 @@ import type { Args, Elements, ElementTable, Frozen, RenderElement, RenderSurface
 import { defineMod } from '../../src/mod.js'
 import { createLifecycle } from '../../src/runtime/lifecycle.js'
 import { testMod } from '../../src/testing.js'
-import { fakeClaude } from '../../src/testing/fake-claude.js'
+import { fakeClaude } from '../../src/claude-code/testing/fake-claude.js'
 import { Box, Button, claudeCodeKinds, drawWith, elementData, elementOf, forClaudeCode, Image, Svg, Text } from '../../src/ui/elements.js'
 
 function Count({ count }: { readonly count: number }): JSX.Element {

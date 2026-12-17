@@ -1,8 +1,8 @@
-import type { PluginOptions } from 'claude-code'
+import type { PluginOptions } from '../harness.js'
 import { fitsOption, isUnset, projectOptionsOf, type Option, type Options } from '../options.js'
 import { projectConfigFolder } from '../records.js'
 import { listed, messageOf } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import type { Failure } from './toaster.js'
 
 export class MissingOptions extends Error {
@@ -33,7 +33,7 @@ export function createOptions({
   readonly name: string
   readonly declared: Options
   readonly fromClaude: PluginOptions
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly report: (failure: Failure) => void
   readonly changed: () => void
 }): ModOptions {

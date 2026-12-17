@@ -1,6 +1,6 @@
 import { chosenOf, chosenSettings, claudeCodeHarness, instanceFolder, interfaceName, isObject, mailTag, serveSocketPath, updateOf, type ChosenSettings } from '../records.js'
 import { agentIdOfName, agentIdPattern, DeviceId, HarnessId, MailId, Sequence, SessionId, SubagentId, unsavedMail } from '../ids.js'
-import type { JsonValue } from 'claude-code'
+import type { JsonValue } from '../harness.js'
 import type { BoardClaim, BoardThread, InterfaceProvider } from '../mod.js'
 import type { Device } from '../session/context/turn/device.js'
 import type { SessionData, TaskData } from '../session/conversation.js'
@@ -14,7 +14,7 @@ import { waitConditions, type EndReason, type ListOptions, type ProcessStatus, t
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
-import type { Claude } from './claude.js'
+import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
@@ -714,7 +714,7 @@ export type SessionRouting = {
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
   call<Result>(session: SessionId, action: string, input: unknown, context?: SessionContext): Promise<Result>
   changed(change: SessionsChange): void
-  askSession(name: string, event: string, payload: unknown, session: SessionId, after: Claude['clock']['after']): Promise<unknown[]>
+  askSession(name: string, event: string, payload: unknown, session: SessionId, after: ModSession['clock']['after']): Promise<unknown[]>
   resolvedSession(id: SessionId): SessionId
   actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
@@ -3156,7 +3156,7 @@ export type ProvidedTell = { readonly interface: string; readonly event: string;
 
 type Asked = Pick<Listening, 'event' | 'timeoutMs' | 'onFailure'> & { readonly listener?: string; ask(signal: AbortSignal): Promise<unknown> }
 
-export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: string, event: string, payload: unknown, after: Claude['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
+export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: string, event: string, payload: unknown, after: ModSession['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
   return askInTurn(
     server.listeners(name, event).filter((listening) => listening.kind === 'before' && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal: AbortSignal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
     after,
@@ -3164,7 +3164,7 @@ export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: s
   )
 }
 
-async function askInTurn(asked: readonly Asked[], after: Claude['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
+async function askInTurn(asked: readonly Asked[], after: ModSession['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
   const answers: unknown[] = []
   for (const { event, timeoutMs = listenerMs, onFailure, listener, ask } of asked) {
     const passed = new AbortController()
@@ -3195,7 +3195,7 @@ type SessionCodeListeners = {
   ask(provider: string, asked: ProvidedTell): Promise<unknown[]>
 }
 
-function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>, after: Claude['clock']['after'], report: (error: unknown) => void): SessionCodeListeners {
+function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signal: AbortSignal) => Promise<unknown>, after: ModSession['clock']['after'], report: (error: unknown) => void): SessionCodeListeners {
   const held = new Map<string, { readonly caller: string; readonly listening: ProvidedListen }>()
   const heldFor = (provider: string, { interface: named, event, payload }: ProvidedTell, kind: ListenKind) =>
     [...held.values()].filter(({ listening }) => listening.mod === provider && listening.interface === named && listening.event === event && listening.kind === kind && isHeardAt(listening, [], payload))
@@ -3234,7 +3234,7 @@ function passable(method: string, value: unknown, path: string): unknown {
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === '' ? field : `${path}.${field}`)]))
 }
 
-export function createProviders({ name, call, changed, after, report, held }: { readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: Claude['clock']['after']; readonly report: (error: unknown) => void }): Providers {
+export function createProviders({ name, call, changed, after, report, held }: { readonly held: <Value>(label: string, run: () => Value) => Value; readonly name: string; readonly call: (to: string, method: string, input: unknown) => Promise<unknown>; readonly changed: () => Promise<void> | undefined; readonly after: ModSession['clock']['after']; readonly report: (error: unknown) => void }): Providers {
   const provided = new Map<string, Implementation>()
   const heard = new Map<string, Listener>()
   let nextListener = 0
@@ -3359,7 +3359,7 @@ export function serveProviders({
   readonly sessionCode: (name: string) => readonly string[]
   readonly device?: () => Promise<Pick<Device, 'id' | 'name'>>
   readonly session?: () => string | undefined
-  readonly after: Claude['clock']['after']
+  readonly after: ModSession['clock']['after']
   readonly report: (error: unknown) => void
 }): ServedProviders {
   const implementations: Record<string, Implementation> = {}
@@ -3485,7 +3485,7 @@ export type Connection = {
   close(): Promise<void>
 }
 
-export function programConnection({ client, listeners, served, after }: { readonly client: RpcClient; readonly listeners: InterfaceListeners; readonly served: ServedProviders; readonly after: Claude['clock']['after'] }): Connection {
+export function programConnection({ client, listeners, served, after }: { readonly client: RpcClient; readonly listeners: InterfaceListeners; readonly served: ServedProviders; readonly after: ModSession['clock']['after'] }): Connection {
   return {
     call: (name, method, params) => {
       const called = methodName(name, method)

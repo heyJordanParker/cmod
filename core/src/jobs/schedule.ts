@@ -43,7 +43,7 @@ export function schedule<State extends object = Record<never, never>>(entry: Sch
       const answer = await claude.tool.call({ tool: 'CronCreate', cron: next.cron, prompt: next.prompt, recurring: true })
       if (answer.deny !== undefined) return report('was refused', answer.deny)
       if (answer.isError === true) return report('failed', answer.text ?? 'CronCreate answered an error')
-      current = { id: answer.result.id, wanted: wanted as string }
+      current = { id: (answer.result as { readonly id: string }).id, wanted: wanted as string }
       await claude.store.set(storeKey, current.id)
     }
 

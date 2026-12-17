@@ -1,5 +1,5 @@
-import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from 'claude-code'
-import type { Claude } from './claude.js'
+import type { HookStream, ProcessSpawnChunk, ProcessSpawnResult } from '../harness.js'
+import type { ModSession } from '../harness.js'
 import type { Providers, StorePart } from './interfaces.js'
 import type { Parts } from './parts.js'
 import type { Router } from './router.js'
@@ -10,7 +10,7 @@ import type { UiArea } from './ui.js'
 import type { Widgets } from './widgets.js'
 
 export type Engine = {
-  readonly claude: Claude
+  readonly claude: ModSession
   readonly router: Router
   readonly toolCalls: ToolCalls
   readonly report: (failure: Failure) => void
