@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.14.2] - 2026-12-17
+
+### Fixed
+
+- A compaction summary a mod answers no longer reads as a prompt the person typed in `cmod sessions read turns`, search, and every app. The conversation index reads every session again once to apply it.
+
 ## [21.14.1] - 2026-12-17
 
 ### Fixed
