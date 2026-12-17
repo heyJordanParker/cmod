@@ -613,8 +613,8 @@ test("a mod's view opens as a Sidebar tab with its number, the × closes it, and
   expect(tested.shown.openPanes.has('sidebar')).toBe(false)
 })
 
-test("a view with an app draws in Claude Code's Sidebar as a card with its title, its fallback text, and an Open in browser button", async () => {
-  const { tested, declare, shown } = testSettings({ [`${store}/web.json`]: JSON.stringify({ port: 4123 }) })
+test("a view with an app draws in Claude Code's Sidebar as a card with its title and its fallback text, and no Open in browser button while no browser app runs", async () => {
+  const { tested, declare, shown } = testSettings()
   const app = { uri: 'ui://demo/runs', fallback: 'Runs need the browser app.' }
   const answer = tested.fakes.cmod.call
   tested.fakes.cmod.call = async (input) => (input.method === 'cmod:draw' ? { draw: 1, app } : answer?.(input))
@@ -630,7 +630,7 @@ test("a view with an app draws in Claude Code's Sidebar as a card with its title
   const page = await shown()
 
   expect(page).toContain('Runs need the browser app.')
-  expect(page).toContain('Open in browser')
+  expect(page).not.toContain('Open in browser')
   expect(page).not.toContain('last run passed')
 })
 
@@ -1316,7 +1316,7 @@ test("an empty Dashboard says what goes there, and Arrange widgets opens cmod's 
     ` │  Arrange widgets${' '.repeat(59)}│`,
     ` ╰${'─'.repeat(76)}╯`,
     '',
-    ' ↑↓ scroll  tab move  esc hide  open in browser',
+    ' ↑↓ scroll  tab move  esc hide',
   ])
   expect(tested.state.session.shown).toBe('settings')
   expect(tested.state.session.selected).toBe('cmod')
@@ -1335,7 +1335,7 @@ test("a mod's install view is a Sidebar tab named for the mod, drawn by the mod,
   await tested.shown.pane.press('close:demo/cmod:install')
   await tested.settle()
 
-  expect(lines).toEqual(['▄'.repeat(80), ` 0: Dashboard  1: Install demo  ×${' '.repeat(35)}9: Settings`, '▀'.repeat(80), '', ` ╭─ demo ${'─'.repeat(69)}╮`, ` │ last run passed${' '.repeat(60)}│`, ` ╰${'─'.repeat(76)}╯`, '', ' ↑↓ scroll  tab move  esc hide  open in browser'])
+  expect(lines).toEqual(['▄'.repeat(80), ` 0: Dashboard  1: Install demo  ×${' '.repeat(35)}9: Settings`, '▀'.repeat(80), '', ` ╭─ demo ${'─'.repeat(69)}╮`, ` │ last run passed${' '.repeat(60)}│`, ` ╰${'─'.repeat(76)}╯`, '', ' ↑↓ scroll  tab move  esc hide'])
   expect(called).toContain('demo cmod:draw')
   expect(tested.shown.openPanes.has('sidebar')).toBe(false)
 })
@@ -1384,7 +1384,7 @@ test('Settings lists the mods, marking only one that needs the person, and a pre
   await tested.shown.pane.press('back')
   const back = await shown()
 
-  expect(list).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', '  cmod', '  ● demo 0.2.0', '', ' ↑↓ scroll  tab move  esc hide  open in browser'])
+  expect(list).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', '  cmod', '  ● demo 0.2.0', '', ' ↑↓ scroll  tab move  esc hide'])
   expect(page).toContain('0.2.0 · A demo mod')
   expect(page).toContain('Needs setup: Sign in to GitHub')
   expect(back).toContain('  ● demo 0.2.0')
@@ -1460,7 +1460,7 @@ test('the key bar of a Sidebar without the focus says a click focuses it, and na
   await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
   await tested.settle()
 
-  expect((await tested.shown.pane.lines()).at(-1)).toBe(' click focus  open in browser')
+  expect((await tested.shown.pane.lines()).at(-1)).toBe(' click focus')
 })
 
 async function unansweredCall(): Promise<Cmod['call']> {
@@ -2964,7 +2964,7 @@ test("the Sidebar's Dashboard shows the widgets the person moved onto it", async
   await tested.shown.pane.lines()
   await tested.settle()
 
-  expect(await tested.shown.pane.lines()).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', ` ╭─ Widgets ${'─'.repeat(66)}╮`, ` │ main, 74 columns${' '.repeat(59)}│`, ` ╰${'─'.repeat(76)}╯`, '', ' ↑↓ scroll  tab move  esc hide  open in browser'])
+  expect(await tested.shown.pane.lines()).toEqual(['▄'.repeat(80), ` 0: Dashboard${' '.repeat(55)}9: Settings`, '▀'.repeat(80), '', ` ╭─ Widgets ${'─'.repeat(66)}╮`, ` │ main, 74 columns${' '.repeat(59)}│`, ` ╰${'─'.repeat(76)}╯`, '', ' ↑↓ scroll  tab move  esc hide'])
 })
 
 test('a widget layout another session saves redraws here once cmod/Store tells that the widgets changed', async () => {
@@ -3023,47 +3023,6 @@ test('the Dashboard is a view other apps list only while a running widget is on 
   expect(before).toEqual(['history', 'settings'])
   expect(placed).toEqual(['history', 'settings', 'dashboard'])
   expect(await views()).toEqual(['history', 'settings'])
-})
-
-async function settledUntil(tested: ReturnType<typeof testMod>, isDone: () => boolean) {
-  for (let tries = 0; tries < 50 && !isDone(); tries += 1) {
-    await tested.settle()
-    await Bun.sleep(1)
-  }
-}
-
-function servingWeb(tested: ReturnType<typeof testMod>) {
-  const started: string[][] = []
-  tested.fakes.process.spawn = (request) => {
-    started.push([...request.argv])
-    async function* serving() {
-      await tested.fakes.fs.write?.(`${store}/web.json`, JSON.stringify({ port: 4567 }))
-      yield { stream: 'stdout' as const, text: '127.0.0.1:4567\n' }
-      return await new Promise<never>(() => undefined)
-    }
-    return Object.assign(serving(), { result: new Promise<never>(() => undefined) })
-  }
-  return started
-}
-
-test('open in browser turns the browser app on and opens the address cmod web prints', async () => {
-  const tested = testMod(cmodPlugin, { state: bound })
-  const started = servingWeb(tested)
-  const ran: string[] = []
-  const home = 'http://127.0.0.1:4567/'
-  tested.fakes.process.run = async (argv) => (ran.push(argv.join(' ')), { exitCode: 0, stdout: argv[1] === 'web' ? `${home}\n` : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
-  await tested.start()
-  await tested.hotkey('sidebar')
-  await tested.shown.pane.lines()
-  await tested.settle()
-
-  await tested.shown.pane.press('open-in-browser')
-  await settledUntil(tested, () => tested.shown.toasts.length > 0)
-
-  expect(JSON.parse((await tested.fakes.fs.read?.(`${store}/preferences.json`)) ?? '{}')).toEqual({ servesWebUi: true })
-  expect(started.filter((argv) => argv.includes('web'))).toEqual([])
-  expect(ran).toContain(`${cmodProgram} web`)
-  expect(tested.shown.toasts).toContainEqual(expect.objectContaining({ type: 'success', message: 'The browser app is open' }))
 })
 
 function startsOnServe(tested: ReturnType<typeof testMod>): Readonly<Record<string, unknown>>[] {

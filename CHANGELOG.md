@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Removed
+
+- `cmod web`, `cmod web serve`, the browser app `cmod serve` served, the Settings row `Show the Sidebar in your browser`, and the Sidebar's `open in browser` button are gone, because cmod names no browser app now. Run `cmod serve` where you ran `cmod web serve`. A view with an HTML `app` still draws as its card with its fallback, with no `Open in browser` button.
+
 ## [21.16.3] - 2026-12-17
 
 ### Fixed

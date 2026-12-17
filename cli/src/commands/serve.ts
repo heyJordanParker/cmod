@@ -4,7 +4,7 @@ import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises
 import { dirname, join } from 'node:path'
 import { connect, type Socket } from 'node:net'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
-import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, parseWebUi, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, webPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
 import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isActivatedFor } from '../activation.js'
@@ -14,14 +14,13 @@ import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
 import { isNewerCmodInstalled, markStoreChanged, readSecret, storeSecret, takeLock } from '../store.js'
-import { readTailnet, serveOnTailnet, stopServing, tailnetEnvironment } from '../tailnet.js'
-import { webApp } from '../web.js'
+import { readTailnet, serveOnTailnet, stopServing } from '../tailnet.js'
 
 const apiProgram = 'api'
 
 const heldRequestSeconds = longestPollMs / 1000 + 15
 
-export const summary = "Serve this computer's sessions to every session, script, and the browser app."
+export const summary = "Serve this computer's sessions to every session and script."
 
 export const help = `Usage: cmod serve
        cmod serve status [--json]
@@ -64,8 +63,7 @@ this computer's providers, and starts a background task whose device names
 this computer. At its start it
 deletes each file of the cmod plugin's before folder, where a cmod plugin from
 before 7.0.0 kept its session's before listeners, whose session no longer runs,
-and moves the replies cmod web serve before 7.0.0 marked read, web-read.json, to
-visited.json.
+and moves the replies marked read before 7.0.0, web-read.json, to visited.json.
 
 An app that is no session, such as cmod-herdr-ui, reaches the same calls
 over a WebSocket on 127.0.0.1 at /ui, or posts one JSON-RPC 2.0 request or a
@@ -95,12 +93,7 @@ is. A cmod serve that exits before that time writes no profile.
 
 At its start it also deletes the Herdr mod an older cmod placed in mods/cmod
 of Herdr's home, each file herdr.json in the cmod store records that still
-holds what cmod wrote, as cmod-herdr-ui draws every session in Herdr.
-
-While "Show the Sidebar in your browser" is on in Settings, under cmod,
-Preferences, it serves the browser app on 127.0.0.1 at the port web.json keeps,
-and on your tailnet while Tailscale is signed in, as cmod web describes. cmod web
-serve runs the same server, for a session whose cmod plugin is older.`
+holds what cmod wrote, as cmod-herdr-ui draws every session in Herdr.`
 
 export async function run(argv: string[]): Promise<number> {
   if (argv[0] === 'status') return printStatus(argv.slice(1))
@@ -209,7 +202,6 @@ export async function serve(): Promise<number> {
     const carried = sessions.carryWork()
     if (carried.length > 0) process.stderr.write(`cmod serve: messages to other devices in the last ${workLogMs / 1000} s: ${carried.reduce((sum, { count }) => sum + count, 0)}, ${carried.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}\n`)
   }, workLogMs)
-  const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
   const bound = `${socket}.${process.pid}`
   await rm(bound, { force: true })
@@ -233,7 +225,6 @@ export async function serve(): Promise<number> {
   const ending = new AbortController()
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => ending.abort(`it got ${signal}`))
   const stopParentCheck = whenParentEnds(() => ending.abort('the process that started it ended'))
-  let page: number | undefined
   const profile: { startedAt: string | undefined; timer?: Timer } = { startedAt: undefined }
   const writeProfile = async (startedAt: string) => {
     const path = join(store, 'profiles', `serve-${startedAt.replaceAll(':', '-')}.txt`)
@@ -275,18 +266,7 @@ export async function serve(): Promise<number> {
         await writeApps()
         process.stderr.write('cmod serve: took its API off your tailnet, because it is off in Settings\n')
       }
-      const isOn = preferences.servesWebUi
-      if (isOn && page === undefined) {
-        page = await openPage(web, store, report)
-        process.stderr.write(`cmod serve: serves the browser app at http://127.0.0.1:${page}/\n`)
-      }
-      if (!isOn && page !== undefined) {
-        page = undefined
-        await web.close()
-        await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
-        process.stderr.write('cmod serve: closed the browser app, because it is off in Settings\n')
-      }
-    }).catch((error: unknown) => report('kept the browser app as it was', error)))
+    }).catch((error: unknown) => report('kept its API as it was', error)))
   const heard = (_method: string, params: unknown) => {
     check()
     if (isObject(params) && isObject(params['payload']) && params['payload']['part'] === 'plugins') sessions.pluginsChanged()
@@ -308,8 +288,6 @@ export async function serve(): Promise<number> {
     clearTimeout(profile.timer)
     clearInterval(workLog)
     sessions.interfaces.closed(own)
-    await web.stop()
-    if (page !== undefined) await stopServing('cmod', 'cmod').catch((error: unknown) => report('kept the browser app on your tailnet', error))
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
     sessions.close()
     passing?.stop(true)
@@ -370,16 +348,6 @@ async function waitForHarnesses(started: Promise<void>, harnesses: readonly stri
   })
   if ((await Promise.race([started, late])) === 'late') report(`starts sessions only once ${harnesses.map((name) => `cmod harness ${name}`).join(' and ')} provide cmod/Harness`, new Error(`they did not within ${harnessWaitMs / 1000} seconds`))
   clearTimeout(timer)
-}
-
-async function openPage(web: ReturnType<typeof webApp>, store: string, report: (doing: string, error: unknown) => void): Promise<number> {
-  const path = webPath(store)
-  const tailnet = await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) }))
-  Object.assign(process.env, tailnetEnvironment(tailnet))
-  const port = web.listen(parseWebUi(await readJson(path), path)?.port ?? 0)
-  await writeAtomically(path, `${JSON.stringify({ port }, null, 2)}\n`)
-  await serveOnTailnet(tailnet, 'cmod', 'cmod', `127.0.0.1:${port}`).catch((error: unknown) => report('serves the browser app on 127.0.0.1 alone', error))
-  return port
 }
 
 async function forgetEndedBefores(store: string, running: ReadonlySet<string>): Promise<void> {

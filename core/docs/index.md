@@ -72,7 +72,7 @@ computer
             └── panes                   webviews, which only Claude Code draws
 ```
 
-Each app places a mod's widgets, views, and pages, as each VS Code workbench places an extension's parts: Claude Code, the browser app, and any app that reaches the `cmod/UI` interface ([ui.md](ui.md#every-app-reaches-them-through-cmod-ui)). A mod draws them with cmod's own element data rather than HTML, because Claude Code's terminal draws no HTML.
+Each app places a mod's widgets, views, and pages, as each VS Code workbench places an extension's parts: Claude Code and any app that reaches the `cmod/UI` interface ([ui.md](ui.md#every-app-reaches-them-through-cmod-ui)). A mod draws them with cmod's own element data rather than HTML, because Claude Code's terminal draws no HTML.
 
 Three parts depart from VS Code:
 
@@ -116,7 +116,7 @@ A program the mod needs lives as source in `cli/`. `cmod publish` builds it and 
 | How does my mod hear, change, or run any slash command, a built-in such as `/compact` included? | [mod.md](mod.md#commands-slash-commands) |
 | How does my mod list the session's tools, agent types, and Skills, with each file's metadata, and hear a change? | [mod.md](mod.md#tools-the-session-s-tools), [mod.md](mod.md#agents-the-session-s-agent-types), [mod.md](mod.md#skills-the-session-s-skills) |
 | How do I draw a view beside the session, a page, a pane, change how Claude Code draws a row, or ask the person something? | [ui.md](ui.md) |
-| How does an app, such as the browser app, list, draw, and press every session's widgets, views, and pages? | [ui.md](ui.md#every-app-reaches-them-through-cmod-ui) |
+| How does an app list, draw, and press every session's widgets, views, and pages? | [ui.md](ui.md#every-app-reaches-them-through-cmod-ui) |
 | How do I show a status, such as the branch or a CI result, by the prompt, while Claude works, after each turn, or on the Dashboard? | [ui.md](ui.md#widgets) |
 | How do I add a slash command, a tool, a permission rule, a check, a prompt, a schedule, or a background program? | [jobs.md](jobs.md) |
 | How does one mod call another, or call whichever mods answer an interface? | [dependencies.md](dependencies.md) |

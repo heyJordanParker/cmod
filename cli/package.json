@@ -31,7 +31,6 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
-    "highlight.js": "11.11.1",
     "jsonc-parser": "^3.3.1",
     "typescript": "^7.0.2"
   }

@@ -32,7 +32,6 @@ const commands: Record<string, () => Promise<Command>> = {
   task: () => import('./commands/task.js'),
   board: () => import('./commands/board.js'),
   watch: () => import('./commands/watch.js'),
-  web: () => import('./commands/web.js'),
   serve: () => import('./commands/serve.js'),
   run: () => import('./commands/run.js'),
   program: () => import('./commands/program.js'),

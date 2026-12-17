@@ -61,7 +61,6 @@ const runBySessions: Readonly<Record<string, readonly string[]>> = {
   secrets: ['store', 'get', 'delete'],
   task: ['start', 'stop'],
   serve: [],
-  web: ['serve'],
   history: ['sessions', 'follow', 'state', 'usage', 'search', 'messages', 'turns', 'contexts', 'tasks', 'goal', 'index'],
   sessions: ['list', 'search', 'read', 'follow', 'index'],
   ui: ['list', 'draw', 'press', 'open', 'close', 'show', 'follow'],

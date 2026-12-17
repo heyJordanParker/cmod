@@ -6,7 +6,6 @@
 - A person can try mods in one throwaway Claude Code session (`cmod try`).
 - A person can read and set a mod's options, rebind its hotkeys, and keep its secrets (`cmod options`, `cmod hotkeys set`, `cmod secrets`).
 - A person can read the Log of every mod's failures and warnings, with the versions each happened on (`cmod log`).
-- A person can run every Claude Code session of the computer from one browser page, open any session or view from ⌘K, use the views mods' service programs draw with no session running and get their notifications, and use it on a phone (`cmod web`).
 - A mod author can create a mod, or a project plugin with `--project` (`cmod new`).
 - A mod author can load a checkout in every session, and every session running the old build offers Reload after each change (`cmod link`, `cmod watch`).
 - A mod author can run every check on a mod, each failure with its fix (`cmod check`).

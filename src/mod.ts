@@ -27,7 +27,6 @@ import { emphasis, setCommands } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
-import { webUi } from './web.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
@@ -202,9 +201,7 @@ export const cmodPlugin = defineMod({
 
     const server = mod.use(program({ command: ['cmod', 'serve'], isService: true, processType: 'Interactive' }))
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error: unknown) => report({ id: 'serve', message: 'cmod serve did not start, so this session reaches no other session', error })))
-    const web = webUi(mod, server)
-    const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown), web.openInBrowser)
-    engineOf(mod).parts?.browse(web.browserUrl)
+    const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown))
     mod.hotkeys.sidebar.onPress(() => shown.toggle())
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())
