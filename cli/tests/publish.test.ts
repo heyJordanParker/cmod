@@ -512,7 +512,7 @@ test("publish releases a mod whose only strict failure is Claude Code's warning 
   const home = await temporaryHome()
   const root = await committedHooksMod(home)
   const warning = `Plugin name "hello" reads as one of Anthropic's own. Name it for what it does.`
-  const report = { success: true, manifest: { errors: [], warnings: [{ path: 'name', message: warning, code: null }] }, contents: [{ errors: [], warnings: [] }] }
+  const report = { success: true, manifest: { errors: [], warnings: [{ path: 'name', message: warning, code: null }] }, contents: [{ errors: [], warnings: [{ path: 'plugins[0].name', message: warning, code: null }] }] }
   await writeFiles(home, { 'report.json': JSON.stringify(report), 'strict.txt': `  ❯ name: ${warning}\n✘ Validation failed (--strict treats warnings as errors)\n`, 'bin/claude': '#!/bin/sh\ncase "$*" in\n  *--json) cat "$HOME/report.json" ;;\n  *) cat "$HOME/strict.txt"; exit 1 ;;\nesac\n' })
 
   const result = await cmod(home, 'publish', root, '--dry-run')

@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.11.1] - 2026-12-17
+
+### Fixed
+
+- `cmod publish` and `cmod check` release a mod whose only validation failure is Claude Code's warning that its name reads as one of Anthropic's own, such as cmod-claude-code. Claude Code installs a plugin of that name, and every other warning still stops the release.
+
 ## [21.11.0] - 2026-12-17
 
 ### Added

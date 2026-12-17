@@ -306,12 +306,25 @@ export async function configurePlugin(id: string, values: Readonly<Record<string
   if (result.exitCode !== 0) throw new Error(`claude plugin configure ${id} failed: ${(result.stderr.trim() || result.stdout.trim()).split('\n').slice(-3).join('\n')}`)
 }
 
+const namePath = /^(plugins\[\d+\]\.)?name$/
+
+const anthropicNameWarning = /^Plugin name ".*" reads as one of Anthropic's own\./
+
+async function failsOnlyForItsName(manifest: string): Promise<boolean> {
+  const { exitCode, stdout } = await capture([claudeCode(), 'plugin', 'validate', manifest, '--json'])
+  const report: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
+  if (!isObject(report)) return false
+  const files = [report['manifest'], ...(Array.isArray(report['contents']) ? report['contents'] : [])].filter(isObject)
+  const findings = files.flatMap((file) => [...(Array.isArray(file['errors']) ? file['errors'] : []), ...(Array.isArray(file['warnings']) ? file['warnings'] : [])] as unknown[])
+  return findings.length > 0 && findings.every((finding) => isObject(finding) && typeof finding['path'] === 'string' && namePath.test(finding['path']) && typeof finding['message'] === 'string' && anthropicNameWarning.test(finding['message']))
+}
+
 export async function validatePlugin(root: string): Promise<string | undefined> {
   const marketplace = join(root, '.claude-plugin', 'marketplace.json')
   const failures: string[] = []
   for (const manifest of [join(root, '.claude-plugin', 'plugin.json'), ...(existsSync(marketplace) ? [marketplace] : [])]) {
     const { exitCode, stdout, stderr } = await capture([claudeCode(), 'plugin', 'validate', manifest, '--strict'])
-    if (exitCode !== 0) failures.push(`claude plugin validate ${manifest} --strict exited ${exitCode}:\n${[stdout.trimEnd(), stderr.trimEnd()].filter((text) => text !== '').join('\n')}`)
+    if (exitCode !== 0 && !(await failsOnlyForItsName(manifest))) failures.push(`claude plugin validate ${manifest} --strict exited ${exitCode}:\n${[stdout.trimEnd(), stderr.trimEnd()].filter((text) => text !== '').join('\n')}`)
   }
   return failures.length === 0 ? undefined : failures.join('\n\n')
 }
