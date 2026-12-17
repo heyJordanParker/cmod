@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.16.3] - 2026-12-17
+
+### Fixed
+
+- A program that provides a harness but never says which harness it runs no longer holds every `cmod sessions list`, and every client's session list, for 30 seconds. cmod's own adapter serves that harness until the program answers.
+
 ## [21.16.2] - 2026-12-17
 
 ### Fixed
