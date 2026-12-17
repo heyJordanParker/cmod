@@ -720,6 +720,7 @@ export type SessionRouting = {
   agentOf(id: SessionId): string
   changeWork(): { readonly calls: number; readonly ms: number }
   callWork(): readonly { readonly key: string; readonly count: number }[]
+  carryWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
 }
 
@@ -2379,7 +2380,7 @@ export function routeSessions({
       }
     })().catch(report)
 
-  const providers = routeProviders({ isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
+  const providers = routeProviders({ isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
   const routes = rpcRoutes({
     handle: (connection) => {
@@ -2435,6 +2436,7 @@ export function routeSessions({
       calls.clear()
       return counted
     },
+    carryWork: () => providers.carryWork(),
     changeWork: () => {
       const work = { ...building }
       building.calls = 0
@@ -2583,6 +2585,7 @@ export type ProviderRouting = {
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
   providerOn(connection: RpcConnection): ProviderIdentity | undefined
+  carryWork(): readonly { readonly key: string; readonly count: number }[]
   programChanged(mod: string, program: string): Promise<void>
   closed(connection: RpcConnection): void
   close(): Promise<void>
@@ -2628,8 +2631,10 @@ export function routeProviders({
   report,
   channel,
   programs,
+  after,
   changed: toldChanged,
 }: {
+  readonly after: (ms: number, run: () => void) => unknown
   readonly isOwn: (name: string) => boolean
   readonly listsSelf: (name: string) => boolean
   readonly changed: ChangedProviders
@@ -2743,7 +2748,13 @@ export function routeProviders({
     deviceProviders.set(id, known)
     const kept = known.get(name)
     if (kept !== undefined) return kept
-    const asked = peerOf(each).request<ProviderIdentity[]>(providerActs.providers, { interface: name, device: id })
+    const waited = new AbortController()
+    after(providerHoldMs, () => waited.abort())
+    const asked = peerOf(each)
+      .request<ProviderIdentity[]>(providerActs.providers, { interface: name, device: id }, waited.signal)
+      .catch((error: unknown) => {
+        throw waited.signal.aborted ? new RpcUnreached(`The cmod serve of ${each.name} did not list its ${name} providers within ${providerHoldMs / 1000} s.`) : error
+      })
     known.set(name, asked)
     void asked.catch(() => known.get(name) === asked && known.delete(name))
     return asked
@@ -2776,7 +2787,12 @@ export function routeProviders({
     return undefined
   }
 
-  const carry = (carrier: ProviderEnd, id: DeviceId, message: RpcMessage) => carrier.link.request(methodName(devicesInterface, 'send'), [id, message])
+  const carried = new Map<string, number>()
+  const carry = (carrier: ProviderEnd, id: DeviceId, message: RpcMessage) => {
+    const key = `${devices.get(id)?.name ?? id} ${'method' in message ? message.method : 'answer'}`
+    carried.set(key, (carried.get(key) ?? 0) + 1)
+    return carrier.link.request(methodName(devicesInterface, 'send'), [id, message])
+  }
 
   const linkTo = (id: DeviceId, name: string, carrier: ProviderEnd, theirs: string | undefined) => {
     const link: RpcConnection = channel((message) => {
@@ -3044,6 +3060,11 @@ export function routeProviders({
 
   return {
     providerOn: (connection) => [...ends.values()].find((end) => end.connection === connection)?.identity,
+    carryWork: () => {
+      const counted = [...carried].map(([key, count]) => ({ key, count })).sort((first, second) => second.count - first.count)
+      carried.clear()
+      return counted
+    },
     handler(connection, method, params, signal) {
       if (method === providerActs.provide) return new Promise((resolve) => resolve(provide(connection, params)))
       if (method === providerActs.unprovide) return Promise.resolve(unprovide(connection, params))

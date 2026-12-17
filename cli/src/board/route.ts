@@ -322,10 +322,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const peers = (await peersNow()).filter((peer) => withMods || peer.isDevice)
     const answers = await Promise.all(
       peers.map(async (peer) => {
+        const waited = new AbortController()
+        if (peer.isDevice) after(deviceWaitMs, () => waited.abort())
         try {
-          return { page: (await callOn(peer, method, args)) as Page }
+          return { page: (await callOn(peer, method, args, waited.signal)) as Page }
         } catch (error) {
-          if (peer.isDevice && isUnreached(error)) return { unreached: peer.name }
+          if (peer.isDevice && (waited.signal.aborted || isUnreached(error))) return { unreached: peer.name }
           if (peer.isDevice) throw error
           if (!isUnanswered(error)) report(new Error(`${peer.name} answered no ${boardInterface}.${method}`, { cause: error }))
           return { skipped: peer.name }

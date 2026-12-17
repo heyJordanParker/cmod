@@ -209,6 +209,8 @@ export async function serve(): Promise<number> {
     if (files.looks > 0) process.stderr.write(`cmod serve: files watch in the last ${workLogMs / 1000} s: ${files.looks} looks, ${files.lists} of them listed every root, ${files.files} files each look\n`)
     const callers = sessions.callWork()
     if (callers.length > 0) process.stderr.write(`cmod serve: calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}; by method: ${byMethod(callers)}\n`)
+    const carried = sessions.carryWork()
+    if (carried.length > 0) process.stderr.write(`cmod serve: messages to other devices in the last ${workLogMs / 1000} s: ${carried.reduce((sum, { count }) => sum + count, 0)}, ${carried.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}\n`)
   }, workLogMs)
   const web = webApp({ sessions, report })
   await mkdir(dirname(socket), { recursive: true })
