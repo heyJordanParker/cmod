@@ -1504,7 +1504,8 @@ export function routeSessions({
       const sent = held === undefined ? here : copiesOn(mine.id) ? { ...typedAs(held), ...here, cwd: held.data.project, harness: held.data.harness } : await forkedStart(here, held)
       const branch = parent !== undefined && asAgent ? SessionId.parse(typeof sent['id'] === 'string' ? sent['id'] : globalThis.crypto.randomUUID()) : undefined
       if (branch !== undefined && parent !== undefined) computer.joinBranch(branch, parent)
-      const given = { ...sent, ...(branch === undefined ? {} : { id: branch }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof sent[field] === 'string' ? [[field, SessionId.parse(sent[field])]] : []))) } as SessionStart
+      const named = branch === undefined ? sent : Object.fromEntries(Object.entries(sent).filter(([field]) => field !== 'parent'))
+      const given = { ...named, ...(branch === undefined ? {} : { id: branch }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof named[field] === 'string' ? [[field, SessionId.parse(named[field])]] : []))) } as SessionStart
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
