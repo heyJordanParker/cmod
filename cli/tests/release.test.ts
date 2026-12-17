@@ -7,7 +7,7 @@ import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { releaseIdle, type ReleaseWatch } from '../src/serve.js'
+import { releaseIdle, unreachedGraceMs, watchUnreached, type ReleaseWatch } from '../src/serve.js'
 import type { Running } from '../src/running.js'
 import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
@@ -482,4 +482,21 @@ test('cmod sessions update --release keeps a policy in cmod serve across its res
   expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
   expect(transcript).toBe(endedTranscript(home))
   expect(await releaseOf()).toEqual({ idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+})
+
+test("a session whose process runs but whose cmod plugin has reached no cmod serve for 5 minutes is told once, and again only after its plugin came back and was lost again", () => {
+  const unreached = watchUnreached(unreachedGraceMs)
+  const reached = new Set<SessionId>()
+  const at = (minutes: number) => unreached(readyAt + minutes * 60_000, [owned, person], (session) => reached.has(session))
+  reached.add(person)
+
+  const told = [at(0), at(4), at(5), at(6)]
+  reached.add(owned)
+  const back = at(7)
+  reached.delete(owned)
+  const lostAgain = [at(8), at(13)]
+
+  expect(told).toEqual([[], [], [owned], []])
+  expect(back).toEqual([])
+  expect(lostAgain).toEqual([[], [owned]])
 })
