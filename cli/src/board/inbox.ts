@@ -2,12 +2,12 @@ import { join } from 'node:path'
 import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { person } from './identity.js'
-import { rootOf, threadOf, type BoardEntry, type Log, type Message } from './record.js'
+import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, type Author } from './views.js'
 
 type Reason = 'mention' | 'task' | 'thread' | 'channel'
 
-export type Arrival = { readonly actor: string; readonly entry: BoardEntry; readonly reasons: readonly Reason[] }
+export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; readonly reasons: readonly Reason[] }
 
 const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 
@@ -207,7 +207,7 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
 
     async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {
       const arrived: Arrival[] = []
-      for (const entry of entries)
+      for (const entry of entries.filter((each): each is ThreadEntry => !isChannelEntry(each)))
         for (const [actor, each] of arrivalsFor(log, entry)) {
           await append(readerOf(actor), each)
           for (const one of each) if (one.type === 'item.arrived') arrived.push({ actor, entry, reasons: one.reasons })

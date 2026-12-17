@@ -2,11 +2,11 @@ import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BoardAttachment, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { deviceKeyOf, formatId, holderKey, holderOf, type Holder } from './ids.js'
-import { emptyLog, foldEntry, rootOf, threadOf, type BoardEntry, type By, type Labels, type Log, type Message, type Task } from './record.js'
+import { emptyLog, foldChannel, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { actorIdOf as namedActor, byOf } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, refuse, type Author, type Cursor, type Filters } from './views.js'
@@ -133,6 +133,23 @@ function leaseOf(value: unknown): number {
   return value
 }
 
+const ruleKeys = new Set(['channels', 'labels'])
+
+function rulesOf(value: unknown): ChannelRule[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > 20) return refuse('invalid_request', 400, 'rules: a query channel has a list of at most 20 rules')
+  return value.map((each: unknown) => {
+    const rule = typeof each === 'object' && each !== null && !Array.isArray(each) ? (each as Record<string, unknown>) : refuse('invalid_request', 400, 'rules: a rule is { channels?, labels? }')
+    for (const key of Object.keys(rule)) if (!ruleKeys.has(key)) return refuse('invalid_request', 400, `rules: a rule has no ${key}: it is { channels?, labels? }`)
+    const channels = rule['channels'] ?? []
+    const labels = rule['labels'] ?? []
+    if (!Array.isArray(channels) || !channels.every((channel) => typeof channel === 'string' && channelOrSubtree.test(channel))) return refuse('invalid_request', 400, 'rules: channels is a list of channels, or subtrees such as work/')
+    if (!Array.isArray(labels) || !labels.every((label) => typeof label === 'string')) return refuse('invalid_request', 400, 'rules: labels is a list of label words, such as task.blocked=jordan')
+    labelFiltersOf(labels)
+    return { channels: [...channels], labels: [...labels] }
+  })
+}
+
 const notHeld = (id: string): never => {
   throw new RpcError(rpcCodes.notHeld, `this cmod serve holds no thread ${id}.`)
 }
@@ -188,8 +205,8 @@ export function createLocalBoard(options: BoardOptions) {
     const lines = new Map<string, BoardEntry[]>()
     for (const entry of entries) {
       foldEntry(place.log, entry)
-      const root = rootOf(place.log, entry.payload.id) as Message
-      const file = fileOf(place, root)
+      if (isChannelEntry(entry)) for (const other of held.values()) if (other !== place) foldChannel(other.log, entry)
+      const file = isChannelEntry(entry) ? join(place.folder, 'channels.jsonl') : fileOf(place, rootOf(place.log, entry.payload.id) as Message)
       lines.set(file, [...(lines.get(file) ?? []), entry])
     }
     for (const [file, each] of lines) await appendLines(file, each)
@@ -233,7 +250,7 @@ export function createLocalBoard(options: BoardOptions) {
     return found
   }
 
-  const posted = (place: Held, acting: Acting, payload: { readonly channel: string; readonly re: string | null; readonly replyTo: string | null; readonly input: PostInput; readonly schedule?: { readonly id: string; readonly n: number } }): Written => ({
+  const posted = (place: Held, acting: Acting, payload: { readonly channel: string; readonly re: string | null; readonly replyTo: string | null; readonly input: PostInput; readonly schedule?: { readonly id: string; readonly n: number } }): Written & Pick<PostedEntry, 'payload'> => ({
     type: 'message.posted',
     payload: {
       id: formatId(place.holder, place.log.seq + 1),
@@ -254,11 +271,12 @@ export function createLocalBoard(options: BoardOptions) {
 
   const send = async (acting: Acting, target: { readonly channel: string } | { readonly re: string }, input: PostInput, schedule?: { readonly id: string; readonly n: number }): Promise<Message> => {
     if ('channel' in target) {
+      postable(target.channel)
       const place = heldOf(holderForPost(input.labels))
       const again = replayed(place.log, input, { channel: target.channel, re: null, replyTo: null }, acting.by)
       if (again !== undefined) return again
       const [entry] = await write(place, [posted(place, acting, { channel: target.channel, re: null, replyTo: null, input, ...(schedule === undefined ? {} : { schedule }) })])
-      return messageIn(place.log, (entry as BoardEntry).payload.id)
+      return messageIn(place.log, (entry as PostedEntry).payload.id)
     }
     const place = heldFor(target.re)
     const named = messageIn(place.log, target.re)
@@ -273,7 +291,7 @@ export function createLocalBoard(options: BoardOptions) {
       if (newer !== undefined) return refuse('newer_message', 409, `#${newer} came after #${input.after}`)
     }
     const [entry] = await write(place, [posted(place, acting, { ...where, input, ...(schedule === undefined ? {} : { schedule }) })])
-    return messageIn(place.log, (entry as BoardEntry).payload.id)
+    return messageIn(place.log, (entry as PostedEntry).payload.id)
   }
 
   const ownTask = (log: Log, id: string): Message & { task: Task } => {
@@ -330,12 +348,13 @@ export function createLocalBoard(options: BoardOptions) {
     return needs
   }
 
-  const allThreads = (filters: Filters, filterCaller: { readonly actor: string; readonly handle: string }) =>
+  const allThreads = (filters: readonly Filters[], filterCaller: { readonly actor: string; readonly handle: string }) =>
     [...held.values()].flatMap((place) =>
       [...place.log.threads.keys()].flatMap((rootId) => {
         const thread = threadOf(place.log, place.log.messages.get(rootId) as Message)
+        if (thread.root.deleted) return []
         const all = [thread.root, ...thread.replies]
-        if (!all.some((message) => matches(message, thread.root, filters, filterCaller, authorOf))) return []
+        if (!all.some((message) => filters.some((each) => matches(message, thread.root, each, filterCaller, authorOf)))) return []
         const last = thread.replies.at(-1)
         return [{ thread, at: Date.parse((last ?? thread.root).createdAt), last }]
       }),
@@ -354,9 +373,64 @@ export function createLocalBoard(options: BoardOptions) {
 
   const byPlace = (left: { readonly at: number; readonly id: string }, right: { readonly at: number; readonly id: string }) => left.at - right.at || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 
-  const tasksOf = () => [...held.values()].flatMap((place) => [...place.log.messages.values()].filter((message): message is Message & { task: Task } => message.task !== undefined).map((message) => ({ place, message })))
+  const tasksOf = () => [...held.values()].flatMap((place) => [...place.log.messages.values()].filter((message): message is Message & { task: Task } => message.task !== undefined && !message.deleted).map((message) => ({ place, message })))
 
   const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, by: acting.by } }])
+
+  const replayChannels = (log: Log) => {
+    for (const entry of heldOf(device).log.entries) if (isChannelEntry(entry)) foldChannel(log, entry, Date.parse(entry.at))
+  }
+
+  const channelStates = () => heldOf(device).log.channels
+
+  const isMessageId = (path: string) => [...held.values()].some((place) => place.log.messages.has(path))
+
+  const postable = (channel: string) => {
+    if (channelStates().get(channel)?.rules != null) return refuse('channel_is_query', 400, `${channel} shows threads from other channels; post to one of them`)
+    if (isMessageId(channel)) return refuse('channel_is_message', 400, `${channel} is a message; reply to it with cmod board reply ${channel}`)
+  }
+
+  const ruleFilters = (base: Filters, rules: readonly ChannelRule[]): Filters[] => {
+    const rest = Object.fromEntries(Object.entries(base).filter(([key]) => key !== 'channel')) as Filters
+    return rules.flatMap((rule) => (rule.channels.length === 0 ? [undefined] : rule.channels).map((channel) => ({ ...rest, ...(channel === undefined ? {} : { channel }), label: [...(base.label ?? []), ...labelFiltersOf(rule.labels)] })))
+  }
+
+  const filtersFor = (base: Filters): Filters[] => {
+    const rules = base.channel === undefined ? undefined : channelStates().get(base.channel)?.rules
+    return rules == null ? [base] : ruleFilters(base, rules)
+  }
+
+  const anyone = { actor: '', handle: '' }
+
+  const channelRows = (): { readonly row: BoardChannel; readonly isArchived: boolean }[] => {
+    const states = channelStates()
+    const posted = new Map<string, { messages: number; threads: number; last: number }>()
+    for (const place of held.values())
+      for (const message of place.log.messages.values()) {
+        if (message.deleted) continue
+        const row = posted.get(message.channel) ?? { messages: 0, threads: 0, last: 0 }
+        row.messages += 1
+        if (message.re === null) row.threads += 1
+        row.last = Math.max(row.last, Date.parse(message.createdAt))
+        posted.set(message.channel, row)
+      }
+    return [...new Set([...posted.keys(), ...states.keys()])]
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+      .map((path) => {
+        const state = states.get(path)
+        const isArchived = state?.archived === true
+        if (state?.rules != null) {
+          const newest = Math.max(0, ...allThreads(ruleFilters({}, state.rules), anyone).map((each) => each.at))
+          return { row: { path, rules: state.rules.map((rule) => ({ channels: [...rule.channels], labels: [...rule.labels] })), ...(newest === 0 ? {} : { lastIndex: newest }) }, isArchived }
+        }
+        const counted = posted.get(path)
+        return { row: { path, ...(counted === undefined ? { messages: 0, threads: 0 } : { lastIndex: counted.last, messages: counted.messages, threads: counted.threads }) }, isArchived }
+      })
+  }
+
+  const channelOn = (path: string) => channelRows().find((each) => each.row.path === path) ?? refuse('channel_not_found', 404, `channel not found: ${path}`)
+
+  const channelWrite = (entry: Written) => write(heldOf(device), [entry])
 
   const filesFolder = join(store, 'attachments')
   const storedOf = async (id: string): Promise<BoardAttachment> => {
@@ -399,7 +473,9 @@ export function createLocalBoard(options: BoardOptions) {
       const fold = async (holder: Holder, files: readonly string[], folder: string) => {
         const place = heldOf(holder)
         const lines = (await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]
-        for (const entry of lines.sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
+        const channelLines = holder.kind === 'device' ? ((await readLines(join(folder, 'channels.jsonl'))) as BoardEntry[]) : []
+        for (const entry of [...lines, ...channelLines].sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
+        if (holder.kind === 'session') replayChannels(place.log)
         for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until)
       }
       await fold(device, (await listLineFiles(join(store, 'board'))).filter((file) => file.includes('/')), join(store, 'board'))
@@ -420,6 +496,7 @@ export function createLocalBoard(options: BoardOptions) {
       const files = await listLineFiles(folder)
       const lines = (await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]
       for (const entry of lines.sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
+      replayChannels(place.log)
     },
 
     closeSession(session: string): void {
@@ -509,7 +586,7 @@ export function createLocalBoard(options: BoardOptions) {
       const { limit: limitGiven, before } = query ?? {}
       const limit = limitGiven === undefined ? 50 : typeof limitGiven === 'number' && Number.isInteger(limitGiven) && limitGiven >= 1 && limitGiven <= 500 ? limitGiven : refuse('invalid_request', 400, 'limit: a page is 1 to 500 threads')
       const bound = typeof before === 'string' ? parsePage(before) : undefined
-      const found = allThreads(filtersOf(query), filterCaller)
+      const found = allThreads(filtersFor(filtersOf(query)), filterCaller)
         .filter((each) => bound === undefined || byPlace({ at: each.at, id: each.thread.root.id }, { at: bound[0], id: bound[1] }) < 0)
         .sort((left, right) => byPlace({ at: left.at, id: left.thread.root.id }, { at: right.at, id: right.thread.root.id }))
       const page = found.slice(-limit)
@@ -519,6 +596,68 @@ export function createLocalBoard(options: BoardOptions) {
         cursor: cursorText(headCursor()),
         older: found.length > page.length && oldest !== undefined ? pageKey(oldest.at, oldest.thread.root.id) : null,
       }
+    },
+
+    channels(as: string | null, query?: Readonly<Record<string, unknown>>): BoardChannels {
+      actorOf(as)
+      const given = query ?? {}
+      const prefix = given['prefix'] === undefined ? '' : typeof given['prefix'] === 'string' ? given['prefix'] : refuse('invalid_request', 400, 'prefix: a prefix is the start of a channel path')
+      const limit = given['limit'] === undefined ? 100 : typeof given['limit'] === 'number' && Number.isInteger(given['limit']) && given['limit'] >= 1 && given['limit'] <= 500 ? given['limit'] : refuse('invalid_request', 400, 'limit: a page is 1 to 500 channels')
+      const after = typeof given['after'] === 'string' ? given['after'] : undefined
+      const rows = channelRows()
+        .filter(({ row, isArchived }) => !isArchived && row.path.startsWith(prefix) && (after === undefined || row.path > after))
+        .map(({ row }) => row)
+      const page = rows.slice(0, limit)
+      return { channels: page, cursor: rows.length > page.length ? ((page.at(-1) as BoardChannel).path) : null }
+    },
+
+    async createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }> {
+      const { acting } = caller(as)
+      const given = options === undefined ? {} : typeof options === 'object' && options !== null && !Array.isArray(options) ? (options as Record<string, unknown>) : refuse('invalid_request', 400, 'a channel is made with { rules? }')
+      for (const key of Object.keys(given)) if (key !== 'rules') return refuse('invalid_request', 400, `${key}: a channel is made with { rules? }`)
+      const rules = rulesOf(given['rules'])
+      const made = channelOf(path)
+      if (isMessageId(made)) return refuse('channel_is_message', 400, `${made} is a message; reply to it with cmod board reply ${made}`)
+      const found = channelRows().find((each) => each.row.path === made)
+      if (found !== undefined) {
+        if (rules !== undefined) return refuse('channel_exists', 409, `${made} is taken: a query channel needs a path no channel uses`)
+        return { channel: found.row, created: false }
+      }
+      await channelWrite({ type: 'channel.created', payload: { channel: made, ...(rules === undefined ? {} : { rules }), by: acting.by } })
+      return { channel: channelOn(made).row, created: true }
+    },
+
+    async renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel> {
+      const { acting } = caller(as)
+      const from = channelOf(path)
+      const target = channelOf(to)
+      channelOn(from)
+      if (from === target) return channelOn(from).row
+      if (isMessageId(target)) return refuse('channel_is_message', 400, `${target} is a message; reply to it with cmod board reply ${target}`)
+      if (channelRows().some((each) => each.row.path === target)) return refuse('channel_exists', 409, `${target} is taken`)
+      await channelWrite({ type: 'channel.renamed', payload: { channel: from, to: target, by: acting.by } })
+      return channelOn(target).row
+    },
+
+    async archiveChannel(as: string | null, path: string): Promise<BoardChannel> {
+      const { acting } = caller(as)
+      const found = channelOn(channelOf(path))
+      if (!found.isArchived) await channelWrite({ type: 'channel.archived', payload: { channel: found.row.path, by: acting.by } })
+      return found.row
+    },
+
+    async unarchiveChannel(as: string | null, path: string): Promise<BoardChannel> {
+      const { acting } = caller(as)
+      const found = channelOn(channelOf(path))
+      if (found.isArchived) await channelWrite({ type: 'channel.unarchived', payload: { channel: found.row.path, by: acting.by } })
+      return found.row
+    },
+
+    async deleteChannel(as: string | null, path: string): Promise<{ ok: true }> {
+      const { acting } = caller(as)
+      const found = channelOn(channelOf(path))
+      await channelWrite({ type: 'channel.deleted', payload: { channel: found.row.path, by: acting.by } })
+      return { ok: true as const }
     },
 
     poll(as: string | null, query?: Readonly<Record<string, unknown>>): BoardEvents {
@@ -534,13 +673,14 @@ export function createLocalBoard(options: BoardOptions) {
         const from = last !== undefined ? 0 : typeof afterGiven === 'string' ? (start[key] ?? 0) : place.log.seq
         const scratch = emptyLog()
         for (const entry of place.log.entries) {
-          const before = scratch.messages.get(entry.payload.id)
+          const entryId = isChannelEntry(entry) ? undefined : entry.payload.id
+          const before = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const beforeRoot = before === undefined ? undefined : rootOf(scratch, before.id)
           const matchedBefore = before !== undefined && beforeRoot !== undefined && matches(before, beforeRoot, filters, filterCaller, authorOf)
           foldEntry(scratch, entry)
           if (entry.seq <= from) continue
           if (entry.type === 'task.renewed' && !isAll) continue
-          const changed = scratch.messages.get(entry.payload.id)
+          const changed = entryId === undefined ? undefined : scratch.messages.get(entryId)
           const root = changed === undefined ? undefined : rootOf(scratch, changed.id)
           const visible = !narrows || matchedBefore || (changed !== undefined && root !== undefined && matches(changed, root, filters, filterCaller, authorOf))
           if (!visible) continue
@@ -586,6 +726,7 @@ export function createLocalBoard(options: BoardOptions) {
       const post = postInputOf({ text: given['text'], labels: given['labels'], noSync: given['noSync'], id: given['id'], attachments: given['attachments'] }, false)
       const place = heldOf(holderForPost(post.labels))
       const channel = channelOf(target)
+      postable(channel)
       const again = replayed(place.log, post, { channel, re: null, replyTo: null }, acting.by)
       if (again !== undefined) return again.task === undefined ? refuse('duplicate_id', 409, 'that id was already used for a different write') : { task: view(again) }
       const root = posted(place, acting, { channel, re: null, replyTo: null, input: post })

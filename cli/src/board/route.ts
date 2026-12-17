@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import type { BoardClaim, BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listed } from '@cmodjs/core/src/utils/text.js'
@@ -10,7 +10,7 @@ import { appendLines, readLines } from './files.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, type Holder } from './ids.js'
-import type { BoardEntry } from './record.js'
+import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
 import { wakesOf, type Wake } from './wake.js'
@@ -143,10 +143,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const arrivals = await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
-    for (const wake of wakesOf(log, entries, arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session) })) void sessions.wake(wake).catch(report)
+    for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session) })) void sessions.wake(wake).catch(report)
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
-      const message = log.messages.get(entry.payload.id)
+      const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
       options.told?.(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf), authorOf))
     }
     options.changed?.({ holder: key, seq: log.seq })
@@ -244,6 +244,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     resumeSchedule: (as, id) => scheduler.resumeSchedule(as as string | null, id as string),
     thread: (as, id, range) => engine.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }),
     threads: (as, query) => engine.threads(as as string | null, query as Readonly<Record<string, unknown>>),
+    channels: (as, query) => engine.channels(as as string | null, query as Readonly<Record<string, unknown>>),
+    createChannel: (as, path, options) => engine.createChannel(as as string | null, path as string, options),
+    renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
+    archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
+    unarchiveChannel: (as, path) => engine.unarchiveChannel(as as string | null, path as string),
+    deleteChannel: (as, path) => engine.deleteChannel(as as string | null, path as string),
     tasksCreate: async (as, target, input) => (await heldHere(typeof target === 'string' ? wakeOf(input) : undefined), engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input)),
     tasksList: (as, query) => {
       const page = engine.tasksList(as as string | null, query as Readonly<Record<string, unknown>>)
@@ -358,6 +364,41 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const oldest = page[0]
     const hasOlder = found.length > page.length || pages.some((each) => each.older !== null)
     return withUnreached({ threads: page.map(({ each }) => each), cursor: mergedCursor(deviceCursors(pages)), older: hasOlder && oldest !== undefined ? placeOf(oldest.at, oldest.id) : null }, unreached)
+  }
+
+  const joined = (left: BoardChannel, right: BoardChannel): BoardChannel => {
+    const sum = (first?: number, second?: number) => (first === undefined && second === undefined ? undefined : (first ?? 0) + (second ?? 0))
+    const lastIndex = Math.max(left.lastIndex ?? 0, right.lastIndex ?? 0)
+    const messages = sum(left.messages, right.messages)
+    const threads = sum(left.threads, right.threads)
+    const rules = left.rules ?? right.rules
+    return { path: left.path, ...(rules === undefined ? {} : { rules }), ...(lastIndex === 0 ? {} : { lastIndex }), ...(messages === undefined ? {} : { messages }), ...(threads === undefined ? {} : { threads }) }
+  }
+
+  const channelsMerged = async (as: unknown, query: unknown) => {
+    const given = (query ?? {}) as Readonly<Record<string, unknown>>
+    const limit = typeof given['limit'] === 'number' ? given['limit'] : 100
+    const { pages, unreached } = await gathered<BoardChannels>('channels', [as, query], () => local.channels(as, query), true)
+    const rows = new Map<string, BoardChannel>()
+    for (const row of pages.flatMap((page) => page.channels)) rows.set(row.path, joined(rows.get(row.path) ?? { path: row.path }, row))
+    const found = [...rows.values()].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+    const page = found.slice(0, limit)
+    const hasMore = found.length > page.length || pages.some((each) => each.cursor !== null)
+    return withUnreached({ channels: page, cursor: hasMore && page.length > 0 ? (page.at(-1) as BoardChannel).path : null }, unreached)
+  }
+
+  const isChannelMissing = (error: unknown) => error instanceof RpcError && (error.data as { readonly code?: string } | undefined)?.code === 'channel_not_found'
+
+  const channelChange = async (method: string, as: unknown, args: readonly unknown[]) => {
+    const peers = (await peersNow()).filter((peer) => peer.isDevice)
+    const settle = (run: () => unknown) => Promise.resolve().then(run).then((value) => ({ value }), (error: unknown) => ({ error }))
+    const answers = await Promise.all([settle(() => ownMethod(method)?.(as, ...args)), ...peers.map((peer) => settle(() => callOn(peer, method, [as, ...args])))])
+    const failed = answers.flatMap((answer) => ('error' in answer ? [answer.error] : []))
+    const refused = failed.find((error) => !isUnreached(error) && !isChannelMissing(error))
+    if (refused !== undefined) throw refused
+    const first = answers.find((answer) => 'value' in answer)
+    if (first === undefined) throw failed.find(isChannelMissing) ?? failed[0]
+    return first.value
   }
 
   const tasksMerged = async (as: unknown, query: unknown) => {
@@ -502,6 +543,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     resumeSchedule: (as, id) => onHolder(id as string, 'resumeSchedule', [as, id]),
     thread: (as, id, range) => onHolder(id as string, 'thread', [as, id, range]),
     threads: threadsMerged,
+    channels: channelsMerged,
+    createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
+    renameChannel: (as, path, to) => channelChange('renameChannel', as, [path, to]),
+    archiveChannel: (as, path) => channelChange('archiveChannel', as, [path]),
+    unarchiveChannel: (as, path) => channelChange('unarchiveChannel', as, [path]),
+    deleteChannel: (as, path) => channelChange('deleteChannel', as, [path]),
     tasksCreate: async (as, target, given) => {
       const input = await filed(as, given)
       if (typeof target === 'object' && target !== null) return onHolder((target as { readonly re: string }).re, 'tasksCreate', [as, target, input])

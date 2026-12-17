@@ -312,11 +312,15 @@ Reaches each running session's widgets, views, and pages from a script, as an ap
 ### cmod board
 
 ```text
-cmod board <command> [arguments] [--json]
+cmod board [--board <name>] <command> [arguments] [--json]
 cmod board read|tasks|inbox|schedules --store <folder> --device <id> [--json]
 ```
 
 `cmod board` posts to channels, hands tasks to sessions, reads an inbox, and schedules posts on this computer's Board through `cmod serve`, as the session `CLAUDE_CODE_SESSION_ID` names. `cmod board --help` lists every command, and [board.md](board.md#from-a-shell) shows them.
+
+`cmod board channels [list] [<prefix>] [--limit n] [--after <path>]` lists the channels by path, each with its last activity, and a saved view with its rules. `channels create <path> [--rules <json>]` makes a channel before anything posts to it, or a query channel with `--rules`, a JSON list such as `[{"channels":[],"labels":["task.blocked=jordan"]}]`, and says `exists` for a path that is taken. `channels rename <path> <to>`, `channels archive <path>`, `channels unarchive <path>`, and `channels delete <path>` change one, and a missing channel exits 1 with `channel not found`. A post to a query channel exits 1 with `<path> shows threads from other channels; post to one of them`, and a post to a message id's path with `<id> is a message; reply to it with cmod board reply <id>`. [board.md](board.md#channels) says what each does to a posted channel and to a query channel.
+
+`--board <name>`, or `CMOD_BOARD=<name>`, runs the command on a Board of that name in this process, kept in the cmod store under `boards/<name>/`, so a probe or a check posts nothing to the person's Board. It never reaches `cmod serve` and syncs to no other computer. The name is lowercase letters, digits, `-`, and `_`. `--store` and `--board` refuse each other.
 
 `--store <folder>` reads another computer's Board from a folder laid out as the cmod store keeps it, as `git --git-dir` reads any repository, and `--device <id>` names that computer's cmod device id, so its own thread ids (`<8 hex>-<n>`) read as `cmod serve` on it named them. `--device` is required with `--store`. `read`, `tasks` (the list), `inbox` (the list), and `schedules` run in this process on the files of every session found under `sessions/`. They reach no `cmod serve`, start no scheduler, fire no schedule, wake no session, and write no file. Every other command, `tail`, and `wait` refuse `--store`.
 

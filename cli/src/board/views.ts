@@ -1,6 +1,6 @@
 import type { BoardEvent, BoardMessage } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import type { BoardEntry, Labels, Log, Message } from './record.js'
+import type { BoardEntry, Labels, Message } from './record.js'
 
 export type Author = { readonly kind: string; readonly handle: string; readonly name: string; readonly avatar: string | null }
 
@@ -48,14 +48,14 @@ export function messageView(message: Message, authorOf: (actor: string) => Autho
     noSync: message.noSync,
     createdAt: message.createdAt,
     editedAt: message.editedAt,
-    deleted: false,
+    deleted: message.deleted,
     attachments: message.attachments.map((file) => ({ ...file })),
     links: [],
     version: message.version,
     revision: message.revision,
     author: authorOf(message.by.actor),
     ...(message.schedule === undefined ? {} : { schedule: { ...message.schedule } }),
-    ...(message.task === undefined ? {} : { task: { ...message.task, needs: [...message.task.needs], claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
+    ...(message.task === undefined || message.deleted ? {} : { task: { ...message.task, needs: [...message.task.needs], claim: message.task.claim === null ? null : { actor: message.task.claim.actor, until: message.task.claim.until }, blocked: message.task.blocked === null ? null : { ...message.task.blocked } } }),
   }
 }
 
@@ -113,7 +113,23 @@ export const inChannel = (channel: string, wanted: string): boolean => (wanted.e
 
 const labelHolds = (labels: Labels, { key, values }: LabelFilter) => (values === null ? key in labels : labels[key] !== undefined && values.includes(labels[key]))
 
-export const labelsHold = (filters: readonly LabelFilter[], message: Message, root: Message): boolean => filters.every((filter) => (labelHolds(message.labels, filter) || labelHolds(root.labels, filter)) !== filter.isNegated)
+const wordsOf = (message: Message): Labels => {
+  const { task } = message
+  if (task === undefined || message.deleted) return message.labels
+  return {
+    ...message.labels,
+    'task.state': task.state,
+    'task.owner': task.owner,
+    ...(task.for === null ? {} : { 'task.for': task.for }),
+    ...(task.blocked?.kind == null ? {} : { 'task.blocked': task.blocked.kind }),
+  }
+}
+
+export const labelsHold = (filters: readonly LabelFilter[], message: Message, root: Message): boolean => {
+  const own = wordsOf(message)
+  const rooted = wordsOf(root)
+  return filters.every((filter) => (labelHolds(own, filter) || labelHolds(rooted, filter)) !== filter.isNegated)
+}
 
 export function mentionsOf(text: string): Set<string> {
   const outside = text.replace(/```[\s\S]*?```/g, '').replace(/`[^`]*`/g, '')
@@ -139,8 +155,4 @@ export function matches(message: Message, root: Message, filters: Filters, calle
   }
   if (filters.text !== undefined && !message.text.toLowerCase().includes(filters.text.toLowerCase())) return false
   return labelsHold(filters.label ?? [], message, root)
-}
-
-export function entryMessage(log: Log, entry: BoardEntry): Message | undefined {
-  return log.messages.get(entry.payload.id)
 }

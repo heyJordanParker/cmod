@@ -226,6 +226,16 @@ export type BoardClaimTarget = string | { channel: string; label?: Record<string
 export type BoardEventsQuery = BoardFilters & { after?: string; wait?: number; all?: boolean; last?: number }
 
 
+export type BoardChannelRule = { channels: string[]; labels: string[] }
+
+export type BoardChannel = { path: string; lastIndex?: number; messages?: number; threads?: number; rules?: BoardChannelRule[] }
+
+export type BoardChannels = { channels: BoardChannel[]; cursor: string | null; unreached?: string[] }
+
+export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: string }
+
+export type BoardChannelOptions = { rules?: BoardChannelRule[] }
+
 export type BoardInboxQuery = { unread?: boolean; read?: boolean; snoozed?: boolean; label?: Record<string, string> | string[]; before?: string; limit?: number }
 
 
@@ -247,6 +257,12 @@ declare module 'claude-code' {
         resumeSchedule(as: string | null, id: string): BoardScheduleView
         thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
         threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
+        channels(as: string | null, query?: BoardChannelsQuery): BoardChannels
+        createChannel(as: string | null, path: string, options?: BoardChannelOptions): { channel: BoardChannel; created: boolean }
+        renameChannel(as: string | null, path: string, to: string): BoardChannel
+        archiveChannel(as: string | null, path: string): BoardChannel
+        unarchiveChannel(as: string | null, path: string): BoardChannel
+        deleteChannel(as: string | null, path: string): { ok: true }
         tasksCreate(as: string | null, target: string | { re: string }, input?: BoardTaskInput): { task: BoardMessage; claim?: BoardClaim }
         tasksList(as: string | null, query?: BoardTasksQuery): BoardTasks
         tasksClaim(as: string | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
@@ -467,6 +483,12 @@ export type Imports = {
     resumeSchedule(id: string): Promise<BoardScheduleView>
     thread(id: string, range?: { after?: string; limit?: number }): Promise<BoardThread>
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
+    channels(query?: BoardChannelsQuery): Promise<BoardChannels>
+    createChannel(path: string, options?: BoardChannelOptions): Promise<{ channel: BoardChannel; created: boolean }>
+    renameChannel(path: string, to: string): Promise<BoardChannel>
+    archiveChannel(path: string): Promise<BoardChannel>
+    unarchiveChannel(path: string): Promise<BoardChannel>
+    deleteChannel(path: string): Promise<{ ok: true }>
     readonly tasks: {
       create(target: string | { re: string }, input?: BoardTaskInput): Promise<{ task: BoardMessage; claim?: BoardClaim }>
       list(query?: BoardTasksQuery): Promise<BoardTasks>
@@ -570,6 +592,12 @@ export const board: Imports['board'] = {
   resumeSchedule: (id) => bound().board.resumeSchedule(id),
   thread: (id, range) => bound().board.thread(id, range),
   threads: (query) => bound().board.threads(query),
+  channels: (query) => bound().board.channels(query),
+  createChannel: (path, options) => bound().board.createChannel(path, options),
+  renameChannel: (path, to) => bound().board.renameChannel(path, to),
+  archiveChannel: (path) => bound().board.archiveChannel(path),
+  unarchiveChannel: (path) => bound().board.unarchiveChannel(path),
+  deleteChannel: (path) => bound().board.deleteChannel(path),
   tasks: {
     create: (target, input) => bound().board.tasks.create(target, input),
     list: (query) => bound().board.tasks.list(query),

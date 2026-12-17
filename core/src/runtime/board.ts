@@ -23,6 +23,12 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
     resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
     thread: async (id, range) => served().thread(await session(), id, range),
     threads: async (query) => served().threads(await session(), query),
+    channels: async (query) => served().channels(await session(), query),
+    createChannel: async (path, options) => served().createChannel(await writer(), path, options),
+    renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
+    archiveChannel: async (path) => served().archiveChannel(await writer(), path),
+    unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
+    deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
       create: async (target, input) => served().tasksCreate(await session(), target, input),
       list: async (query) => served().tasksList(await session(), query),

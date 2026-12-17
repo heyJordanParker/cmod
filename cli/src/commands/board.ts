@@ -2,18 +2,18 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardAttachment, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
-import { readBoard } from '../board/route.js'
+import { openBoard, readBoard } from '../board/route.js'
 import { ifMissing } from '../files.js'
 import { startingHere } from '../history.js'
 import { withScript } from '../script.js'
 
 export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
 
-export const help = `Usage: cmod board <command> [arguments] [--json]
+export const help = `Usage: cmod board [--board <name>] <command> [arguments] [--json]
 
 ${summary}
 
@@ -32,6 +32,14 @@ Messages:
   schedules [<id>] [--channel <channel>] [--all]
   upload <path>                     store a file to attach by its id, at most 4 MB
   download <attachment> [<path>|-]  save a message's file by its own name here, to <path>, or to stdout
+
+Channels:
+  channels [list] [<prefix>]        every channel by path, with its last activity [--limit n] [--after <path>]
+  channels create <path>            make a channel before anything posts to it, or a saved view with --rules <json>:
+                                    [{"channels":[],"labels":["task.blocked=jordan"]}], rules ORed, words ANDed
+  channels rename <path> <to>       a posted channel's threads move to <to>, a saved view changes its path only
+  channels archive|unarchive <path> hide a channel from the list, keeping its threads, or list it again
+  channels delete <path>            a posted channel's messages become tombstones, a saved view's threads stay where they are
 
 Tasks:
   tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <profile>] [--after <page>] [--limit n]
@@ -55,6 +63,9 @@ Inbox:
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
   wait [<channel>] [filters] [--timeout 10m]      the next match; exits 1 when none comes in time
+
+--board <name> (or CMOD_BOARD) runs the command on a Board of its own, kept in this computer's cmod store under
+boards/<name>/, never through cmod serve and never synced, so a probe or a check posts nothing to your Board.
 
 read, tasks, inbox, and schedules take --store <folder> --device <id>: they read the Board files of another
 computer's cmod store, as that computer's cmod serve named them, and write nothing. They also take
@@ -113,6 +124,8 @@ const options = {
   store: { type: 'string' },
   'cli-input-json': { type: 'string' },
   device: { type: 'string' },
+  board: { type: 'string' },
+  rules: { type: 'string' },
 } as const
 
 type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof options }>>['values']
@@ -286,6 +299,73 @@ function filtersOf(values: Values, channel: string | undefined): Record<string, 
 }
 
 
+const channelText = (row: BoardChannel) => {
+  const last = row.lastIndex === undefined ? '' : ` · last ${ago(new Date(row.lastIndex).toISOString())} ago`
+  return row.rules === undefined ? `${row.path}  ${row.threads ?? 0} threads · ${row.messages ?? 0} messages${last}` : `${row.path}  view of ${JSON.stringify(row.rules)}${last}`
+}
+
+const channelVerbs = new Set(['list', 'create', 'rename', 'archive', 'unarchive', 'delete'])
+
+function rulesFrom(text: string): BoardChannelRule[] {
+  const parsed = (() => {
+    try {
+      return JSON.parse(text) as unknown
+    } catch (error) {
+      if (error instanceof SyntaxError) return undefined
+      throw error
+    }
+  })()
+  if (!Array.isArray(parsed)) throw new Error(`--rules takes a JSON list of rules, such as [{"channels":[],"labels":["task.blocked=jordan"]}], got: ${text}`)
+  return parsed as BoardChannelRule[]
+}
+
+async function channels(board: Served, as: string | null, values: Values, rest: readonly string[], out: (json: unknown, text: string) => void): Promise<number> {
+  const [first, second, third] = rest
+  const verb = first !== undefined && channelVerbs.has(first) ? first : first === undefined ? 'list' : undefined
+  if (verb === undefined || verb === 'list') {
+    const prefix = verb === undefined ? first : second
+    const page = await board.channels(as, { ...(prefix === undefined ? {} : { prefix }), ...(values.after === undefined ? {} : { after: values.after }), ...(values.limit === undefined ? {} : { limit: count(values.limit, 'limit') as number }) })
+    out(page, [...page.channels.map(channelText), ...(page.cursor === null ? [] : [`more: cmod board channels${prefix === undefined ? '' : ` ${prefix}`} --after ${page.cursor}`])].join('\n') || 'no channels')
+    return 0
+  }
+  if (second === undefined) throw new Error(`cmod board channels ${verb} takes a channel path.`)
+  switch (verb) {
+    case 'create': {
+      const made = await board.createChannel(as, second, values.rules === undefined ? {} : { rules: rulesFrom(values.rules) })
+      out(made, `${made.created ? 'created' : 'exists'} ${second}`)
+      return 0
+    }
+    case 'rename': {
+      if (third === undefined) throw new Error('cmod board channels rename takes a channel path and the path to move it to.')
+      out(await board.renameChannel(as, second, third), `renamed ${second} to ${third}`)
+      return 0
+    }
+    case 'archive':
+      out(await board.archiveChannel(as, second), `archived ${second}`)
+      return 0
+    case 'unarchive':
+      out(await board.unarchiveChannel(as, second), `unarchived ${second}`)
+      return 0
+    default:
+      out(await board.deleteChannel(as, second), `deleted ${second}`)
+      return 0
+  }
+}
+
+async function named(name: string): Promise<{ readonly board: Served; readonly close: () => Promise<void> }> {
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--board takes a name of lowercase letters, digits, - and _, got: ${name}`)
+  const served = openBoard({
+    store: join(storeFolder(process.env), 'boards', name),
+    device: Promise.resolve(createHash('sha256').update(name).digest('hex').slice(0, 32)),
+    now: Date.now,
+    after: (ms, run) => void setTimeout(run, ms).unref(),
+    report: (error) => process.stderr.write(`cmod board: ${error instanceof Error ? error.message : String(error)}\n`),
+    sessions: { titleOf: () => undefined, folderOf: async () => undefined, wake: async () => undefined, holds: async () => false, forbids: async () => null },
+  })
+  await served.opened
+  return { board: served.implementation as unknown as Served, close: served.close }
+}
+
 const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'complete', 'fail', 'block', 'unblock', 'cancel', 'assign'])
 
 export async function run(argv: string[]): Promise<number> {
@@ -297,6 +377,16 @@ export async function run(argv: string[]): Promise<number> {
     return 0
   }
   const as = process.env['CLAUDE_CODE_SESSION_ID'] || null
+  const boardName = values.board ?? (process.env['CMOD_BOARD'] || undefined)
+  if (boardName !== undefined) {
+    if (values.store !== undefined) throw new Error('--board names a Board of its own and --store reads another computer\'s: give one.')
+    const own = await named(boardName)
+    try {
+      return await reading(own.board)
+    } finally {
+      await own.close()
+    }
+  }
   if (values.store !== undefined) {
     const [verb] = rest
     const named = command === 'tasks' || command === 'inbox' ? `${command} ${verb ?? ''}`.trim() : command
@@ -391,6 +481,8 @@ export async function run(argv: string[]): Promise<number> {
         out(listed, listed.map(scheduleText).join('\n') || (values.all ? 'no schedules' : 'no pending schedules'))
         return 0
       }
+      case 'channels':
+        return channels(board, as, values, rest, out)
       case 'tasks':
         return tasks(board, as, values, rest, out, given)
       case 'inbox':

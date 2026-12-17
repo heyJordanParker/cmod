@@ -7,6 +7,7 @@ import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
+import { ifMissing } from '../src/files.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
@@ -816,7 +817,7 @@ test('renaming a posted channel moves every thread of it, and renaming a query c
   const { board } = await boardOn()
   const root = await board.post(worker, 'dev', 'checkout times out')
   const other = await board.post(worker, 'dev', 'second')
-  await board.createChannel(lead, 'view', { rules: [{ channels: ['dev'], labels: [] }] })
+  await board.createChannel(lead, 'view', { rules: [{ channels: [], labels: [] }] })
 
   await board.renameChannel(lead, 'dev', 'platform')
   await board.renameChannel(lead, 'view', 'platform-view')
@@ -926,5 +927,5 @@ test('cmod board --board scratch writes to its own store and nothing to the defa
   expect([posted.exitCode, posted.stderr, read.exitCode, read.stderr]).toEqual([0, '', 0, ''])
   expect(read.stdout).toContain('hello')
   expect(Object.keys(await filesOf(join(store, 'boards', 'scratch', 'board'))).length).toBe(1)
-  expect(await readdir(join(store, 'board')).catch(() => 'none')).toBe('none')
+  expect(await readdir(join(store, 'board')).catch(ifMissing('none'))).toBe('none')
 })

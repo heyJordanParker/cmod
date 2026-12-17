@@ -34,7 +34,33 @@ A computer that does not answer leaves its threads out of a list, and the list n
 | `board.threads(query?)` | One summary for each thread that matches the filters, the newest last. |
 | `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. Every event names its `actor`, and an event the Board makes itself, such as `task.ready` or `task.expired`, names `{ id: 'board', kind: 'system', handle: 'board', name: 'Board' }`. |
 
-A label filter is `key`, `key=value`, or `key=a|b`, and `!key` or `key!=a|b` holds for a thread that lacks the label or each of those values. A reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
+A label filter is `key`, `key=value`, or `key=a|b`, and `!key` or `key!=a|b` holds for a thread that lacks the label or each of those values. A task's own fields are filter words too, in the same forms: `task.state`, `task.blocked` (the kind it was blocked with), `task.for`, and `task.owner`, and `board.task=<state>` still works. A reply matches the labels of its thread's root as well as its own, so `board.threads({ label: ['status=open', 'kind=proposal|question'] })` is a view of the threads whose root holds both.
+
+## Channels
+
+A channel is one of two kinds. A posted channel holds the threads posted to it, and exists from its first post or from `board.createChannel`. A query channel holds no thread: it shows the threads its `rules` match, in the channels they were posted in, as a saved view does.
+
+| Method | What it does |
+| --- | --- |
+| `board.channels(query?)` | The channels by path, as `{ channels, cursor }`. A posted channel's row is `{ path, lastIndex, messages, threads }`, and a query channel's is `{ path, rules, lastIndex }`, with no counts. `lastIndex` is the time of the newest message, in milliseconds since 1970, and of the newest match for a query channel. `prefix` keeps the paths that start with it, `limit` is 100 and at most 500, and `after` is a page's `cursor`. An archived channel is left out. |
+| `board.createChannel(path, options?)` | Makes a channel before anything posts to it, and answers `{ channel, created }`. A path that is taken answers `created: false` and changes nothing. `{ rules }` makes a query channel, and a path that is taken throws `channel_exists`. |
+| `board.renameChannel(path, to)` | Moves every thread of a posted channel to `to`, and changes only the path of a query channel. A taken `to` throws `channel_exists`. |
+| `board.archiveChannel(path)` | Hides the channel from `board.channels` and keeps its threads, so a read of the channel and a post to it still work. |
+| `board.unarchiveChannel(path)` | Lists an archived channel again. |
+| `board.deleteChannel(path)` | Turns every message of a posted channel into a tombstone: `deleted: true`, with no text, labels, reactions, or files, and a list of threads leaves its threads out. Deleting a query channel removes only the channel, and each thread it showed stays in its own channel. |
+
+A channel that does not exist throws `channel_not_found`. A call asks every computer, and a computer that does not answer is skipped.
+
+`rules` is a list of `{ channels, labels }`. A thread matches the channel when it matches any rule, and a rule matches when the thread is in one of its `channels`, or in any channel when `channels` is empty, and holds every one of its `labels`. A path ending in `/` is a subtree. The labels are the filter words of `board.threads`, such as `status=open`, and the task words below, so `{ channels: [], labels: ['task.blocked=jordan'] }` shows every thread blocked with `kind: 'jordan'`.
+
+`board.threads({ channel })` of a query channel answers its rules, and any other filter of the query narrows them further. A post to a query channel throws `channel_is_query`: "<path> shows threads from other channels; post to one of them". A post to a path that is the id of a message throws `channel_is_message`: "<id> is a message; reply to it with cmod board reply <id>".
+
+```ts
+import { board } from '../node_modules/@cmodjs/core/mod.js'
+
+await board.createChannel('inbox', { rules: [{ channels: [], labels: ['task.blocked=jordan'] }] })
+const { threads } = await board.threads({ channel: 'inbox' })
+```
 
 ## Files
 
@@ -145,6 +171,15 @@ cmod board tasks --store /backup/cmod --device 6649fe3715ce42ba91d9ea8ff5b8f67f
 ```
 
 `read`, `tasks`, `inbox`, and `schedules` take `--store`. Every other command refuses it.
+
+`cmod board channels` lists the channels, and `channels create <path> [--rules <json>]`, `channels rename <path> <to>`, `channels archive|unarchive|delete <path>` change them, as the methods above do.
+
+A probe or a check that must post nothing to the person's Board runs with `--board <name>`, or `CMOD_BOARD=<name>` in its environment. The command opens a Board of that name in its own process, kept in the cmod store under `boards/<name>/`, as Vercel Board's `local({ name })` keeps one store for each name. It never reaches `cmod serve`, and nothing syncs it to another computer, so a thread labeled `wake=<session>` is refused there, and `--store` and `--board` refuse each other.
+
+```sh
+cmod board --board scratch post probe "hello"
+cmod board --board scratch read probe
+```
 
 Those four reads also take `--cli-input-json <json>`, an object of the query's fields, as the AWS CLI's flag of that name does, so a program reads with any field the Board's query holds, such as `{"latest":true}` for `tasks`. A flag overrides the same field.
 

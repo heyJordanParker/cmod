@@ -39,6 +39,7 @@ export type Message = {
   task?: Task
   version: number
   revision: number
+  deleted: boolean
 }
 
 type Of<Type extends string, Payload> = { readonly seq: number; readonly at: string; readonly type: Type; readonly payload: Payload }
@@ -47,7 +48,7 @@ type OnMessage = { readonly id: string; readonly thread: string }
 type OnTask = OnMessage
 type ByWhom = { readonly by: By }
 
-export type BoardEntry =
+export type ThreadEntry =
   | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
   | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
@@ -64,22 +65,44 @@ export type BoardEntry =
   | Of<'task.unblocked', OnTask & ByWhom>
   | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
 
+export type PostedEntry = Extract<ThreadEntry, { readonly type: 'message.posted' }>
+
+export type ChannelRule = { readonly channels: readonly string[]; readonly labels: readonly string[] }
+
+type OnChannel = ByWhom & { readonly channel: string }
+
+export type ChannelEntry =
+  | Of<'channel.created', OnChannel & { readonly rules?: readonly ChannelRule[] }>
+  | Of<'channel.renamed', OnChannel & { readonly to: string }>
+  | Of<'channel.archived' | 'channel.unarchived' | 'channel.deleted', OnChannel>
+
+export type BoardEntry = ThreadEntry | ChannelEntry
+
+export const isChannelEntry = (entry: BoardEntry): entry is ChannelEntry => entry.type.startsWith('channel.')
+
 export type EntryType = BoardEntry['type']
 
 export type Thread = { readonly root: Message; readonly replies: Message[] }
 
+export type ChannelState = { readonly rules: readonly ChannelRule[] | null; archived: boolean }
+
 export type Log = {
+  readonly channels: Map<string, ChannelState>
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
   readonly entries: BoardEntry[]
   seq: number
 }
 
-export const emptyLog = (): Log => ({ messages: new Map(), threads: new Map(), entries: [], seq: 0 })
+export const emptyLog = (): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], seq: 0 })
 
 export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
   log.entries.push(entry)
   log.seq = Math.max(log.seq, entry.seq)
+  if (isChannelEntry(entry)) {
+    foldChannel(log, entry)
+    return undefined
+  }
   const changed = foldMessage(log, entry)
   if (changed === undefined) return undefined
   changed.version = entry.seq
@@ -87,7 +110,7 @@ export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
   return changed
 }
 
-function foldMessage(log: Log, entry: BoardEntry): Message | undefined {
+function foldMessage(log: Log, entry: ThreadEntry): Message | undefined {
   if (entry.type === 'message.posted') {
     const { payload } = entry
     const message: Message = {
@@ -107,6 +130,7 @@ function foldMessage(log: Log, entry: BoardEntry): Message | undefined {
       ...(payload.schedule === undefined ? {} : { schedule: { ...payload.schedule } }),
       version: entry.seq,
       revision: entry.seq,
+      deleted: false,
     }
     log.messages.set(message.id, message)
     if (payload.re === null) log.threads.set(message.id, [])
@@ -114,7 +138,7 @@ function foldMessage(log: Log, entry: BoardEntry): Message | undefined {
     return message
   }
   const message = log.messages.get(entry.payload.id)
-  if (message === undefined) return undefined
+  if (message === undefined || message.deleted) return undefined
   switch (entry.type) {
     case 'message.edited':
       message.text = entry.payload.text
@@ -215,6 +239,39 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.blocked = null
       task.reason = entry.payload.reason
       return true
+  }
+}
+
+export function foldChannel(log: Log, entry: ChannelEntry, upTo = Number.POSITIVE_INFINITY): void {
+  const { channel } = entry.payload
+  const state = log.channels.get(channel)
+  const own = () => [...log.messages.values()].filter((message) => message.channel === channel && Date.parse(message.createdAt) <= upTo)
+  switch (entry.type) {
+    case 'channel.created':
+      log.channels.set(channel, { rules: entry.payload.rules ?? null, archived: false })
+      return
+    case 'channel.renamed':
+      if (state !== undefined) {
+        log.channels.delete(channel)
+        log.channels.set(entry.payload.to, state)
+      }
+      for (const message of own()) message.channel = entry.payload.to
+      return
+    case 'channel.archived':
+      log.channels.set(channel, { rules: state?.rules ?? null, archived: true })
+      return
+    case 'channel.unarchived':
+      if (state !== undefined) state.archived = false
+      return
+    case 'channel.deleted':
+      log.channels.delete(channel)
+      for (const message of own()) {
+        message.deleted = true
+        message.text = ''
+        message.labels = {}
+        message.reactions = {}
+        message.attachments = []
+      }
   }
 }
 

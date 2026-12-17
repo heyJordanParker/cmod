@@ -1,6 +1,6 @@
 import { sessionOfActor } from './identity.js'
 import type { Arrival } from './inbox.js'
-import { rootOf, type BoardEntry, type Log } from './record.js'
+import { rootOf, type BoardEntry, type Log, type ThreadEntry } from './record.js'
 import { eventView, messageView, type Author } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string; readonly from?: { readonly session: string; readonly title: string } }
@@ -11,7 +11,7 @@ const finished = new Set(['completed', 'failed', 'canceled'])
 
 const resumes = new Set(['mention', 'task'])
 
-function wakeOf(log: Log, entry: BoardEntry, session: string, { authorOf, cursorOf }: Telling): Wake | undefined {
+function wakeOf(log: Log, entry: ThreadEntry, session: string, { authorOf, cursorOf }: Telling): Wake | undefined {
   const message = log.messages.get(entry.payload.id)
   if (message === undefined) return undefined
   const poster = 'by' in entry.payload ? entry.payload.by.profile : null
@@ -20,17 +20,17 @@ function wakeOf(log: Log, entry: BoardEntry, session: string, { authorOf, cursor
   return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, ...from }
 }
 
-export function wakesOf(log: Log, entries: readonly BoardEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {
+export function wakesOf(log: Log, entries: readonly ThreadEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {
   const woken = new Set<string>()
   const wakes: Wake[] = []
-  const wake = (entry: BoardEntry, session: string) => {
+  const wake = (entry: ThreadEntry, session: string) => {
     const key = `${entry.payload.id}\n${telling.agentOf(session)}`
     const made = woken.has(key) ? undefined : wakeOf(log, entry, session, telling)
     if (made === undefined) return
     woken.add(key)
     wakes.push(made)
   }
-  const isOpen = (entry: BoardEntry) => {
+  const isOpen = (entry: ThreadEntry) => {
     const root = rootOf(log, entry.payload.id)
     return root === undefined || root.task === undefined || !finished.has(root.task.state)
   }
