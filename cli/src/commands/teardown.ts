@@ -30,7 +30,7 @@ folder, its cache folder, its secrets, the addresses of its single-instance prog
 consent.json. It first stops and deletes each service of the computer that cmod
 program --service made for the mod, and takes each web app cmod program
 --web-app put on your tailnet off it. For cmod itself, it also deletes each file of the
-Herdr mod cmod serve placed that still holds what cmod wrote. It keeps the mod's config folder, ~/.claude/cmods/<plugin-name>, because
+Herdr mod an older cmod placed that still holds what cmod wrote. It keeps the mod's config folder, ~/.claude/cmods/<plugin-name>, because
 the files there are yours. Claude Code has already deleted the plugin's folder by then. A mod with
 no install record has only its data folder, cache folder, secrets, and approvals deleted. While a setup
 or another teardown of the mod runs, a teardown waits for it. A teardown whose

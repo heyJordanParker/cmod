@@ -9,7 +9,7 @@ import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isActivatedFor } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
-import { placeHerdrMod } from '../herdr.js'
+import { removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
@@ -67,7 +67,7 @@ before 7.0.0 kept its session's before listeners, whose session no longer runs,
 and moves the replies cmod web serve before 7.0.0 marked read, web-read.json, to
 visited.json.
 
-An app that is no session, such as cmod's Herdr mod, reaches the same calls
+An app that is no session, such as cmod-herdr-ui, reaches the same calls
 over a WebSocket on 127.0.0.1 at /ui, or posts one JSON-RPC 2.0 request or a
 batch to /rpc there and reads the answers in the response. Its address and the
 token are in serve.json in the cmod store, which only you can read, and a
@@ -93,12 +93,9 @@ serve then samples its own CPU until that time and writes the samples to
 profiles/serve-<start>.txt in the cmod store, so its service unit stays as it
 is. A cmod serve that exits before that time writes no profile.
 
-At its start it also places cmod's Herdr mod, which draws every session's
-widgets, views, and pages in Herdr over that WebSocket, in mods/cmod of Herdr's
-home: $HERDR_APP_HOME, else $XDG_CONFIG_HOME/herdr-app, else
-~/.config/herdr-app, when that folder exists. It writes only a file that
-differs, records each file it wrote in herdr.json in the cmod store, and leaves
-a mods/cmod folder it did not write. cmod teardown cmod deletes what it wrote.
+At its start it also deletes the Herdr mod an older cmod placed in mods/cmod
+of Herdr's home, each file herdr.json in the cmod store records that still
+holds what cmod wrote, as cmod-herdr-ui draws every session in Herdr.
 
 While "Show the Sidebar in your browser" is on in Settings, under cmod,
 Preferences, it serves the browser app on 127.0.0.1 at the port web.json keeps,
@@ -198,7 +195,7 @@ export async function serve(): Promise<number> {
   }
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
-  await placeHerdrMod().catch((error: unknown) => report('placed no Herdr mod', error))
+  await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   const index = openIndex()
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const workLog = setInterval(() => {
