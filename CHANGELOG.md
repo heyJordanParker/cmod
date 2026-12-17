@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.14.3] - 2026-12-17
+
+### Fixed
+
+- The row Claude Code draws for a compaction summary a mod answers stays hidden in the terminal, as Claude Code hides its own summary, and shows in the ctrl+o transcript.
+
 ## [21.14.2] - 2026-12-17
 
 ### Fixed
