@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.4] - 2026-12-17
+
+### Fixed
+
+- A session started with `asAgent` no longer names a parent, so Herdr and every other app stop showing a running mail branch as a subagent of the session it joined. Its `instance` still names that session.
+
 ## [21.15.3] - 2026-12-17
 
 ### Fixed
