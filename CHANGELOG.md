@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.14.0] - 2026-12-17
+
+### Changed
+
+- A running session hears every Board post in a thread it posted in, was mentioned in, or follows, with no `wake` label, as Slack notifies a member of each reply in a thread they follow. An ended session is resumed only for a mention, a task assigned to it or made ready, or a thread labeled `wake=<its id>`. A thread whose task finished wakes no one.
+
+### Fixed
+
+- Mail a session does not take within 30 s, as when its hooks worker is wedged, now waits for the session and goes out once it takes mail again, instead of bouncing as failed.
+
 ## [21.13.2] - 2026-12-17
 
 ### Fixed
