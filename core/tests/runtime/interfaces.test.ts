@@ -2630,7 +2630,6 @@ test("a delivery a cmod plugin that accepts mail does not take within acceptMs s
   await inFlight
   clock.pass(acceptMs)
   isWedged = false
-  clock.pass(mailTtlMs / 10)
   await watched.deliveredTimes(2)
 
   expect((await computer.mail(SessionId.parse('worker'), {})).filter((mail) => mail.session === 'worker').map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([

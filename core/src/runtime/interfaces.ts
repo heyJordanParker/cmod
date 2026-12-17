@@ -606,6 +606,8 @@ import type { Mail } from '../session/session.js'
 
 class Undelivered extends Error {}
 
+class NotTaken extends Error {}
+
 export const acceptMs = callDeadline.ms
 
 export const drainGraceMs = 30_000
@@ -1356,7 +1358,7 @@ export function routeSessions({
 
   const accepted = async (by: Registration, method: string, params: object): Promise<unknown> => {
     const passed = new AbortController()
-    if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new Undelivered(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s, so cmod stopped delivering it. Send it again.`)))
+    if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new NotTaken(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s.`)))
     const call = by.connection.request(method, params, passed.signal)
     const calls = callsOf.get(by.connection) ?? new Set<Promise<unknown>>()
     callsOf.set(by.connection, calls.add(call))
@@ -1383,7 +1385,7 @@ export function routeSessions({
       await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
       return true
     } catch (error) {
-      if (error instanceof Undelivered) throw error
+      if (error instanceof Undelivered || error instanceof NotTaken) throw error
       if (!(error instanceof RpcError && (error.code === rpcCodes.methodNotFound || error.code === rpcCodes.notHeld))) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
       return false
     }
@@ -1763,6 +1765,10 @@ export function routeSessions({
       const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }) } })
       if (isObject(given)) answer = given
     } catch (error) {
+      if (error instanceof NotTaken) {
+        asked.delete(key)
+        throw error
+      }
       if (error instanceof Undelivered) {
         await bounce(mail, error.message)
         return undefined
@@ -1824,7 +1830,11 @@ export function routeSessions({
         }
         if (route.to === 'wake' && done.length > 0) break
         if (route.to === 'registration') {
-          const consulted = await consult(mail, route.registration)
+          const consulted = await consult(mail, route.registration).catch((error: unknown) => {
+            if (error instanceof NotTaken) return null
+            throw error
+          })
+          if (consulted === null) break
           if (consulted === undefined) continue
           mail = consulted
         }
@@ -1841,6 +1851,7 @@ export function routeSessions({
             if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
           }
         } catch (error) {
+          if (error instanceof NotTaken) break
           if (error instanceof Undelivered) {
             await bounce(mail, error.message)
             continue
