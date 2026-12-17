@@ -810,6 +810,35 @@ await new Promise(() => undefined)
   expect([await worker.exited, worker.signalCode]).toEqual([143, 'SIGTERM'])
 })
 
+test.concurrent('a cmod/Harness provider that never says which harness it runs holds no session list', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'work/app/.keep': '',
+    'hung-harness.ts': `import { connect } from '${coreSource}/rpc.ts'
+import { provide } from '${coreSource}/mod.ts'
+await connect()
+provide('cmod/Harness', {
+  capabilities: () => new Promise(() => undefined),
+})
+await new Promise(() => undefined)
+`,
+  })
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  await serving.firstLine()
+  const changes = serveChanges(home)
+  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
+  const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string }[]).map(({ mod }) => mod)
+  spawned([process.execPath, join(home, 'hung-harness.ts')], { cwd: home, env: { ...environment(home), CMOD_MOD: 'hung-host', CMOD_PROGRAM: 'harness' } })
+  while (!(await providing()).includes('hung-host')) await providersChange()
+
+  const started = performance.now()
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--json')
+  const elapsed = performance.now() - started
+  serving.child.kill()
+
+  expect({ exitCode: listed.exitCode, isWithinASecond: elapsed < 1000 }).toEqual({ exitCode: 0, isWithinASecond: true })
+})
+
 test.concurrent('cmod serve refuses a CMOD_HARNESSES that names a harness twice or none, naming what it takes', async () => {
   const home = await temporaryHome()
 
