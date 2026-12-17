@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.5] - 2026-12-17
+
+### Fixed
+
+- `sessions.start({ fork: { source, at } })` and `cmod sessions start --fork --at` take every id `cmod sessions read messages` lists, a part of a row such as `<uuid>:1` included, so a fork at the end of a compacted session's first turn starts instead of failing with "holds no message".
+
 ## [21.15.4] - 2026-12-17
 
 ### Fixed
