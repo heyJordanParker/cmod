@@ -338,6 +338,7 @@ export function serveChanges(home: string) {
   let next = 0
   return {
     tell: (name: string, method: string, args: readonly unknown[]) => client.request(methodName(name, method), args),
+    request: (method: string, params: unknown) => client.request(method, params),
     async listen(name: string, matcher?: Readonly<Record<string, unknown>>): Promise<() => Promise<unknown>> {
       const id = String((next += 1))
       const told: unknown[] = []
