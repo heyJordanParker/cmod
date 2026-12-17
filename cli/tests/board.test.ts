@@ -621,16 +621,17 @@ test('a device whose call fails leaves its threads out of lists, named as unreac
   await devbox.board.post(worker, 'dev', 'held on the devbox')
   await mac.board.post(lead, 'dev', 'held on the mac')
   reached.devbox = 'refused'
+  const before = calls.devbox
 
   const first = await mac.board.threads(null, { channel: 'dev' })
-  const asked = calls.devbox
+  const asked = calls.devbox - before
   const resting = await mac.board.threads(null, { channel: 'dev' })
-  const restingCalls = calls.devbox
+  const restingCalls = calls.devbox - before - asked
   reached.devbox = true
   await clock.advance(deviceRestMs)
   const back = await mac.board.threads(null, { channel: 'dev' })
 
-  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: ['devbox'], asked: 1, resting: ['devbox'], restingCalls: 1, back: ['held on the devbox', 'held on the mac'] })
+  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: ['devbox'], asked: 1, resting: ['devbox'], restingCalls: 0, back: ['held on the devbox', 'held on the mac'] })
 })
 
 test('a device whose answer does not come within deviceWaitMs leaves its threads and tasks out of lists, named as unreached', async () => {

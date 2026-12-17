@@ -57,6 +57,7 @@ type Proof = { readonly epoch: number; readonly token: string }
 const olderBoardFiles = ['local.db', 'local.db-wal', 'local.db-shm']
 
 export const deviceWaitMs = 10_000
+export const deviceRestMs = 30_000
 
 const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inboxItems', 'poll'])
 
@@ -324,17 +325,23 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return here()
   }
 
+  const restingUntil = new Map<string, number>()
   const gathered = async <Page>(method: string, args: readonly unknown[], here: () => Page | Promise<Page>, withMods = false): Promise<{ readonly pages: readonly Page[]; readonly unreached: readonly string[] }> => {
     const peers = (await peersNow()).filter((peer) => withMods || peer.isDevice)
     const answers = await Promise.all(
       peers.map(async (peer) => {
+        if ((restingUntil.get(peer.key) ?? 0) > now()) return { unreached: peer.name }
         const waited = new AbortController()
         after(deviceWaitMs, () => waited.abort())
         try {
-          return { page: (await callOn(peer, method, args, waited.signal)) as Page }
+          const page = (await callOn(peer, method, args, waited.signal)) as Page
+          restingUntil.delete(peer.key)
+          return { page }
         } catch (error) {
-          if (waited.signal.aborted || (peer.isDevice && isUnreached(error))) return { unreached: peer.name }
-          if (peer.isDevice) throw error
+          if (waited.signal.aborted || peer.isDevice) {
+            restingUntil.set(peer.key, now() + deviceRestMs)
+            return { unreached: peer.name }
+          }
           if (!isUnanswered(error)) report(new Error(`${peer.name} answered no ${boardInterface}.${method}`, { cause: error }))
           return { skipped: peer.name }
         }
