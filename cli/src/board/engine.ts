@@ -73,6 +73,10 @@ function channelOf(value: unknown): string {
   return value
 }
 
+function listedPathOf(value: unknown): string {
+  return typeof value === 'string' && value !== '' ? value : refuse('invalid_request', 400, 'channel: name a channel by the path cmod board channels lists')
+}
+
 function textOf(value: unknown, field = 'text'): string {
   if (typeof value !== 'string' || value.trim() === '') return refuse('invalid_request', 400, `${field}: message text is empty`)
   if (value.length > textMax) return refuse('text_too_long', 400, `${field}: a message is at most 10,000 characters`)
@@ -629,7 +633,7 @@ export function createLocalBoard(options: BoardOptions) {
 
     async renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel> {
       const { acting } = caller(as)
-      const from = channelOf(path)
+      const from = listedPathOf(path)
       const target = channelOf(to)
       channelOn(from)
       if (from === target) return channelOn(from).row
@@ -641,21 +645,21 @@ export function createLocalBoard(options: BoardOptions) {
 
     async archiveChannel(as: string | null, path: string): Promise<BoardChannel> {
       const { acting } = caller(as)
-      const found = channelOn(channelOf(path))
+      const found = channelOn(listedPathOf(path))
       if (!found.isArchived) await channelWrite({ type: 'channel.archived', payload: { channel: found.row.path, by: acting.by } })
       return found.row
     },
 
     async unarchiveChannel(as: string | null, path: string): Promise<BoardChannel> {
       const { acting } = caller(as)
-      const found = channelOn(channelOf(path))
+      const found = channelOn(listedPathOf(path))
       if (found.isArchived) await channelWrite({ type: 'channel.unarchived', payload: { channel: found.row.path, by: acting.by } })
       return found.row
     },
 
     async deleteChannel(as: string | null, path: string): Promise<{ ok: true }> {
       const { acting } = caller(as)
-      const found = channelOn(channelOf(path))
+      const found = channelOn(listedPathOf(path))
       await channelWrite({ type: 'channel.deleted', payload: { channel: found.row.path, by: acting.by } })
       return { ok: true as const }
     },
