@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.2] - 2026-12-17
+
+### Fixed
+
+- A Board list, a sessions list, and a call to a program's provider no longer hang when another device stops answering. A device whose providers do not answer within 2.5 s, or whose Board does not answer within 10 s, is left out of that list, named as unreached on a Board list, and asked again next time. Before, one lost answer held every later list until cmod serve restarted.
+- `cmod serve` logs how many messages it sent each other device every minute.
+
 ## [21.15.1] - 2026-12-17
 
 ### Fixed
