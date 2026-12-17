@@ -631,7 +631,7 @@ test('a device whose answer does not come within deviceWaitMs leaves its threads
 test('a mod Board that never answers leaves channels and threads answering with this computer\'s rows within deviceWaitMs', async () => {
   const clock = fakeClock()
   const asked = Promise.withResolvers<void>()
-  const silent: BoardPeer = { key: 'mirror:', name: 'mirror', isDevice: false, call: () => (asked.resolve(), new Promise(() => undefined)) }
+  const silent: BoardPeer = { key: 'mirror:', name: 'mirror', isDevice: false, call: (_method, _args, signal) => (asked.resolve(), new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason)))) }
   const { board } = await boardOn({ clock, peers: async () => [silent] })
   await board.post(lead, 'dev', 'held here')
 
