@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
-import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import { deviceRestMs, deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 import { ifMissing } from '../src/files.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
@@ -111,7 +111,8 @@ const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
 async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}) {
   const clock = fakeClock()
-  const reached: { devbox: boolean | 'silent' } = { devbox: true }
+  const reached: { devbox: boolean | 'silent' | 'refused' } = { devbox: true }
+  const calls = { devbox: 0 }
   const asked = Promise.withResolvers<void>()
   const boards: { mac?: Awaited<ReturnType<typeof boardOn>>; devbox?: Awaited<ReturnType<typeof boardOn>> } = {}
   const peerOf = (name: 'mac' | 'devbox', key: string): BoardPeer => ({
@@ -119,6 +120,8 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
     name,
     isDevice: true,
     call: async (method, args, signal) => {
+      if (name === 'devbox') calls.devbox += 1
+      if (name === 'devbox' && reached.devbox === 'refused') throw new Error('anyhost carries at most 2 cmod messages a second from each machine, so this message did not go.')
       if (name === 'devbox' && reached.devbox === 'silent') {
         asked.resolve()
         return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }))
@@ -133,7 +136,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
   boards.devbox = await boardOn({ clock, device: devboxDevice, sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
   boards.mac.served.heard('0a1b2c3d')
   boards.devbox.served.heard('6649fe37')
-  return { mac: boards.mac, devbox: boards.devbox, clock, reached, told, asked: asked.promise }
+  return { mac: boards.mac, devbox: boards.devbox, clock, reached, calls, told, asked: asked.promise }
 }
 
 const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
@@ -611,6 +614,23 @@ test('a device that does not answer leaves its threads out of lists, named as un
   expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
   expect(listed.unreached).toEqual(['devbox'])
   expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
+})
+
+test('a device whose call fails leaves its threads out of lists, named as unreached, and no list asks it again until deviceRestMs passed', async () => {
+  const { mac, devbox, reached, calls, clock } = await linkedDevices()
+  await devbox.board.post(worker, 'dev', 'held on the devbox')
+  await mac.board.post(lead, 'dev', 'held on the mac')
+  reached.devbox = 'refused'
+
+  const first = await mac.board.threads(null, { channel: 'dev' })
+  const asked = calls.devbox
+  const resting = await mac.board.threads(null, { channel: 'dev' })
+  const restingCalls = calls.devbox
+  reached.devbox = true
+  await clock.advance(deviceRestMs)
+  const back = await mac.board.threads(null, { channel: 'dev' })
+
+  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: ['devbox'], asked: 1, resting: ['devbox'], restingCalls: 1, back: ['held on the devbox', 'held on the mac'] })
 })
 
 test('a device whose answer does not come within deviceWaitMs leaves its threads and tasks out of lists, named as unreached', async () => {
