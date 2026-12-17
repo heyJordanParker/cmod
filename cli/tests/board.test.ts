@@ -251,6 +251,35 @@ test("a post in a thread labeled wake=<session> wakes that session, from the pos
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })
 
+test("a running session hears each post in a thread it posted in, with no wake label, and an ended one is resumed only when mentioned", async () => {
+  let isWorkerRunning = true
+  const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
+  const root = await board.post(lead, 'work', { text: 'review the fix' })
+  await board.reply(worker, root.id, 'version 1 is up')
+  await board.reply(lead, root.id, 'verdict: accepted')
+  isWorkerRunning = false
+  await board.reply(lead, root.id, 'one more note')
+  await board.reply(lead, root.id, '@11111111 please ship it')
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([
+    [worker, 'verdict: accepted'],
+    [worker, '@11111111 please ship it'],
+  ])
+})
+
+test("a post in a thread whose task finished wakes no one, the session its wake label names included", async () => {
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', labels: { wake: worker } })
+  await board.reply(worker, task.id, 'on it')
+  const claim = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  await board.tasksComplete(worker, task.id, { epoch: claim.epoch, token: claim.token }, 'fixed')
+  wakes.length = 0
+
+  await board.reply(lead, task.id, 'thanks')
+
+  expect(wakes).toEqual([])
+})
+
 test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {
   const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
   const { board, wakes } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
