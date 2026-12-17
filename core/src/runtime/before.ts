@@ -18,6 +18,7 @@ import { ownerOfSpawn, placedMessage, type ContextData, type ConversationState, 
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Mail, Offer, Send, sessionEvents, type BeforeEvent, type RecordEvent } from '../session/session.js'
 import type { Claude } from './claude.js'
+import { messageOf } from '../utils/text.js'
 import { cmodPluginName } from './dependencies.js'
 import type { Router } from './router.js'
 import { toolInputOf } from './tool-calls.js'
@@ -77,6 +78,10 @@ export type InstalledBefore = Subscription & { invalidateOffers(agentIds: readon
 export function installBefore({ claude, router, hooks }: { readonly claude: Claude; readonly router: Router; readonly hooks: BeforeHooks }): InstalledBefore {
   const { place, wants, fold, failedBefore } = hooks
   const unlisted = new Set<string>()
+  const summaries = new Set<string>()
+  let compactedHead: Promise<string | undefined> | undefined
+  const isSummary = async (text: string) =>
+    summaries.has(text) || (await (compactedHead ??= claude.session.messages().then((all) => (all[0]?.role === 'user' ? all[0].text : undefined), (error: unknown) => (claude.ui.warn('summary:read', `cmod: a compaction summary may show as a prompt, because Claude Code did not list the conversation: ${messageOf(error)}`), undefined)))) === text
   const now = () => new Date().toISOString()
   const asked = async (event: BeforeEvent, change: SessionChange, decide: Decide) => (await decide(event, change)) ?? {}
   const message = (where: Place, unplaced: Unplaced, task: SubagentId | undefined, isInTurn = true, agentType?: string): SessionChange => ({ type: Message, message: placedMessage(where, unplaced, task, isInTurn, agentType ?? (task === undefined ? where.agentType : where.tasks[task]?.agentType)) })
@@ -328,13 +333,19 @@ export function installBefore({ claude, router, hooks }: { readonly claude: Clau
       const refusal = refusedOnFailure(TurnEnd, (where) => turnEnded(where.turn, e.stop_hook_active), error, next)
       return refusal === undefined ? undefined : { ...(await next(e)), block: refusal }
     }),
+    router.add('ui.render', async (e, next) => {
+      if (e.component !== 'UserMessage' || e.props.origin.kind !== 'unclassified' || e.props.isExpanded || !(await isSummary(e.props.text))) return next(e)
+      return claude.ui.resolve(e).Box({})
+    }),
     router.add('session.compact', async (e, next) => {
       if (!(await wants(ContextEnd)) || e.trigger === 'precompute') return next(e)
       const change = contextClosed(e)(await place())
       if (change === undefined) return next(e)
       const answer = await asked(ContextEnd, change, fold(next.signal))
       if (answer.refuse !== undefined) return { skip: answer.refuse }
-      return answer.summary === undefined ? next(e) : { messages: [{ role: 'user', text: answer.summary, toolUses: [] }] }
+      if (answer.summary === undefined) return next(e)
+      summaries.add(answer.summary)
+      return { messages: [{ role: 'user', text: answer.summary, toolUses: [] }] }
     }, (e, error, next) => {
       const refusal = e.trigger === 'precompute' ? undefined : refusedOnFailure(ContextEnd, contextClosed(e), error, next)
       return refusal === undefined ? undefined : { skip: refusal }
