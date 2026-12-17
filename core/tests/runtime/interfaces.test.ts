@@ -1342,6 +1342,44 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   serve.close()
 })
 
+test("a session list shows one row per agent: sessions that joined it asAgent sit inside its instance's row, which runs while any of them runs and reads the newest activity, and a read by id stays the session's own", async () => {
+  const at = (hour: number) => `2026-12-17T${String(hour).padStart(2, '0')}:00:00.000Z`
+  const kept = new Map<string, SessionData>([
+    ['parent', { ...sessionNamed('parent', false), lastAt: at(10) }],
+    ['early', { ...sessionNamed('early', false), lastAt: at(17) }],
+    ['late', { ...sessionNamed('late', true), lastAt: at(18) }],
+    ['other', { ...sessionNamed('other', false), lastAt: at(9) }],
+  ])
+  let listed = ['parent', 'early', 'late', 'other']
+  const computer: Computer = { ...noSessions, sessions: () => listed.flatMap((id) => kept.get(id) ?? []), session: (session) => kept.get(session), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: at(17) }) }
+  const { serve, fetch } = servedComputer({}, {}, { computer })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const list = async () => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{}])).map((row) => ({ id: row.id, isRunning: row.isRunning, lastAt: row.lastAt, branches: row.branches }))
+  const read = (session: string) => app.request<SessionData>(methodName(sessionsInterface, 'session'), [session])
+  for (const id of ['early', 'late']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+
+  const whole = await list()
+  const parent = await read('parent')
+  const late = await read('late')
+  listed = ['early', 'late', 'other']
+  const withoutInstance = await list()
+  kept.delete('parent')
+  const instanceGone = await list()
+
+  expect(whole).toEqual([
+    { id: SessionId.parse('parent'), isRunning: true, lastAt: at(18), branches: [SessionId.parse('late'), SessionId.parse('early')] },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: undefined },
+  ])
+  expect([parent.isRunning, parent.lastAt, late.instance]).toEqual([false, at(10), SessionId.parse('parent')])
+  expect(withoutInstance.map((row) => row.id)).toEqual([SessionId.parse('parent'), SessionId.parse('other')])
+  expect(instanceGone).toEqual([
+    { id: SessionId.parse('late'), isRunning: true, lastAt: at(18), branches: [SessionId.parse('early')] },
+    { id: SessionId.parse('other'), isRunning: false, lastAt: at(9), branches: undefined },
+  ])
+  await app.close()
+  serve.close()
+})
+
 test('a session start refuses asAgent with no parent, as no agent is there to join', async () => {
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) } })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
