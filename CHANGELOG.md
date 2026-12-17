@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.13.1] - 2026-12-17
+
+### Changed
+
+- A hold warning for a `ui.render` hook names the component it drew, such as `ui.render AbovePrompt`, so a slow Sidebar, widget area, and reply style read apart.
+
 ## [21.13.0] - 2026-12-17
 
 ### Added

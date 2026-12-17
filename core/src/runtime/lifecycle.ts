@@ -791,8 +791,9 @@ export function createLifecycle<State extends object, Declared extends Options =
       if (session_id === (await claude().session.id())) await replaySessionStart({ session_id, transcript_path, cwd, hook_event_name: 'SessionStart', source: 'resume' })
     }
     const dispatched = () => router.dispatch(event, e, next, signal)
-    const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, event === 'cmod.call' ? `cmod.call ${call.method}` : event, dispatched)
     const render = e as Frozen<Args<'ui.render'>>
+    const hook = event === 'cmod.call' ? `cmod.call ${call.method}` : event === 'ui.render' ? `ui.render ${render.component}` : event
+    const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, hook, dispatched)
     if (event !== 'ui.render' || render.component !== 'AbovePrompt' || runtime === undefined) return answer
     const table = runtime.claude.ui.resolve(render)
     return runtime.toaster.draw((await answer) as EventResult<'ui.render'>, table, render.props, render.requestId, markdownIn?.(table, styledAt(render, render.props.bodyColumns))) as EventResult<N>
