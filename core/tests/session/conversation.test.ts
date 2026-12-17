@@ -117,6 +117,18 @@ test('a compact boundary ends the context and opens the next, and the summary ro
   expect(summary).toEqual([])
 })
 
+test("a mod's compaction summary, the user row right after a compact boundary with no compaction mark, opens no turn and adds no message", () => {
+  const conversation = createConversation(emptyConversation(s1))
+  conversation.add(typed('Rename the tree pane'))
+  conversation.add(line({ type: 'system', subtype: 'compact_boundary', content: 'Conversation compacted' }))
+
+  const summary = conversation.add(line({ type: 'user', message: { role: 'user', content: '<chat>\n0+131072|user: rename the tree pane' } }))
+  const next = conversation.add(typed('Now rename the list pane'))
+
+  expect(summary).toEqual([])
+  expect(kinds(next)).toContain(TurnStart)
+})
+
 test('each origin names its sender', () => {
   const conversation = createConversation(emptyConversation(s1))
   const senderOf = (row: Row) => conversation.add(row).flatMap((change) => (change.type === Message && 'from' in change.message ? [change.message.from] : []))
