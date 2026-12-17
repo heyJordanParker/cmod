@@ -45,6 +45,22 @@ const bufferedTaskRows = 200
 
 const describeWaitMs = 4_000
 
+const enteredMailKept = 1000
+
+function keptIds(kept: number) {
+  const ids = new Set<number>()
+  return {
+    has: (id: number) => ids.has(id),
+    add(id: number) {
+      ids.add(id)
+      for (const oldest of ids) {
+        if (ids.size <= kept) break
+        ids.delete(oldest)
+      }
+    },
+  }
+}
+
 const interactiveShells: readonly string[] = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh']
 
 const questionTool = 'AskUserQuestion'
@@ -521,6 +537,7 @@ export function serveConversations({
     return tasksWithAgents(merged(saved, kept, (task) => task.id), [...running, ...background])
   }
 
+  const enteredMail = keptIds(enteredMailKept)
   const handle = async (method: string, params: unknown, signal: AbortSignal): Promise<unknown> => {
     const answered = await held.handler(method, params, signal)
     if (answered !== undefined) return answered.result
@@ -536,10 +553,13 @@ export function serveConversations({
       return null
     }
     if (method === sessionActs.act) {
-      const { action, input, caller, task } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string }
+      const { action, input, caller, task, mail } = params as { readonly action: string; readonly input: unknown; readonly caller?: string; readonly task?: string; readonly mail?: number }
       if (!isAct(action)) throw new RpcError(rpcCodes.methodNotFound, (await unknownTo(`"${action}" action`)).message)
+      if (mail !== undefined && enteredMail.has(mail)) return null
       if (action === 'update' && caller === undefined && isObject(input) && input['metadata'] !== undefined) throw new RpcError(rpcCodes.invalidParams, 'update takes the calling mod as its caller, the name of the metadata entry it sets.')
-      return perform(caller ?? cmodPluginName, action, input, task)
+      const done = await perform(caller ?? cmodPluginName, action, input, task)
+      if (mail !== undefined) enteredMail.add(mail)
+      return done
     }
     if (method === sessionActs.ui) {
       const { method: called, args } = params as { readonly method: string; readonly args: readonly unknown[] }

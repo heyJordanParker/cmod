@@ -1358,14 +1358,14 @@ export function routeSessions({
 
   const accepted = async (by: Registration, method: string, params: object): Promise<unknown> => {
     const passed = new AbortController()
-    if (by.acceptsMail === true) after(acceptMs, () => passed.abort(new NotTaken(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s.`)))
+    if (by.acceptsMail === true) after(acceptMs, () => passed.abort())
     const call = by.connection.request(method, params, passed.signal)
     const calls = callsOf.get(by.connection) ?? new Set<Promise<unknown>>()
     callsOf.set(by.connection, calls.add(call))
     try {
       return await call
     } catch (error) {
-      if (passed.signal.aborted) throw passed.signal.reason
+      if (passed.signal.aborted) throw new NotTaken(`Session ${by.session} did not take ${method} within ${acceptMs / 1000} s, so cmod stopped delivering it. Send it again.`)
       if (error instanceof RpcError && error.code === rpcCodes.closed) throw new Undelivered(`Session ${by.session}'s connection closed before it answered ${method}, so cmod stopped delivering it. It may have arrived, so check before you send it again.`)
       throw error
     } finally {
@@ -1385,7 +1385,8 @@ export function routeSessions({
       await accepted(sender, sessionActs.message, { to: mail.session, text: mail.text })
       return true
     } catch (error) {
-      if (error instanceof Undelivered || error instanceof NotTaken) throw error
+      if (error instanceof Undelivered) throw error
+      if (error instanceof NotTaken) throw new Undelivered(error.message)
       if (!(error instanceof RpcError && (error.code === rpcCodes.methodNotFound || error.code === rpcCodes.notHeld))) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
       return false
     }
@@ -1848,7 +1849,7 @@ export function routeSessions({
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
-            if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context })
+            if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
           }
         } catch (error) {
           if (error instanceof NotTaken) break
