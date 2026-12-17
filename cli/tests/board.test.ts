@@ -628,6 +628,21 @@ test('a device whose answer does not come within deviceWaitMs leaves its threads
   expect(listed.unreached).toEqual(['devbox'])
 })
 
+test('a mod Board that never answers leaves channels and threads answering with this computer\'s rows within deviceWaitMs', async () => {
+  const clock = fakeClock()
+  const asked = Promise.withResolvers<void>()
+  const silent: BoardPeer = { key: 'mirror:', name: 'mirror', isDevice: false, call: () => (asked.resolve(), new Promise(() => undefined)) }
+  const { board } = await boardOn({ clock, peers: async () => [silent] })
+  await board.post(lead, 'dev', 'held here')
+
+  const listing = Promise.all([board.channels(null), board.threads(null, { channel: 'dev' })])
+  await asked.promise
+  await clock.advance(deviceWaitMs)
+  const [channels, threads] = await listing
+
+  expect({ channels: channels.channels.map((each) => each.path), threads: threads.threads.map((each) => each.message.text) }).toEqual({ channels: ['dev'], threads: ['held here'] })
+})
+
 test("a post and a task on a mod's own channel go to the mod that provides it, and a channel no mod provides is refused by name", async () => {
   const called: { readonly method: string; readonly args: readonly unknown[] }[] = []
   const inbox: BoardPeer = { key: 'inbox:', name: 'inbox', isDevice: false, call: async (method, args) => (called.push({ method, args }), { id: 'inbox:7', channel: args[1] }) }
