@@ -508,6 +508,19 @@ test('publish prints every line claude plugin validate writes when it refuses th
   expect(result.stderr).toContain(`--strict exited 1:\n${lines.join('\n')}\n`)
 })
 
+test("publish releases a mod whose only strict failure is Claude Code's warning that its name reads as one of Anthropic's own, which Claude Code still installs", async () => {
+  const home = await temporaryHome()
+  const root = await committedHooksMod(home)
+  const warning = 'Plugin name \\"hello\\" reads as one of Anthropic\x27s own. Name it for what it does.'
+  const report = `{"success":true,"manifest":{"errors":[],"warnings":[{"path":"name","message":"${warning}","code":null}]},"contents":[{"errors":[],"warnings":[]}]}`
+  await writeFiles(home, { 'bin/claude': `#!/bin/sh\ncase "$*" in\n  *--json) echo '${report}' ;;\n  *) echo '  ❯ name: ${warning}'; echo '✘ Validation failed (--strict treats warnings as errors)'; exit 1 ;;\nesac\n` })
+
+  const result = await cmod(home, 'publish', root, '--dry-run')
+
+  expect(result.stderr).toBe('')
+  expect(result.exitCode).toBe(0)
+})
+
 test('publish stops when claude plugin validate refuses the release', async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home)
