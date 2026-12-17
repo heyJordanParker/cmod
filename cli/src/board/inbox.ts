@@ -139,7 +139,7 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
       const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [named] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
       for (const actor of new Set([...readers.keys(), ...mentioned])) {
-        if (actor === writer) continue
+        if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
         const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length === 0) continue
