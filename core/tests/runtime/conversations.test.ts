@@ -447,19 +447,18 @@ test("mail cmod serve delivers before the cmod plugin's setup holds it waits for
   plugin.close()
 })
 
-test("mail cmod serve cancels before the cmod plugin read it never enters, so mail cmod serve sends again after a wedged hooks worker lands once", async () => {
+test("mail cmod serve sends again after the session did not take it in time enters once, as an idempotency key makes a retried charge land once", async () => {
   const plugin = await heldByStub({})
   plugin.served.ready()
   const holder = plugin.holder()
   if (holder === undefined) throw new Error('The cmod plugin never held its session.')
-  const gaveUp = new AbortController()
+  const sent = { action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' }, caller: 'demo', mail: 7 }
 
-  const answer = holder.request(sessionActs.act, { action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' }, caller: 'demo' }, gaveUp.signal).catch((error: unknown) => messageOf(error))
-  gaveUp.abort()
-  await answer
+  await holder.request(sessionActs.act, sent)
+  await holder.request(sessionActs.act, sent)
   await settled({ fake: plugin.fake })
 
-  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
   plugin.close()
 })
 
