@@ -322,6 +322,16 @@ test("a claim a running session holds stays its own while the session runs, thro
   expect(await again.board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
 })
 
+test("a task a running session creates with a claim stays its own while the session runs", async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker } })
+  const made = (await board.tasksCreate(worker, 'work', { text: 'fix CVE-123', claim: true, lease: 60 })) as unknown as { readonly task: { readonly id: string } }
+
+  await clock.advance(5 * 60_000)
+
+  expect(await board.tasksClaim(lead, made.task.id).then(() => 'claimed', (error: unknown) => (error as Error).message)).toStartWith(`#${made.task.id} is claimed until`)
+})
+
 test('completing a task makes the task that needs it ready', async () => {
   const { board } = await boardOn()
   const { task: fix } = await board.tasksCreate(lead, 'work', 'fix it')
