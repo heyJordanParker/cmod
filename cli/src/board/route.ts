@@ -138,8 +138,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const log = engine.logOf(holder)
     if (log === undefined) return
     const key = holderKey(holder)
-    await inbox.heard(log, entries).catch(report)
-    for (const wake of wakesOf(log, entries, authorOf, (entry) => cursorText({ [key]: entry.seq }), sessions.agentOf ?? ((session) => session))) void sessions.wake(wake).catch(report)
+    const arrivals = await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))
+    const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
+    const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
+    for (const wake of wakesOf(log, entries, arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session) })) void sessions.wake(wake).catch(report)
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = log.messages.get(entry.payload.id)

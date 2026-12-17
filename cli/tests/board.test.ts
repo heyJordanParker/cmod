@@ -263,7 +263,7 @@ test("a running session hears each post in a thread it posted in, with no wake l
 
   expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([
     [worker, 'verdict: accepted'],
-    [worker, '@11111111 please ship it'],
+    [worker, `@[person+${worker}] please ship it`],
   ])
 })
 

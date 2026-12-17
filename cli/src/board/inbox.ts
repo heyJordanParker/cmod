@@ -7,6 +7,8 @@ import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, ty
 
 type Reason = 'mention' | 'task' | 'thread' | 'channel'
 
+export type Arrival = { readonly actor: string; readonly entry: BoardEntry; readonly reasons: readonly Reason[] }
+
 const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 
 type ReaderEntry =
@@ -203,9 +205,14 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
       }
     },
 
-    async heard(log: Log, entries: readonly BoardEntry[]): Promise<void> {
+    async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {
+      const arrived: Arrival[] = []
       for (const entry of entries)
-        for (const [actor, each] of arrivalsFor(log, entry)) await append(readerOf(actor), each)
+        for (const [actor, each] of arrivalsFor(log, entry)) {
+          await append(readerOf(actor), each)
+          for (const one of each) if (one.type === 'item.arrived') arrived.push({ actor, entry, reasons: one.reasons })
+        }
+      return arrived
     },
 
     async items(actor: string, query: Readonly<Record<string, unknown>> = {}): Promise<BoardInboxPage> {

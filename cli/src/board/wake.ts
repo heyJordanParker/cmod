@@ -1,18 +1,50 @@
+import { sessionOfActor } from './identity.js'
+import type { Arrival } from './inbox.js'
 import { rootOf, type BoardEntry, type Log } from './record.js'
 import { eventView, messageView, type Author } from './views.js'
 
 export type Wake = { readonly session: string; readonly text: string; readonly from?: { readonly session: string; readonly title: string } }
 
-export function wakesOf(log: Log, entries: readonly BoardEntry[], authorOf: (actor: string) => Author, cursorOf: (entry: BoardEntry) => string, agentOf: (session: string) => string): Wake[] {
-  return entries.flatMap((entry) => {
-    if (entry.type !== 'message.posted') return []
-    const message = log.messages.get(entry.payload.id)
-    const session = message === undefined ? undefined : rootOf(log, message.id)?.labels['wake']
-    if (message === undefined || session === undefined) return []
+type Telling = { readonly authorOf: (actor: string) => Author; readonly cursorOf: (entry: BoardEntry) => string; readonly agentOf: (session: string) => string }
+
+const finished = new Set(['completed', 'failed', 'canceled'])
+
+const resumes = new Set(['mention', 'task'])
+
+function wakeOf(log: Log, entry: BoardEntry, session: string, { authorOf, cursorOf }: Telling): Wake | undefined {
+  const message = log.messages.get(entry.payload.id)
+  if (message === undefined) return undefined
+  const poster = 'by' in entry.payload ? entry.payload.by.profile : null
+  const event = eventView(entry, cursorOf(entry), messageView(message, authorOf), authorOf)
+  const from = poster === null || poster === session ? {} : { from: { session: poster, title: authorOf((entry.payload as { readonly by: { readonly actor: string } }).by.actor).name } }
+  return { session, text: `<board-event>${JSON.stringify(event)}</board-event>`, ...from }
+}
+
+export function wakesOf(log: Log, entries: readonly BoardEntry[], arrivals: readonly Arrival[], isRunning: (session: string) => boolean, telling: Telling): Wake[] {
+  const woken = new Set<string>()
+  const wakes: Wake[] = []
+  const wake = (entry: BoardEntry, session: string) => {
+    const key = `${entry.payload.id}\n${telling.agentOf(session)}`
+    const made = woken.has(key) ? undefined : wakeOf(log, entry, session, telling)
+    if (made === undefined) return
+    woken.add(key)
+    wakes.push(made)
+  }
+  const isOpen = (entry: BoardEntry) => {
+    const root = rootOf(log, entry.payload.id)
+    return root === undefined || root.task === undefined || !finished.has(root.task.state)
+  }
+  for (const entry of entries) {
+    if (entry.type !== 'message.posted' || !isOpen(entry)) continue
+    const session = rootOf(log, entry.payload.id)?.labels['wake']
     const poster = entry.payload.by.profile
-    if (poster !== null && agentOf(poster) === agentOf(session) && entry.payload.schedule === undefined) return []
-    const event = eventView(entry, cursorOf(entry), messageView(message, authorOf), authorOf)
-    const from = poster === null || poster === session ? {} : { from: { session: poster, title: authorOf(entry.payload.by.actor).name } }
-    return [{ session, text: `<board-event>${JSON.stringify(event)}</board-event>`, ...from }]
-  })
+    if (session === undefined || (poster !== null && telling.agentOf(poster) === telling.agentOf(session) && entry.payload.schedule === undefined)) continue
+    wake(entry, session)
+  }
+  for (const { actor, entry, reasons } of arrivals) {
+    const session = sessionOfActor(actor)
+    if (session === undefined || !isOpen(entry)) continue
+    if (isRunning(session) || reasons.some((reason) => resumes.has(reason))) wake(entry, session)
+  }
+  return wakes
 }
