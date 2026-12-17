@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { slashCommand } from '../../src/jobs/slash-command.js'
 import { defineMod, sessions } from '../../src/mod.js'
 import { Prompt } from '../../src/session/context/turn/message/prompt.js'
+import { engineOf } from '../../src/runtime/engine.js'
 import { testMod } from '../../src/testing.js'
 
 const spin = (ms: number) => {
@@ -45,4 +46,20 @@ test("a slash command that holds the hooks worker past 200 ms without yielding l
   await tested.type('/slow')
 
   expect(tested.shown.debug.filter((line) => line.includes('held the hooks worker'))).toEqual([expect.stringMatching(/^recall: held the hooks worker \d+ ms in \/slow without yielding, which delays every mod's hooks in this session$/)])
+})
+
+test("a ui.render hook that holds the hooks worker past 200 ms names the component it drew", async () => {
+  const tested = testMod(
+    defineMod({
+      name: 'recall',
+      setup(mod) {
+        engineOf(mod).router.add('ui.render', (e, next) => (spin(250), next(e)))
+      },
+    }),
+  )
+  await tested.start()
+
+  await tested.fire('ui.render', { surface: 'terminal', component: 'AbovePrompt', requestId: 'band', props: { hasSurvey: false }, viewport: { columns: 80, rows: 24 } } as never, { type: 'Text', children: ['>'] } as never)
+
+  expect(tested.shown.debug.filter((line) => line.includes('held the hooks worker'))).toEqual([expect.stringMatching(/^recall: held the hooks worker \d+ ms in ui\.render AbovePrompt without yielding/)])
 })
