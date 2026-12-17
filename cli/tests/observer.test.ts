@@ -61,7 +61,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
   await writeFile(target, 'first')
   let lists = 0
   const heard: { readonly path: string; readonly size: number | undefined }[] = []
-  let onHeard: () => void = () => undefined
+  let onHeard: (size: number | undefined) => void = () => undefined
   const observer = observe({
     folders: () => roots,
     isRecursive: true,
@@ -71,7 +71,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
     },
     onChange: (changed) => {
       for (const [path, stamp] of changed) heard.push({ path, size: stamp?.size })
-      onHeard()
+      onHeard(heard.at(-1)?.size)
     },
     report: (error) => {
       throw error
@@ -81,7 +81,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
   const listedBefore = lists
 
   for (let each = 1; each <= 3; each += 1) {
-    const isHeard = new Promise<void>((resolve) => (onHeard = resolve))
+    const isHeard = new Promise<void>((resolve) => (onHeard = (size) => void (size === each && resolve())))
     await writeFile(target, 'x'.repeat(each))
     await isHeard
   }
