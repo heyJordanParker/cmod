@@ -5,7 +5,7 @@ import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
-import { openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
+import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
 import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
@@ -103,13 +103,18 @@ const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
 async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}) {
   const clock = fakeClock()
-  const reached = { devbox: true }
+  const reached: { devbox: boolean | 'silent' } = { devbox: true }
+  const asked = Promise.withResolvers<void>()
   const boards: { mac?: Awaited<ReturnType<typeof boardOn>>; devbox?: Awaited<ReturnType<typeof boardOn>> } = {}
   const peerOf = (name: 'mac' | 'devbox', key: string): BoardPeer => ({
     key,
     name,
     isDevice: true,
-    call: async (method, args) => {
+    call: async (method, args, signal) => {
+      if (name === 'devbox' && reached.devbox === 'silent') {
+        asked.resolve()
+        return new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }))
+      }
       if (name === 'devbox' && !reached.devbox) throw new RpcUnreached('The cmod serve of devbox has not linked yet.')
       const served = boards[name]?.served.implementation as unknown as Record<string, (...args: readonly unknown[]) => unknown> | undefined
       return served?.[method]?.(...args)
@@ -120,7 +125,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
   boards.devbox = await boardOn({ clock, device: devboxDevice, sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
   boards.mac.served.heard('0a1b2c3d')
   boards.devbox.served.heard('6649fe37')
-  return { mac: boards.mac, devbox: boards.devbox, clock, reached, told }
+  return { mac: boards.mac, devbox: boards.devbox, clock, reached, told, asked: asked.promise }
 }
 
 const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
@@ -587,6 +592,21 @@ test('a device that does not answer leaves its threads out of lists, named as un
   expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
   expect(listed.unreached).toEqual(['devbox'])
   expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
+})
+
+test('a device whose answer does not come within deviceWaitMs leaves its threads and tasks out of lists, named as unreached', async () => {
+  const { mac, devbox, reached, clock, asked } = await linkedDevices()
+  await devbox.board.post(worker, 'dev', 'held on the devbox')
+  await mac.board.post(lead, 'dev', 'held on the mac')
+  reached.devbox = 'silent'
+
+  const listing = mac.board.threads(null, { channel: 'dev' })
+  await asked
+  await clock.advance(deviceWaitMs)
+  const listed = await listing
+
+  expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
+  expect(listed.unreached).toEqual(['devbox'])
 })
 
 test("a post and a task on a mod's own channel go to the mod that provides it, and a channel no mod provides is refused by name", async () => {

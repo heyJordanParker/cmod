@@ -1532,6 +1532,7 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
   const devbox = servedComputer(devboxPrograms, devboxInstances, { device: devboxDevice, computer: devboxComputer })
   const sent: { readonly from: string; readonly message: unknown }[] = []
   const carriers = new Map<string, { readonly served: ServedProviders; flush(): Promise<unknown> }>()
+  const silenced = new Set<string>()
   let answered: () => void = () => undefined
   const isAnswered = new Promise<void>((resolve) => {
     answered = resolve
@@ -1545,6 +1546,7 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
       devices: () => listed,
       send: (device: string, message: unknown) => {
         sent.push({ from: here, message })
+        if (silenced.has(here)) return
         const to = carriers.get(device)
         to?.served.tell('cmod/Devices', 'Message', { device: here, message })
         if ((message as { readonly params?: { readonly answers?: string } }).params?.answers !== undefined) void to?.flush().then(answered)
@@ -1570,6 +1572,8 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
     relays,
     linked: () => isAnswered,
     settled,
+    silence: (device: string) => void silenced.add(device),
+    unsilence: (device: string) => void silenced.delete(device),
     connect: (served: ReturnType<typeof servedComputer>, name: string, provider?: ProviderIdentity) => {
       const connected = served.connect(name, provider)
       clients.push(connected.client)
@@ -1588,6 +1592,28 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
     },
   }
 }
+
+test("a providers list leaves out a device whose answer does not come within providerHoldMs, and asks it again at the next list", async () => {
+  const devices = linkedDevices()
+  const session = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  devices.silence(devboxDevice.id)
+
+  const listing = session.client.request<readonly ProviderIdentity[]>('$/providers', { interface: 'demo/Echo' })
+  await devices.settled()
+  devices.mac.clock.pass(providerHoldMs)
+  const withoutDevbox = await listing
+  devices.unsilence(devboxDevice.id)
+  const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })
+  program.served.provide('demo/Echo', { echo: (text: string) => text })
+  await program.client.request('$/providers', { interface: 'demo/Echo' })
+  const withDevbox = await session.client.request<readonly ProviderIdentity[]>('$/providers', { interface: 'demo/Echo' })
+  await devices.close()
+
+  expect(withoutDevbox).toEqual([])
+  expect(devices.mac.reported).toContain('Error: cmod serve lists no demo/Echo of devbox: The cmod serve of devbox did not list its demo/Echo providers within 2.5 s.')
+  expect(withDevbox.map(({ mod, device }) => [mod, device?.name])).toEqual([['demo', 'devbox']])
+})
 
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
   const devices = linkedDevices()

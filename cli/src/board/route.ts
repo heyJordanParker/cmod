@@ -56,6 +56,8 @@ type Proof = { readonly epoch: number; readonly token: string }
 
 const olderBoardFiles = ['local.db', 'local.db-wal', 'local.db-shm']
 
+export const deviceWaitMs = 10_000
+
 const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inboxItems', 'poll'])
 
 const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.min(value * 1000, waitMaxMs) : 0)
