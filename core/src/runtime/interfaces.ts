@@ -1311,7 +1311,37 @@ export function routeSessions({
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
   }
 
-  const withAgent = (data: SessionData, own: DeviceId): SessionData => (data.device !== undefined && data.device.id !== own ? data : { ...data, agent: computer.agentOf(data.id, data.forkedFrom) })
+  const withAgent = (data: SessionData, own: DeviceId): SessionData => {
+    if (data.device !== undefined && data.device.id !== own) return data
+    const agent = computer.agentOf(data.id, data.forkedFrom)
+    const instance = computer.isBranch(data.id) ? computer.agentSessions(agent)[0] : undefined
+    return { ...data, agent, ...(instance === undefined ? {} : { instance }) }
+  }
+  const agentRows = async (rows: readonly SessionData[]): Promise<SessionData[]> => {
+    const branchesOf = new Map<string, SessionData[]>()
+    for (const row of rows) if (row.agent !== undefined && computer.isBranch(row.id)) branchesOf.set(row.agent, [...(branchesOf.get(row.agent) ?? []), row])
+    const placed = new Set<string>()
+    const out: SessionData[] = []
+    for (const row of rows) {
+      const agent = row.agent
+      const branches = agent === undefined ? undefined : branchesOf.get(agent)
+      if (branches === undefined || agent === undefined) {
+        out.push(row)
+        continue
+      }
+      if (placed.has(agent)) continue
+      placed.add(agent)
+      const listedInstance = rows.find((each) => each.agent === agent && !computer.isBranch(each.id))
+      const instanceId = listedInstance?.id ?? computer.agentSessions(agent)[0]
+      const read = listedInstance ?? (instanceId === undefined ? undefined : await computer.session(instanceId, registeredSession, toldAt()))
+      const newest = branches.toSorted((one, other) => Date.parse(other.lastAt) - Date.parse(one.lastAt))
+      const head = read === undefined ? (newest[0] as SessionData) : listedInstance ?? (await viewOf(read))
+      const inside = newest.filter((each) => each.id !== head.id)
+      const lastAt = [head, ...inside].map((each) => each.lastAt).reduce((latest, each) => (Date.parse(each) > Date.parse(latest) ? each : latest))
+      out.push({ ...head, isRunning: head.isRunning || inside.some((each) => each.isRunning), lastAt, branches: inside.map((each) => each.id) })
+    }
+    return out
+  }
   const viewOf = async (data: SessionData): Promise<SessionData> => {
     const [own, parents, rows] = await Promise.all([device(), waitingParents(data.id), keptRows(data.id)])
     return withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id), parents), rows))
@@ -2019,7 +2049,7 @@ export function routeSessions({
     const rows = await keptRows()
     const own = (await device()).id
     const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows)))
-    return held.size === 0 ? views : Promise.all(views)
+    return agentRows(held.size === 0 ? (views as SessionData[]) : await Promise.all(views))
   }
 
   const implementation: Implementation = {
