@@ -703,13 +703,36 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     void asked.catch(() => providedNames.get(key) === asked && providedNames.delete(key))
     return asked
   }
-  const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly replaced: ReadonlySet<string> }> => {
-    const named = await Promise.all((await routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)).map(async (provider) => ({ provider, name: await providedName(provider) })))
-    const replaced = new Set(named.filter(({ provider }) => !isOwnAdapter(provider)).map(({ name }) => name))
-    return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced }
+  const unnamed = new Set<string>()
+  const nameOrSkip = async (provider: ProviderIdentity): Promise<string | undefined> => {
+    const key = JSON.stringify([provider.mod, provider.program, provider.session ?? null])
+    try {
+      const name = await providedName(provider)
+      unnamed.delete(key)
+      return name
+    } catch (error) {
+      if (!unnamed.has(key)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
+      unnamed.add(key)
+      return undefined
+    }
   }
-  const localProviders = async () => (await harnessProviders()).providers
-  const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
+  const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly replaced: ReadonlySet<string>; readonly names: ReadonlySet<string> }> => {
+    const listed = await Promise.all((await routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)).map(async (provider) => ({ provider, name: await nameOrSkip(provider) })))
+    const named = listed.flatMap(({ provider, name }) => (name === undefined ? [] : [{ provider, name }]))
+    const replaced = new Set(named.filter(({ provider }) => !isOwnAdapter(provider)).map(({ name }) => name))
+    return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced, names: new Set(named.map(({ name }) => name)) }
+  }
+  let harnessesHeard = Promise.withResolvers<void>()
+  const localHarnesses = async (): Promise<Harness[]> => {
+    const until = Date.now() + adapterWaitMs
+    for (;;) {
+      const heardNext = harnessesHeard.promise
+      const { providers, names } = await harnessProviders()
+      const left = until - Date.now()
+      if (!areAdaptersStarted || left <= 0 || adapters.every((adapter) => names.has(adapterHarness(adapter.program)))) return providers.map(harnessOf)
+      await Promise.race([heardNext, new Promise<void>((resolve) => setTimeout(resolve, left).unref())])
+    }
+  }
   let areAdaptersStarted = false
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
@@ -812,6 +835,9 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       .then(async () => {
         const { providers: local, replaced: replacedHarnesses } = await harnessProviders()
         superviseAdapters(replacedHarnesses)
+        const heardNow = harnessesHeard
+        harnessesHeard = Promise.withResolvers<void>()
+        heardNow.resolve()
         const replaced = heard
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()
@@ -1154,6 +1180,8 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
 }
 
 const restartMs = 1_000
+
+const adapterWaitMs = 10_000
 
 type Supervised = { isRunning(): boolean; close(): void }
 
