@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.14.1] - 2026-12-17
+
+### Fixed
+
+- Mail cmod serve sends again after a wedged session wakes enters that session once, because each delivery carries its mail id and the cmod plugin enters an id once.
+
 ## [21.14.0] - 2026-12-17
 
 ### Changed
