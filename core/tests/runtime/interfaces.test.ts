@@ -2609,13 +2609,14 @@ test("a prompt from one held session to another whose cmod plugin answers no $/m
   serve.close()
 })
 
-test("a delivery a cmod plugin that accepts mail does not take within acceptMs bounces as failed, read mail shows why, and the session's later mail still goes out", async () => {
+test("a delivery a cmod plugin that accepts mail does not take within acceptMs stays queued with no Log line, and goes out with the mail behind it once the session takes mail again", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  let isWedged = true
   let taking = () => undefined as void
   const inFlight = new Promise<void>((resolve) => (taking = resolve))
-  const worker = heldBy(fetch, 'worker', (input) => {
-    if ((input as { readonly type: string }).type === 'note') return null
+  const worker = heldBy(fetch, 'worker', () => {
+    if (!isWedged) return null
     taking()
     return new Promise(() => undefined)
   })
@@ -2628,19 +2629,20 @@ test("a delivery a cmod plugin that accepts mail does not take within acceptMs b
   await send('worker', { type: 'note', text: 'The deploy key rotated.' })
   await inFlight
   clock.pass(acceptMs)
+  isWedged = false
+  clock.pass(mailTtlMs / 10)
   await watched.deliveredTimes(2)
 
-  const failure = 'Session worker did not take $/act within 30 s, so cmod stopped delivering it. Send it again.'
-  expect(sender.acted).toEqual([['send', { type: 'note', text: `Mail 1 to session worker bounced: ${failure}` }]])
   expect((await computer.mail(SessionId.parse('worker'), {})).filter((mail) => mail.session === 'worker').map((mail) => [mail.id, mail.deliveredAt === undefined, mail.failure])).toEqual([
-    [MailId.parse(1), true, failure],
+    [MailId.parse(1), false, undefined],
     [MailId.parse(2), false, undefined],
   ])
-  expect(worker.acted).toEqual([
+  expect(worker.acted.slice(-2)).toEqual([
     ['send', { type: 'prompt', text: fromPlanner(1, 'Rerun the deploy') }],
     ['send', { type: 'note', text: 'The deploy key rotated.' }],
   ])
-  expect(reported).toEqual([`Error: Mail 1 to session worker failed: ${failure}`])
+  expect(sender.acted).toEqual([])
+  expect(reported).toEqual([])
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
