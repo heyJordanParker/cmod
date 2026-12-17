@@ -692,32 +692,33 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
 
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
   const isOwnAdapter = (provider: ProviderIdentity) => provider.mod === cmodPluginName && adapters.some((each) => each.program === provider.program)
-  const providedNames = new Map<string, Promise<string>>()
-  const providedName = (provider: ProviderIdentity): Promise<string> => {
-    if (isOwnAdapter(provider)) return Promise.resolve(adapterHarness(provider.program ?? ''))
-    const key = JSON.stringify([provider.mod, provider.program, provider.session ?? null])
-    const known = providedNames.get(key)
-    if (known !== undefined) return known
-    const asked = harnessOf(provider).capabilities().then(({ harness }) => String(harness))
-    providedNames.set(key, asked)
-    void asked.catch(() => providedNames.get(key) === asked && providedNames.delete(key))
-    return asked
-  }
+  const harnessNames = new Map<string, string>()
+  const naming = new Set<string>()
   const unnamed = new Set<string>()
-  const nameOrSkip = async (provider: ProviderIdentity): Promise<string | undefined> => {
+  const nameOf = (provider: ProviderIdentity): string | undefined => {
+    if (isOwnAdapter(provider)) return adapterHarness(provider.program ?? '')
     const key = JSON.stringify([provider.mod, provider.program, provider.session ?? null])
-    try {
-      const name = await providedName(provider)
-      unnamed.delete(key)
-      return name
-    } catch (error) {
-      if (!unnamed.has(key)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
-      unnamed.add(key)
-      return undefined
-    }
+    const known = harnessNames.get(key)
+    if (known !== undefined || naming.has(key)) return known
+    naming.add(key)
+    void harnessOf(provider)
+      .capabilities()
+      .then(
+        ({ harness }) => {
+          harnessNames.set(key, String(harness))
+          unnamed.delete(key)
+          void hearHarnesses()
+        },
+        (error: unknown) => {
+          if (!unnamed.has(key)) report(`could not ask ${provider.mod} which harness it runs, so cmod's own adapters serve every harness meanwhile`, error, 'warning')
+          unnamed.add(key)
+        },
+      )
+      .finally(() => naming.delete(key))
+    return undefined
   }
   const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly replaced: ReadonlySet<string>; readonly names: ReadonlySet<string> }> => {
-    const listed = await Promise.all((await routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)).map(async (provider) => ({ provider, name: await nameOrSkip(provider) })))
+    const listed = (await routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)).map((provider) => ({ provider, name: nameOf(provider) }))
     const named = listed.flatMap(({ provider, name }) => (name === undefined ? [] : [{ provider, name }]))
     const replaced = new Set(named.filter(({ provider }) => !isOwnAdapter(provider)).map(({ name }) => name))
     return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced, names: new Set(named.map(({ name }) => name)) }

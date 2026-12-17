@@ -880,7 +880,9 @@ test.concurrent('a second cmod/Harness provider whose list() names a session mak
   const home = await temporaryHome()
   await writeFiles(home, { 'work/app/.keep': '', 'scripted.ts': scriptedProgram(home, { isHosted: false, pid: process.pid }), 'bin/scripted-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/scripted.ts"\n` })
   const { stop } = await servedHome({}, home)
+  const isRunning = await serveChanges(home).listen('cmod/Sessions', { session: 'scripted-1', part: 'running' })
   expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
+  await isRunning()
 
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
   stop()
