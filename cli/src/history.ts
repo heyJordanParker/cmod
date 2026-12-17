@@ -64,7 +64,7 @@ const indexFile = 'history.sqlite'
 
 const indexVersion = 28
 
-const parseVersion = 3
+const parseVersion = 4
 
 const firstMigrated = 25
 

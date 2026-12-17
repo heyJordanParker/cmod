@@ -396,6 +396,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     compact() {
       const session = currentSession()
       record(session, session.conversation.add({ id: MessageId.parse(`compact-${(ids += 1)}`), at: now(), type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }))
+      record(session, session.conversation.add({ id: MessageId.parse(`compact-${(ids += 1)}`), at: now(), type: 'user', isMeta: false, isSummary: true, content: [{ type: 'text', text: 'This session is being continued from a previous conversation.' }] }))
     },
     startSubagent: (subagent) => openTask(currentSession(), subagent).id,
     start(id) {

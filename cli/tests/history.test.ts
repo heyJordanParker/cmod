@@ -269,6 +269,7 @@ test('a compaction closes the context and opens the next, and a turn closes when
       ...conversation(project).slice(0, 2),
       { type: 'system', subtype: 'turn_duration', uuid: 'd1', timestamp: at(3), durationMs: 3000 },
       { type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: at(4), content: 'Conversation compacted' },
+      { type: 'user', uuid: 'c2', timestamp: at(5), isCompactSummary: true, message: { role: 'user', content: 'This session is being continued from a previous conversation.' } },
       { type: 'user', uuid: 'u2', timestamp: at(7), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: 'Now the file pane' } },
     ]),
   })

@@ -189,6 +189,7 @@ export function createConversation(start: ConversationState): Conversation {
   const agentCalls = new Set(start.agentCalls)
   const endedCalls = new Map(Object.entries(start.endedCalls))
   const tasks = new Map(Object.entries(start.tasks))
+  const summaryDue = new Set<SubagentId | undefined>()
   const taskTurns = new Map(Object.entries(start.taskTurns))
   const openCalls = new Map(Object.entries(start.openCalls ?? {}))
   let held = start.held
@@ -266,7 +267,12 @@ export function createConversation(start: ConversationState): Conversation {
     if (task === undefined && row.entrypoint !== undefined) isHeadless = headlessEntrypoint.test(row.entrypoint)
     if (task === undefined && row.type === 'system') metadata = sessionMetadataOf(textOf(row.content)) ?? metadata
     if (task === undefined && row.type === 'system' && row.name === 'turn_duration') return [...changes, ...endTurn(row.at)]
-    if (row.type === 'system' && row.name === 'compact_boundary') return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]
+    if (row.type === 'system' && row.name === 'compact_boundary') {
+      summaryDue.add(task)
+      return [...changes, ...(task === undefined ? [...endContext(row.at), ...startContext(row.at)] : compactTask(task, row.at))]
+    }
+    if (row.type === 'user' && !row.isMeta && summaryDue.delete(task)) return changes
+    if (row.type === 'assistant') summaryDue.delete(task)
     const owner = task === undefined ? undefined : tasks.get(task)
     const placedIn = owner?.context ?? context
     const agent = task === undefined ? agentType : owner?.agentType
