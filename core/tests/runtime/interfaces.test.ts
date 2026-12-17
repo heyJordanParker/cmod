@@ -8,6 +8,7 @@ import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, Subage
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
 import { Reply } from '../../src/session/context/turn/message/reply.js'
 import type { SessionData } from '../../src/session/conversation.js'
+import type { SessionStart } from '../../src/session/session.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
 import { program, type Program } from '../../src/jobs/program.js'
@@ -1338,6 +1339,22 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   expect((await read(String(agent))).id).toBe(SessionId.parse('parent'))
   expect(await served.tasks({ parent: SessionId.parse('parent') })).toEqual([])
   expect((await served.mail(SessionId.parse('other'), {})).map((mail) => ({ from: mail.from, sender: mail.sender }))).toEqual([{ from: SessionId.parse('parent'), sender: SessionId.parse('branch') }])
+  await app.close()
+  serve.close()
+})
+
+test("a session started asAgent names no parent, so no client shows it as the parent's subagent, and its instance names the session it joined", async () => {
+  const launched: SessionStart[] = []
+  const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async (start) => (launched.push(start), { id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
+  const { serve, fetch } = servedComputer({}, {}, { computer })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await app.request('$/registerSession', { session: 'parent', project: '/work/app', cwd: '/work/app' })
+
+  const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+
+  expect(launched.map((each) => each.parent)).toEqual([undefined])
+  expect(started.parent).toBeUndefined()
+  expect((await app.request<SessionData>(methodName(sessionsInterface, 'session'), ['branch'])).instance).toBe(SessionId.parse('parent'))
   await app.close()
   serve.close()
 })
