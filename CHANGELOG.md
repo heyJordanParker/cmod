@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.13.2] - 2026-12-17
+
+### Fixed
+
+- A task a running session creates with `cmod board tasks create --claim` stays its own while the session runs, as one it claims with `tasks claim` does. Its claim lapsed after 15 minutes.
+
 ## [21.13.1] - 2026-12-17
 
 ### Changed

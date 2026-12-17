@@ -501,7 +501,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
       if (typeof target === 'object' && target !== null) return onHolder((target as { readonly re: string }).re, 'tasksCreate', [as, target, input])
       if (isModChannel(target as string)) return onHolder(target as string, 'tasksCreate', [as, target, input])
       const wake = wakeOf(input)
-      return wake === undefined ? local.tasksCreate(as, target, input) : onSessionHolder(wake, 'tasksCreate', [as, target, input], () => engine.tasksCreate(as as string | null, target as string, input))
+      const made = (await (wake === undefined ? local.tasksCreate(as, target, input) : onSessionHolder(wake, 'tasksCreate', [as, target, input], () => engine.tasksCreate(as as string | null, target as string, input)))) as { readonly claim?: BoardClaim }
+      if (made.claim !== undefined) await renewWhileRunning(as, made.claim, (input as { readonly lease?: unknown }).lease)
+      return made
     },
     tasksList: tasksMerged,
     tasksClaim: async (as, target, given) => {
