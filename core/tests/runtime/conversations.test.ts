@@ -447,6 +447,22 @@ test("mail cmod serve delivers before the cmod plugin's setup holds it waits for
   plugin.close()
 })
 
+test("mail cmod serve cancels before the cmod plugin read it never enters, so mail cmod serve sends again after a wedged hooks worker lands once", async () => {
+  const plugin = await heldByStub({})
+  plugin.served.ready()
+  const holder = plugin.holder()
+  if (holder === undefined) throw new Error('The cmod plugin never held its session.')
+  const gaveUp = new AbortController()
+
+  const answer = holder.request(sessionActs.act, { action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' }, caller: 'demo' }, gaveUp.signal).catch((error: unknown) => messageOf(error))
+  gaveUp.abort()
+  await answer
+  await settled({ fake: plugin.fake })
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+  plugin.close()
+})
+
 const mail = `<cmod-message from="52e137af-0000-4000-8000-000000000001" title="Site worker, cmod successor" reply="cmod sessions send 52e137af --reply-to 8068">\nThe report.\nIts second line.\nIts third line.\n</cmod-message>`
 const mailLine = 'Message 8068 from Site worker, cmod successor (52e137af): The report.'
 const mailSent = { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: mail } }, caller: 'demo' }
