@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.1] - 2026-12-17
+
+### Fixed
+
+- A mod whose program provides `cmod/Harness` for a harness now replaces cmod's own adapter of it, as VS Code lets an installed extension replace a built-in one. Every start, stop, export, and list of that harness goes to the mod's provider while it runs, and cmod's own adapter comes back once it exits. Sessions that already ran keep running through the swap. Before, both ran and each call picked one at random.
+
 ## [21.15.0] - 2026-12-17
 
 ### Added
