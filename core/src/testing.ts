@@ -115,7 +115,10 @@ export type TestOptions<State extends object, Declared extends Options = Options
   readonly sessions?: readonly FakeSession[]
   readonly mail?: readonly (Partial<Mail> & Pick<Mail, 'session'>)[]
   readonly providers?: Given
+  readonly programs?: readonly FakeProgramCopy[]
 }
+
+export type FakeProgramCopy = { readonly program: string; readonly device?: { readonly id: string; readonly name: string }; readonly fetch: (request: { readonly method: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly body?: string }) => { readonly status: number; readonly text: string } | Promise<{ readonly status: number; readonly text: string }> }
 
 type Placed<Payload> = Omit<Payload, keyof Placement> & Partial<Placement>
 
@@ -421,6 +424,7 @@ export function testMod<State extends object, Declared extends Options = Options
     (fakesReady ??= (async () => {
       const first = given.flatMap((each, index) => (each.program !== undefined && isFirst(index) && !isServedBoard(each) ? [index] : []))
       const programs = await fake.serve.provide(first.map(asProgram), { after, report })
+      await fake.serve.run((options.programs ?? []).map(({ program, device: on, fetch }) => ({ mod: name, program, fetch, ...(on === undefined ? {} : { device: { ...on, id: DeviceId.parse(on.id) } }) })), { after, report })
       return given.map((_each, index) => providedInSession[index] ?? (first.includes(index) ? programs[first.indexOf(index)] : undefined))
     })())
   const fakeProvider = (index: number): ProvidedHandle & { start(): void } => {

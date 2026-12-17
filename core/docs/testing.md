@@ -36,6 +36,7 @@ type TestOptions<State, Options> = {
   readonly secrets?: Readonly<Record<string, string>>
   readonly sessions?: readonly FakeSession[]
   readonly providers?: readonly FakeProvider[]
+  readonly programs?: readonly FakeProgramCopy[]
 }
 
 type FakeProvider = {
@@ -62,6 +63,7 @@ type FakeProvider = {
 | `sessions` | The earlier conversations `sessions.list` and `sessions.search` read, each `{ id, messages?, … }` ([Build a conversation](#build-a-conversation)) | none: only the current session, `test-session` |
 | `mail` | Mail `cmod serve` already holds, each a `Mail` with at least its `session`, such as a reply another session sent, which each named session's `mail()` reads | none |
 | `providers` | The providers of interfaces other mods and programs run, which `providers(name)` and a `program` job's `provider(name)` find ([providers](#providers)) | none: only the tested mod's own `provide` |
+| `programs` | The running copies of the tested mod's own `singleInstance` or `isService` programs, each `{ program, device?, fetch }`, on this computer or on the `device` it names by `id` and `name`. A `program` job's `devices()` lists each device with a copy, `ready({ device })` resolves an address for each, and an `http.fetch` to that address reaches the copy's `fetch` with `{ method, path, headers, body }`, which answers `{ status, text }` | none: `devices()` resolves `[]` |
 
 A project plugin finds its repository through a `.git` entry at `projectRoot`, so a test of one puts it in `files`, such as `files: { '/test/project/.git': '' }`. Without it the project plugin has no repository, and its rules match calls in every folder, as a user mod's do.
 

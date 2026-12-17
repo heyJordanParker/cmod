@@ -10,7 +10,7 @@ import { untagged } from '../session/context/turn/message/note.js'
 import { elements } from './fake-elements.js'
 import { fakeFiles } from './fake-files.js'
 import type { FileSystem } from '../runtime/files.js'
-import { fakeServe, type FakeServe } from './fake-serve.js'
+import { fakeServe, programSockets, type FakeServe } from './fake-serve.js'
 import type { Implementation, SessionComputer } from '../runtime/interfaces.js'
 import { abortedWith, ownDispatch } from './dispatch.js'
 
@@ -231,7 +231,7 @@ export function fakeClaude(plugin: { readonly name: string; readonly root: strin
       fetch: (url, init) =>
         abortedWith(
           async () => {
-            if (fakes.http.fetch === undefined && init?.socketPath?.endsWith('/serve.sock') === true) {
+            if (fakes.http.fetch === undefined && (init?.socketPath?.endsWith('/serve.sock') === true || init?.socketPath?.startsWith(programSockets) === true)) {
               const answer = await serve.fetch(url, init)
               const bytes = new TextEncoder().encode(answer.text).length
               if (bytes > fetchBodyLimit) throw new Error(`$.http.fetch: ${url} refused: body of ${bytes} bytes is over the ${fetchBodyLimit}-byte limit`)

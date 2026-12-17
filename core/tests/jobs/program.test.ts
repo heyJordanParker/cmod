@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { HookStream, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult } from 'claude-code'
 import { program, type Program } from '../../src/jobs/program.js'
-import { defineMod, providers } from '../../src/mod.js'
+import { defineMod, http, providers } from '../../src/mod.js'
 import { engineOf } from '../../src/runtime/engine.js'
 import { providerHoldMs } from '../../src/runtime/interfaces.js'
 import { testMod } from '../../src/testing.js'
@@ -452,6 +452,37 @@ test('an isService program asks cmod program --service for the computer-wide cop
   expect(handle?.state).toBe('running')
   expect(spawned.map(({ argv }) => argv)).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--service', '--env', 'PREVIEW_ROOT', '--', 'preview-server', '--port', '0']])
   expect(spawned[0]?.env).toMatchObject({ PREVIEW_ROOT: '/srv/site' })
+})
+
+test("a test states which devices run its program's copies, and devices() lists them, ready({ device }) addresses each, and http.fetch reaches the copy on that device", async () => {
+  const heard: string[] = []
+  let handle: Program | undefined
+  const tested = testMod(
+    defineMod({
+      name: 'recall',
+      setup(mod) {
+        handle = mod.use(program({ command: ['recall'], isService: true }))
+      },
+    }),
+    {
+      programs: [
+        { program: 'recall', fetch: (request) => (heard.push(`here ${request.method} ${request.path}`), { status: 200, text: 'here' }) },
+        { program: 'recall', device: { id: 'devbox-id', name: 'devbox' }, fetch: (request) => (heard.push(`devbox ${request.method} ${request.path} ${request.body ?? ''}`), { status: 200, text: 'devbox' }) },
+      ],
+    },
+  )
+  await tested.start()
+
+  const running = await handle?.devices()
+  const there = await handle?.ready({ device: 'devbox' })
+  const answer = await http.fetch(`${there?.url}/search?q=retry`, { method: 'POST', body: '{"limit":3}', ...(there?.socketPath === undefined ? {} : { socketPath: there.socketPath }) })
+  const here = await handle?.ready({ device: running?.find((each) => each.name !== 'devbox')?.id ?? '' })
+  const local = await http.fetch(`${here?.url}/health`, { method: 'GET', ...(here?.socketPath === undefined ? {} : { socketPath: here.socketPath }) })
+
+  expect(running).toHaveLength(2)
+  expect(running?.map((each) => each.name)).toContain('devbox')
+  expect([answer.status, answer.text, local.status, local.text]).toEqual([200, 'devbox', 200, 'here'])
+  expect(heard).toEqual(['devbox POST /search?q=retry {"limit":3}', 'here GET /health'])
 })
 
 test('two isService programs with one executable in a mod throw at mod.use, so the computer runs one copy', async () => {

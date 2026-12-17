@@ -3,7 +3,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import type { HttpInit, HttpResponse } from 'claude-code'
 import type { Claude } from '../runtime/claude.js'
 import { callDeadline } from '../runtime/deadline.js'
-import { devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
+import { devicesInterface, filesInterface, interfaceListeners, openTasks, providerActs, routeSessions, serveProviders, settledTasks, type ForwardedRequest, type Implementation, type KeptClaim, type KeptSession, type KeptTask, type Mail, type ProgramReach, type Provided, type ProvidedHeard, type ProviderIdentity, type ServedProviders, type SessionTerminals, type SessionComputer, type SessionRouting } from '../runtime/interfaces.js'
 import { bunYaml } from '../runtime/bun.js'
 import { serveFiles, type FileSystem } from '../runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '../runtime/watched-files.js'
@@ -29,8 +29,13 @@ export type FakeServe = {
   fetch(url: string, init?: HttpInit): Promise<HttpResponse>
   connect(connection: ServeConnection): ServedProviders
   provide(programs: readonly FakeProgram[], connection: Pick<ServeConnection, 'after' | 'report'>): Promise<Provided[]>
+  run(programs: readonly FakeRunning[], connection: Pick<ServeConnection, 'after' | 'report'>): Promise<void>
   close(): void
 }
+
+export type FakeRunning = { readonly mod: string; readonly program: string; readonly device?: Here; readonly fetch: (request: ForwardedRequest) => { readonly status: number; readonly text: string } | Promise<{ readonly status: number; readonly text: string }> }
+
+export const programSockets = '/test/programs/'
 
 export type ServeClock = { now(): number; after(ms: number, run: () => void): unknown }
 
@@ -250,6 +255,8 @@ const deviceLink: ProviderIdentity = { mod: 'testMod', program: 'devices' }
 
 const socketOf = (device: string) => `/test/devices/${device}/serve.sock`
 
+const programSocketOf = (device: string, mod: string, program: string) => `${programSockets}${device}/${mod}/${program}.sock`
+
 const filesPollMs = 500
 
 export function fakeServe(
@@ -270,6 +277,18 @@ export function fakeServe(
   const kept: SessionComputer = { ...unfaked, ...memoryMail() }
   const answer = <Key extends keyof SessionComputer>(key: Key): SessionComputer[Key] => fakes()[key] ?? kept[key]
   const linked = new Map<string, FakeServe>()
+  const running = new Map<string, FakeRunning>()
+  const store = programs?.store ?? '/test/store'
+  const instanceOf = async (path: string) => {
+    const socket = [...running].find(([, { mod, program }]) => path === `${store}/instances/${mod}/${program}.json`)?.[0]
+    return socket === undefined ? programs?.files?.read(path) : JSON.stringify({ pid: 1, started: '2026-12-17T00:00:00.000Z', address: `unix:${socket}` })
+  }
+  const answerProgram = async (url: string, init: HttpInit) => {
+    const handler = running.get(init.socketPath ?? '')?.fetch
+    if (handler === undefined) return undefined
+    const answer = await handler({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, headers: { ...init.headers }, ...(init.body === undefined ? {} : { body: String(init.body) }) })
+    return { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: answer.text }
+  }
   const reached = new Map<string, Here>()
   let devices: Provided | undefined
   let requests = 0
@@ -301,9 +320,9 @@ export function fakeServe(
     ...(files === undefined ? {} : { files: serveFiles({ fs: files, yaml: bunYaml, warn: () => undefined }) }),
     ...(board === undefined ? {} : { board }),
     programs: {
-      store: programs?.store ?? '/test/store',
-      files: programs?.files ?? { list: async () => [], read: async () => undefined },
-      fetch: (url, init) => linked.get(init.socketPath ?? '')?.fetch(url, init) ?? programs?.fetch?.(url, init) ?? Promise.resolve({ status: 404, text: '' }),
+      store,
+      files: { list: programs?.files?.list ?? (async () => []), read: instanceOf },
+      fetch: async (url, init) => (await answerProgram(url, init)) ?? linked.get(init.socketPath ?? '')?.fetch(url, init) ?? programs?.fetch?.(url, init) ?? { status: 404, text: '' },
       clock: programs?.clock ?? timers,
       hasExited: programs?.hasExited ?? (async () => false),
     },
@@ -373,26 +392,56 @@ export function fakeServe(
       agentType: (...args) => answer('agentType')(...args),
     },
   })
+  const linkDevices = (here: Here, given: readonly { readonly device?: Here | undefined }[]) => {
+    const added = new Map(given.flatMap(({ device: on }) => (on === undefined || on.id === here.id || reached.has(on.id) ? [] : [[on.id, on] as const])))
+    for (const on of added.values()) {
+      reached.set(on.id, on)
+      linked.set(socketOf(on.id), fakeServe(() => ({}), { device: async () => on, clock }))
+    }
+    return added
+  }
+  const announceDevices = async (added: ReadonlyMap<string, Here>, connection: Pick<ServeConnection, 'after' | 'report'>) => {
+    if (added.size === 0) return
+    if (devices !== undefined) {
+      for (const on of added.keys()) devices.tell('Change', { device: on })
+      return
+    }
+    const { client, served } = connectTo(serve, { ...connection, provider: deviceLink })
+    devices = served.provide(devicesInterface, {
+      devices: () => [...reached.values()].map(({ id, name }) => ({ id, name, address: socketOf(id) })),
+      send: (to: string) => {
+        throw new Error(`The test kit reaches device ${to} at its address, so it carries no message.`)
+      },
+    })
+    await client.request(providerActs.providers, { interface: devicesInterface })
+  }
   const serve: FakeServe = {
     routing,
     get requests() {
       return requests + [...linked.values()].reduce((sum, each) => sum + each.requests, 0)
     },
     async fetch(url, init = {}) {
+      if (init.socketPath?.startsWith(programSockets) === true) return (await answerProgram(url, init)) ?? [...linked.values()].reduce<Promise<HttpResponse | undefined>>(async (found, each) => (await found) ?? (await each.fetch(url, init)), Promise.resolve(undefined)).then((found) => found ?? { status: 404, ok: false, headers: {}, text: '' })
       requests += 1
       const answered = await routing.routes.route({ method: init.method ?? 'GET', path: `${new URL(url).pathname}${new URL(url).search}`, headers: { ...init.headers }, signal: new AbortController().signal, text: async () => String(init.body) })
       if (answered === undefined) return { status: 404, ok: false, headers: {}, text: '' }
       return { status: answered.status, ok: answered.status >= 200 && answered.status < 300, headers: {}, text: answered.body ?? (answered.json === undefined ? '' : JSON.stringify(answered.json)) }
     },
     connect: (connection) => connectTo(serve, connection).served,
+    async run(given, connection) {
+      if (given.length === 0) return
+      const here = await device()
+      const added = linkDevices(here, given)
+      for (const { mod, program, device: on, fetch } of given) {
+        if (on === undefined || on.id === here.id) running.set(programSocketOf(here.id, mod, program), { mod, program, fetch })
+        else await linked.get(socketOf(on.id))?.run([{ mod, program, fetch }], connection)
+      }
+      await announceDevices(added, connection)
+    },
     async provide(given, connection) {
       if (given.length === 0) return []
       const here = await device()
-      const added = new Map(given.flatMap(({ device: on }) => (on === undefined || on.id === here.id || reached.has(on.id) ? [] : [[on.id, on] as const])))
-      for (const on of added.values()) {
-        reached.set(on.id, on)
-        linked.set(socketOf(on.id), fakeServe(() => ({}), { device: async () => on, clock }))
-      }
+      const added = linkDevices(here, given)
       const provided = await Promise.all(
         given.map(async ({ name, mod, program, device: on, methods }) => {
           const { client, served } = connectTo((on === undefined ? undefined : linked.get(socketOf(on.id))) ?? serve, { ...connection, provider: { mod, program } })
@@ -401,19 +450,7 @@ export function fakeServe(
           return each
         }),
       )
-      if (added.size === 0) return provided
-      if (devices !== undefined) {
-        for (const on of added.keys()) devices.tell('Change', { device: on })
-        return provided
-      }
-      const { client, served } = connectTo(serve, { ...connection, provider: deviceLink })
-      devices = served.provide(devicesInterface, {
-        devices: () => [...reached.values()].map(({ id, name }) => ({ id, name, address: socketOf(id) })),
-        send: (to: string) => {
-          throw new Error(`The test kit reaches device ${to} at its address, so it carries no message.`)
-        },
-      })
-      await client.request(providerActs.providers, { interface: devicesInterface })
+      await announceDevices(added, connection)
       return provided
     },
     close: () => {
