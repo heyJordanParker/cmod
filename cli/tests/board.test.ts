@@ -412,6 +412,17 @@ test('a mention puts the thread in the mentioned session inbox until it reads it
   expect((await board.inboxItems(worker, { unread: true })).items).toEqual([])
 })
 
+test('a schedule whose text @mentions the session that set it wakes that session, as a Slack /remind reaches who set it', async () => {
+  const clock = fakeClock()
+  const { board, wakes } = await boardOn({ clock })
+  const root = await board.post(lead, 'work', 'loop')
+  await board.schedule(lead, { re: root.id }, { text: `@[person+${lead}] tick`, every: '30m' })
+
+  await clock.advance(30 * 60_000)
+
+  expect(wakes.map((wake) => [wake.session, JSON.parse(wake.text.replace(/^<board-event>|<\/board-event>$/g, '')).message.text])).toEqual([[lead, `@[person+${lead}] tick`]])
+})
+
 test('a schedule posts at each send, and skips while paused', async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })
