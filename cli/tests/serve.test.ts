@@ -723,7 +723,7 @@ test.concurrent('cmod serve runs one adapter for each name in CMOD_HARNESSES and
   expect([harnesses.exitCode, harnesses.stderr, JSON.parse(harnesses.stdout)]).toEqual([0, '', ['claude-code', 'fake']])
 })
 
-test.concurrent("a mod's cmod/Harness provider replaces cmod's own adapter of that harness while it runs, reaching a session that ran before it, and cmod's own takes over again once it exits", async () => {
+test.concurrent("a mod's cmod/Harness provider replaces cmod's own adapter of that harness while it runs, reaching a session that ran before it, and a call right after it exits waits for cmod's own to take over again", async () => {
   const home = await temporaryHome()
   const [before, after] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   await fakeSession(home, 'before', { pid: before.pid, cwd: project(home) })
@@ -766,13 +766,48 @@ await new Promise(() => undefined)
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
   const endedThroughMod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'before')
   modHarness.kill()
-  await providedBy(['cmod harness-claude-code', 'cmod harness-fake'])
+  await modHarness.exited
   const endedThroughCmod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'after')
+  await providedBy(['cmod harness-claude-code', 'cmod harness-fake'])
   serving.child.kill()
 
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string }[]).map(({ id }) => id).filter((id) => id === 'before' || id === 'after').sort()).toEqual(['after', 'before'])
   expect([endedThroughMod.exitCode, endedThroughCmod.exitCode, readFileSync(join(home, 'mod-calls'), 'utf8')]).toEqual([0, 0, 'stop before\n'])
   expect([await before.exited, await after.exited, before.signalCode, after.signalCode]).toEqual([143, 143, 'SIGTERM', 'SIGTERM'])
+})
+
+test.concurrent("a program whose cmod/Harness provider fails to say which harness it runs leaves cmod's own adapters serving every harness", async () => {
+  const home = await temporaryHome()
+  const worker = spawned(['sleep', '60'])
+  await fakeSession(home, 'running', { pid: worker.pid, cwd: project(home) })
+  await writeFiles(home, {
+    'work/app/.keep': '',
+    'broken-harness.ts': `import { connect } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/rpc.ts'
+import { provide } from '${join(import.meta.dir, '..', '..', 'core', 'src')}/mod.ts'
+await connect()
+provide('cmod/Harness', {
+  capabilities: () => {
+    throw new Error('not ready')
+  },
+})
+await new Promise(() => undefined)
+`,
+  })
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  await serving.firstLine()
+  const changes = serveChanges(home)
+  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
+  const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string; readonly program: string }[]).map(({ mod, program }) => `${mod} ${program}`).sort()
+  spawned([process.execPath, join(home, 'broken-harness.ts')], { cwd: home, env: { ...environment(home), CMOD_MOD: 'broken-host', CMOD_PROGRAM: 'harness' } })
+  while (!(await providing()).includes('broken-host harness')) await providersChange()
+
+  const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'running')
+  const provided = await providing()
+  serving.child.kill()
+
+  expect([ended.exitCode, ended.stderr]).toEqual([0, ''])
+  expect(provided).toEqual(['broken-host harness', 'cmod harness-claude-code', 'cmod harness-fake'])
+  expect([await worker.exited, worker.signalCode]).toEqual([143, 'SIGTERM'])
 })
 
 test.concurrent('cmod serve refuses a CMOD_HARNESSES that names a harness twice or none, naming what it takes', async () => {
