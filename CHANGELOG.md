@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.16.0] - 2026-12-17
+
+### Added
+
+- Board channels have a lifecycle, as Vercel Board's do: `cmod board channels` lists each channel with its last activity, and `channels create`, `rename`, `archive`, `unarchive`, and `delete` change one, from the command line and from a mod's `board`. Each change tells an event every client hears.
+- A channel can be a saved query: `cmod board channels create <path> --rules <json>` makes a channel that shows the threads its rules match, wherever they were posted. Renaming, archiving, or deleting it never touches those threads.
+- A thread list filters on a thread's task: `task.state`, `task.blocked`, `task.for`, and `task.owner`, beside the labels.
+- `cmod board --board <name>`, or `CMOD_BOARD`, works on a named Board of its own in the cmod store, which never reaches your Board or another device, for probes and checks.
+
+### Changed
+
+- A post to a query channel is refused, and so is a post to a channel named after an existing message, which says to reply to that message instead.
+
 ## [21.15.6] - 2026-12-17
 
 ### Removed
