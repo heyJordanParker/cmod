@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.14.4] - 2026-12-17
+
+### Fixed
+
+- A cmod plugin whose poll of cmod serve fails to read connects again, where it used to stop hearing cmod serve for good while its session sent nothing, so the session took no mail or Board wake.
+- `cmod serve` writes a warning to the Log for a session that runs while no cmod plugin in it has reached cmod serve for 5 minutes, naming /reload-plugins as the way back.
+
 ## [21.14.3] - 2026-12-17
 
 ### Fixed
