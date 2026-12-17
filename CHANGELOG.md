@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.12.0] - 2026-12-17
+
+### Added
+
+- `testMod` takes `programs`: the running copies of the mod's own `singleInstance` or `isService` programs, on this computer or on a named device. A `program` job's `devices()` lists them, `ready({ device })` addresses each, and an `http.fetch` to that address reaches the copy's `fetch`, so a mod tests how it reaches its program on another device.
+
 ## [21.11.1] - 2026-12-17
 
 ### Fixed
