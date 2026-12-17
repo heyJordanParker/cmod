@@ -915,7 +915,9 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const data = await routing.read(session)
     return data === undefined ? undefined : processOf(data)
   }
+  const unreached = watchUnreached(unreachedGraceMs)
   const releasing = setInterval(() => {
+    for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
       now: () => Date.now(),
       claims: readProcesses,
@@ -1009,6 +1011,27 @@ export type ReleaseWatch = {
   touchedAt(session: SessionId): number | undefined
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
   abandon(session: SessionId, terminal: string, end: SessionEnd): Promise<unknown>
+}
+
+export const unreachedGraceMs = 5 * 60_000
+
+export function watchUnreached(graceMs: number): (now: number, running: readonly SessionId[], isReached: (session: SessionId) => boolean) => SessionId[] {
+  const since = new Map<SessionId, number>()
+  const told = new Set<SessionId>()
+  return (now, running, isReached) => {
+    const unreached = new Set(running.filter((session) => !isReached(session)))
+    for (const session of since.keys()) if (!unreached.has(session)) since.delete(session)
+    for (const session of told) if (!unreached.has(session)) told.delete(session)
+    const due: SessionId[] = []
+    for (const session of unreached) {
+      const first = since.get(session) ?? now
+      since.set(session, first)
+      if (now - first < graceMs || told.has(session)) continue
+      told.add(session)
+      due.push(session)
+    }
+    return due
+  }
 }
 
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {

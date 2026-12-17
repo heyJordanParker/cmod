@@ -571,7 +571,7 @@ export function connectRpc({
       current = link
       hasConnected = true
       failedConnects = 0
-      void pollLoop(link)
+      void pollLoop(link).catch((error: unknown) => lose(link, new RpcUnreached(`cmod could not read cmod serve's poll answer: ${error instanceof Error ? error.message : String(error)}`, { cause: error })))
       void (async () => onConnect?.(client))().catch((error: unknown) => onError?.(error))
       for (const each of waiting) each.resolve(link)
       return current

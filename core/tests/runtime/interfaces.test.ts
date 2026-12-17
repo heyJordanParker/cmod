@@ -968,13 +968,16 @@ test('a client whose poll answer it cannot read connects again, instead of leavi
   }
   const connects: (() => void)[] = []
   let connected = 0
-  const plugin = connectRpc({ call: addressCall(garbling, 'unix:/store/serve.sock'), handle: async () => null, clock, fetchClock: clock, keepsConnecting: true, onConnect: () => ((connected += 1), connects.shift()?.()) })
+  let lost = () => undefined as void
+  const isLost = new Promise<void>((resolve) => (lost = resolve))
+  const plugin = connectRpc({ call: addressCall(garbling, 'unix:/store/serve.sock'), handle: async () => null, clock, fetchClock: clock, keepsConnecting: true, onLost: () => lost(), onConnect: () => ((connected += 1), connects.shift()?.()) })
   const connectedTimes = (times: number) => new Promise<void>((resolve) => (connected >= times ? resolve() : connects.push(resolve)))
 
   plugin.notify('demo/Echo.echo', [])
   await connectedTimes(1)
   garbles = true
-  clock.pass(10_000)
+  void plugin.request('demo/Echo.missing', []).catch(() => undefined)
+  await isLost
   clock.pass(2_000)
   await connectedTimes(2)
 
