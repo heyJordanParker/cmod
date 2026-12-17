@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.6] - 2026-12-17
+
+### Removed
+
+- cmod no longer places its own Herdr mod in Herdr's `mods/cmod/`. The cmod-herdr-ui mod draws every session's widgets, views, and pages in Herdr. `cmod serve` deletes the files an older cmod placed there at its start, and keeps any file it did not write.
+
 ## [21.15.5] - 2026-12-17
 
 ### Fixed
