@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.16.2] - 2026-12-17
+
+### Fixed
+
+- A scheduled post whose text @mentions the session that scheduled it wakes that session, so a loop tick reaches its own session without a `wake` label.
+
 ## [21.16.1] - 2026-12-17
 
 ### Fixed
