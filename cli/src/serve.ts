@@ -690,9 +690,37 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     },
   })
 
-  const localProviders = async () => routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)
   const harnessOf = (provider: ProviderIdentity): Harness => harnessThrough((method, args, signal) => routing.providers.call({ interface: harnessInterface, method, args, ...provider }, signal))
+  const isOwnAdapter = (provider: ProviderIdentity) => provider.mod === cmodPluginName && adapters.some((each) => each.program === provider.program)
+  const providedNames = new Map<string, Promise<string>>()
+  const providedName = (provider: ProviderIdentity): Promise<string> => {
+    if (isOwnAdapter(provider)) return Promise.resolve(adapterHarness(provider.program ?? ''))
+    const key = JSON.stringify([provider.mod, provider.program, provider.session ?? null])
+    const known = providedNames.get(key)
+    if (known !== undefined) return known
+    const asked = harnessOf(provider).capabilities().then(({ harness }) => String(harness))
+    providedNames.set(key, asked)
+    void asked.catch(() => providedNames.get(key) === asked && providedNames.delete(key))
+    return asked
+  }
+  const harnessProviders = async (): Promise<{ readonly providers: ProviderIdentity[]; readonly replaced: ReadonlySet<string> }> => {
+    const named = await Promise.all((await routing.providers.list(harnessInterface, (await device).device?.id ?? noDevice)).map(async (provider) => ({ provider, name: await providedName(provider) })))
+    const replaced = new Set(named.filter(({ provider }) => !isOwnAdapter(provider)).map(({ name }) => name))
+    return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced }
+  }
+  const localProviders = async () => (await harnessProviders()).providers
   const localHarnesses = async (): Promise<Harness[]> => (await localProviders()).map(harnessOf)
+  let areAdaptersStarted = false
+  const superviseAdapters = (replaced: ReadonlySet<string>) => {
+    if (!areAdaptersStarted || isClosed) return
+    for (const adapter of adapters) {
+      const running = supervised.get(adapter.program)
+      if (replaced.has(adapterHarness(adapter.program))) {
+        running?.close()
+        supervised.delete(adapter.program)
+      } else if (running === undefined) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
+    }
+  }
   const harnessOfExports = async (paths: readonly string[]): Promise<Harness> => {
     const names = [...new Set(await Promise.all(paths.map(harnessOfExport)))]
     const [name] = names
@@ -782,7 +810,8 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const hearHarnesses = () =>
     (hearing = hearing
       .then(async () => {
-        const local = await localProviders()
+        const { providers: local, replaced: replacedHarnesses } = await harnessProviders()
+        superviseAdapters(replacedHarnesses)
         const replaced = heard
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()
@@ -964,7 +993,9 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       return () => void runningListeners.delete(listener)
     },
     startAdapters: () => {
-      for (const adapter of adapters) supervised.set(adapter.program, keepRunning(adapter, (error) => report(`restarts its ${adapter.program} program`, error)))
+      areAdaptersStarted = true
+      superviseAdapters(new Set())
+      void hearHarnesses()
     },
     closeBoard: () => board.close(),
     close: () => {
@@ -1126,6 +1157,10 @@ function indexTranscripts({ index, report }: { readonly index: HistoryIndex; rea
 const restartMs = 1_000
 
 type Supervised = { isRunning(): boolean; close(): void }
+
+function adapterHarness(program: string): string {
+  return program.slice('harness-'.length)
+}
 
 function keepRunning({ program, argv }: Adapter, report: (error: unknown) => void): Supervised {
   let isClosed = false
