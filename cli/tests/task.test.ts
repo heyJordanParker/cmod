@@ -374,6 +374,12 @@ test('cmod task start --clone writes a fork of the whole conversation of the sta
   expect(transcript[0]?.['forkedFrom']).toEqual({ sessionId: 'starter', messageUuid: 'm1' })
 })
 
+test("cmod task start --clone --at a part of a row, as a read lists each part of a row with several notes, forks through the row that holds it", async () => {
+  const { transcript } = await forkOf(await forkedHome(), ['--at', 'm2:1'])
+
+  expect(transcript.flatMap((line) => (typeof line['uuid'] === 'string' ? [line['uuid']] : []))).toEqual(['m1', 'm2'])
+})
+
 test('cmod task start --clone --at forks the conversation from its first message through that message, and nothing after it', async () => {
   const home = await forkedHome()
   const { transcript } = await forkOf(home, ['--at', 'm2'])
