@@ -957,6 +957,32 @@ test('a client whose poll Claude Code never settles, as after a cmod serve resta
   serve.close()
 })
 
+test('a client whose poll answer it cannot read connects again, instead of leaving its session deaf to cmod serve while it sends nothing', async () => {
+  const { serve, fetch, clock } = servedComputer()
+  let garbles = false
+  const garbling: HttpFetch = async (url, init) => {
+    const answer = await fetch(url, init)
+    if (!garbles || init.method !== 'GET') return answer
+    garbles = false
+    return { ...answer, status: 200, text: '[{"jsonrpc":"2.0","method":"$/part","params":' }
+  }
+  const connects: (() => void)[] = []
+  let connected = 0
+  const plugin = connectRpc({ call: addressCall(garbling, 'unix:/store/serve.sock'), handle: async () => null, clock, fetchClock: clock, keepsConnecting: true, onConnect: () => ((connected += 1), connects.shift()?.()) })
+  const connectedTimes = (times: number) => new Promise<void>((resolve) => (connected >= times ? resolve() : connects.push(resolve)))
+
+  plugin.notify('demo/Echo.echo', [])
+  await connectedTimes(1)
+  garbles = true
+  clock.pass(10_000)
+  clock.pass(2_000)
+  await connectedTimes(2)
+
+  expect(connected).toBe(2)
+  await plugin.close()
+  serve.close()
+})
+
 async function rawProvider(fetch: HttpFetch, program: string) {
   const ask = async (method: 'GET' | 'POST', path: string, body?: unknown) => fetch(`http://localhost${path}`, { method, socketPath: '/store/serve.sock', ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const { connection } = JSON.parse((await ask('POST', '/rpc/connect')).text) as { readonly connection: string }
