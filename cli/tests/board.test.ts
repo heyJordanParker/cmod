@@ -2,11 +2,12 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import type { BoardAttachment, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
+import { storeFolder } from '@cmodjs/core/src/records.js'
 import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -66,6 +67,12 @@ type Board = {
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
   resumeSchedule(as: string | null, id: string): Promise<BoardScheduleView>
+  channels(as: string | null, query?: unknown): Promise<BoardChannels>
+  createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
+  renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
+  archiveChannel(as: string | null, path: string): Promise<BoardChannel>
+  unarchiveChannel(as: string | null, path: string): Promise<BoardChannel>
+  deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
 async function boardOn(options: { readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]> } = {}) {
@@ -770,4 +777,154 @@ test("cmod board --store takes every query field of a read as --cli-input-json, 
   expect([latest.exitCode, latest.stderr]).toEqual([0, ''])
   expect((JSON.parse(latest.stdout) as BoardTasks).tasks.map((each) => each.id)).toEqual([task.id])
   expect(refused.stderr).toBe('cmod board: --cli-input-json takes a JSON object of the query\'s fields, such as {"latest":true}, got: [1]\n')
+})
+
+const inboxRule = [{ channels: [], labels: ['task.blocked=jordan'] }]
+
+test('channels lists each channel by path with its last activity, counts, and a query channel with its rules', async () => {
+  const { board, clock } = await boardOn()
+  const root = await board.post(worker, 'dev', 'checkout times out')
+  await clock.advance(1000)
+  await board.reply(lead, root.id, 'on it')
+  await board.post(lead, 'work', 'ship it')
+  await board.createChannel(lead, 'view', { rules: [{ channels: ['dev'], labels: [] }] })
+  const active = Date.parse('2026-12-11T09:00:01Z')
+
+  expect((await board.channels(null)).channels).toEqual([
+    { path: 'dev', lastIndex: active, messages: 2, threads: 1 },
+    { path: 'view', rules: [{ channels: ['dev'], labels: [] }], lastIndex: active },
+    { path: 'work', lastIndex: active, messages: 1, threads: 1 },
+  ])
+  expect((await board.channels(null, { prefix: 'w' })).channels.map((each) => each.path)).toEqual(['work'])
+})
+
+test('createChannel makes an empty channel once, and refuses a query channel on a taken path with 409 channel_exists', async () => {
+  const { board } = await boardOn()
+
+  const made = await board.createChannel(lead, 'ops')
+  const again = await board.createChannel(lead, 'ops')
+  await board.post(lead, 'dev', 'hello')
+  const posted = await board.createChannel(lead, 'dev')
+
+  expect([made, again.created, posted.created]).toEqual([{ channel: { path: 'ops', messages: 0, threads: 0 }, created: true }, false, false])
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['dev', 'ops'])
+  await expect(board.createChannel(lead, 'dev', { rules: inboxRule })).rejects.toMatchObject({ data: { code: 'channel_exists', status: 409 } })
+  await expect(board.createChannel(lead, 'ops', { rules: inboxRule })).rejects.toMatchObject({ data: { code: 'channel_exists', status: 409 } })
+})
+
+test('renaming a posted channel moves every thread of it, and renaming a query channel changes its path only', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(worker, 'dev', 'checkout times out')
+  const other = await board.post(worker, 'dev', 'second')
+  await board.createChannel(lead, 'view', { rules: [{ channels: ['dev'], labels: [] }] })
+
+  await board.renameChannel(lead, 'dev', 'platform')
+  await board.renameChannel(lead, 'view', 'platform-view')
+  await board.reply(lead, root.id, 'after the rename')
+
+  expect((await board.thread(null, root.id)).message.channel).toBe('platform')
+  expect((await board.thread(null, other.id)).message.channel).toBe('platform')
+  expect((await board.threads(null, { channel: 'platform' })).threads).toHaveLength(2)
+  expect((await board.threads(null, { channel: 'platform-view' })).threads).toHaveLength(2)
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['platform', 'platform-view'])
+})
+
+test('a rename survives a restart of the Board, and a path already taken is refused', async () => {
+  const first = await boardOn()
+  const root = await first.board.post(worker, 'dev', 'checkout times out')
+  await first.board.post(worker, 'work', 'taken')
+  await first.board.renameChannel(lead, 'dev', 'platform')
+  await first.board.reply(lead, root.id, 'after the rename')
+
+  const second = await boardOn({ store: first.store })
+
+  expect((await second.board.thread(null, root.id)).message.channel).toBe('platform')
+  expect((await second.board.thread(null, root.id)).replies).toHaveLength(1)
+  await expect(second.board.renameChannel(lead, 'platform', 'work')).rejects.toMatchObject({ data: { code: 'channel_exists', status: 409 } })
+  await expect(second.board.renameChannel(lead, 'missing', 'x')).rejects.toMatchObject({ data: { code: 'channel_not_found', status: 404 } })
+})
+
+test('archiving hides a channel from channels and keeps its threads, and unarchiving lists it again', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(worker, 'boardtest', 'probe')
+
+  await board.archiveChannel(lead, 'boardtest')
+
+  expect((await board.channels(null)).channels).toEqual([])
+  expect((await board.threads(null, { channel: 'boardtest' })).threads.map((each) => each.message.id)).toEqual([root.id])
+  await board.unarchiveChannel(lead, 'boardtest')
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['boardtest'])
+})
+
+test('deleting a posted channel tombstones every message in it, and the channel is gone after a restart', async () => {
+  const { board, store } = await boardOn()
+  const root = await board.post(worker, 'scratch', { text: 'probe', labels: { kind: 'bug' } })
+  const reply = await board.reply(lead, root.id, 'noted')
+  const kept = await board.post(worker, 'dev', 'stays')
+
+  await board.deleteChannel(lead, 'scratch')
+
+  const restarted = (await boardOn({ store })).board
+  for (const read of [board, restarted]) {
+    expect((await read.thread(null, root.id)).message).toMatchObject({ deleted: true, text: '', labels: {} })
+    expect((await read.thread(null, root.id)).replies[0]).toMatchObject({ id: reply.id, deleted: true, text: '' })
+    expect((await read.channels(null)).channels.map((each) => each.path)).toEqual(['dev'])
+    expect((await read.threads(null, {})).threads.map((each) => each.message.id)).toEqual([kept.id])
+  }
+})
+
+test('deleting a query channel removes only the channel, and every thread it showed still reads in its own channel', async () => {
+  const { board } = await boardOn()
+  const dev = await board.post(worker, 'dev', 'checkout times out')
+  const work = await board.post(lead, 'work', 'ship it')
+  await board.createChannel(lead, 'view', { rules: [{ channels: [], labels: [] }] })
+  expect((await board.threads(null, { channel: 'view' })).threads.map((each) => each.message.id).sort()).toEqual([dev.id, work.id].sort())
+
+  await board.deleteChannel(lead, 'view')
+
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['dev', 'work'])
+  expect((await board.thread(null, dev.id)).message).toMatchObject({ channel: 'dev', deleted: false, text: 'checkout times out' })
+  expect((await board.thread(null, work.id)).message).toMatchObject({ channel: 'work', deleted: false, text: 'ship it' })
+  expect((await board.threads(null, { channel: 'dev' })).threads).toHaveLength(1)
+})
+
+test('a post to a query channel is refused channel_is_query, and a post to a message id is refused channel_is_message', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(worker, 'dev', 'checkout times out')
+  await board.createChannel(lead, 'view', { rules: [{ channels: ['dev'], labels: [] }] })
+
+  await expect(board.post(lead, 'view', 'hello')).rejects.toMatchObject({ message: 'view shows threads from other channels; post to one of them', data: { code: 'channel_is_query' } })
+  await expect(board.tasksCreate(lead, 'view', 'a task')).rejects.toMatchObject({ data: { code: 'channel_is_query' } })
+  await expect(board.post(lead, root.id, 'hello')).rejects.toMatchObject({ message: `${root.id} is a message; reply to it with cmod board reply ${root.id}`, data: { code: 'channel_is_message' } })
+})
+
+test('a query channel answers its rules: a task.blocked=jordan rule matches a thread blocked with --kind jordan', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  const other = await board.tasksCreate(lead, 'work', 'migrate the schema')
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  await board.tasksBlock(lead, other.task.id, 'waiting on ops', { kind: 'ops' })
+  await board.createChannel(lead, 'inbox', { rules: inboxRule })
+
+  const found = await board.threads(null, { channel: 'inbox' })
+  const asVercel = await board.threads(null, { label: 'board.task=blocked' })
+  const words = await board.threads(null, { label: ['task.state=blocked', 'task.blocked=ops', '!task.for'] })
+
+  expect(found.threads.map((each) => each.message.id)).toEqual([task.id])
+  expect(asVercel.threads).toHaveLength(2)
+  expect(words.threads.map((each) => each.message.id)).toEqual([other.task.id])
+  expect((await board.channels(null)).channels.find((each) => each.path === 'inbox')).toMatchObject({ rules: inboxRule })
+})
+
+test('cmod board --board scratch writes to its own store and nothing to the default Board', async () => {
+  const home = await temporaryHome()
+
+  const posted = await cmod(home, 'board', 'post', 'probe', 'hello', '--board', 'scratch', '--json')
+  const read = await cmod(home, 'board', 'read', 'probe', '--board', 'scratch')
+  const store = storeFolder({ HOME: home })
+
+  expect([posted.exitCode, posted.stderr, read.exitCode, read.stderr]).toEqual([0, '', 0, ''])
+  expect(read.stdout).toContain('hello')
+  expect(Object.keys(await filesOf(join(store, 'boards', 'scratch', 'board'))).length).toBe(1)
+  expect(await readdir(join(store, 'board')).catch(() => 'none')).toBe('none')
 })
