@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.15.3] - 2026-12-17
+
+### Fixed
+
+- Starting, forking, and stopping sessions keeps working while a mod such as cmod-claude-code provides a harness. A provider that cannot say which harness it runs is left out and cmod's own adapter serves meanwhile, and a call made while cmod's own adapter comes back waits up to 10 s for it instead of failing with "runs none".
+
+### Changed
+
+- `cmod serve`'s per-minute count of messages sent to other devices names each message's interface, method, or part.
+
 ## [21.15.2] - 2026-12-17
 
 ### Fixed
