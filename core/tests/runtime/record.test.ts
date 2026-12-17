@@ -9,6 +9,7 @@ import type { SessionData } from '../../src/session/conversation.js'
 import { Message } from '../../src/session/context/turn/message/message.js'
 import { testMod } from '../../src/testing.js'
 import { claudeCodeOf } from '../../src/testing/claude-code.js'
+import { textOf } from '../../src/testing/fake-elements.js'
 import { fakeClaude } from '../../src/testing/fake-claude.js'
 
 test("a subagent's owner is a session: its agent type, its model, and its own turns", async () => {
@@ -1172,3 +1173,19 @@ async function* take<Item>(items: AsyncIterable<Item>, count: number): AsyncIter
     if (taken === count) return
   }
 }
+
+test("the row Claude Code draws for a mod's compaction summary stays hidden, as Claude Code hides its own summary behind ctrl+o, and shows in the ctrl+o transcript", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Rename the tree pane' })
+  const summary = 'The tree pane is drawn in src/tree.tsx.'
+  const summarizing = sessions.current.beforeContextEnd(() => ({ summary }))
+  await tested.settle()
+  await claudeCodeOf(tested).fire('session.compact', { trigger: 'manual', messages: [] } as never)
+  const row = (isExpanded: boolean, origin: object = { kind: 'unclassified' }) => claudeCodeOf(tested).fire('ui.render', { surface: 'terminal', component: 'UserMessage', requestId: 'r1', props: { text: summary, origin, isExpanded } } as never, { type: 'Text', props: {}, children: [summary] } as never)
+
+  expect(textOf(await row(false))).toBe('')
+  expect(textOf(await row(true))).toBe(summary)
+  expect(textOf(await row(false, { kind: 'composer' }))).toBe(summary)
+  summarizing.remove()
+})
