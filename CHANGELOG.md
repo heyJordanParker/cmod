@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [21.16.1] - 2026-12-17
+
+### Fixed
+
+- `cmod board channels rename`, `archive`, `unarchive`, and `delete` take any channel `cmod board channels` lists, so a channel an older cmod made under a thread id, such as `#d784a290-...-d`, can be archived.
+
 ## [21.16.0] - 2026-12-17
 
 ### Added
