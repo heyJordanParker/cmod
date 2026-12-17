@@ -857,6 +857,26 @@ test('archiving hides a channel from channels and keeps its threads, and unarchi
   expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['boardtest'])
 })
 
+test("a channel an older cmod made under a path today's refuses, such as a thread id with #, lists and can be renamed, archived, and deleted by that path", async () => {
+  const first = await boardOn()
+  const root = await first.board.post(worker, 'dev', 'posted under a thread id')
+  await first.served.close()
+  const stray = '#d784a290-3900-4af1-9c53-adf42b208f67-d'
+  const file = join(first.store, 'board', 'dev', `${root.id}.jsonl`)
+  await writeFiles(first.store, { [join('board', stray, `${root.id}.jsonl`)]: (await readFile(file, 'utf8')).replaceAll('"channel":"dev"', `"channel":"${stray}"`) })
+  await rm(join(first.store, 'board', 'dev'), { recursive: true })
+  const { board } = await boardOn({ store: first.store })
+
+  await board.archiveChannel(lead, stray)
+
+  expect((await board.channels(null)).channels).toEqual([])
+  await board.unarchiveChannel(lead, stray)
+  await board.renameChannel(lead, stray, 'moved')
+  expect((await board.channels(null)).channels.map((each) => each.path)).toEqual(['moved'])
+  await board.deleteChannel(lead, 'moved')
+  expect((await board.channels(null)).channels).toEqual([])
+})
+
 test('deleting a posted channel tombstones every message in it, and the channel is gone after a restart', async () => {
   const { board, store } = await boardOn()
   const root = await board.post(worker, 'scratch', { text: 'probe', labels: { kind: 'bug' } })
