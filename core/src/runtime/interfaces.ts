@@ -2258,7 +2258,7 @@ export function routeSessions({
     for (const each of Object.values(perSession)) each.delete(session as SessionId)
     dropped += 1
   }
-  const toldNothing = JSON.stringify({ union: [], isHosted: false })
+  const toldNothing = JSON.stringify({ union: [], isHosted: false, isShown: false })
 
   const tellShown = (session: string) => {
     const sets = shownSets.get(session) ?? new Map<string, ShownSet>()
@@ -2266,11 +2266,12 @@ export function routeSessions({
     if (sets.size === 0) shownSets.delete(session)
     const union = [...new Map([...sets.values()].flatMap(({ parts }) => parts).map(({ mod, id }) => [`${mod}/${id}`, { mod, id }])).values()].sort((first, second) => `${first.mod}/${first.id}`.localeCompare(`${second.mod}/${second.id}`))
     const isHosted = [...sets.values()].some((set) => set.isHost)
+    const isShown = sets.size > 0
     const registration = registrationOf(session)
-    const told = JSON.stringify({ union, isHosted })
+    const told = JSON.stringify({ union, isHosted, isShown })
     if (registration === undefined || (toldShown.get(session) ?? toldNothing) === told) return
     toldShown.set(session, told)
-    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted] }).catch((error: unknown) => {
+    void registration.connection.request(sessionActs.ui, { method: 'shown', args: [session, union, isHosted, isShown] }).catch((error: unknown) => {
       if (!isConnectionGone(error)) report(error)
     })
   }

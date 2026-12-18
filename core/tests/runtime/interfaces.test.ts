@@ -1199,17 +1199,17 @@ test("cmod serve tells a session's cmod plugin the parts its apps show, tells no
   clock.pass(1000)
   await lapsed
 
-  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false]])
+  expect(kept).toEqual([['s1', [{ mod: 'demo', id: 'runs' }], false, true]])
   expect(told).toEqual([
-    ['s1', [{ mod: 'demo', id: 'runs' }], false],
-    ['s1', [], false],
+    ['s1', [{ mod: 'demo', id: 'runs' }], false, true],
+    ['s1', [], false, false],
   ])
   await app.close()
   await plugin.close()
   serve.close()
 })
 
-test("an app's show with isVisible and no parts counts the session as shown for its release, and tells its cmod plugin nothing", async () => {
+test("an app's show with isVisible and no parts counts the session as shown for its release, and tells its cmod plugin it is shown with no part", async () => {
   const { serve, fetch, clock } = servedComputer()
   const told: unknown[] = []
   const plugin = connectRpc({
@@ -1230,7 +1230,7 @@ test("an app's show with isVisible and no parts counts the session as shown for 
 
   expect(before).toBeUndefined()
   expect(shown).toBe(clock.now() - showLeaseMs)
-  expect(told).toEqual([])
+  expect(told).toEqual([['s1', [], false, true]])
   await app.close()
   await plugin.close()
   serve.close()
@@ -1264,9 +1264,9 @@ test("cmod serve tells a session's cmod plugin it is hosted while one app's show
   await lapsed
 
   expect(told).toEqual([
-    ['s1', [], true],
-    ['s1', [{ mod: 'demo', id: 'runs' }], true],
-    ['s1', [], false],
+    ['s1', [], true, true],
+    ['s1', [{ mod: 'demo', id: 'runs' }], true, true],
+    ['s1', [], false, false],
   ])
   await app.close()
   await plugin.close()

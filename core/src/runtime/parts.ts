@@ -206,6 +206,7 @@ export type Parts = {
   press(mod: string, press: PartPress): Promise<void>
   update(mod: string, update: PartsUpdate): boolean
   isHosted(): boolean
+  isShown(): boolean
   revealed(mod: string, id: string): boolean
   tell(mod: string, shown: ShownParts): void
   apply(listener: PartApply): void
@@ -278,6 +279,7 @@ export function serveParts({
   const shownBy = new Map<string, ShownParts>()
   let inApps = new Map<string, readonly string[]>()
   let isHosted = false
+  let isShown = false
   const tellShown = (mod: string) => {
     const shown: ShownParts = { ...(shownBy.get(mod) ?? { open: [], shown: null, isFocused: false }), inApps: inApps.get(mod) ?? [] }
     void claude.cmod.call({ to: mod, method: partMethods.shown, input: plain(shown) }).catch((error: unknown) => claude.ui.warn(`pages:shown:${mod}`, `cmod: ${mod} did not hear which of its views and pages show: ${messageOf(error)}`))
@@ -589,8 +591,9 @@ export function serveParts({
       await requested(part.mod, { close: part.id })
       return null
     },
-    shown(_session: string, listed: readonly UiPart[], hosted?: boolean) {
+    shown(_session: string, listed: readonly UiPart[], hosted?: boolean, visible?: boolean) {
       isHosted = hosted === true
+      isShown = visible === true
       const next = new Map<string, string[]>()
       for (const { mod, id } of listed) next.set(mod, [...(next.get(mod) ?? []), id])
       const changed = [...new Set([...inApps.keys(), ...next.keys()])].filter((mod) => JSON.stringify(inApps.get(mod) ?? []) !== JSON.stringify(next.get(mod) ?? []))
@@ -608,6 +611,7 @@ export function serveParts({
     press,
     update,
     isHosted: () => isHosted,
+    isShown: () => isShown,
     revealed,
     tell(mod, shown) {
       shownBy.set(mod, shown)
