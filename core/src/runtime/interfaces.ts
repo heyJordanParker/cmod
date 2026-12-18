@@ -2446,10 +2446,16 @@ export function routeSessions({
       askListeners(
         {
           listeners: (asked, heard) =>
-            interfaces.listeners(asked, heard).filter((listening) => {
-              const owner = registrations.get(listening.connection)?.session
-              return owner === undefined || owner === session
-            }),
+            interfaces
+              .listeners(asked, heard)
+              .filter((listening) => {
+                const owner = registrations.get(listening.connection)?.session
+                return owner === undefined || owner === session
+              })
+              .map((listening) => {
+                const owner = registrations.get(listening.connection)?.session
+                return owner === undefined ? listening : { ...listening, listener: `session ${owner}` }
+              }),
         },
         name,
         event,
