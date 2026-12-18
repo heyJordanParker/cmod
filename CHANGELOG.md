@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.3.4] - 2026-12-18
+
+### Fixed
+
+- A prompt that a session holds for its person, because the sender runs in another permission mode, counts as delivered only once the person delivers it and it enters the conversation, where 23.3.3 counted it when it was held.
+
 ## [23.3.3] - 2026-12-18
 
 ### Fixed
