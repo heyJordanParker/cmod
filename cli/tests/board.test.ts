@@ -1,8 +1,9 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import { aliasOfRoot } from '../src/board/aliases.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { deviceRestMs, deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
@@ -177,6 +178,28 @@ test('a new thread gets an id of its own, th_ and 12 base32 characters, and its 
   expect(second.id).not.toBe(first.id)
   expect(reply.id).toMatch(new RegExp(`^${first.id}-[0-9a-z]+$`))
   expect((await board.thread(null, reply.id)).message.id).toBe(first.id)
+})
+
+test('a thread made before th_ ids shows as a th_ id, and its old id and its th_ id both read and take a reply', async () => {
+  const first = await boardOn()
+  const made = await first.board.post(worker, 'dev', 'checkout times out')
+  await first.board.reply(lead, made.id, 'on it')
+  const text = (await readFile(join(first.store, 'board', 'dev', `${made.id}.jsonl`), 'utf8')).replaceAll(`${made.id}-`, '6649fe37-').replaceAll(made.id, '6649fe37-1')
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-old-'))
+  folders.push(store)
+  await mkdir(join(store, 'board', 'dev'), { recursive: true })
+  await writeFile(join(store, 'board', 'dev', '6649fe37-1.jsonl'), text)
+  const { board } = await boardOn({ store })
+  const alias = aliasOfRoot('6649fe37-1')
+
+  const byOld = await board.thread(null, '6649fe37-1')
+  await board.reply(lead, '6649fe37-1', 'by the old id')
+  await board.reply(lead, alias, 'by the th_ id')
+
+  expect(byOld.message.id).toBe(alias)
+  expect(byOld.replies.map((reply) => reply.re)).toEqual([alias])
+  expect((await board.thread(null, alias)).replies.map((reply) => reply.text)).toEqual(['on it', 'by the old id', 'by the th_ id'])
+  expect((await board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id)).toEqual([alias])
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {

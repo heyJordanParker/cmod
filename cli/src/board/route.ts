@@ -12,6 +12,7 @@ import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, isThreadId, type Holder } from './ids.js'
 import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
+import { createAliases } from './aliases.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
 import { wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
@@ -129,7 +130,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
-      options.told?.(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf), authorOf))
+      options.told?.(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf), authorOf)))
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
@@ -233,6 +234,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
   } satisfies Methods
   const ownMethod = (method: string) => (local as Methods)[method]
+
+  const aliases = createAliases(
+    (id) => engine.logFor(id)?.messages.get(id) ?? [...copies.values()].flatMap((copy) => copy.board?.engine.logOf(holderOf(id))?.messages.get(id) ?? [])[0],
+    function* () {
+      for (const holder of engine.holders()) for (const message of engine.logOf(holder)?.messages.values() ?? []) if (message.re === null && !isThreadId(message.id)) yield message.id
+    },
+  )
 
   const inboxKey = 'inbox/'
   const schedulesKey = 'schedules/'
@@ -353,7 +361,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
         copy.cursor = page.cursor
         copy.asOf = newestOf(page) ?? copy.asOf
         copy.isCurrent = true
-        for (const event of events) options.told?.(event)
+        for (const event of events) options.told?.(aliases.out(event))
         wakeWaiters()
       } catch (error) {
         if (isCursorGone(error)) return filled(copy)
@@ -525,7 +533,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
         const after = peerCursors.get(device)
         const page = (await callOn(peer, 'poll', [null, after === undefined ? {} : { after }])) as BoardEvents
         peerCursors.set(device, page.cursor)
-        if (after !== undefined) for (const event of page.events) options.told?.(event)
+        if (after !== undefined) for (const event of page.events) options.told?.(aliases.out(event))
       })
       .catch((error: unknown) => {
         if (!isUnreached(error)) report(error)
@@ -676,7 +684,9 @@ export function openBoard(options: BoardOptions): ServedBoard {
       name,
       async (as: unknown, ...rest: unknown[]) => {
         await opened
-        return method(name !== 'local' && typeof as === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(as) : as, ...rest)
+        if (name === 'local') return method(as, ...rest)
+        const [actor, ...given] = aliases.in([as, ...rest])
+        return aliases.out(await method(typeof actor === 'string' && sessions.actingAs !== undefined ? sessions.actingAs(actor) : actor, ...given))
       },
     ]),
   )
