@@ -734,6 +734,7 @@ export type SessionRouting = {
   computerViewMods(): Promise<readonly string[]>
   restore(): Promise<void>
   shownAt(session: SessionId): number | undefined
+  heldFor(session: SessionId): readonly string[]
   read(session: SessionId): Promise<SessionData | undefined>
   drain(session: SessionId): Promise<void>
   ownerHolds(session: SessionId): Promise<boolean | 'unknown' | undefined>
@@ -2155,6 +2156,7 @@ export function routeSessions({
   const shownSets = new Map<string, Map<string, ShownSet>>()
   const toldShown = new Map<string, string>()
   const shownAt = new Map<SessionId, number>()
+  const perSession = { counts, kept, lastTurns, toldUrls, shownAt }
   const toldNothing = JSON.stringify({ union: [], isHosted: false })
 
   const tellShown = (session: string) => {
@@ -2414,6 +2416,7 @@ export function routeSessions({
     drain,
     computerViewMods: async () => [...new Set((await localComputerViews()).map(({ mod }) => mod))],
     shownAt: (session) => shownAt.get(session),
+    heldFor: (session) => Object.entries(perSession).flatMap(([name, each]) => (each.has(session) ? [name] : [])),
     read: async (session) => {
       const found = await computer.session(session, registeredSession, toldAt())
       return found === undefined ? undefined : viewOf(found)

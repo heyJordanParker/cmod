@@ -5926,3 +5926,30 @@ test("cmod serve builds an interface's listener list once, and builds it again o
   expect(again).toBe(first)
   expect(grown.map(({ id }) => id)).toEqual(['1', '2'])
 })
+
+test.failing('a session that ended and one that was deleted leave no entry in the per-session state of cmod serve', async () => {
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'worker' || id === 'helper' ? sessionNamed(id, true) : undefined), keepRepository: async () => undefined } as never })
+  const { app } = appOn(fetch)
+  const held = async (session: string) => {
+    const plugin = heldBy(fetch, session)
+    await plugin.hold(true)
+    await plugin.plugin.request('$/status', { session, status: 'idle', lastTurn: answer(answeredAt, 'Done.'), repositoryUrl: 'git@github.com:alice/dent.git' })
+    await app.request(methodName(uiInterface, 'show'), [session, 'browser:1', [{ mod: 'demo', id: 'runs' }]])
+    return plugin
+  }
+  const [worker, helper] = [await held('worker'), await held('helper')]
+  const before = [serve.heldFor(SessionId.parse('worker')), serve.heldFor(SessionId.parse('helper'))]
+
+  await worker.plugin.request('$/sessionEnd', { session: 'worker', reason: 'prompt_input_exit' })
+  await worker.plugin.close()
+  await helper.plugin.close()
+  await app.request(methodName(sessionsInterface, 'delete'), ['helper'])
+  await app.request('cmod/Sessions.read', ['worker', 'mail'])
+
+  expect(before).toEqual([
+    ['counts', 'kept', 'lastTurns', 'toldUrls', 'shownAt'],
+    ['counts', 'kept', 'lastTurns', 'toldUrls', 'shownAt'],
+  ])
+  expect([serve.heldFor(SessionId.parse('worker')), serve.heldFor(SessionId.parse('helper'))]).toEqual([[], []])
+  await app.close()
+})
