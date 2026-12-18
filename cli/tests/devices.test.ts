@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { providers, sessions } from '@cmodjs/core/src/mod.js'
 import { SessionId } from '@cmodjs/core/src/ids.js'
 import { claudeCodeOf } from '@cmodjs/core/src/testing/claude-code.js'
-import { deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
+import { cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmod, startCmodWith, serveChanges, until } from './cmod.js'
 import { connect, type Echo, servedHome, sessionOn, deviceHome, startProgram, listsDevices, elsewhereProgram, endedOn, ownerProgram, starterProgram, sessionsProvidersOn, stopAll } from './interfaces-kit.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -168,4 +168,21 @@ test("any other error a connect() program's cmod/Sessions method throws ends the
   )
 
   expect(failed).toBe('offline cannot reach s2')
+})
+
+test("cmod board read lists another device's threads from this device's copy, and once that device's cmod serve stops, still lists them and names it unreached as of the copy's last event", async () => {
+  const devbox = await deviceHome('devbox', '22222222-2222-2222-2222-222222222222')
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111')
+  await listsDevices(mac, devbox)
+  const posted = JSON.parse((await cmodWith(devbox.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'post', 'dev', 'held on the devbox', '--json')).stdout) as { readonly createdAt: string }
+  const linked = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
+
+  devbox.serving.child.kill('SIGTERM')
+  await devbox.serving.done
+  const stopped = await cmodWith(mac.home, { CLAUDE_CODE_SESSION_ID: '' }, 'board', 'read', 'dev')
+
+  expect(linked.stdout).toContain('held on the devbox')
+  expect(linked.stdout).not.toContain('unreached')
+  expect(stopped.stdout).toContain('held on the devbox')
+  expect(stopped.stdout).toContain(`devbox unreached, as of ${posted.createdAt}`)
 })
