@@ -230,6 +230,7 @@ export async function serve(): Promise<number> {
     const path = join(store, 'profiles', `serve-${startedAt.replaceAll(':', '-')}.txt`)
     await writeAtomically(path, JSON.stringify(samplingProfilerStackTraces()))
     process.stderr.write(`cmod serve: wrote a CPU profile to ${path}\n`)
+    ending.abort('it wrote its CPU profile, and the sampler it started cannot stop')
   }
   const keepProfile = (until: string | undefined) => {
     const untilMs = until === undefined ? 0 : Date.parse(until)
