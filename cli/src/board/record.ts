@@ -64,6 +64,7 @@ export type ThreadEntry =
   | Of<'task.blocked', OnTask & ByWhom & { readonly kind: string | null; readonly reason: string }>
   | Of<'task.unblocked', OnTask & ByWhom>
   | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
+  | Of<'task.reopened', OnTask & ByWhom & { readonly reason: string }>
 
 export type PostedEntry = Extract<ThreadEntry, { readonly type: 'message.posted' }>
 
@@ -238,6 +239,13 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       task.claim = null
       task.blocked = null
       task.reason = entry.payload.reason
+      return true
+    case 'task.reopened':
+      if (task.state !== 'completed' && task.state !== 'failed' && task.state !== 'canceled') return false
+      task.state = 'ready'
+      task.claim = null
+      task.result = null
+      task.reason = null
       return true
   }
 }

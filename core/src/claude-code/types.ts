@@ -36,6 +36,7 @@ declare module 'claude-code' {
         tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; proof?: { epoch: number; token: string } }): BoardMessage
         tasksUnblock(as: string | null, id: string): BoardMessage
         tasksCancel(as: string | null, id: string, reason: string): BoardMessage
+        tasksReopen(as: string | null, id: string, reason: string): BoardMessage
         tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage
         poll(as: string | null, query?: BoardEventsQuery): BoardEvents
         inboxItems(as: string | null, query?: BoardInboxQuery): BoardInboxPage

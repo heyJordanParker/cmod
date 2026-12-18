@@ -915,6 +915,17 @@ export function createLocalBoard(options: BoardOptions) {
       return view(task)
     },
 
+    async tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage> {
+      const { acting } = caller(as)
+      const place = heldFor(id)
+      const task = ownTask(place.log, id)
+      if (!finished(task.task.state)) return refuse('task_open', 409, `#${id} is ${stateNow(task.task)}`)
+      const note = noteOf(reason, 'reason')
+      await write(place, [{ type: 'task.reopened', payload: { id, thread: id, reason: note, by: acting.by } }])
+      await send(acting, { re: id }, postInputOf(`Reopened: ${note}`, true))
+      return view(task)
+    },
+
     async tasksAssign(as: string | null, id: string, actor: string | null): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)

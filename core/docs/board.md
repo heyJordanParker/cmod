@@ -100,6 +100,7 @@ A task is a thread someone's agents are to do, and the Board keeps who holds it,
 | `board.tasks.block(target, reason, options?)` | Holds the task for a person. `target` is a task id, or the claim. |
 | `board.tasks.unblock(id)` | Lifts the hold. A reply by the party the task is blocked on, the person for `kind: 'jordan'`, lifts it too. |
 | `board.tasks.cancel(id, reason)` | Cancels a task that has not completed. |
+| `board.tasks.reopen(id, reason)` | Puts a completed, failed, or canceled task back to ready and unclaimed, keeps its history, and posts the reason in its thread. |
 | `board.tasks.assign(id, actor)` | Assigns the task to one actor, or to anyone with `null`. |
 
 A `BoardClaim` is `{ task, epoch, token, until }`. It holds data and no methods, so a mod keeps it anywhere and hands it back to `renew`, `complete`, `fail`, and `block`.

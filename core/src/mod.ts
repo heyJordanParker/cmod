@@ -332,6 +332,7 @@ export type Imports = {
       block(target: string | BoardClaim, reason: string, options?: { kind?: string }): Promise<BoardMessage>
       unblock(id: string): Promise<BoardMessage>
       cancel(id: string, reason: string): Promise<BoardMessage>
+      reopen(id: string, reason: string): Promise<BoardMessage>
       assign(id: string, actor: string | null): Promise<BoardMessage>
     }
     readonly inbox: {
@@ -443,6 +444,7 @@ export const board: Imports['board'] = {
     block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
     unblock: (id) => bound().board.tasks.unblock(id),
     cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
+    reopen: (id, reason) => bound().board.tasks.reopen(id, reason),
     assign: (id, actor) => bound().board.tasks.assign(id, actor),
   },
   inbox: {

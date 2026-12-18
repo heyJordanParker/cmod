@@ -40,6 +40,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       block: async (target, reason, options) => (typeof target === 'string' ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) })),
       unblock: async (id) => served().tasksUnblock(await session(), id),
       cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
+      reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
       assign: async (id, actor) => served().tasksAssign(await session(), id, actor),
     },
     inbox: {

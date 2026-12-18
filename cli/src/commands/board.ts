@@ -53,6 +53,7 @@ Tasks:
   tasks block <id> <reason> [--kind <kind>]
   tasks unblock <id>
   tasks cancel <id> <reason>
+  tasks reopen <id> <reason>        a completed, failed, or canceled task goes back to ready
   tasks assign <id> [<profile>|--pool]
 
 Inbox:
@@ -374,7 +375,7 @@ async function named(name: string): Promise<{ readonly board: Served; readonly c
   return { board: served.implementation as unknown as Served, close: served.close }
 }
 
-const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'cancel', 'assign'])
+const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'cancel', 'reopen', 'assign'])
 
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options })
@@ -614,6 +615,12 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       const reason = more.join(' ')
       if (first === undefined || reason === '') throw new Error("cmod board tasks cancel takes the task's id and a reason.")
       out(await board.tasksCancel(as, first, reason), `canceled #${first}`)
+      return 0
+    }
+    case 'reopen': {
+      const reason = more.join(' ')
+      if (first === undefined || reason === '') throw new Error("cmod board tasks reopen takes the task's id and a reason.")
+      out(await board.tasksReopen(as, first, reason), `reopened #${first}`)
       return 0
     }
     case 'assign': {

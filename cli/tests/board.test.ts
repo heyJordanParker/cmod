@@ -389,7 +389,7 @@ test("a claim made with its task lasts its lease while the session that made it 
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
 })
 
-test.failing("tasksReopen puts a completed, failed, or canceled task back to ready and unclaimed, posts its reason in the thread, and lists it again", async () => {
+test("tasksReopen puts a completed, failed, or canceled task back to ready and unclaimed, posts its reason in the thread, and lists it again", async () => {
   const { board } = await boardOn()
   const done = (await board.tasksCreate(lead, 'work', 'fix it')).task
   const doneClaim = (await board.tasksClaim(worker, done.id)) as BoardClaim

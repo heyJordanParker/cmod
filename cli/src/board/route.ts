@@ -220,6 +220,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksBlock: (as, id, reason, given) => engine.tasksBlock(as as string | null, id as string, reason as string, given as { readonly kind?: string; readonly proof?: Proof }),
     tasksUnblock: (as, id) => engine.tasksUnblock(as as string | null, id as string),
     tasksCancel: (as, id, reason) => engine.tasksCancel(as as string | null, id as string, reason as string),
+    tasksReopen: (as, id, reason) => engine.tasksReopen(as as string | null, id as string, reason as string),
     tasksAssign: (as, id, to) => engine.tasksAssign(as as string | null, id as string, to as string | null),
     poll: (as, query) => {
       const given = query as Readonly<Record<string, unknown>> | undefined
@@ -620,6 +621,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksBlock: (as, id, reason, given) => onHolder(id as string, 'tasksBlock', [as, id, reason, given]),
     tasksUnblock: (as, id) => onHolder(id as string, 'tasksUnblock', [as, id]),
     tasksCancel: (as, id, reason) => onHolder(id as string, 'tasksCancel', [as, id, reason]),
+    tasksReopen: (as, id, reason) => onHolder(id as string, 'tasksReopen', [as, id, reason]),
     tasksAssign: (as, id, to) => onHolder(id as string, 'tasksAssign', [as, id, to]),
     poll: pollMerged,
     inboxItems: inboxMerged,
