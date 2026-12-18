@@ -747,7 +747,7 @@ export type SessionRouting = {
   resolvedSession(id: SessionId): SessionId
   actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
-  changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number } }
+  changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number; readonly maxHandleMs: number; readonly maxQueueMs: number; readonly maxBuildMs: number } }
   callWork(): readonly { readonly key: string; readonly count: number }[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
@@ -878,7 +878,7 @@ export function routeSessions({
   const latestStatus = new Map<string, { readonly count: number; readonly status: SessionStatusData }>()
   const replaying = new WeakMap<object, Promise<unknown>>()
   const building = { calls: 0, ms: 0 }
-  const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0 }
+  const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0 }
   const statusHeardAt = new Map<string, number>()
   const emitChange = (change: SequencedChange) => {
     const count = Sequence.countOf(change.sequence)
@@ -926,6 +926,7 @@ export function routeSessions({
     const stamp = (stamped += 1)
     const heardAt = part === 'status' ? (statusHeardAt.get(session) ?? now()) : 0
     if (part === 'status') statusHeardAt.delete(session)
+    const changedAt = now()
     const counted = (emit: () => Promise<void> | void) => async () => {
       const startedAt = now()
       await emit()
@@ -935,6 +936,9 @@ export function routeSessions({
       statusWork.waitMs += waitMs
       statusWork.maxWaitMs = Math.max(statusWork.maxWaitMs, waitMs)
       statusWork.buildMs += now() - startedAt
+      statusWork.maxHandleMs = Math.max(statusWork.maxHandleMs, changedAt - heardAt)
+      statusWork.maxQueueMs = Math.max(statusWork.maxQueueMs, startedAt - changedAt)
+      statusWork.maxBuildMs = Math.max(statusWork.maxBuildMs, now() - startedAt)
     }
     const lane = part === 'status' ? emittingStatus : emitting
     if (isWanted(change))
@@ -2570,7 +2574,7 @@ export function routeSessions({
       const work = { ...building, status: { ...statusWork } }
       building.calls = 0
       building.ms = 0
-      Object.assign(statusWork, { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0 })
+      Object.assign(statusWork, { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0 })
       return work
     },
     close: () => {

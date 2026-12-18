@@ -192,9 +192,17 @@ export async function serve(): Promise<number> {
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   const index = openIndex()
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
+  const loop = { lateMs: 0, at: performance.now() }
+  const loopTick = setInterval(() => {
+    const at = performance.now()
+    loop.lateMs = Math.max(loop.lateMs, at - loop.at - loopTickMs)
+    loop.at = at
+  }, loopTickMs)
   const workLog = setInterval(() => {
+    process.stderr.write(workLine(new Date(), `event loop in the last ${workLogMs / 1000} s: ticks came up to ${Math.round(loop.lateMs)} ms late`))
+    loop.lateMs = 0
     const built = sessions.changeWork()
-    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', calls: built.calls, ms: built.ms, runMs: built.ms }]), ...(built.status.calls === 0 ? [] : [{ method: `statusChange (longest wait ${Math.round(built.status.maxWaitMs)} ms)`, calls: built.status.calls, ms: built.status.waitMs, runMs: built.status.buildMs }])]
+    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', calls: built.calls, ms: built.ms, runMs: built.ms }]), ...(built.status.calls === 0 ? [] : [{ method: `statusChange (longest wait ${Math.round(built.status.maxWaitMs)} ms, longest in the handler ${Math.round(built.status.maxHandleMs)} ms, in the queue ${Math.round(built.status.maxQueueMs)} ms, building ${Math.round(built.status.maxBuildMs)} ms)`, calls: built.status.calls, ms: built.status.waitMs, runMs: built.status.buildMs }])]
     if (work.length > 0) process.stderr.write(workLine(new Date(), `index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms, runMs }) => `${method} ${calls}× ${Math.round(ms)} ms, ${Math.round(runMs)} ms running`).join(', ')}`))
     const files = sessions.filesWork()
     if (files.looks > 0) process.stderr.write(workLine(new Date(), `files watch in the last ${workLogMs / 1000} s: ${files.looks} looks, ${files.lists} of them listed every root, ${files.files} files each look`))
@@ -289,6 +297,7 @@ export async function serve(): Promise<number> {
     stopParentCheck()
     clearTimeout(profile.timer)
     clearInterval(workLog)
+    clearInterval(loopTick)
     sessions.interfaces.closed(own)
     if (served.isApiOn) await stopServing('cmod', apiProgram).catch((error: unknown) => report('kept its API on your tailnet', error))
     sessions.close()
@@ -334,6 +343,8 @@ function passConnections(to: string) {
 }
 
 const workLogMs = 60_000
+
+const loopTickMs = 100
 
 const harnessWaitMs = 15_000
 

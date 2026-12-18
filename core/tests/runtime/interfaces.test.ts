@@ -4669,7 +4669,7 @@ test("cmod serve counts the status Changes it emitted, with the time each waited
   await caller.client.close()
   computer.serve.close()
 
-  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0 })
+  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0 })
 })
 
 test("a status Change reaches a listener while the session's earlier title Change still builds its payload", async () => {
