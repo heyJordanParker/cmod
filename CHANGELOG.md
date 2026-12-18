@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A reply by the party a task is blocked on lifts the block in the same write, so a thread blocked with `--kind jordan` leaves Jordan's Needs you list once he answers it.
 - A Board read no longer calls another device's cmod serve by name over the relay when that serve lists no program, so the read waits on no device.
 - `cmod serve` sends a device the Changes queued behind a send in flight as one `$/batch` message, the newest row of each session, so 30 sessions cost one relay message and not 30.
 - A prompt to a running session costs one round trip into its Claude Code process, not two: the beforeMail ask carries the send.

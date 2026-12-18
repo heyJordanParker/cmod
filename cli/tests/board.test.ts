@@ -1032,7 +1032,7 @@ test('a query channel answers its rules: a task.blocked=jordan rule matches a th
   expect((await board.channels(null)).channels.find((each) => each.path === 'inbox')).toMatchObject({ rules: inboxRule })
 })
 
-test.failing('a reply by the person a task is blocked on leaves it ready and out of the task.blocked=jordan list, and a reply by a session leaves it blocked', async () => {
+test('a reply by the person a task is blocked on leaves it ready and out of the task.blocked=jordan list, and a reply by a session leaves it blocked', async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })

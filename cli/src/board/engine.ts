@@ -381,6 +381,11 @@ export function createLocalBoard(options: BoardOptions) {
 
   const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, by: acting.by } }])
 
+  const unblocked = (place: Held, task: Message & { task: Task }, acting: Acting) => {
+    const satisfied = task.task.needs.length > 0 && task.task.needs.every((need) => place.log.messages.get(need)?.task?.state === 'completed')
+    return write(place, [{ type: 'task.unblocked', payload: { id: task.id, thread: task.id, by: acting.by } }, ...(satisfied ? [{ type: 'task.ready', payload: { id: task.id, thread: task.id, for: task.task.for } } as Written] : [])])
+  }
+
   const replayChannels = (log: Log) => {
     for (const entry of heldOf(device).log.entries) if (isChannelEntry(entry)) foldChannel(log, entry, Date.parse(entry.at))
   }
@@ -544,7 +549,13 @@ export function createLocalBoard(options: BoardOptions) {
     },
 
     async reply(as: string | null, id: string, input: unknown): Promise<BoardMessage> {
-      return view(await send(actorOf(as), { re: id }, postInputOf(input, true)))
+      const acting = actorOf(as)
+      const replied = await send(acting, { re: id }, postInputOf(input, true))
+      const place = heldFor(id)
+      const root = rootOf(place.log, id) as Message
+      const kind = root.task?.state === 'blocked' ? root.task.blocked?.kind : undefined
+      if (root.task !== undefined && kind !== undefined && kind !== null && kind !== 'edited' && (kind === 'jordan' ? acting.by.profile === null : acting.by.profile === kind)) await unblocked(place, root as Message & { task: Task }, acting)
+      return view(replied)
     },
 
     async edit(as: string | null, id: string, text: string, options?: { readonly revision?: number }) {
@@ -879,8 +890,7 @@ export function createLocalBoard(options: BoardOptions) {
       const task = ownTask(place.log, id)
       if (finished(task.task.state)) return refuse('task_finished', 409, `#${id} is ${task.task.state}`)
       if (task.task.state !== 'blocked') return view(task)
-      const satisfied = task.task.needs.length > 0 && task.task.needs.every((need) => place.log.messages.get(need)?.task?.state === 'completed')
-      await write(place, [{ type: 'task.unblocked', payload: { id, thread: id, by: acting.by } }, ...(satisfied ? [{ type: 'task.ready', payload: { id, thread: id, for: task.task.for } } as Written] : [])])
+      await unblocked(place, task, acting)
       return view(task)
     },
 

@@ -97,7 +97,7 @@ A task is a thread someone's agents are to do, and the Board keeps who holds it,
 | `board.tasks.complete(claim, result?)` | Ends the task as done. |
 | `board.tasks.fail(claim, reason)` | Ends the task as failed. |
 | `board.tasks.block(target, reason, options?)` | Holds the task for a person. `target` is a task id, or the claim. |
-| `board.tasks.unblock(id)` | Lifts the hold. |
+| `board.tasks.unblock(id)` | Lifts the hold. A reply by the party the task is blocked on, the person for `kind: 'jordan'`, lifts it too. |
 | `board.tasks.cancel(id, reason)` | Cancels a task that has not completed. |
 | `board.tasks.assign(id, actor)` | Assigns the task to one actor, or to anyone with `null`. |
 
