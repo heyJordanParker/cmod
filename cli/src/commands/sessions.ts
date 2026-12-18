@@ -29,6 +29,7 @@ import { removeDevelopment } from '../program.js'
 import { currentSession } from '../harness/claude-code.js'
 import { runningOf, type Running } from '../running.js'
 import { attach } from '../attach.js'
+import { runPane } from '../supervise.js'
 import { whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
 import { withScript, withServe, type Script } from '../script.js'
@@ -59,6 +60,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
+       cmod sessions run <session> -- <program> [<argument>...]
        cmod sessions current [--json]
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
@@ -371,6 +373,14 @@ const options = {
   timeout: { type: 'string' },
 } as const
 
+async function runPaneOf(rest: readonly string[], passed: readonly string[] | undefined, project: string): Promise<number> {
+  const [session, ...extra] = rest
+  if (session === undefined || extra.length > 0 || passed === undefined || passed.length === 0) throw new Error('cmod sessions run <session> -- <program> [<argument>...] runs the program as a pane, which keeps its screen when the program exits and runs the session again on a keystroke.')
+  const id = SessionId.parse(session)
+  await runPane(session, { argv: passed, cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined))
+  return 0
+}
+
 export async function run(given: string[]): Promise<number> {
   const dash = given.indexOf('--')
   const argv = dash === -1 ? given : given.slice(0, dash)
@@ -379,13 +389,14 @@ export async function run(given: string[]): Promise<number> {
   const { values: parsed, positionals } = parseArgs({ args: known, allowPositionals: true, options })
   const [first = ''] = positionals
   const [command = '', ...rest] = first === 'sessions' ? ['list', ...positionals.slice(1)] : parts.includes(first) ? ['read', ...positionals] : positionals
-  if (passed !== undefined && command !== 'start') throw new Error(`cmod sessions ${command} takes no arguments after --, which only start passes to the harness's program.`)
+  if (passed !== undefined && command !== 'start' && command !== 'run') throw new Error(`cmod sessions ${command} takes no arguments after --, which only start passes to the harness's program.`)
   if (command !== 'start' && parsed.subagent !== undefined && parsed.task !== undefined) throw new Error('cmod sessions takes --subagent or --task, not both: --task is the old name of --subagent.')
   const values = command === 'start' || parsed.subagent === undefined ? parsed : { ...parsed, task: parsed.subagent }
   const project = values.project ?? process.cwd()
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
   if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
+  if (command === 'run') return runPaneOf(rest, passed, project)
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
   if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print, passed))
