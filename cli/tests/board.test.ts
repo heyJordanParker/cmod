@@ -307,6 +307,14 @@ test("a post in a thread whose task finished wakes no one, the session its wake 
   expect(wakes).toEqual([])
 })
 
+test.failing("a Board wake names no sender, so its delivery waits on no session of the poster", async () => {
+  const { board, wakes } = await boardOn()
+  const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
+  await board.reply(lead, root.id, 'thanks')
+
+  expect(wakes.map((wake) => wake.from ?? null)).toEqual([null, null])
+})
+
 test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {
   const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
   const { board, wakes } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
