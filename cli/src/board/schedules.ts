@@ -365,7 +365,8 @@ export function createScheduler(options: SchedulerOptions) {
       if (Object.keys(labels).some((key) => key.startsWith('board.'))) return refuse('reserved_label', 400, 'labels under board. are the board\'s own')
       const root = re === null ? null : (board.logFor(re)?.messages.get(re) ?? refuse('message_not_found', 404, `message not found: #${re}`))
       const thread = root === null ? null : (root.re ?? root.id)
-      const holder: Holder = thread !== null ? (board.homeOf(thread) ?? holderOf(thread)) : labels['wake'] !== undefined ? { kind: 'session', session: labels['wake'] } : { kind: 'device', device: board.deviceKey }
+      const woken = root?.labels['wake']
+      const holder: Holder = woken !== undefined ? { kind: 'session', session: woken } : thread !== null ? (board.homeOf(thread) ?? holderOf(thread)) : labels['wake'] !== undefined ? { kind: 'session', session: labels['wake'] } : { kind: 'device', device: board.deviceKey }
       if (holder.kind === 'provider') return refuse('invalid_request', 400, `${holderKey(holder)} schedules its own sends`)
       if (run !== null) {
         if (folder === null) return refuse('invalid_request', 400, 'run: a command runs in a folder: give `folder`')

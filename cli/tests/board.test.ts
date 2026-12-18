@@ -619,15 +619,17 @@ test("a session's threads and schedules that arrive in its folder are read once 
   const root = await before.board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
   await before.board.reply(lead, root.id, 'first pass done')
   await before.board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
-  const after = await boardOn({ clock, sessions: { holds: async () => held } })
+  const copy = await mkdtemp(join(tmpdir(), 'cmod-board-copy-'))
+  folders.push(copy)
+  await cp(before.store, copy, { recursive: true })
+  const after = await boardOn({ clock, store: copy, sessions: { holds: async () => held } })
 
-  await cp(join(before.store, 'sessions', lead), join(after.store, 'sessions', lead), { recursive: true })
   held = true
   await after.served.openSession(lead)
   await clock.advance(30 * 60_000)
 
   expect(await repliesOf(after.board, root.id)).toEqual(['first pass done', 'tick'])
-  expect(await readFile(join(before.store, 'sessions', lead, 'threads', `${root.id}.jsonl`), 'utf8')).not.toContain('tick')
+  expect(await readFile(join(before.store, 'board', 'work', `${root.id}.jsonl`), 'utf8')).not.toContain('tick')
 })
 
 test('a cron schedule names its next send, such as 9:00 on the next weekday', () => {
@@ -664,7 +666,7 @@ test("a reply on another device's thread carries a file this device stored, and 
   expect(Buffer.from((await devbox.board.download(worker, log.id)).data, 'base64').toString()).toBe('red on step 3')
 })
 
-test.failing('a thread labeled wake for a session is written in the device log that holds the session, and the session folder keeps no log of it', async () => {
+test('a thread labeled wake for a session is written in the device log that holds the session, and the session folder keeps no log of it', async () => {
   const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
 
   const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })

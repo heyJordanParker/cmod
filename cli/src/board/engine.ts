@@ -275,12 +275,10 @@ export function createLocalBoard(options: BoardOptions) {
     },
   })
 
-  const holderForPost = (labels: Labels): Holder => (labels['wake'] === undefined ? device : { kind: 'session', session: labels['wake'] })
-
   const send = async (acting: Acting, target: { readonly channel: string } | { readonly re: string }, input: PostInput, schedule?: { readonly id: string; readonly n: number }): Promise<Message> => {
     if ('channel' in target) {
       postable(target.channel)
-      const place = heldOf(holderForPost(input.labels))
+      const place = heldOf(device)
       const again = replayed(place.log, input, { channel: target.channel, re: null, replyTo: null }, acting.by)
       if (again !== undefined) return again
       const [entry] = await write(place, [posted(place, acting, { channel: target.channel, re: null, replyTo: null, input, ...(schedule === undefined ? {} : { schedule }) })])
@@ -479,7 +477,7 @@ export function createLocalBoard(options: BoardOptions) {
 
     holders: () => [...held.values()].map((place) => place.holder),
 
-    settle: (holder: Holder, text: string) => settled(heldOf(holder).log, text),
+    settle: (holder: Holder, text: string) => settled((held.get(holderKey(holder)) ?? heldOf(device)).log, text),
 
     cursor: headCursor,
 
@@ -506,8 +504,9 @@ export function createLocalBoard(options: BoardOptions) {
       const holder: Holder = { kind: 'session', session }
       if (held.has(holderKey(holder))) return
       const folder = folderOf(holder)
-      const place = heldOf(holder)
       const files = await listLineFiles(folder)
+      if (files.length === 0) return
+      const place = heldOf(holder)
       const lines = (await Promise.all(files.map((file) => readLines(join(folder, file))))).flat() as BoardEntry[]
       for (const entry of lines.sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
       replayChannels(place.log)
@@ -773,7 +772,7 @@ export function createLocalBoard(options: BoardOptions) {
         return { task: view(message), ...(made.claim === undefined ? {} : { claim: claimed(place, message.id, made.claim.epoch, token, made.claim.until) }) }
       }
       const post = postInputOf({ text: given['text'], labels: given['labels'], noSync: given['noSync'], id: given['id'], attachments: given['attachments'] }, false)
-      const place = heldOf(holderForPost(post.labels))
+      const place = heldOf(device)
       const channel = channelOf(target)
       postable(channel)
       const again = replayed(place.log, post, { channel, re: null, replyTo: null }, acting.by)

@@ -7,6 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - A new Board thread gets an id of its own, `th_` and 12 letters and digits, that names no device and no Claude Code session. Its replies read `<thread id>-<number>`. Threads made before keep their ids.
+- A Board thread posted with a `wake` label is written in the log of the device that holds the session, not in a log of the session, so it stays when the session moves. A schedule on such a thread still follows the session.
 
 ### Fixed
 
