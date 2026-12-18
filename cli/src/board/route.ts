@@ -15,7 +15,7 @@ import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
 import { wakesOf, type Wake } from './wake.js'
-import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
+import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 
 const waitMaxMs = 25_000
 
@@ -58,8 +58,7 @@ type Proof = { readonly epoch: number; readonly token: string }
 
 const olderBoardFiles = ['local.db', 'local.db-wal', 'local.db-shm']
 
-export { deviceWaitMs }
-export const deviceRestMs = 30_000
+export { deviceRestMs, deviceWaitMs }
 
 const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inboxItems', 'poll'])
 

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { deviceRestMs, deviceWaitMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -1672,6 +1673,28 @@ test("a sessions list of another device answers from this computer's copy of tha
 
   expect(listed.map((each) => each.id)).toEqual([SessionId.parse('there')])
   expect(tookMs).toBeLessThan(100)
+  await devices.close()
+})
+
+test.failing("a sessions list of a device that answers nothing waits deviceWaitMs once, then answers at once that it is unreached until it answers", async () => {
+  const devices = linkedDevices({ ...noSessions, sessions: () => [{ ...sessionNamed('there', true), device: devboxDevice }] })
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await app.client.request(providerActs.providers, { interface: sessionsInterface })
+  devices.silence(devboxDevice.id)
+
+  const first = devboxSessionsOf(app.client).then(() => 'answered', (error: unknown) => (error instanceof RpcError ? error.code : String(error)))
+  await devices.settled()
+  devices.mac.clock.pass(deviceWaitMs)
+  const firstCode = await first
+  const second = await Promise.race([devboxSessionsOf(app.client).then(() => 'answered', (error: unknown) => (error instanceof RpcError ? error.code : String(error))), new Promise((resolve) => void devices.settled().then(() => resolve('waiting')))])
+  devices.unsilence(devboxDevice.id)
+  devices.mac.clock.pass(deviceRestMs)
+  const third = await devboxSessionsOf(app.client)
+
+  expect(firstCode).toBe(rpcCodes.unreached)
+  expect(second).toBe(rpcCodes.unreached)
+  expect(third.map((each) => each.id)).toEqual([SessionId.parse('there')])
   await devices.close()
 })
 

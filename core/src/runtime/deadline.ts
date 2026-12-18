@@ -10,6 +10,7 @@ export const toolDeadline: Deadline = { ms: 30000, job: 'tool' }
 export const callDeadline: Deadline = { ms: 30_000 }
 
 export const deviceWaitMs = 10_000
+export const deviceRestMs = 30_000
 
 export type ListenOptions = { readonly timeoutMs?: number; readonly onFailure?: 'pass' | 'refuse' }
 
