@@ -20,7 +20,7 @@ import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type SessionRegistered, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -645,18 +645,6 @@ export function serveConversations({
     }
     return carriedParent(id, pid, processes)
   }
-  const branching = new Set<string>()
-  const branchAway = (id: string, olderProcess: number) => {
-    if (branching.has(id)) return
-    branching.add(id)
-    claude.clock.after(0, () =>
-      void (async () => {
-        await claude.command.run({ command: 'branch' })
-        const fork = await claude.session.id()
-        claude.ui.toast(`Session ${id} already runs in Claude Code process ${olderProcess}, so this process continues as its fork ${fork}.`)
-      })().catch((error: unknown) => report('branch', `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)),
-    )
-  }
   let lineage: { readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string } = {}
   const registerSession = async (client: RpcClient) => {
     if (session === '') return
@@ -665,8 +653,7 @@ export function serveConversations({
     const isHeadless = !(await claude.session.isInteractive())
     const { forkedFrom } = startedMetadata((await claude.settings.read())['env'], isHeadless)
     const forked = lineage.replaces === undefined && lineage.forkedFrom === undefined && forkedFrom !== undefined && forkedFrom !== id ? { forkedFrom } : {}
-    const registered = await client.request<SessionRegistered | null>(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
-    if (registered?.olderProcess !== undefined && session === id) branchAway(id, registered.olderProcess)
+    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     readRepository(await claude.session.cwd())
   }
 

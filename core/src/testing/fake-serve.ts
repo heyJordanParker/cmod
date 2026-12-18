@@ -225,7 +225,6 @@ export function memoryMail(): Mailbox {
 }
 
 const unfaked: Omit<SessionComputer, keyof Mailbox> = {
-  olderProcess: () => undefined,
   starter: async () => undefined,
   sessions: () => [],
   session: () => undefined,
@@ -330,7 +329,6 @@ export function fakeServe(
     after: (ms, run) => clock.after(ms, run),
     report,
     computer: {
-      olderProcess: (...args) => answer('olderProcess')(...args),
       starter: (...args) => answer('starter')(...args),
       sessions: (...args) => answer('sessions')(...args),
       session: async (session, registeredSession, told) => {

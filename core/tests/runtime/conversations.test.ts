@@ -255,35 +255,6 @@ test("a session asked to restart with a draft in its box types /restart into an 
   expect({ box: (await after.fake.claude.prompt.read()).text, prompted: after.fake.calls.filter((call) => call.call === 'prompt.submit') }).toEqual({ box: 'half typed draft about the parser', prompted: [] })
 })
 
-test('a Claude Code process that resumed a session another live process already runs moves itself to a fork with /branch and says so', async () => {
-  const serve = fakeServe(() => ({ olderProcess: (session, pid) => (session === 'test-session' && pid === 202 ? 101 : undefined) }), { device: async () => testDevice })
-  let id = 'test-session'
-  const plugin = await connected(serve, 'test-session', {
-    configure: (fake) => {
-      fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '202' })
-      fake.fakes.command.run = async ({ command }) => {
-        if (command === 'branch') id = 'forked-session'
-        return {}
-      }
-      Object.assign(fake.claude.session, { id: async () => id })
-    },
-  })
-  await settled(plugin)
-
-  expect(plugin.fake.calls.filter((call) => call.call === 'command.run' || call.call === 'ui.toast').map((call) => [call.call, call.args[0]])).toEqual([
-    ['command.run', { command: 'branch' }],
-    ['ui.toast', 'Session test-session already runs in Claude Code process 101, so this process continues as its fork forked-session.'],
-  ])
-})
-
-test('the older Claude Code process of a session never forks', async () => {
-  const serve = fakeServe(() => ({ olderProcess: (session, pid) => (session === 'test-session' && pid === 202 ? 101 : undefined) }), { device: async () => testDevice })
-  const plugin = await connected(serve, 'test-session', { configure: (fake) => void (fake.fakes.process.hookEnv = async () => ({ CLAUDE_PID: '101' })) })
-  await settled(plugin)
-
-  expect(plugin.fake.calls.filter((call) => call.call === 'command.run')).toEqual([])
-})
-
 test("a restart no terminal can type fails into the Log and leaves no carry-on, because Claude Code restarts a session only for a typed /restart", async () => {
   const kept = new Map<string, unknown>()
   const serve = fakeServe(() => ({}), { device: async () => testDevice })

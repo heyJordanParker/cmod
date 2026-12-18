@@ -104,7 +104,6 @@ export const continuationWindowMs = 300_000
 
 export const continuePrompt = 'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.'
 
-export type SessionRegistered = { readonly olderProcess?: number }
 
 const registerBefore12 = '$/hold'
 
@@ -633,7 +632,7 @@ import type { Mail } from '../session/session.js'
 
 class Undelivered extends Error {}
 
-class NotTaken extends Error {}
+export class NotTaken extends Error {}
 
 export const acceptMs = callDeadline.ms
 
@@ -666,7 +665,6 @@ export type SessionComputer = {
   repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
   keepRepository(session: SessionId, repositoryUrl: string, isUpdate: boolean, root?: string): Promise<void>
   forgetRepository(session: SessionId, told: string | undefined): Promise<void>
-  olderProcess(session: SessionId, pid: number): number | undefined
   starter(pid: number): Promise<SessionId | undefined>
   ended(session: SessionId, askedAt: number): Promise<Pick<SessionData, 'isRunning' | 'waitingFor'> & { readonly status?: ProcessStatus; readonly isMessageShown?: boolean }>
   agentOf(session: SessionId, forkedFrom?: SessionId): string
@@ -1264,8 +1262,6 @@ export function routeSessions({
       }),
     )
 
-  const restoring = new Map<SessionId, Promise<SessionProcess>>()
-
   const continuationOf = async (row: KeptSession | undefined, isAsked: boolean): Promise<string | undefined> => {
     if (row === undefined || !row.isTurnOpen || (isAsked && row.pausedWith === undefined)) return undefined
     const isRecent = row.continuedAt !== undefined && now() - Date.parse(row.continuedAt) <= continuationWindowMs
@@ -1274,26 +1270,18 @@ export function routeSessions({
     return continuePrompt
   }
 
-  const restoreSession = (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
-    const pending = restoring.get(session)
-    if (pending !== undefined) return pending
-    const run = (async () => {
-      const row = (await computer.keptSessions(session))[0]
-      const prompt = await continuationOf(row, isAsked)
-      if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
-      const opened = await computer.open(session, context, registeredSession, prompt)
-      changed({ session, part: 'running' })
-      return opened
-    })()
-    restoring.set(session, run)
-    const done = () => restoring.get(session) === run && restoring.delete(session)
-    run.then(done, done)
-    return run
+  const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
+    const row = (await computer.keptSessions(session))[0]
+    const prompt = await continuationOf(row, isAsked)
+    if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
+    const opened = await computer.open(session, context, registeredSession, prompt)
+    changed({ session, part: 'running' })
+    return opened
   }
 
   const lost = async (session: SessionId) => {
     const row = (await computer.keptSessions(session))[0]
-    if (row === undefined || row.end !== undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined || restoring.has(session)) return
+    if (row === undefined || row.end !== undefined || row.pausedWith !== undefined || registrationOf(session) !== undefined) return
     if ((await computer.session(session, registeredSession, toldAt()))?.isRunning === true || (await runnerElsewhere(session)) !== undefined) return
     await computer.endSession(session, endOf('lost'))
     changed({ session, part: 'running' })
@@ -1327,13 +1315,11 @@ export function routeSessions({
 
   const keptRows = async (session?: SessionId): Promise<ReadonlyMap<SessionId, KeptSession>> => new Map((await computer.keptSessions(session)).map((row) => [row.session, row]))
 
-  const waking = new Set<SessionId>()
-
-  const restoreOf = (data: SessionData, rows: ReadonlyMap<SessionId, KeptSession>): SessionData => {
+  const restoreOf = (data: SessionData, rows: ReadonlyMap<SessionId, KeptSession>, queued: ReadonlySet<SessionId>): SessionData => {
     const row = rows.get(data.id)
     if (data.isRunning || registrationOf(data.id) !== undefined) return data
     const ended = row?.end === undefined ? data : { ...data, end: row.end }
-    if (waking.has(data.id)) return { ...ended, restore: { continuesTurn: false } }
+    if (queued.has(data.id) && !data.isHeadless) return { ...ended, restore: { continuesTurn: false } }
     if (row === undefined) return data
     if (row.end !== undefined && row.end.reason !== 'shutdown' && row.pausedWith === undefined) return ended
     return { ...ended, restore: { continuesTurn: row.isTurnOpen, ...(row.pausedWith === undefined ? {} : { pausedWith: row.pausedWith }) } }
@@ -1372,7 +1358,8 @@ export function routeSessions({
   }
   const viewOf = async (data: SessionData): Promise<SessionData> => {
     const [own, parents, rows] = await Promise.all([device(), waitingParents(data.id), keptRows(data.id)])
-    return withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id), parents), rows))
+    const queued = new Set(await computer.queuedSessions())
+    return withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id), parents), rows, queued))
   }
 
   const acknowledge = async (child: SessionId, reader: string) => {
@@ -1466,7 +1453,6 @@ export function routeSessions({
   const bounce = async (mail: Mail, failure: string) => {
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
-    waking.delete(mail.session)
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
     changed({ session: mail.session, part: 'mail' })
     const returnPath = mail.sender ?? mail.from
@@ -1636,7 +1622,7 @@ export function routeSessions({
     if (current?.claim === undefined) return
     const claim = current.claim
     const row = (await computer.keptSessions(session))[0]
-    if (row?.end === undefined || row.end.reason === 'shutdown' || registrationOf(session) !== undefined || restoring.has(session)) return
+    if (row?.end === undefined || row.end.reason === 'shutdown' || registrationOf(session) !== undefined) return
     const data = await computer.session(session, registeredSession, toldAt())
     if (data?.isRunning === true) return
     const end = row.end
@@ -1712,8 +1698,7 @@ export function routeSessions({
   const unansweredLookups = new Set<string>()
 
   const unheldRoute = async (session: SessionId): Promise<Unheld> => {
-    if (restoring.has(session)) return { to: 'wait' }
-    const found =await computer.session(session, registeredSession, toldAt())
+    const found = await computer.session(session, registeredSession, toldAt())
     if (found?.isRunning === true) return { to: 'wait' }
     try {
       const runner = await runnerElsewhere(session)
@@ -1904,10 +1889,7 @@ export function routeSessions({
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
         try {
-          if (route.to === 'wake') {
-            await computer.unheld(session, 'send', sent, context, registeredSession)
-            waking.delete(session)
-          }
+          if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
@@ -1993,11 +1975,10 @@ export function routeSessions({
     const isConnected = registrationOf(session) !== undefined
     const found = isConnected ? undefined : await computer.session(session, registeredSession, toldAt())
     if (!isConnected && found === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-    if (found?.isRunning === false && !found.isHeadless) waking.add(session)
-    if (sent.type === Prompt) await startRound(session)
     const caller = typeof context['caller'] === 'string' ? { caller: context['caller'] } : {}
     const stored = { session, ...sent, ...caller, sentAt: new Date(now()).toISOString() }
     const id = await computer.queue(stored)
+    if (sent.type === Prompt) await startRound(session)
     heardMail({ ...stored, to: session, id, via: [] })
     changed({ session, part: 'mail' })
     void deliver(session).catch(report)
@@ -2078,9 +2059,9 @@ export function routeSessions({
   const listSessions = async (scope: Readonly<Record<string, unknown>> = {}) => {
     const listed = await computer.sessions(scope, registeredSession, toldAt())
     const parents = await waitingParents()
-    const rows = await keptRows()
+    const [rows, queued] = await Promise.all([keptRows(), computer.queuedSessions().then((sessions) => new Set(sessions))])
     const own = (await device()).id
-    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows)))
+    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows, queued)))
     return agentRows(held.size === 0 ? (views as SessionData[]) : await Promise.all(views))
   }
 
@@ -2304,14 +2285,11 @@ export function routeSessions({
       }
       if (method === sessionActs.register || method === registerBefore12) {
         const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
-        const olderProcess = pid === undefined ? undefined : computer.olderProcess(session, pid)
-        if (olderProcess !== undefined) return { result: { olderProcess } satisfies SessionRegistered }
         if (replaces !== undefined && replaces !== session) computer.joinAgent(session, replaces)
         else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
         registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
-        waking.delete(session)
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
         relisted(session)

@@ -14,9 +14,7 @@ import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
-import { runningOf } from './running.js'
 import { capture, inLoginShell, sessionEnvironment } from './process.js'
-import { takeLock } from './store.js'
 
 export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
@@ -52,10 +50,6 @@ export async function runningOn(harness: Harness): Promise<readonly HarnessRunni
     if (isNotHeld(error)) return []
     throw error
   }
-}
-
-export function pidThrough(harnesses: () => Promise<readonly Harness[]>): PidOf {
-  return async (session) => runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()).find((each) => each.session === session)?.pid
 }
 
 export type SessionStart = {
@@ -97,35 +91,7 @@ export function harnessThrough(call: (method: string, args: readonly unknown[], 
   }
 }
 
-export type OwnedClaim = { readonly openedAt: string; readonly pid?: number; readonly startedAt?: string; readonly terminal?: string }
-
-export type Processes = Readonly<Record<string, OwnedClaim>>
-
-export const processesPath = (): string => join(storeFolder(process.env), 'processes.json')
-
-export async function readProcesses(): Promise<Processes> {
-  const saved = await readJson(processesPath())
-  if (!isObject(saved)) return {}
-  return Object.fromEntries(Object.entries(saved).flatMap(([session, claim]) => (isObject(claim) && typeof claim['openedAt'] === 'string' ? [[session, claim as OwnedClaim]] : [])))
-}
-
-export async function changeProcesses(change: (processes: Record<string, OwnedClaim>) => void): Promise<void> {
-  const lock = await takeLock(`${processesPath()}.lock`)
-  try {
-    const processes = { ...(await readProcesses()) }
-    const before = JSON.stringify(processes)
-    change(processes)
-    if (JSON.stringify(processes) !== before) await writeAtomically(processesPath(), `${JSON.stringify(processes, null, 2)}\n`)
-  } finally {
-    await lock[Symbol.asyncDispose]()
-  }
-}
-
-export async function claimProcess(session: SessionId, terminal: string | undefined): Promise<void> {
-  await changeProcesses((processes) => void (processes[session] = { openedAt: new Date().toISOString(), ...(terminal === undefined ? {} : { terminal }) }))
-}
-
-export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf): Promise<TaskData> {
+export async function startSession(harnesses: () => Promise<readonly Harness[]>, start: SessionStart, pidOf: PidOf): Promise<{ readonly started: TaskData; readonly terminal?: string }> {
   const harness = await harnessNamed(harnesses, start.harness)
   const harnessId = HarnessId.parse(start.harness)
   const fields = start.fields ?? {}
@@ -154,8 +120,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   }
   const ran = await run(start.harness, await harness.launch(intent), intent, parentTerminal)
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
-  await claimProcess(id, ran.terminal)
-  return { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
+  return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
 
 export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[] }, pidOf: PidOf): Promise<string | undefined> {
@@ -170,7 +135,6 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
   const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
-  await claimProcess(session, ran.terminal)
   return ran.terminal
 }
 

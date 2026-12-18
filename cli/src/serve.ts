@@ -9,7 +9,7 @@ import { serveFiles } from '@cmodjs/core/src/runtime/files.js'
 import { changesByRoot, filesUnder, tooManyFiles, watchedRoots, type FilesChange } from '@cmodjs/core/src/runtime/watched-files.js'
 import { agentIdOfName, DeviceId, HarnessId, MailId, MessageId, mintAgentId, NativeId, noDevice, ProcessId, SessionId, sessionOfNative, SubagentId } from '@cmodjs/core/src/ids.js'
 import { measureDevice, MissingMachineId } from '@cmodjs/core/src/runtime/device.js'
-import { boardInterface, filesInterface, harnessInterface, listeningOf, lossGraceMs, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
+import { boardInterface, filesInterface, harnessInterface, listeningOf, NotTaken, routeSessions, sessionEnd, sessionsInterface, storeInterface, type KeptSession, type ProviderIdentity, type SettledTurn, type RegisteredSessionOf, type Mail, type SessionComputer, type SessionContext, type SessionRouting, type StoreChange, settledTasks, type KeptTask, type MovedTask, type TaskState, type ToldAt, type VisitedAt } from '@cmodjs/core/src/runtime/interfaces.js'
 import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
 import { isConnectionGone, RpcError, rpcCodes, rpcPath, type RpcConnection, type RpcRoutes } from '@cmodjs/core/src/runtime/rpc.js'
 import { metadataOf, type SessionData, type TaskData } from '@cmodjs/core/src/session/conversation.js'
@@ -25,7 +25,7 @@ import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, killTerminal, parentTerminalPids, pidOfTerminal, screenOfTerminal, stopTerminal, terminalsOfPids } from './herdr.js'
-import { changeProcesses, harnessNamed, harnessOfExport, harnessThrough, readProcesses, resumeSession, startSession, type Harness, type OwnedClaim, type Processes } from './launch.js'
+import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
@@ -129,8 +129,10 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     await index.indexSessions([session])
     const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
     const owner = mail.parentOf(session)
-    await resumeSession(localHarnesses, { harness: found?.harness ?? claudeCodeHarness, session, cwd: found?.cwd || project || process.cwd(), checkouts: await checkoutsOf(found), prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...(owner === undefined ? {} : { owner }) }, pidSettled)
-    await refreshRunning()
+    const harness = found?.harness ?? claudeCodeHarness
+    const cwd = found?.cwd || project || process.cwd()
+    const checkouts = await checkoutsOf(found)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found)), ...(owner === undefined ? {} : { owner }) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -178,7 +180,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const pidSettled = async (session: string) => (await refreshRunning(), pidOf(session))
 
   let policy = defaultReleasePolicy
-  let owners: { readonly claims: Processes; readonly runners: ReadonlyMap<number, string>; readonly at: number; readonly running: string } = { claims: {}, runners: new Map(), at: 0, running: '' }
+  let owners: { readonly runners: ReadonlyMap<number, string>; readonly at: number; readonly running: string } = { runners: new Map(), at: 0, running: '' }
   const ownersMemoMs = 2_000
   const terminalAsked = new Map<number, number>()
   const unseenTerminalMs = 30_000
@@ -196,15 +198,40 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const readOwners = async (isForced = false) => {
     const pids = running.map((each) => each.pid).toSorted((first, second) => first - second)
     if (!isForced && Date.now() - owners.at < ownersMemoMs && owners.running === pids.join()) return
-    const claims = await readProcesses()
-    owners = { claims, runners: await runnersOf(pids, isForced), at: Date.now(), running: pids.join() }
+    owners = { runners: await runnersOf(pids, isForced), at: Date.now(), running: pids.join() }
   }
 
-  const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && owners.claims[entry.session] !== undefined && boundClaim(owners.claims[entry.session] as OwnedClaim, entry) !== undefined
+  const servedAt = new Date().toISOString()
+  let launches: readonly Launch[] = []
+  const isLive = (launch: Launch, listed: readonly Running[]) => {
+    if (launch.pid === undefined) return launch.openedAt >= servedAt
+    if (launch.listedAt !== undefined) return listed.some((each) => each.pid === launch.pid && each.session === launch.session)
+    return isAlive(launch.pid) && !listed.some((each) => each.pid === launch.pid && each.session !== launch.session)
+  }
+  const liveLaunch = (session: SessionId) => {
+    const found = mail.launchOf(session)
+    return found !== undefined && isLive(found, running) ? found : undefined
+  }
+  const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid && each.session === entry.session)
+  const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
+
+  const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData): Promise<boolean> => {
+    if (!mail.claimLaunch(session, place, (found) => isLive(found, running), started)) return false
+    try {
+      const terminal = await start()
+      const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('launched a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
+      mail.launched(session, { ...(pid === undefined ? {} : { pid }), ...(terminal === undefined ? {} : { terminal }) })
+    } catch (error) {
+      mail.endLaunch(session)
+      throw error
+    }
+    await refreshRunning()
+    return true
+  }
 
   const withProcess = <Data extends Pick<SessionData, 'process'>>(data: Data, entry: Running | undefined): Data => {
     if (data.process === undefined || entry === undefined) return data
-    const terminal = owners.runners.get(entry.pid)
+    const terminal = launchOf(entry)?.terminal ?? owners.runners.get(entry.pid)
     return { ...data, process: { ...data.process, id: ProcessId.of(data.process.pid, data.process.startedAt), runner: terminal === undefined ? { kind: 'detached' } : { kind: 'terminal', terminal }, isOwned: ownedBy(entry) } }
   }
 
@@ -237,30 +264,30 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
     tasks.map((task) => (died === undefined || task.closedAt !== undefined || task.isBackground === true || task.openedAt > died ? task : { ...task, closedAt: died, status: 'killed' }))
 
-  const launched = new Map<SessionId, SessionData>()
-  const starting = new Map<SessionId, { readonly process: SessionProcess; readonly record: Running }>()
-
   const startOn = async (here: { readonly name: string }, task: SessionStart, cwd: string | undefined, parent?: SessionId, id?: SessionId) => {
     if (cwd === undefined || !isAbsolute(cwd)) throw new Error(`A session with no parent starts in the folder its task names, so give the task a cwd on ${here.name} as a whole path.`)
     if (!existsSync(cwd)) throw new Error(`${here.name} has no folder ${cwd}, so the task did not start. Give the task a cwd on ${here.name}.`)
     const fields = { ...task.options, ...Object.fromEntries(Object.entries(task as Readonly<Record<string, unknown>>).flatMap(([key, value]) => (startKeys.has(key) || value === undefined || typeof value === 'object' ? [] : [[key, String(value)]]))) }
-    const started = await startSession(localHarnesses, { harness: task.harness ?? claudeCodeHarness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, ...(id === undefined ? {} : { id }), ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
-    launched.set(SessionId.parse(started.id), { id: SessionId.parse(started.id), title: started.title, project: cwd, cwd, model: started.model ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(task.harness ?? claudeCodeHarness), startedAt: started.openedAt, lastAt: started.openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(started.agentType === undefined ? {} : { agentType: started.agentType }), ...(task.forkedFrom === undefined && task.fork === undefined ? {} : { forkedFrom: SessionId.parse(task.forkedFrom ?? task.fork?.source) }) })
-    await refreshRunning()
+    const harness = task.harness ?? claudeCodeHarness
+    const session = id ?? sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(randomUUID()) })
+    const openedAt = new Date().toISOString()
+    const forkedFrom = task.forkedFrom ?? task.fork?.source
+    const data: SessionData = { id: session, title: task.title ?? '', project: cwd, cwd, model: fields['model'] ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(harness), startedAt: openedAt, lastAt: openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) }
+    let started: TaskData = { id: session, title: task.title ?? '', openedBy: '', openedAt, isBackground: true }
+    await launch(session, { harness, cwd }, async () => {
+      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
+      started = ran.started
+      return ran.terminal
+    }, data)
+    if (started.id !== session) mail.moveLaunch(session, SessionId.parse(started.id))
     return started
-  }
-
-  const launchedSession = (session: SessionId): SessionData | undefined => {
-    const found = launched.get(session)
-    if (found !== undefined && Date.now() - Date.parse(found.startedAt) < lossGraceMs) return found
-    launched.delete(session)
-    return undefined
   }
 
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
     await mail.computer.endSession(session, end)
     await refreshRunning()
     const copies = runningOfSession(session)
+    if (copies.length === 0) mail.endLaunch(session)
     const terminals = end.message === undefined ? [] : await Promise.all(copies.filter((each) => !each.isHosted).map((each) => terminalOf(each.pid)))
     const { isStopped } = await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).stop(NativeId.parse(session))
     let signal: NodeJS.Signals | undefined
@@ -460,9 +487,10 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
         const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
-        const launch = record === undefined ? launchedSession(session) : (launched.delete(session), undefined)
+        const launch = record === undefined ? liveLaunch(session) : undefined
         const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
-        const found = launch === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...launch, ...indexed, isRunning: true, metadata: { ...indexed?.metadata, ...launch.metadata }, ...(launch.forkedFrom === undefined ? {} : { forkedFrom: launch.forkedFrom }) }
+        const base = launch?.started ?? indexed
+        const found = launch === undefined || base === undefined ? (indexed ?? (record === undefined ? undefined : recordedSession(record)) ?? (held === undefined ? undefined : { id: session, title: '', project: held.project, cwd: held.cwd, model: '', ...metadataOf({}), startedAt: '', lastAt: '', isRunning: true })) : { ...base, ...indexed, id: session, isRunning: true, metadata: { ...indexed?.metadata, ...launch.started?.metadata }, ...(launch.started?.forkedFrom === undefined ? {} : { forkedFrom: launch.started.forkedFrom }) }
         if (found === undefined) return undefined
         return sessionsData([found], here, visits, records, told)[0]
       },
@@ -553,8 +581,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       open: async (session, context, registeredSession, prompt) => {
         if (rolls.has(session)) await releasePending()
         await Promise.allSettled([stopping.get(session)])
-        const opening = starting.get(session)?.process
-        if (opening !== undefined && !listedByHarness.has(session) && isAlive(opening.pid)) return opening
         touch(session)
         const project = projectOf(session, context, registeredSession)
         if (!runs(session)) {
@@ -563,33 +589,26 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
           if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
           const owner = mail.parentOf(session)
           const cwd = found.cwd || project || process.cwd()
-          const terminal = await resumeSession(localHarnesses, {
-            harness: found.harness,
-            session,
-            cwd,
-            checkouts: await checkoutsOf(found),
-            ...resumedOn(found),
-            ...(owner === undefined ? {} : { owner }),
-            ...(prompt === undefined ? {} : { prompt }),
-          }, pidSettled)
-          const pid = terminal === undefined ? undefined : await pidOfTerminal(terminal).catch((error: unknown) => (report('opened a session but read no process of its herdr-core terminal, so it waits for Claude Code to record one', error, 'warning'), undefined))
-          if (terminal !== undefined && pid !== undefined) {
-            const startedAt = new Date().toISOString()
-            const process: SessionProcess = { id: ProcessId.of(pid, startedAt), pid, startedAt, status: 'starting', jobs: [], hasBackgroundWork: false, runner: { kind: 'terminal', terminal }, isOwned: true }
-            starting.set(session, { process, record: { session, native: { harness: found.harness, id: NativeId.parse(session) }, pid, startedAt, status: 'starting', hasBackgroundWork: false, cwd, isHosted: false } })
-            void refreshRunning()
-            return process
-          }
-          await refreshRunning()
-          await recorded(session)
+          const checkouts = await checkoutsOf(found)
+          await launch(session, { harness: found.harness, cwd }, () =>
+            resumeSession(localHarnesses, {
+              harness: found.harness,
+              session,
+              cwd,
+              checkouts,
+              ...resumedOn(found),
+              ...(owner === undefined ? {} : { owner }),
+              ...(prompt === undefined ? {} : { prompt }),
+            }, pidSettled),
+          )
+          if (!runs(session)) await recorded(session)
         }
-        void refreshRunning()
         const opened = await openedProcess(session)
         if (opened === undefined) throw new Error(`Session ${session} did not start.`)
         return opened
       },
       release: async (session, end) => {
-        if (!ownedBy(newestRunning(session))) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
+        if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
         pendingRelease.set(session, end)
         await releasePending()
       },
@@ -651,12 +670,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
           if (session !== undefined) return session
         }
         return undefined
-      },
-      olderProcess(session, pid) {
-        const records = runningOfSession(session)
-        const own = records.find((entry) => entry.pid === pid)
-        if (own === undefined) return undefined
-        return records.find((entry) => entry.pid !== pid && entry.startedAt < own.startedAt)?.pid
       },
       ended,
       async remove(session, context, registeredSession) {
@@ -761,15 +774,22 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   let isRefreshDue = false
   const isDue = () => isRefreshDue
   const readRunning = (next: readonly Running[]) => {
-    for (const [session, { process }] of starting) if (!isAlive(process.pid) || next.some((each) => each.pid === process.pid && each.session !== session)) starting.delete(session)
     listedByHarness = new Set(next.map((each) => each.session))
-    const opened = [...starting.values()].filter(({ record }) => !listedByHarness.has(record.session)).map(({ record }) => record)
-    running = [...next.map((each) => (starting.get(each.session)?.process.pid === each.pid ? { ...each, startedAt: starting.get(each.session)?.process.startedAt ?? each.startedAt } : each)), ...opened].toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
+    launches = mail.launches().map((each) => {
+      const listed = each.listedAt === undefined ? next.find((entry) => entry.session === each.session && (each.pid === undefined || entry.pid === each.pid)) : undefined
+      if (listed === undefined) return each
+      const listedAt = new Date().toISOString()
+      mail.launched(each.session, { pid: listed.pid, listedAt })
+      return { ...each, pid: listed.pid, listedAt }
+    })
+    const live = launches.filter((each) => isLive(each, next))
+    const opened = live.flatMap((each) => (each.pid === undefined || listedByHarness.has(each.session) || next.some((entry) => entry.pid === each.pid) ? [] : [{ session: each.session, native: { harness: HarnessId.parse(each.harness), id: NativeId.parse(each.session) }, pid: each.pid, startedAt: each.openedAt, status: 'starting' as const, hasBackgroundWork: false, cwd: each.cwd, isHosted: false }]))
+    running = [...next.map((each) => {
+      const own = live.find((launch) => launch.pid === each.pid && launch.session === each.session)
+      return own === undefined ? each : { ...each, startedAt: own.openedAt }
+    }), ...opened].toSorted((one, other) => Date.parse(one.startedAt) - Date.parse(other.startedAt))
     const read = new Map(running.map((each) => [each.session, summaryOf(each)]))
-    for (const session of read.keys()) {
-      launched.delete(session)
-      void board.openSession(session).catch(reportBoard)
-    }
+    for (const session of read.keys()) void board.openSession(session).catch(reportBoard)
     if (isBaseline) {
       known = read
       return
@@ -977,8 +997,8 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
       now: () => Date.now(),
-      claims: readProcesses,
-      changeClaims: changeProcesses,
+      launches: () => mail.launches(),
+      forget: (launch) => mail.endLaunch(launch.session, launch.openedAt),
       entries: () => running,
       isAlive,
       chosen: () => mail.chosenReleases(),
@@ -994,11 +1014,12 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
       stop: stopped,
-      abandon: async (session, terminal, end) => {
-        const screen = await screenOfTerminal(terminal).catch((error: unknown) => `its screen did not read: ${error instanceof Error ? error.message : String(error)}`)
-        await killTerminal(terminal)
+      abandon: async ({ session, terminal, openedAt }, end) => {
+        const screen = terminal === undefined ? 'no terminal' : await screenOfTerminal(terminal).catch((error: unknown) => `its screen did not read: ${error instanceof Error ? error.message : String(error)}`)
+        if (terminal !== undefined) await killTerminal(terminal)
         await mail.computer.endSession(session, end)
-        report(`stopped session ${session}, whose Claude Code never registered within ${claimGraceMs / 60_000} minutes`, new Error(`Its terminal ${terminal} showed:\n${screen.split('\n').filter((line) => line.trim() !== '').slice(-12).join('\n')}`), 'warning')
+        mail.endLaunch(session, openedAt)
+        report(`stopped session ${session}, whose Claude Code recorded no process within the idle time of its release policy`, new Error(`Its terminal ${terminal ?? 'none'} showed:\n${screen.split('\n').filter((line) => line.trim() !== '').slice(-12).join('\n')}`), 'warning')
       },
     }).then(
       (released) => {
@@ -1046,20 +1067,12 @@ const openWaitMs = 30_000
 
 const openPollMs = 100
 
-const claimGraceMs = 300_000
-
-const claimSlackMs = 60_000
-
-export function boundClaim(claim: OwnedClaim, entry: Pick<Running, 'pid' | 'startedAt'>): OwnedClaim | undefined {
-  const { startedAt } = entry
-  if (claim.pid !== undefined) return claim.pid === entry.pid && claim.startedAt === startedAt ? claim : undefined
-  return Date.parse(startedAt) >= Date.parse(claim.openedAt) - claimSlackMs ? { ...claim, pid: entry.pid, startedAt } : undefined
-}
+export type Launch = { readonly session: SessionId; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid?: number; readonly terminal?: string; readonly listedAt?: string; readonly started?: SessionData }
 
 export type ReleaseWatch = {
   now(): number
-  claims(): Promise<Processes>
-  changeClaims(change: (claims: Record<string, OwnedClaim>) => void): Promise<void>
+  launches(): readonly Launch[]
+  forget(launch: Launch): void
   entries(): readonly Running[]
   isAlive(pid: number): boolean
   chosen(): readonly SessionId[]
@@ -1068,7 +1081,7 @@ export type ReleaseWatch = {
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
-  abandon(session: SessionId, terminal: string, end: SessionEnd): Promise<unknown>
+  abandon(launch: Launch, end: SessionEnd): Promise<unknown>
 }
 
 export const unreachedGraceMs = 5 * 60_000
@@ -1093,27 +1106,20 @@ export function watchUnreached(graceMs: number): (now: number, running: readonly
 }
 
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
-  const claims = await watch.claims()
+  const launches = watch.launches()
   const entries = watch.entries()
-  const chosen = watch.chosen().filter((session) => claims[session] === undefined && entries.some((entry) => entry.session === session))
-  if (Object.keys(claims).length === 0 && chosen.length === 0) return []
+  const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid && launch.session === entry.session)
+  const chosen = watch.chosen().filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
+  if (launches.length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
   const now = watch.now()
-  const bound: Record<string, OwnedClaim> = {}
-  const gone: string[] = []
   const watched: { readonly session: SessionId; readonly openedAt: number }[] = chosen.map((session) => ({ session, openedAt: 0 }))
-  for (const [id, claim] of Object.entries(claims)) {
-    const entry = entries.find((each) => each.session === id)
-    const held = entry === undefined ? undefined : boundClaim(claim, entry)
-    if (held === undefined) {
-      const isKept = claim.pid === undefined ? now - Date.parse(claim.openedAt) < claimGraceMs : entry === undefined && watch.isAlive(claim.pid)
-      if (isKept) continue
-      if (claim.pid === undefined && claim.terminal !== undefined) await watch.abandon(SessionId.parse(id), claim.terminal, sessionEnd('lost', now))
-      gone.push(id)
-      continue
-    }
-    if (held !== claim) bound[id] = held
-    watched.push({ session: SessionId.parse(id), openedAt: Date.parse(held.openedAt) })
+  for (const launch of launches) {
+    const entry = entries.find((each) => launchOf(each) === launch)
+    if (entry !== undefined) watched.push({ session: entry.session, openedAt: Date.parse(launch.openedAt) })
+    else if (launch.pid !== undefined) {
+      if (!watch.isAlive(launch.pid)) watch.forget(launch)
+    } else if (policy.idleAfterMs !== 'never' && now - Date.parse(launch.openedAt) >= policy.idleAfterMs) await watch.abandon(launch, sessionEnd('lost', now))
   }
   const released: SessionId[] = []
   for (const { session, openedAt } of watched) {
@@ -1126,12 +1132,6 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     await watch.stop(session, sessionEnd('idle', now))
     released.push(session)
   }
-  const dropped = [...gone, ...released].filter((id) => claims[id] !== undefined)
-  if (dropped.length > 0 || Object.keys(bound).length > 0)
-    await watch.changeClaims((current) => {
-      for (const id of dropped) if (current[id]?.openedAt === claims[id]?.openedAt) delete current[id]
-      for (const [id, claim] of Object.entries(bound)) if (current[id]?.openedAt === claim.openedAt) current[id] = claim
-    })
   return released
 }
 
@@ -1338,6 +1338,15 @@ pragma user_version = 20;`
 const mailBranches = `alter table agent_sessions add column isBranch integer not null default 0;
 pragma user_version = 21;`
 
+const mailLaunches = `create table launches (session text primary key, openedAt text, harness text not null, cwd text not null, pid integer, terminal text, listedAt text, started text);
+pragma user_version = 22;`
+
+type LaunchRow = { readonly session: string; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid: number | null; readonly terminal: string | null; readonly listedAt: string | null; readonly started: string | null }
+
+function launchOfRow(row: LaunchRow): Launch {
+  return { session: SessionId.parse(row.session), openedAt: row.openedAt, harness: row.harness, cwd: row.cwd, ...(row.pid === null ? {} : { pid: row.pid }), ...(row.terminal === null ? {} : { terminal: row.terminal }), ...(row.listedAt === null ? {} : { listedAt: row.listedAt }), ...(row.started === null ? {} : { started: JSON.parse(row.started) as SessionData }) }
+}
+
 function keptSessionOf(row: SessionRow): KeptSession {
   return {
     session: SessionId.parse(row.session),
@@ -1393,7 +1402,7 @@ function resumedOn(found: IndexedSession): { readonly model?: string; readonly e
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1424,6 +1433,20 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 18) db.transaction(() => db.exec(mailRoots))()
   if (version() === 19) db.transaction(() => db.exec(mailDurableAgents))()
   if (version() === 20) db.transaction(() => db.exec(mailBranches))()
+  if (version() === 21) {
+    const claims = join(dirname(path), 'processes.json')
+    db.transaction(() => {
+      db.exec(mailLaunches)
+      const saved: unknown = existsSync(claims) ? JSON.parse(readFileSync(claims, 'utf8')) : {}
+      for (const [session, claim] of Object.entries(isObject(saved) ? saved : {})) if (isObject(claim) && typeof claim['openedAt'] === 'string') db.query('insert into launches (session, openedAt, harness, cwd, pid, terminal) values (?, ?, ?, ?, ?, ?)').run(session, claim['openedAt'], claudeCodeHarness, '', typeof claim['pid'] === 'number' ? claim['pid'] : null, typeof claim['terminal'] === 'string' ? claim['terminal'] : null)
+    })()
+    rmSync(claims, { force: true })
+    rmSync(`${claims}.lock`, { force: true })
+  }
+  const launchOf = (session: SessionId): Launch | undefined => {
+    const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
+    return row === null ? undefined : launchOfRow(row)
+  }
   const agentOf = (session: SessionId, forkedFrom?: SessionId): string =>
     db.transaction(() => {
       const known = db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)
@@ -1643,6 +1666,22 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       db.transaction(() => {
         if (release === null) db.query('delete from releases where session = ?').run(session)
         else db.query('insert into releases (session, release) values (?, ?) on conflict (session) do update set release = excluded.release').run(session, JSON.stringify({ ...releaseOf(session), ...release }))
+      })(),
+    launchOf,
+    launches: () => db.query<LaunchRow, []>('select * from launches where openedAt is not null').all().map(launchOfRow),
+    claimLaunch: (session, { harness, cwd }, isLive, started) =>
+      db.transaction(() => {
+        const found = launchOf(session)
+        if (found !== undefined && isLive(found)) return false
+        db.query('insert into launches (session, openedAt, harness, cwd, started) values (?1, ?2, ?3, ?4, ?5) on conflict (session) do update set openedAt = ?2, harness = ?3, cwd = ?4, pid = null, terminal = null, listedAt = null, started = ?5').run(session, new Date().toISOString(), harness, cwd, started === undefined ? null : JSON.stringify(started))
+        return true
+      })(),
+    launched: (session, { pid, terminal, listedAt }) => void db.query('update launches set pid = coalesce(?2, pid), terminal = coalesce(?3, terminal), listedAt = coalesce(?4, listedAt) where session = ?1 and openedAt is not null').run(session, pid ?? null, terminal ?? null, listedAt ?? null),
+    endLaunch: (session, openedAt) => void db.query('update launches set openedAt = null, pid = null, terminal = null, listedAt = null, started = null where session = ?1 and (?2 is null or openedAt = ?2)').run(session, openedAt ?? null),
+    moveLaunch: (from, to) =>
+      db.transaction(() => {
+        db.query('delete from launches where session = ?').run(to)
+        db.query('update launches set session = ? where session = ?').run(to, from)
       })(),
     close: () => db.close(),
   }

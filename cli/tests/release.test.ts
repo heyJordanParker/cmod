@@ -7,9 +7,8 @@ import { HarnessId, nativeOf, SessionId } from '@cmodjs/core/src/ids.js'
 import { releasePolicyOf } from '@cmodjs/core/src/runtime/release-policy.js'
 import type { SessionData } from '@cmodjs/core/src/session/conversation.js'
 import type { SessionEnd } from '@cmodjs/core/src/session/session.js'
-import { releaseIdle, unreachedGraceMs, watchUnreached, type ReleaseWatch } from '../src/serve.js'
+import { releaseIdle, unreachedGraceMs, watchUnreached, type Launch, type ReleaseWatch } from '../src/serve.js'
 import type { Running } from '../src/running.js'
-import { claimProcess, readProcesses, type OwnedClaim, type Processes } from '../src/launch.js'
 import { connectRpc } from '@cmodjs/core/src/runtime/rpc.js'
 import { stoppedClock } from '@cmodjs/core/src/testing/fake-serve.js'
 import { cmod, cmodWith, deleteTemporaryHomes, endOf, fakeHarness, fakeSession, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, writeFiles } from './cmod.js'
@@ -39,20 +38,16 @@ const dataOf = (session: SessionId): SessionData => ({
   process: { pid: 7, startedAt: new Date(startedAt).toISOString(), status: 'ready', statusSince: new Date(readyAt).toISOString(), hasBackgroundWork: false },
 })
 
-function watching(options: Record<string, unknown>, claims: Processes) {
+function watching(options: Record<string, unknown>, launches: readonly Launch[]) {
   const stopped: string[] = []
   const abandoned: string[] = []
+  const forgotten: string[] = []
   const ends: SessionEnd[] = []
-  let kept = claims
   let now = readyAt
   const watch: ReleaseWatch = {
     now: () => now,
-    claims: async () => kept,
-    changeClaims: async (change) => {
-      const next = { ...kept }
-      change(next)
-      kept = next
-    },
+    launches: () => launches,
+    forget: (launch) => void forgotten.push(launch.session),
     entries: () => [owned, person].map(entryOf),
     isAlive: () => false,
     chosen: () => [],
@@ -61,15 +56,17 @@ function watching(options: Record<string, unknown>, claims: Processes) {
     shownAt: () => undefined,
     touchedAt: () => undefined,
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
-    abandon: async (session, terminal, end) => void (abandoned.push(`${session} ${terminal}`), ends.push(end)),
+    abandon: async (launch, end) => void (abandoned.push(`${launch.session} ${launch.terminal}`), ends.push(end)),
   }
-  return { watch, stopped, abandoned, ends, claims: () => kept, claim: (id: string, claim: OwnedClaim) => void (kept = { ...kept, [id]: claim }), advance: (ms: number) => void (now += ms) }
+  return { watch, stopped, abandoned, forgotten, ends, advance: (ms: number) => void (now += ms) }
 }
 
-const opened = { owned: { openedAt: new Date(startedAt).toISOString() } }
+const launchOf = (session: SessionId, fields: Partial<Launch> = {}): Launch => ({ session, openedAt: new Date(startedAt).toISOString(), harness: claudeCodeHarness, cwd: '/work', pid: 7, ...fields })
+
+const opened = [launchOf(owned)]
 
 test('releaseIdle ends a process cmod opened once it has been ready for releaseIdleAfter with the end reason idle, and leaves one cmod did not open running', async () => {
-  const { watch, stopped, ends, claims, advance } = watching({}, opened)
+  const { watch, stopped, ends, advance } = watching({}, opened)
 
   advance(119_000)
   expect(await releaseIdle(watch)).toEqual([])
@@ -78,14 +75,13 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
 
   expect(stopped).toEqual([owned])
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
-  expect(claims()).toEqual({})
 })
 
-test('releaseIdle stops the terminal of a session cmod started that registered no Claude Code process within 5 minutes, and drops its claim, ending it lost', async () => {
-  const stuck = { stuck: { openedAt: new Date(readyAt).toISOString(), terminal: 't2sw' } }
-  const { watch, abandoned, ends, claims, advance } = watching({}, stuck)
+test('releaseIdle stops the terminal of a session cmod launched whose Claude Code recorded no process within the idle time of the release policy, and ends it lost', async () => {
+  const stuck: Launch = { session: SessionId.parse('stuck'), openedAt: new Date(readyAt).toISOString(), harness: claudeCodeHarness, cwd: '/work', terminal: 't2sw' }
+  const { watch, abandoned, ends, advance } = watching({}, [stuck])
 
-  advance(299_000)
+  advance(119_000)
   await releaseIdle(watch)
   const early = [...abandoned]
   advance(1_000)
@@ -93,45 +89,26 @@ test('releaseIdle stops the terminal of a session cmod started that registered n
 
   expect(early).toEqual([])
   expect(abandoned).toEqual(['stuck t2sw'])
-  expect(ends).toEqual([{ reason: 'lost', at: new Date(readyAt + 300_000).toISOString(), exitCode: null, signal: null }])
-  expect(claims()).toEqual({})
+  expect(ends).toEqual([{ reason: 'lost', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
-test('releaseIdle binds a claim to the process whose Claude Code record shows its pid and start time, and keeps the claim while that process runs', async () => {
-  const { watch, claims } = watching({ releaseIdleAfter: 'never' }, opened)
-
-  await releaseIdle(watch)
-
-  expect(claims()).toEqual({ owned: { openedAt: new Date(startedAt).toISOString(), pid: 7, startedAt: new Date(startedAt).toISOString() } })
-})
-
-test('releaseIdle drops the claim of a process that a different process now runs under', async () => {
-  const gone = watching({}, { owned: { openedAt: new Date(startedAt).toISOString(), pid: 7, startedAt: new Date(startedAt).toISOString() } })
+test('releaseIdle forgets the launch of a process that is gone, where a different process now runs the session', async () => {
+  const gone = watching({}, opened)
 
   expect(await releaseIdle({ ...gone.watch, entries: () => [{ ...entryOf(owned), pid: 8 }] })).toEqual([])
-  expect(gone.claims()).toEqual({})
+  expect(gone.forgotten).toEqual([owned])
 })
 
-test('releaseIdle keeps a claim cmod wrote for another session while it ran', async () => {
-  const { watch, claims, claim } = watching({ releaseIdleAfter: 'never' }, opened)
-  const later = { openedAt: new Date(readyAt).toISOString() }
-
-  await releaseIdle({ ...watch, read: async (session) => (claim('later', later), dataOf(session)) })
-
-  expect(claims()).toEqual({ owned: { openedAt: new Date(startedAt).toISOString(), pid: 7, startedAt: new Date(startedAt).toISOString() }, later })
-})
-
-test("releaseIdle keeps the claim of a process that still runs while Claude Code's record of it is missing", async () => {
-  const bound = { openedAt: new Date(startedAt).toISOString(), pid: 7, startedAt: new Date(startedAt).toISOString() }
-  const { watch, claims } = watching({}, { owned: bound })
+test("releaseIdle keeps the launch of a process that still runs while Claude Code's record of it is missing", async () => {
+  const { watch, forgotten } = watching({}, opened)
 
   await releaseIdle({ ...watch, entries: () => [], isAlive: (pid) => pid === 7 })
 
-  expect(claims()).toEqual({ owned: bound })
+  expect(forgotten).toEqual([])
 })
 
 test('a session cmod did not open sleeps by the release policy set for it, and one with no policy of its own keeps running', async () => {
-  const { watch, stopped, advance } = watching({}, {})
+  const { watch, stopped, advance } = watching({}, [])
   const chosen = { ...watch, chosen: () => [person], read: async (session: SessionId) => ({ ...dataOf(session), release: releasePolicyOf({ releaseIdleAfter: '5m' }) }) }
 
   advance(299_000)
@@ -141,20 +118,6 @@ test('a session cmod did not open sleeps by the release policy set for it, and o
   expect(await releaseIdle({ ...watch, now: () => readyAt + 24 * 3_600_000 })).toEqual([])
 
   expect(stopped).toEqual([person])
-})
-
-test('sessions cmod opens at once each keep their claim', async () => {
-  const home = await temporaryHome()
-  const before = process.env['XDG_DATA_HOME']
-  process.env['XDG_DATA_HOME'] = join(home, 'data')
-  try {
-    const sessions = Array.from({ length: 8 }, (_, index) => SessionId.parse(`opened-${index}`))
-    await Promise.all(sessions.map((session) => claimProcess(session, undefined)))
-    expect(Object.keys(await readProcesses()).toSorted()).toEqual(sessions.toSorted())
-  } finally {
-    if (before === undefined) delete process.env['XDG_DATA_HOME']
-    else process.env['XDG_DATA_HOME'] = before
-  }
 })
 
 test('cmod options set cmod releaseIdleAfter never keeps an idle owned process, and the policy cmod serve reads is the one cmod options get prints', async () => {

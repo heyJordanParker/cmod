@@ -34,7 +34,6 @@ type Rules = { readonly mod: string; beforeCheck(listener: (check: { readonly to
 type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const noSessions: Computer = {
-  olderProcess: () => undefined,
   starter: async () => undefined,
   sessions: () => [],
   session: () => undefined,
@@ -3266,25 +3265,6 @@ test('a notify subscription on a session already at the condition mails the call
   serve.close()
 })
 
-test('a session registered by a process that started after another live process of it is told that older process, and its mail stays with the older one', async () => {
-  const watched = watchedMail()
-  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, olderProcess: (session, pid) => (session === 'worker' && pid === 202 ? 101 : undefined) } })
-  const older = heldBy(fetch, 'worker')
-  const newer = heldBy(fetch, 'worker')
-  const { app, send } = appOn(fetch)
-
-  expect(await older.hold(false, 101)).toEqual({})
-  expect(await newer.hold(false, 202)).toEqual({ olderProcess: 101 })
-  await send('worker', { type: 'prompt', text: 'Ship it.' })
-  await watched.deliveredTimes(1)
-
-  expect([older.acted.length, newer.acted.length]).toEqual([1, 0])
-  await app.close()
-  await older.plugin.close()
-  await newer.plugin.close()
-  serve.close()
-})
-
 test('a cmod plugin from before 12.0.0 registers its session with $/hold', async () => {
   const watched = watchedMail()
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
@@ -5307,32 +5287,6 @@ test('cmod serve restores after its restart each session that was open: the one 
   expect(opens.opened).toEqual([['mac', 'cut', continuePrompt], ['mac', 'idle', undefined]])
   expect([...before.reported, ...after.reported]).toEqual([])
   after.serve.close()
-})
-
-test('a session that is being restored takes no second copy from an open or a send, which wait for the restore', async () => {
-  const mailbox = memoryMail()
-  const opens = opening()
-  let release: () => void = () => undefined
-  const blocked = new Promise<void>((resolve) => (release = resolve))
-  const open = opens.open('mac')
-  const computer = { ...noSessions, ...mailbox, session: (id: string) => (id === 'cut' ? sessionNamed('cut', false) : undefined), open: async (...args: Parameters<typeof open>) => (await blocked, open(...args)) } as never
-  const { serve, fetch, reported } = servedComputer({}, {}, { computer })
-  await mailbox.keepSession(SessionId.parse('cut'), '2026-12-09T09:00:00.000Z')
-  await mailbox.moveSession(SessionId.parse('cut'), { isTurnOpen: true })
-  const { app, send } = appOn(fetch)
-
-  const restoring = serve.restore()
-  const opening2 = app.request(methodName(sessionsInterface, 'open'), ['cut'])
-  const sent = await send('cut', { type: 'note', text: 'between' })
-  release()
-  await restoring
-  await opening2
-
-  expect(opens.opened).toEqual([['mac', 'cut', continuePrompt]])
-  expect(sent).toMatchObject({ state: 'queued' })
-  expect(reported).toEqual([])
-  await app.close()
-  serve.close()
 })
 
 test('a session lost past lossGraceMs keeps its row with the end lost, its task wakes the parent with status lost, and cmod serve restarting does not reopen it, and until then the task stays open and the session reads as coming back', async () => {

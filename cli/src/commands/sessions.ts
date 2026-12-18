@@ -23,7 +23,7 @@ import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
 import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, isWhole, onlyStarting, startingHere, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
-import { harnessFieldsOf, pidThrough, resumeSession, runningOn } from '../launch.js'
+import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
 import { removeDevelopment } from '../program.js'
 import { currentSession } from '../harness/claude-code.js'
 import { runningOf, type Running } from '../running.js'
@@ -569,10 +569,10 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const session = await named('restart')
     const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
     if (reached === undefined || !hasTranscript(session, reached.project)) throw new Error(`cmod sessions restart --plugin-dir loads folders of this computer, and session ${session} has no conversation here, so run it on the computer that holds the session. cmod sessions list names each session's device.`)
-    const harnesses = () => script.providers(harnessInterface)
     await act(session, 'end', null)
     await (await script.sessions.get(session)).wait({})
-    await resumeSession(harnesses, { harness: reached.harness, session, cwd: reached.cwd, pluginDirs }, pidThrough(harnesses))
+    await prepareDevelopment(session, pluginDirs)
+    await act(session, 'open', null)
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
