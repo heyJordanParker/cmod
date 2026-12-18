@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A new Board thread gets an id of its own, `th_` and 12 letters and digits, that names no device and no Claude Code session. Its replies read `<thread id>-<number>`. Threads made before keep their ids.
+
+### Fixed
+
+- A busy session that takes mail from a session of its own permission mode at its next tool call lists as working, not as waiting for its person: it lists as waiting for a message only when the two modes differ, which is when Claude Code holds the message in its dialog.
+
+## [23.5.2] - 2026-12-19
+
+### Fixed
+
+- A mod that listens again with the same id and listener no longer makes its session unlisten and listen again with cmod serve.
+- Changes of one session that queue behind a slow payload build share the next build, so cmod serve reads the session index once for them instead of once each.
+
+### Changed
+
+- cmod serve's work line times each stage of a status Change (handler, queue, build) and how late its event loop runs, and a status wait counts only from the `$/status` that caused the Change.
+
 ## [23.5.1] - 2026-12-18
 
 ### Fixed
@@ -19,6 +38,9 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod serve's statusChange work line counts a status Change's wait from the `$/status` that caused it, not from an unchanged one minutes earlier, and gives the longest time in the handler, in the queue, and building, and how late its event loop ran.
+- A session's title, metadata, running, visit, indexed, and release Changes that queue behind a slow payload build share the next build, so cmod serve reads the conversation index once for them instead of once for each.
+- A mod that listens again with the listener it already holds no longer makes its session remove that listener at cmod serve and send it again, which cut a starting session's `$/unlisten` calls.
 - A session that loses its connection to cmod serve closes the old one when it connects again, so cmod serve stops asking its listeners for 30 seconds, and a listener whose connection closes during an ask is no longer logged as a missed message.
 - A session's status Change no longer waits behind the payload builds of its earlier title, metadata, and indexed Changes, so Herdr and other clients show a turn's start and end at once.
 - A harness list that fails for a moment no longer drops the sessions it listed last, so `cmod sessions end` of a foreground session finds its process. An end that finds no process names why in the Log.
