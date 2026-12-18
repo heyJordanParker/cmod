@@ -64,6 +64,8 @@ type Board = {
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
   tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string }): Promise<BoardMessage>
   tasksAssign(as: string | null, id: string, actor: string): Promise<BoardMessage>
+  tasksCancel(as: string | null, id: string, reason: string): Promise<BoardMessage>
+  tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage>
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
@@ -385,6 +387,25 @@ test("a claim made with its task lasts its lease while the session that made it 
   await clock.advance(61_000)
 
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
+})
+
+test.failing("tasksReopen puts a completed, failed, or canceled task back to ready and unclaimed, posts its reason in the thread, and lists it again", async () => {
+  const { board } = await boardOn()
+  const done = (await board.tasksCreate(lead, 'work', 'fix it')).task
+  const doneClaim = (await board.tasksClaim(worker, done.id)) as BoardClaim
+  await board.tasksComplete(worker, done.id, { epoch: doneClaim.epoch, token: doneClaim.token }, 'fixed')
+  const canceled = (await board.tasksCreate(lead, 'work', 'drop it')).task
+  await board.tasksCancel(lead, canceled.id, 'not needed')
+  const idle = (await board.tasksCreate(lead, 'work', 'still open')).task
+
+  const reopened = await board.tasksReopen(lead, done.id, 'the released work is not done')
+  await board.tasksReopen(lead, canceled.id, 'needed after all')
+
+  expect(reopened).toMatchObject({ id: done.id, task: { state: 'ready', claim: null } })
+  expect((await board.tasksList(lead, { channel: 'work' })).tasks.map((each) => each.id).toSorted()).toEqual([canceled.id, done.id, idle.id].toSorted())
+  expect((await board.thread(lead, done.id)).replies.map((reply) => reply.text)).toEqual(['Reopened: the released work is not done'])
+  await expect(board.tasksReopen(lead, idle.id, 'why')).rejects.toThrow(`#${idle.id} is ready`)
+  expect(await board.tasksClaim(worker, done.id)).toMatchObject({ epoch: doneClaim.epoch + 1 })
 })
 
 test('tasksRelease ends a claim at once, so another session claims the task', async () => {
