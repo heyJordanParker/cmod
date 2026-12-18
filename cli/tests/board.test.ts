@@ -432,6 +432,17 @@ test('an event the Board makes by itself, such as a task turning ready, names th
   expect(events.filter((event) => typeof (event.actor as unknown) !== 'object').map((event) => event.type)).toEqual([])
 })
 
+test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<id>] and reaches that session", async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const root = await board.post(worker, 'dev', 'I am the worker')
+  const first = await board.reply(lead, root.id, `@[person+person]+${worker} please look`)
+  const second = await board.reply(lead, root.id, `then @${worker} again`)
+
+  expect([first.text, second.text]).toEqual([`@[person+${worker}] please look`, `then @[person+${worker}] again`])
+  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 2 }])
+})
+
 test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')

@@ -221,6 +221,8 @@ export function createLocalBoard(options: BoardOptions) {
 
   const view = (message: Message) => messageView(message, authorOf)
 
+  const sessionMention = /@\[person\+person\]\+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?<![\w@.-])@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w-])/gi
+
   const settled = (log: Log, text: string): string => {
     const known = new Map<string, string[]>()
     for (const message of log.messages.values()) {
@@ -232,7 +234,7 @@ export function createLocalBoard(options: BoardOptions) {
     const out = parts.map((part, index) =>
       index % 2 === 1
         ? part
-        : part.replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
+        : part.replace(sessionMention, (_whole, typed: string | undefined, bare: string | undefined) => `@[person+${(typed ?? bare) as string}]`).replace(/(?<![\w@.-])@([a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)*)(?![a-z0-9_/-]|\.[a-z0-9]|:\S)/gi, (whole, handle: string) => {
             const ids = known.get(handle.toLowerCase())
             return ids?.length === 1 ? `@[${ids[0] as string}]` : whole
           }),

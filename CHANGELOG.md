@@ -4,8 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.3.3] - 2026-12-18
+
 ### Fixed
 
+- A Board mention typed as `@[person+person]+<session id>` or as a bare `@<session id>` is stored as `@[person+<session id>]`, so it reaches that session and wakes it.
 - A prompt one session sends to another counts as delivered only once the receiving session takes it, and not when Claude Code queues it. A session that holds the prompt in Claude Code's "Deliver this message to Claude / Deny" dialog lists as waiting for a message after 30 s, and a prompt it never takes bounces to its sender after 10 minutes. A session on an older cmod plugin, which never reports taking a prompt, still counts as delivered at hand-off.
 
 ## [23.3.2] - 2026-12-18
