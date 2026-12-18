@@ -166,6 +166,19 @@ test('a post and its replies read back as one thread, each by the session that w
   expect(thread.replies).toMatchObject([{ id: reply.id, re: root.id, text: 'on it', author: { name: 'Lead' } }])
 })
 
+test.failing('a new thread gets an id of its own, th_ and 12 base32 characters, and its reply keeps that id in front of its number', async () => {
+  const { board } = await boardOn()
+  const first = await board.post(worker, 'dev', 'checkout times out')
+  const second = await board.post(worker, 'dev', 'deploys are green again')
+  const reply = await board.reply(lead, first.id, 'on it')
+
+  expect(first.id).toMatch(/^th_[a-z2-7]{12}$/)
+  expect(second.id).toMatch(/^th_[a-z2-7]{12}$/)
+  expect(second.id).not.toBe(first.id)
+  expect(reply.id).toMatch(new RegExp(`^${first.id}-[0-9a-z]+$`))
+  expect((await board.thread(null, reply.id)).message.id).toBe(first.id)
+})
+
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
   const { board } = await boardOn()
   const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])
