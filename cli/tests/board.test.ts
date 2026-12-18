@@ -7,6 +7,7 @@ import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { deviceRestMs, deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
 import type { Wake } from '../src/board/wake.js'
+import { retriedAfterDeadline } from '../src/board/retry.js'
 import { ifMissing } from '../src/files.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { cmod, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
@@ -1044,6 +1045,36 @@ test('a reply by the person a task is blocked on leaves it ready and out of the 
 
   expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'ready', blocked: null })
   expect(await blockedOnJordan()).toEqual([])
+})
+
+test('a reply sent twice with one id writes one message, and both calls answer its id', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(lead, 'work', 'hello')
+
+  const first = await board.reply(lead, root.id, { text: 'landed', id: 'one-key' })
+  const second = await board.reply(lead, root.id, { text: 'landed', id: 'one-key' })
+
+  expect(second.id).toBe(first.id)
+  expect((await board.thread(null, root.id)).replies).toHaveLength(1)
+})
+
+test.failing('a reply whose first answer passed its deadline tries again with the same id, answers the landed post, and the thread holds one copy', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(lead, 'work', 'hello')
+  let asked = 0
+  const lossy = async (input: { readonly text: string; readonly id: string }) => {
+    asked += 1
+    const landed = await board.reply(lead, root.id, input)
+    if (asked === 1) throw new Error('cmod/Board.reply passed its 30 s deadline')
+    return landed
+  }
+
+  const answered = await retriedAfterDeadline(() => lossy({ text: 'landed', id: 'one-key' }))
+  const read = await board.thread(null, root.id)
+
+  expect(asked).toBe(2)
+  expect(read.replies.map((reply) => reply.id)).toEqual([answered.id])
+  await expect(retriedAfterDeadline(async () => Promise.reject(new Error('refused')))).rejects.toThrow('refused')
 })
 
 test('cmod board --board scratch writes to its own store and nothing to the default Board', async () => {
