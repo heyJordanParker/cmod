@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session woken several ways at once, by a message, `cmod sessions open`, a start with its id, and a `cmod serve` restart, now runs in one Claude Code process. Each could start its own copy before, and the copy moved itself to a new session with `/branch` that nothing released.
+- A task's owner no longer hears that the task ended before it answered while a message wakes it.
+- A session started with `--agent-type` resumes as that agent type, even when its transcript records another.
+- Idle sessions cmod started are released by their release policy again, because only their own turns count as activity. Mail to a session, Board events included, no longer keeps it running.
+- A process cmod started stays cmod's after `/branch` or `/clear` gives it a new session id, so the idle release and `cmod sessions release` reach it.
+- `cmod serve` forgets what it kept for a session once the session ends or is deleted.
+
+### Changed
+
+- The cmod plugin no longer reloads a session that sits idle after a plugin change, because that reload counted as activity. It reloads the session after its next turn ends, or when you press Reload.
+- A session that takes a prompt after `cmod sessions release` runs that prompt, then ends once it is ready, where the prompt cancelled the release.
+
 ## [23.0.0] - 2026-12-18
 
 ### Added
