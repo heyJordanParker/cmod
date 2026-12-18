@@ -4,8 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.3.1] - 2026-12-18
+
 ### Fixed
 
+- A Board post reaches the sessions it wakes in seconds and none is lost: its wake was handed through the poster's own Claude Code, which took it only between that session's tool calls, so it waited up to a minute or bounced after 30 s. The event still names its author.
 - `cmod check` lets the files of a mod's `claude-code/` folder, its Claude Code binding, import `claude-code`, as the import check keeps every other file harness-agnostic.
 
 ## [23.3.0] - 2026-12-18
