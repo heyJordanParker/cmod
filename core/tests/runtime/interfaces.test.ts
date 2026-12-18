@@ -1740,6 +1740,36 @@ test("300 Changes of one session while a send to a copying device is in flight r
   await devices.close()
 })
 
+test.failing('300 Changes across 30 sessions while a send to a copying device is in flight reach that device as 2 messages, one batch of the newest row of each session', async () => {
+  const names = Array.from({ length: 30 }, (_, index) => `worker${index}`)
+  const rows = names.map((name) => ({ ...sessionNamed(name, true), device: devboxDevice }))
+  const devices = linkedDevices({ ...noSessions, sessions: () => rows, session: (id) => rows.find((row) => row.id === id) })
+  const held = names.map((name) => heldBy(devices.devbox.fetch, name))
+  for (const each of held) await each.hold()
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await devboxSessionsOf(app.client)
+  const watcher = devices.connect(devices.devbox, 'watcher')
+  let heard = 0
+  let heardEvery = () => undefined as void
+  const heardAll = new Promise<void>((resolve) => (heardEvery = resolve))
+  await watcher.listeners.listen(watcher.client, listeningOf(sessionsInterface, 'on', 'Change', [], { part: ['status'] }), () => {
+    heard += 1
+    if (heard === 300) heardEvery()
+  }).ready
+  const release = devices.hold(devboxDevice.id)
+
+  for (let percent = 1; percent <= 10; percent += 1) for (const [index, each] of held.entries()) await each.plugin.request('$/status', { session: names[index], status: 'busy', contextPercent: percent })
+  await heardAll
+  release()
+  await devices.settled()
+
+  const carried = devices.sent.filter(({ from, message }) => from === devboxDevice.id && isObject(message) && (message['method'] === onMethod || message['method'] === '$/batch'))
+  expect(carried.length).toBe(2)
+  for (const each of held) await each.plugin.close()
+  await devices.close()
+})
+
 test("opening an ended session starts it here, with the other device's link carrying nothing, when this computer's copy of that device's sessions shows it not running there", async () => {
   const opened = { id: ProcessId.of(7, '2026-11-20T10:00:00.000Z'), pid: 7, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const, jobs: [], hasBackgroundWork: false, runner: { kind: 'detached' as const }, isOwned: true }
   const devices = linkedDevices({ ...noSessions, sessions: () => [{ ...sessionNamed('ended', false), device: devboxDevice }] }, { ...noSessions, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined), open: async () => opened })
