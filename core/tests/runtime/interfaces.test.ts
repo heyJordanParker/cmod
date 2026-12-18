@@ -4728,6 +4728,35 @@ test("a title Change built before a newer status Change still carries that newer
   expect(heard).toEqual([newer])
 })
 
+test.failing("cmod serve builds one payload for the data Changes of a session that queued while an earlier payload built", async () => {
+  let reads = 0
+  let release: (found: SessionData) => void = () => undefined
+  const first = new Promise<SessionData>((resolve) => (release = resolve))
+  const found = { id: 's1', title: 'a', cwd: '/', project: '/', lastAt: '2026-12-14T07:00:00.000Z' } as unknown as SessionData
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => ((reads += 1) === 1 ? first : Promise.resolve(found)) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  let heard = 0
+  let heardAll: () => void = () => undefined
+  const isHeardAll = new Promise<void>((resolve) => (heardAll = resolve))
+  const registering = connection.listen('cmod/Sessions', 'Change', () => {
+    heard += 1
+    if (heard === 4) heardAll()
+  }, { matcher: { part: ['title', 'metadata'] } }) as Registering
+  await registering.ready
+
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'title' })
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'metadata' })
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'title' })
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'metadata' })
+  release(found)
+  await isHeardAll
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(reads).toBe(2)
+})
+
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
   const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
