@@ -71,6 +71,7 @@ export const sessionActs = {
   uiEvent: '$/uiEvent',
   tasks: '$/tasks',
   message: '$/message',
+  took: '$/took',
 } as const
 
 export const terminalInterface = 'cmod/Terminal'
@@ -679,6 +680,7 @@ export type SessionComputer = {
   amend(id: MailId, fields: { readonly session?: SessionId; readonly via?: readonly SessionId[]; readonly text?: string; readonly type?: Mail['type'] }): Promise<void>
   queued(session: SessionId): Promise<readonly Mail[]>
   queuedSessions(): Promise<readonly SessionId[]>
+  handed(id: MailId, at: string): Promise<void>
   delivered(id: MailId, at: string): Promise<void>
   failed(id: MailId, failure: string): Promise<void>
   discarded(id: MailId, reason: string, at: string): Promise<void>
@@ -1459,6 +1461,7 @@ export function routeSessions({
   }
 
   const bounce = async (mail: Mail, failure: string) => {
+    handing.delete(mail.id)
     await computer.failed(mail.id, failure)
     heardMail({ ...mail, failure })
     report(new Error(`Mail ${mail.id} to session ${mail.session} failed: ${failure}`))
@@ -1790,6 +1793,10 @@ export function routeSessions({
 
   const prompted = new Map<SessionId, { readonly at: number; process?: string }>()
 
+  const handing = new Map<MailId, { readonly session: SessionId; readonly at: number }>()
+
+  const isHeldForPerson = (session: SessionId) => [...handing.values()].some((each) => each.session === session && now() - each.at > acceptMs)
+
   const handedPrompt = (session: SessionId) => {
     prompted.set(session, { at: now() })
     changed({ session, part: 'status' })
@@ -1876,7 +1883,15 @@ export function routeSessions({
       for (const listed of await computer.queued(session)) {
         let mail = listed
         if (mail.task === undefined && now() - Date.parse(mail.sentAt) > mailTtlMs) {
+          if (mail.handedAt !== undefined) {
+            await bounce(mail, `Session ${session} did not take it within ${mailTtlMs / 60_000} min of its send: it held the message for its person, or its person denied it.`)
+            continue
+          }
           await bounce(mail, `No session took it within ${mailTtlMs / 60_000} min of its send, so cmod dropped it rather than deliver it late. Send it again if it still holds.`)
+          continue
+        }
+        if (mail.handedAt !== undefined) {
+          if (!handing.has(mail.id)) handing.set(mail.id, { session, at: Date.parse(mail.handedAt) })
           continue
         }
         const registration = registrationOf(session)
@@ -1899,12 +1914,16 @@ export function routeSessions({
         }
         const sent = { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) }
         const context = mail.caller === undefined ? {} : { caller: mail.caller }
+        let isHanded = false
         try {
           if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
-            if (!sentWithAsk.delete(mail.id) && (sender === undefined || !(await messagedBySender(sender, mail)))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
+            if (!sentWithAsk.delete(mail.id)) {
+              if (sender !== undefined && (await messagedBySender(sender, mail))) isHanded = true
+              else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
+            }
           }
         } catch (error) {
           if (error instanceof NotTaken) break
@@ -1917,6 +1936,13 @@ export function routeSessions({
           break
         }
         refused.delete(mail.id)
+        if (isHanded) {
+          await computer.handed(mail.id, new Date(now()).toISOString())
+          handing.set(mail.id, { session, at: now() })
+          after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
+          changed({ session, part: 'mail' })
+          continue
+        }
         const deliveredAt = new Date(now()).toISOString()
         await computer.delivered(mail.id, deliveredAt)
         heardMail({ ...mail, deliveredAt })
@@ -1924,6 +1950,19 @@ export function routeSessions({
         changed({ session, part: 'mail' })
         done.push(mail.id)
       }
+    })
+
+  const took = (session: SessionId, text: string) =>
+    inOrder(session, async () => {
+      const mail = (await computer.queued(session)).find((each) => each.handedAt !== undefined && text.includes(each.text))
+      if (mail === undefined) return
+      handing.delete(mail.id)
+      const deliveredAt = new Date(now()).toISOString()
+      await computer.delivered(mail.id, deliveredAt)
+      heardMail({ ...mail, deliveredAt })
+      if (registrationOf(session)?.asksMail === true) handedPrompt(session)
+      changed({ session, part: 'mail' })
+      changed({ session, part: 'status' })
     })
 
   const expireQueued = async () => {
@@ -2047,7 +2086,8 @@ export function routeSessions({
   }
 
   const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): Listed & SessionStatusData => {
-    const told = toldStatus(listed, registration)
+    const shown = toldStatus(listed, registration)
+    const told = isHeldForPerson(listed.id) && shown.process !== undefined ? { ...shown, process: { ...shown.process, status: 'waiting' as const }, waitingFor: { dialog: 'message' } } : shown
     const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}), ...(parents.has(listed.id) ? { hasBackgroundWork: true } : {}) }
     return process === undefined ? told : { ...told, process }
   }
@@ -2353,6 +2393,12 @@ export function routeSessions({
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })
+        return { result: null }
+      }
+      if (method === sessionActs.took) {
+        const registration = registrations.get(connection)
+        const { session, text } = (isObject(params) ? params : {}) as { readonly session?: unknown; readonly text?: unknown }
+        if (registration !== undefined && registration.session === session && typeof text === 'string') await took(registration.session, text)
         return { result: null }
       }
       if (method === sessionActs.end) {

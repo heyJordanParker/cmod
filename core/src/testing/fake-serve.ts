@@ -64,7 +64,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -135,6 +135,7 @@ export function memoryMail(): Mailbox {
     agentSessions: (agent) => agentSessions.filter((each) => each.agent === agent && each.isBranch !== true).map((each) => each.session),
     queue: async (mail) => queue(mail),
     amend: async (id, fields) => change(id, fields),
+    handed: async (id, at) => change(id, { handedAt: at }),
     keepTask: async (task) => void tasks.set(task.child, { status: 'running', at: task.openedAt, round: 1, acknowledged: false, ...task }),
     moveTask: async (child, decide, sentAt) => {
       const task = tasks.get(child)
@@ -364,6 +365,7 @@ export function fakeServe(
       amend: (...args) => answer('amend')(...args),
       queued: (...args) => answer('queued')(...args),
       queuedSessions: (...args) => answer('queuedSessions')(...args),
+      handed: (...args) => answer('handed')(...args),
       delivered: (...args) => answer('delivered')(...args),
       failed: (...args) => answer('failed')(...args),
       discarded: (...args) => answer('discarded')(...args),

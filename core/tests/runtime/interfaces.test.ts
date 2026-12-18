@@ -2796,7 +2796,7 @@ test('a send to a session a cmod plugin holds stores the mail, answers queued, a
   serve.close()
 })
 
-test("a prompt from a held session to another goes through the sender's cmod plugin as Claude Code's own message between sessions, unlabelled, and turns delivered, while a note still reaches the receiver's own cmod plugin", async () => {
+test("a prompt from a held session to another goes through the sender's cmod plugin as Claude Code's own message between sessions, unlabelled, and stays handed until the receiver takes it, while a note still reaches the receiver's own cmod plugin", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
@@ -2807,11 +2807,11 @@ test("a prompt from a held session to another goes through the sender's cmod plu
 
   await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
   await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
-  await watched.deliveredTimes(2)
+  await watched.deliveredTimes(1)
 
   expect(sender.messaged).toEqual([{ to: 'worker', text: 'Rerun the deploy' }])
   expect(worker.acted).toEqual([['send', { type: 'note', text: `<cmod-message from="${planner.session}" title="${planner.title}" reply="cmod sessions send 4b1e9c2a --reply-to 2">\nThe deploy key rotated.\n</cmod-message>` }]])
-  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false, false])
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([true, false])
   expect(reported).toEqual([])
   await app.close()
   await worker.plugin.close()
@@ -2822,7 +2822,7 @@ test("a prompt from a held session to another goes through the sender's cmod plu
 const taken = (worker: ReturnType<typeof heldBy>, text: string) => worker.plugin.request('$/took', { session: 'worker', text })
 const handedOf = (mail: { readonly deliveredAt?: string }) => (mail as { readonly handedAt?: string }).handedAt
 
-test.failing("a prompt handed to its receiver through the sender is delivered only once the receiver's cmod plugin takes it, and stays handed until then", async () => {
+test("a prompt handed to its receiver through the sender is delivered only once the receiver's cmod plugin takes it, and stays handed until then", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
@@ -2847,7 +2847,7 @@ test.failing("a prompt handed to its receiver through the sender is delivered on
   serve.close()
 })
 
-test.failing("a session that holds a handed prompt for its person past acceptMs lists as waiting for a message, and as running again once it takes it", async () => {
+test("a session that holds a handed prompt for its person past acceptMs lists as waiting for a message, and as running again once it takes it", async () => {
   const watched = watchedMail()
   const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
   const worker = heldBy(fetch, 'worker')
@@ -2875,13 +2875,13 @@ test.failing("a session that holds a handed prompt for its person past acceptMs 
   serve.close()
 })
 
-test.failing("a prompt the receiver never takes bounces to its sender at mailTtlMs, with the reason that the session held it", async () => {
+test("a prompt the receiver never takes bounces to its sender at mailTtlMs, with the reason that the session held it", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
   await worker.hold()
-  await sender.hold()
+  await sender.hold(true)
   const { app, send } = appOn(fetch)
 
   await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
@@ -2889,6 +2889,7 @@ test.failing("a prompt the receiver never takes bounces to its sender at mailTtl
   await watched.deliveredTimes(1)
   clock.pass(mailTtlMs + 1)
   await watched.bounces
+  await sender.actedTimes(1)
 
   const [first] = await computer.mail(SessionId.parse('worker'), {})
   expect(first?.failure).toContain('did not take it')
@@ -2922,7 +2923,7 @@ test("cmod serve drains a session before it stops it: the drain waits for the se
   const beforeAnswer = isDrained
   answerMessage()
   await drained
-  await watched.deliveredTimes(2)
+  await watched.deliveredTimes(1)
 
   expect({ beforeAnswer, messaged: sender.messaged, acted: reviewer.acted.map((each) => (each as readonly [string, unknown])[0]) }).toEqual({ beforeAnswer: false, messaged: [{ to: 'worker', text: 'Rerun the deploy' }], acted: ['send'] })
   expect(reported).toEqual([])
