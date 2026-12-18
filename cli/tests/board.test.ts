@@ -320,6 +320,16 @@ test("a post by an agent's branch wakes no session of that agent, as a post by t
   ])
 })
 
+test.failing("a post by an agent's branch that mentions or follows no wake label wakes no session of that agent either", async () => {
+  const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
+  const { board, wakes } = await boardOn({ sessions: { runs: async () => true, agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
+  const root = await board.post(worker, 'work', 'review the fix')
+  await board.reply(branch, root.id, `@[person+${worker}] looked at it in a branch`)
+  await board.reply(lead, root.id, 'thanks')
+
+  expect(wakes.map((wake) => [wake.session, wake.from?.session ?? null])).toEqual([[worker, lead]])
+})
+
 test("a post by an agent's branch is authored by the agent's instance, as every write of the branch is", async () => {
   const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
   const { board } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session), actingAs: (session) => (session === branch ? worker : session) } })
