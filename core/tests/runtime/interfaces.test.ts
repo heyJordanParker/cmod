@@ -254,7 +254,7 @@ test("a beforePost listener that passes its time is named in the Log with the se
   expect(reported).toEqual(['Error: session s1: beforePost passed its 10 s timeout'])
 })
 
-test.failing("a beforePost listener that did not answer its last ask is skipped for listenerRestMs, so the next post waits on nothing", async () => {
+test("a beforePost listener that did not answer its last ask is skipped for listenerRestMs, so the next post waits on nothing", async () => {
   const { serve, fetch, clock } = servedComputer({}, {}, { board: { post: async () => null } })
   const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method) => (method === '$/before' ? new Promise(() => undefined) : null), clock: retriesAtOnce })
   await client.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })

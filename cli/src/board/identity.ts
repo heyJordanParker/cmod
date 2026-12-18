@@ -10,8 +10,13 @@ export function byOf(as: string | null): By {
   return as === null ? { actor: person, principal: person, profile: null } : { actor: `${person}+${as}`, principal: person, profile: as }
 }
 
+const namedShape = /^[a-z0-9][a-z0-9_-]{0,63}(?:\/[a-z0-9][a-z0-9_-]{0,63})*$/
+
 export function actorIdOf(named: string): string {
-  return named === person || named.startsWith(`${person}+`) ? named : `${person}+${named}`
+  if (named === person) return named
+  const profile = named.startsWith(`${person}+`) ? named.slice(person.length + 1) : named
+  if (!namedShape.test(profile)) return refuse('invalid_request', 400, `for: a session is named by its id, in lowercase letters, numbers, - and _, got: ${named}`)
+  return `${person}+${profile}`
 }
 
 export function sessionOfActor(actor: string): string | undefined {

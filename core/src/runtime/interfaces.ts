@@ -15,7 +15,7 @@ import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../util
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
-import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
+import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields } from './session-copies.js'
@@ -827,6 +827,7 @@ export function routeSessions({
     discarded: writing(stored.discarded),
   }
   const registrations = new Map<Pick<Peer, 'request' | 'notify'>, Registration>()
+  const silentUntil = new WeakMap<object, Map<string, number>>()
   const lastTurns = new Map<string, NonNullable<Told['lastTurn']>>()
   const toldUrls = new Map<string, string>()
   const registrationOf = (session: string) => [...registrations.values()].find((registration) => registration.session === session)
@@ -2454,7 +2455,19 @@ export function routeSessions({
               })
               .map((listening) => {
                 const owner = registrations.get(listening.connection)?.session
-                return owner === undefined ? listening : { ...listening, listener: `session ${owner}` }
+                const key = `${listening.id}\n${owner ?? ''}`
+                const { connection } = listening
+                const resting: Pick<Peer, 'request' | 'notify'> = {
+                  notify: (method, params) => connection.notify(method, params),
+                  request: async <Result>(method: string, params?: unknown, signal?: AbortSignal) => {
+                    if (listening.onFailure !== 'refuse' && (silentUntil.get(connection)?.get(key) ?? 0) > now()) return null as Result
+                    return connection.request<Result>(method, params, signal).catch((error: unknown) => {
+                      if (listening.onFailure !== 'refuse') silentUntil.set(connection, (silentUntil.get(connection) ?? new Map<string, number>()).set(key, now() + listenerRestMs))
+                      throw error
+                    })
+                  },
+                }
+                return { ...listening, connection: resting, ...(owner === undefined ? {} : { listener: `session ${owner}` }) }
               }),
         },
         name,

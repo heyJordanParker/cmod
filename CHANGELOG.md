@@ -12,6 +12,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A post waits on no beforePost listener that did not answer its last ask for 30 s, and the Log names the session whose listener ran past its time.
+- `--for` and `tasks assign` refuse a name that is no session id, such as a session id pasted with its title, which made the Board wake `"<id> constructor"` on every event of its thread.
 - A Board read calls no mod of another device that provides the Board, and cmod serve sends a device's session Changes once every 2 s, so a machine stays inside anyhost's 120 cmod messages a minute. Each line of cmod serve's 60 s counts in its log carries its time.
 - A compaction no longer holds its session for minutes before cmod's carry-on prompt. Each mod's SessionStart hook read the store's record of every session it ever kept on every compaction.
 - A sessions list waits for a device that answers nothing at most 10 s once, then names it unreached at once for 30 s while its copy keeps serving, and `cmod serve` sends a device's session Changes at most once a second, so a machine stays inside anyhost's 2 cmod messages a second.
