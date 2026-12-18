@@ -11,3 +11,13 @@ test("another device's cmod serve that lists no program is a device peer, never 
   const peers = otherBoardsOf(listed, here).map((provider) => boardPeerOf(provider, async () => undefined))
   expect(peers.map(({ name, isDevice }) => [name, isDevice])).toEqual([['devbox', true], ['devbox', true], ['inbox', false]])
 })
+
+test.failing("another device's mod that provides the Board is no peer a read calls, because that device's cmod serve answers for its Board", () => {
+  const listed: ProviderIdentity[] = [
+    { mod: 'anyhost', program: 'anyhost', device: there },
+    { mod: 'cmod', program: 'cmod', device: there },
+    { mod: 'anyhost', program: 'anyhost', device: { id: here, name: 'mac' } },
+  ]
+  const peers = otherBoardsOf(listed, here).map((provider) => boardPeerOf(provider, async () => undefined))
+  expect(peers.map(({ name, isDevice }) => [name, isDevice])).toEqual([['devbox', true], ['anyhost', false]])
+})
