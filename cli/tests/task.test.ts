@@ -864,6 +864,26 @@ esac
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
 })
 
+test('cmod sessions start from outside any session lists no parent, as a person\'s own start', async () => {
+  const home = await backgroundHome()
+  const id = '4d5e6f70-0000-4000-8000-000000000006'
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '{"pid":${process.pid},"sessionId":"${id}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/1.json"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+
+  const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', 'Look around.', '--id', id, '--cwd', join(home, 'work'), '--json')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--every-project', '--json')
+
+  expect([started.exitCode, started.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
+  expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([undefined])
+})
+
 test('cmod serve migrates a version 16 mail.sqlite in place, adding the discarded column and keeping every mail', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/claude': backgroundClaude, 'work/.keep': '' })
