@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "23.2.2";
+var coreVersion = "23.3.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1225,6 +1225,7 @@ var board = {
     list: (query) => bound().board.tasks.list(query),
     claim: (target, options) => bound().board.tasks.claim(target, options),
     renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
+    release: (claim) => bound().board.tasks.release(claim),
     complete: (claim, result) => bound().board.tasks.complete(claim, result),
     fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
     block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
@@ -2859,6 +2860,7 @@ function createModBoard({ served, session, isPersonActing }) {
       list: async (query) => served().tasksList(await session(), query),
       claim: async (target, options) => served().tasksClaim(await session(), target, options),
       renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
       complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
       fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
       block: async (target, reason, options) => typeof target === "string" ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) }),
@@ -10817,7 +10819,21 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   };
   let markReady = () => {};
   const isReady = new Promise((resolve) => markReady = resolve);
-  let modsStarted = () => Promise.resolve();
+  let modsStarted = async () => {
+    return;
+  };
+  const decidersKey = `${cmodPluginName}.mailDeciders`;
+  const decidesMail = (list) => list.some(({ event }) => event === Mail || event === Prompt);
+  let keptDeciders;
+  const deciderMods = () => keptDeciders ??= claude.store.get(decidersKey).then((kept) => Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [], (error) => (report("listeners", "Holds mail for no mod it learned from earlier sessions", error), []));
+  const keepDecider = async (mod) => {
+    const kept = await deciderMods();
+    if (kept.includes(mod))
+      return;
+    keptDeciders = Promise.resolve([...kept, mod]);
+    await claude.store.set(decidersKey, [...kept, mod]).catch((error) => report("listeners", `Holds mail for ${mod} in this session alone`, error));
+  };
+  const mailDeciders = async () => new Set([...await deciderMods(), ...[...watched.values()].filter((each) => decidesMail(each.list)).map((each) => each.mod)]);
   let isWorking = false;
   let waitingFor;
   let waitingOn;
@@ -11969,7 +11985,7 @@ ${target}`;
       if (as !== Person && engineTurns.has(""))
         intoTurn.push({ text, enter: landed });
       else
-        landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(() => modsStarted()).then(() => submitMail(text)));
+        landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)));
       return null;
     }
     if (action === "askMail") {
@@ -12247,6 +12263,8 @@ ${target}`;
       const target = String(request["session"]);
       const list = Array.isArray(request["subscriptions"]) ? request["subscriptions"] : [];
       watch(caller, target, list);
+      if (decidesMail(list))
+        await keepDecider(caller);
       await saveListeners();
       return null;
     },
@@ -13071,7 +13089,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13510,7 +13528,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13568,7 +13586,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13882,7 +13900,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13955,7 +13973,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14235,7 +14253,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14388,7 +14406,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14513,7 +14531,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14555,7 +14573,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14628,7 +14646,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14818,7 +14836,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15167,7 +15185,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15264,14 +15282,14 @@ var cmodPlugin = defineMod({
     const settledMods = new Set;
     const settleWaiters = new Set;
     const probing = new Set;
-    const unsettled = () => [...loadedMods].filter((name) => !settledMods.has(name));
     const settled = (name) => {
       settledMods.add(name);
       for (const check of settleWaiters)
         check();
     };
-    engineOf(mod).holdMailUntil(async () => {
+    engineOf(mod).holdMailUntil(async (deciders) => {
       await loading;
+      const unsettled = () => [...loadedMods].filter((name) => deciders.has(name) && !settledMods.has(name));
       const probe = (name) => {
         if (probing.has(name))
           return;
@@ -15831,7 +15849,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-mxU9rr/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-bL3k3x/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

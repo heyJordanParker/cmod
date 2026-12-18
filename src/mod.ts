@@ -166,13 +166,13 @@ export const cmodPlugin = defineMod({
     const settledMods = new Set<string>()
     const settleWaiters = new Set<() => void>()
     const probing = new Set<string>()
-    const unsettled = () => [...loadedMods].filter((name) => !settledMods.has(name))
     const settled = (name: string) => {
       settledMods.add(name)
       for (const check of settleWaiters) check()
     }
-    engineOf(mod).holdMailUntil(async () => {
+    engineOf(mod).holdMailUntil(async (deciders) => {
       await loading
+      const unsettled = () => [...loadedMods].filter((name) => deciders.has(name) && !settledMods.has(name))
       const probe = (name: string) => {
         if (probing.has(name)) return
         probing.add(name)
