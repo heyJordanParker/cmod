@@ -58,6 +58,7 @@ Inbox:
   inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
   inbox mark <id> [--unread]
   inbox snooze <id> --until <time|duration>
+  inbox done <id>                   take it out until the next post in its thread
   inbox unsnooze <id>
   inbox follow <channel|id>
 
@@ -637,6 +638,10 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       out(await board.inboxSnooze(as, first, verb === 'snooze' ? timeOrIn(values.until as string) : null), `${verb}d #${first}`)
       return 0
     }
+    case 'done':
+      if (first === undefined) throw new Error('cmod board inbox done takes a message id.')
+      out(await board.inboxDone(as, first), `done #${first}`)
+      return 0
     case 'follow':
       if (first === undefined) throw new Error('cmod board inbox follow takes a channel, a path prefix such as www/, or a message id.')
       out(await board.inboxFollow(as, first), `following ${first}`)

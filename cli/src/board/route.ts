@@ -259,6 +259,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxItems: (as, query) => own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>>),
     inboxMark: (as, id, given) => inbox.mark(actor(as as string | null), id as string, given as { readonly unread?: boolean }),
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
+    inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
   } satisfies Methods
   const ownMethod = (method: string) => (local as Methods)[method]
@@ -657,6 +658,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxItems: inboxMerged,
     inboxMark: (as, id, given) => onHolder(id as string, 'inboxMark', [as, id, given]),
     inboxSnooze: (as, id, until) => onHolder(id as string, 'inboxSnooze', [as, id, until]),
+    inboxDone: (as, id) => onHolder(id as string, 'inboxDone', [as, id]),
     inboxFollow: async (as, target) => {
       const id = typeof target === 'string' ? (isId(target) ? target : undefined) : (target as { readonly id?: string }).id
       if (id !== undefined) return onHolder(id, 'inboxFollow', [as, target])

@@ -19,6 +19,7 @@ export type ReaderEntry =
   | { readonly type: 'item.unread'; readonly thread: string; readonly unread: readonly string[]; readonly at: string }
   | { readonly type: 'item.snoozed'; readonly thread: string; readonly until: string | null; readonly at: string }
   | { readonly type: 'item.woke'; readonly thread: string; readonly at: string }
+  | { readonly type: 'item.done'; readonly thread: string; readonly at: string }
 
 type Item = { thread: string; reasons: Reason[]; unread: string[]; task: 'assigned' | 'ready' | null; snoozed: string | null; at: string; order: number; version: number }
 
@@ -79,6 +80,9 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
         if (item === undefined) return
         item.snoozed = entry.until
         item.version = reader.order
+        return
+      case 'item.done':
+        reader.items.delete(entry.thread)
         return
       case 'item.woke':
         if (item === undefined) return
@@ -153,6 +157,10 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
     if (entry.type === 'task.created' || entry.type === 'task.assigned') {
       const target = entry.payload.for
       if (target !== null && target !== entry.payload.by.actor) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
+      return out
+    }
+    if (entry.type === 'task.blocked') {
+      if (entry.payload.kind === 'jordan' && entry.payload.by.actor !== person) add(person, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
       return out
     }
     if (entry.type === 'task.ready') {
@@ -284,6 +292,14 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
       const { item } = itemOf(reader, id)
       await append(reader, [{ type: 'item.snoozed', thread: item.thread, until, at: iso() }])
       return itemView(reader, item) as BoardInboxItem
+    },
+
+    async done(actor: string, id: string): Promise<{ ok: true }> {
+      const reader = readerOf(actor)
+      const { item } = itemOf(reader, id)
+      const at = iso()
+      await append(reader, [...(reader.threads.has(item.thread) ? [] : [{ type: 'thread.followed' as const, thread: item.thread, by: 'asked' as const, at }]), { type: 'item.done', thread: item.thread, at }])
+      return { ok: true }
     },
 
     async follow(actor: string, target: string | { readonly channel?: string; readonly id?: string }): Promise<{ follow: Record<string, string> }> {

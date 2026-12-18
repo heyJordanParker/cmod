@@ -337,6 +337,7 @@ export type Imports = {
       items(query?: BoardInboxQuery): Promise<BoardInboxPage>
       mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
       snooze(id: string, until: string | null): Promise<BoardInboxItem>
+      done(id: string): Promise<{ ok: true }>
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
     }
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
@@ -446,6 +447,7 @@ export const board: Imports['board'] = {
     items: (query) => bound().board.inbox.items(query),
     mark: (id, options) => bound().board.inbox.mark(id, options),
     snooze: (id, until) => bound().board.inbox.snooze(id, until),
+    done: (id) => bound().board.inbox.done(id),
     follow: (target) => bound().board.inbox.follow(target),
   },
   poll: (query) => bound().board.poll(query),
@@ -589,7 +591,7 @@ export { AttachedFile, type AttachmentType } from './session/context/turn/messag
 export { Notice } from './session/context/turn/message/notice.js'
 export { Channel, Engine, Person, Schedule, Sdk, type Sender, type SenderType } from './session/context/turn/message/sender.js'
 export { Subagent, type SubagentStatus } from './session/subagent.js'
+export { describe, open, references, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
 export { longestMs } from './runtime/deadline.js'
 export { notInstalled } from './runtime/dependencies.js'
-export { describe, open, references, type FoundReference, type Opened, type Reference, type ReferenceKind } from './references.js'
 export { messageOf } from './utils/text.js'

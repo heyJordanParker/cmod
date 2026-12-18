@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod board inbox done <id>` (`board.inbox.done`) removes an inbox item until the next post in its thread.
+
+### Fixed
+
+- A task blocked with `--kind jordan` reaches the person's Board inbox at once, unread, with no assignment, mention, or follow.
+
 ## [23.1.0] - 2026-12-18
 
 ### Fixed

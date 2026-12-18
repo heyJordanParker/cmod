@@ -1048,7 +1048,7 @@ test('a reply by the person a task is blocked on leaves it ready and out of the 
   expect(await blockedOnJordan()).toEqual([])
 })
 
-test.failing("a task blocked with kind jordan lists in the person's inbox at once, unread, with no assignment or mention", async () => {
+test("a task blocked with kind jordan lists in the person's inbox at once, unread, with no assignment or mention", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   const other = await board.tasksCreate(lead, 'work', 'migrate the schema')
@@ -1057,15 +1057,15 @@ test.failing("a task blocked with kind jordan lists in the person's inbox at onc
   await board.tasksBlock(lead, other.task.id, 'waiting on ops', { kind: 'ops' })
 
   const listed = await board.inboxItems(null, { unread: true })
-  expect(listed.items.map((each) => each.thread)).toEqual([task.id])
+  expect(listed.items.map((each) => each['id'])).toEqual([task.id])
   expect(listed.items[0]).toMatchObject({ reasons: ['task'], unreadTask: 'assigned' })
 })
 
-test.failing('inbox done removes an item until the next post in its thread, and read, unread, and snooze keep their meanings', async () => {
+test('inbox done removes an item until the next post in its thread, and read, unread, and snooze keep their meanings', async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
-  const listed = async () => (await board.inboxItems(null, {})).items.map((each) => each.thread)
+  const listed = async () => (await board.inboxItems(null, {})).items.map((each) => each['id'])
 
   await board.inboxMark(null, task.id)
   expect(await listed()).toEqual([task.id])
