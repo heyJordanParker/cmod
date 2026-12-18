@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
-import { acceptMs, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
+import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -1740,7 +1740,7 @@ test("300 Changes of one session while a send to a copying device is in flight r
   await devices.close()
 })
 
-test.failing('300 Changes across 30 sessions while a send to a copying device is in flight reach that device as 2 messages, one batch of the newest row of each session', async () => {
+test('300 Changes across 30 sessions while a send to a copying device is in flight reach that device as 2 messages, one batch of the newest row of each session', async () => {
   const names = Array.from({ length: 30 }, (_, index) => `worker${index}`)
   const rows = names.map((name) => ({ ...sessionNamed(name, true), device: devboxDevice }))
   const devices = linkedDevices({ ...noSessions, sessions: () => rows, session: (id) => rows.find((row) => row.id === id) })
@@ -1764,7 +1764,7 @@ test.failing('300 Changes across 30 sessions while a send to a copying device is
   release()
   await devices.settled()
 
-  const carried = devices.sent.filter(({ from, message }) => from === devboxDevice.id && isObject(message) && (message['method'] === onMethod || message['method'] === '$/batch'))
+  const carried = devices.sent.filter(({ from, message }) => from === devboxDevice.id && isObject(message) && (message['method'] === onMethod || message['method'] === batchMethod))
   expect(carried.length).toBe(2)
   for (const each of held) await each.plugin.close()
   await devices.close()

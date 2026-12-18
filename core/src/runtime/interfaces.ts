@@ -31,6 +31,7 @@ export const listenMethod = '$/listen'
 export const unlistenMethod = '$/unlisten'
 
 export const onMethod = '$/on'
+export const batchMethod = '$/batch'
 
 export const beforeMethod = '$/before'
 
@@ -2903,9 +2904,9 @@ export function routeProviders({
     let isCarryingChange = false
     const carryChange = (message: RpcMessage): void =>
       void carried(message).then(() => {
-        const next = changes.shift()
-        if (next === undefined) isCarryingChange = false
-        else carryChange(next)
+        const next = changes.splice(0)
+        if (next.length === 0) isCarryingChange = false
+        else carryChange(next.length === 1 ? (next[0] as RpcMessage) : { jsonrpc: '2.0', method: batchMethod, params: { messages: next } })
       })
     const link: RpcConnection = channel((message) => {
       if (!isSessionChange(message)) return void carried(message)
@@ -2946,7 +2947,11 @@ export function routeProviders({
     if (known !== undefined && !(isLinked(known) && known.carrier === carrier)) return report(new Error(`${named(carrier.identity)} carried a message from device ${id}, which cmod serve reaches another way.`))
     const params = message['params']
     if (message['method'] === providerActs.link && isObject(params) && typeof params['link'] === 'string') return greeted(id, known, carrier, params as Hello)
-    if (known?.theirs !== undefined) return known.link.receive(message)
+    if (known?.theirs !== undefined) {
+      if (message['method'] === batchMethod && isObject(params) && Array.isArray(params['messages'])) for (const each of params['messages']) known.link.receive(each as RpcMessage)
+      else known.link.receive(message)
+      return
+    }
     const asked = message['id']
     if (known === undefined && typeof message['method'] === 'string' && (typeof asked === 'number' || typeof asked === 'string'))
       void carry(carrier, id, { jsonrpc: '2.0', id: asked, error: { code: rpcCodes.closed, message: `This cmod serve holds no link to device ${id}, so it answers nothing from it.` } }).catch(report)
