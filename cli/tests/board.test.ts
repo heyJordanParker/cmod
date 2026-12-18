@@ -470,6 +470,17 @@ test("a run schedule posts what its command printed at each send, and keeps the 
   expect(await readFile(join(store, 'schedules', made.id, '0.log'), 'utf8')).toBe('loop.md says: fix the flaky test\n')
 })
 
+test.failing("a run schedule a session holds runs its command as that session, as cron runs a job as the user who owns it, so a cmod sessions start in it makes that session the parent", async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const root = await board.post(lead, 'work', { text: 'retro', labels: { wake: lead } })
+  await board.schedule(lead, { re: root.id }, { run: 'printf %s "$CLAUDE_CODE_SESSION_ID"', folder: tmpdir(), in: '5m' })
+
+  await clock.advance(5 * 60_000)
+
+  expect(await repliesOf(board, root.id)).toEqual([lead])
+})
+
 test("a schedule skips a send while its session's last send is not done, as a CronJob with Forbid does", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock, sessions: { forbids: async () => 'its last tick is still queued' } })
@@ -1078,7 +1089,7 @@ test('inbox done removes an item until the next post in its thread, and read, un
   await expect(board.inboxDone(null, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })
 })
 
-test.failing('a task for a name that is no session id is refused, so no wake reads a session id with a space', async () => {
+test('a task for a name that is no session id is refused, so no wake reads a session id with a space', async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
 
