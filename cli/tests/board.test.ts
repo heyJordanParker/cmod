@@ -1032,6 +1032,20 @@ test('a query channel answers its rules: a task.blocked=jordan rule matches a th
   expect((await board.channels(null)).channels.find((each) => each.path === 'inbox')).toMatchObject({ rules: inboxRule })
 })
 
+test.failing('a reply by the person a task is blocked on leaves it ready and out of the task.blocked=jordan list, and a reply by a session leaves it blocked', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  const blockedOnJordan = async () => (await board.threads(null, { label: 'task.blocked=jordan' })).threads.map((each) => each.message.id)
+
+  await board.reply(lead, task.id, 'I wonder too.')
+  expect(await blockedOnJordan()).toEqual([task.id])
+  await board.reply(null, task.id, '@cmodjs')
+
+  expect((await board.thread(null, task.id)).message.task).toMatchObject({ state: 'ready', blocked: null })
+  expect(await blockedOnJordan()).toEqual([])
+})
+
 test('cmod board --board scratch writes to its own store and nothing to the default Board', async () => {
   const home = await temporaryHome()
 
