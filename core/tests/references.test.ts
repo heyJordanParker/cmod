@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { defineMod, describe, references } from '../src/mod.js'
+import { defineMod, describe, open, references } from '../src/mod.js'
 import { testMod } from '../src/testing.js'
 
 const threadMessage = (text: string) => ({ message: { id: 'm', text }, replies: [], cursor: '' }) as never
@@ -55,4 +55,34 @@ test('describe answers the first 8 characters of a missing session and the id of
   ])
 
   expect(labels).toEqual(['af4cf5be', '6649fe37-6z7'])
+})
+
+test('open answers the href of the provider that lists the kind, and undefined when no provider lists it', async () => {
+  const web = { name: 'cmod/Opener', mod: 'web', methods: { kinds: () => ['thread', 'channel', 'project'], open: (reference: { kind: string; id: string }) => ({ href: `https://app.test/${reference.kind}/${reference.id}` }) } } as const
+  const withWeb = testMod(defineMod({ name: 'demo', setup: () => undefined }), { providers: [web] })
+  await withWeb.start()
+
+  expect(await open({ kind: 'thread', id: '6649fe37-6z7' })).toEqual({ href: 'https://app.test/thread/6649fe37-6z7' })
+  expect(await open({ kind: 'channel', id: 'cmod/dev' })).toEqual({ href: 'https://app.test/channel/cmod/dev' })
+  expect(await open({ kind: 'project', id: 'jordan/cmod' })).toEqual({ href: 'https://app.test/project/jordan/cmod' })
+  expect(await open({ kind: 'agent', id: 'af4cf5be' })).toBeUndefined()
+
+  const alone = testMod(defineMod({ name: 'demo', setup: () => undefined }))
+  await alone.start()
+
+  expect(await open({ kind: 'thread', id: '6649fe37-6z7' })).toBeUndefined()
+})
+
+test('open asks a provider only for the kinds it lists, and takes the first answer that is not null', async () => {
+  const asked: string[] = []
+  const threads = { name: 'cmod/Opener', mod: 'threads', methods: { kinds: () => ['thread'], open: (reference: { kind: string; id: string }) => (asked.push(reference.kind), null) } } as const
+  const web = { name: 'cmod/Opener', mod: 'web', methods: { kinds: () => ['thread', 'channel'], open: () => ({ href: 'https://app.test/' }) } } as const
+  const tested = testMod(defineMod({ name: 'demo', setup: () => undefined }), { providers: [threads, web] })
+  await tested.start()
+
+  await open({ kind: 'channel', id: 'cmod/dev' })
+  const opened = await open({ kind: 'thread', id: '6649fe37-6z7' })
+
+  expect(asked).toEqual(['thread'])
+  expect(opened).toEqual({ href: 'https://app.test/' })
 })
