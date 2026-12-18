@@ -2811,7 +2811,7 @@ test("cmod serve reports nothing when a listener's connection closes while it as
   serve.close()
 })
 
-test.failing("a mod that listens again with the same id and the same listener sends cmod serve no unlisten and no second listen", async () => {
+test("a mod that listens again with the same id and the same listener sends cmod serve no unlisten and no second listen", async () => {
   const { serve, connect, reported } = servedComputer()
   const plugin = connect('cmod')
   const listening = { id: 'cmod/Providers#1', interface: 'cmod/Providers', kind: 'on', event: 'Change', mod: 'cmod', program: 'cmod' }

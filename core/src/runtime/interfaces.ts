@@ -3602,7 +3602,7 @@ export function serveProviders({
   const implementations: Record<string, Implementation> = {}
   const server = interfaceServer({ implementations })
   const handle = server.handler(serve)
-  const held = new Map<string, Subscription>()
+  const held = new Map<string, { readonly subscription: Registering; readonly sent: string }>()
   const reported = (error: unknown) => {
     if (!isConnectionGone(error)) report(error)
   }
@@ -3610,15 +3610,18 @@ export function serveProviders({
   const listen = (caller: string | undefined, { id, interface: named, kind, event, matcher, timeoutMs, onFailure, mod, program, session: providerSession, device: providerDevice }: ProvidedListen) => {
     if (caller === undefined) throw new Error('cmod hears no caller for this listener.')
     const key = `${caller}\n${id}`
-    held.get(key)?.remove()
     const listening = { interface: named, kind, event, ...(matcher === undefined ? {} : { matcher }), ...(timeoutMs === undefined ? {} : { timeoutMs }), ...(onFailure === undefined ? {} : { onFailure }), provider: { mod, ...(program === undefined ? {} : { program }), ...(providerSession === undefined ? {} : { session: providerSession }), ...(providerDevice === undefined ? {} : { device: providerDevice }) } }
+    const sent = JSON.stringify(listening)
+    const known = held.get(key)
+    if (known?.sent === sent) return known.subscription.ready.then(() => null)
+    known?.subscription.remove()
     const subscription = listeners.listen(serve, listening, (payload: unknown, signal) => tell(caller, { id, payload }, signal))
-    held.set(key, subscription)
+    held.set(key, { subscription, sent })
     return subscription.ready.then(() => null)
   }
   const unlisten = (caller: string | undefined, id: string) => {
     const key = `${caller}\n${id}`
-    held.get(key)?.remove()
+    held.get(key)?.subscription.remove()
     held.delete(key)
     return null
   }
