@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A message to a session waits only for the mods that decide on messages or prompts to start, so a mod that starts slowly no longer holds it for 90 seconds.
+
 ### Added
 
 - `cmod board tasks release <id>` (`board.tasks.release`) hands a claim back at once, so another session claims the task.
