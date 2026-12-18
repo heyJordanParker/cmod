@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A compaction no longer holds its session for minutes before cmod's carry-on prompt. Each mod's SessionStart hook read the store's record of every session it ever kept on every compaction.
+
 ### Added
 
 - `cmod board inbox done <id>` (`board.inbox.done`) removes an inbox item until the next post in its thread.
