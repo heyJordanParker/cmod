@@ -295,15 +295,13 @@ test('cmod sessions wait --condition ended returns within seconds of a Claude Co
   expect(existsSync(join(home, '.claude/sessions/1.json'))).toBe(true)
 })
 
-test('a prompt sent to a session after release asked for it keeps the process, and a later release ends it once', async () => {
-  const { home, statuses, endings } = await ownedHome()
+test('a prompt sent to a session after release asked for it runs first, and the release ends the process once the session is ready', async () => {
+  const { home, endings } = await ownedHome()
 
   await cmod(home, 'sessions', 'release', 'owned')
   expect((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', 'One more thing.')).exitCode).toBe(0)
   expect(existsSync(ownedFile(home))).toBe(true)
   await fakeSession(home, 'owned', { status: 'ready', startedAt: new Date(Date.now() - 5_000).toISOString() })
-  await statuses()
-  await cmod(home, 'sessions', 'release', 'owned')
   await endings()
 
   expect(existsSync(ownedFile(home))).toBe(false)
@@ -464,7 +462,7 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(lostAgain).toEqual([[], [owned]])
 })
 
-test.failing('a session cmod opened is released by its idle policy once its own turns stop, though mail keeps arriving for it', async () => {
+test('a session cmod opened is released by its idle policy once its own turns stop, though mail keeps arriving for it', async () => {
   const home = await temporaryHome()
   const before = new Date(Date.now() - 3_600_000).toISOString()
   await fakeSession(home, 'owned', { status: 'ready', startedAt: before })
@@ -473,15 +471,11 @@ test.failing('a session cmod opened is released by its idle policy once its own 
   await cmod(home, 'sessions', 'list', '--running', '--json')
   await cmod(home, 'sessions', 'update', 'owned', '--release', '{"idleAfterMs":1000}')
   const endings = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
-  let isReleased = false
-  const released = endings().then(() => void (isReleased = true))
+  const released = endings().then(() => true)
+  const sendEvent = () => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', '<board-event>{"type":"message.posted"}</board-event>', '--note').then(() => false)
 
   let sent = 0
-  while (!isReleased) {
-    await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', '<board-event>{"type":"message.posted"}</board-event>', '--note')
-    sent += 1
-  }
-  await released
+  while (!(await Promise.race([released, sendEvent()]))) sent += 1
 
   expect(sent).toBeGreaterThan(1)
   expect(existsSync(ownedFile(home))).toBe(false)

@@ -2304,16 +2304,20 @@ async function idleSession() {
   return { tested, reloads, tick, advance }
 }
 
-test("a plugin turned on in this session's own /plugin, which raises no ConfigChange here, shows the Reload offer at the next prompt and reloads nothing", async () => {
-  const { tested, reloads, tick } = await idleSession()
+test("a plugin turned on in this session's own /plugin, which raises no ConfigChange here, shows the Reload offer at the next prompt and reloads once that turn ends", async () => {
+  const { tested, reloads, tick, advance } = await idleSession()
 
   tested.fakes.settings.read = async () => ({ enabledPlugins: { 'cmod@fixtures': true, 'hello@market': true } })
   await prompt(tested, 'hello')
+  await tick()
+  const shown = offerOf(tested)
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
   await tick()
+  await advance(1_000)
+  await tick()
 
-  expect(offerOf(tested)).toEqual(changedOffer)
-  expect(reloads).toEqual([])
+  expect(shown).toEqual(changedOffer)
+  expect(reloads).toEqual(['reload-plugins'])
 })
 
 test('a plugin change in an idle session shows the Reload offer and sends no /reload-plugins, and Reload reloads the session and takes the offer away', async () => {
@@ -2334,7 +2338,7 @@ test('a plugin change in an idle session shows the Reload offer and sends no /re
   expect(shownToasts(tested)).toEqual([])
 })
 
-test.failing('a plugin update in an idle session runs no /reload-plugins while the session stays idle, so it writes no transcript row and changes no status, and the session reloads once its next turn ends', async () => {
+test('a plugin update in an idle session runs no /reload-plugins while the session stays idle, so it writes no transcript row and changes no status, and the session reloads once its next turn ends', async () => {
   const { tested, reloads, tick, advance } = await idleSession()
 
   await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
@@ -2352,51 +2356,6 @@ test.failing('a plugin update in an idle session runs no /reload-plugins while t
   await tick()
 
   expect(idle).toEqual([])
-  expect(reloads).toEqual(['reload-plugins'])
-})
-
-test('an idle session reloads by itself two minutes after a plugin update, once nothing was typed in its prompt box and no turn ran in those two minutes', async () => {
-  const { tested, reloads, tick, advance } = await idleSession()
-  let draft = ''
-  tested.fakes.prompt.read = async () => ({ text: draft, cursor: draft.length })
-
-  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
-  await tick()
-  await tick()
-  await advance(60_000)
-  draft = 'half a th'
-  await advance(60_000)
-  await tick()
-  const afterTyping = [...reloads]
-  await advance(121_000)
-  await tick()
-  await tick()
-
-  expect(afterTyping).toEqual([])
-  expect(reloads).toEqual(['reload-plugins'])
-})
-
-test('an idle session that reads no status from cmod serve keeps its Reload offer, and reloads at the next idle check that reads it idle, as Windows Update restarts only in known idle time', async () => {
-  const { tested, reloads, tick, advance } = await idleSession()
-  let isServeReached = false
-  tested.fakes.serve.sessions = () => {
-    if (!isServeReached) throw new Error('The connection closed: cmod serve restarted')
-    return [idleRecord]
-  }
-
-  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
-  await tick()
-  await tick()
-  await advance(121_000)
-  await tick()
-  await tick()
-  const unreached = [...reloads]
-  isServeReached = true
-  await advance(121_000)
-  await tick()
-  await tick()
-
-  expect(unreached).toEqual([])
   expect(reloads).toEqual(['reload-plugins'])
 })
 

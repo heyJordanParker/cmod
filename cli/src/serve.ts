@@ -698,10 +698,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
         return null
       },
       ...mail.computer,
-      queue: async (sent) => {
-        touch(sent.session)
-        return mail.computer.queue(sent)
-      },
     },
   })
 
