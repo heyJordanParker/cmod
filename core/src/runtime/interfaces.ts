@@ -15,7 +15,7 @@ import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../util
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
-import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
+import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
 import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields } from './session-copies.js'
@@ -2405,7 +2405,7 @@ export function routeSessions({
       }
     })().catch(report)
 
-  const providers = routeProviders({ isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
+  const providers = routeProviders({ now, isOwn: (name) => names.includes(name) || name === uiInterface || name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), listsSelf: (name) => name === providersInterface || isServed(name) || (terminal !== undefined && name === terminalInterface), changed: providersChanged, own: (connection) => interfaces.handler(connection), device, report, after, channel: (send) => routes.channel(send), ...(programs === undefined ? {} : { programs }) })
 
   const routes = rpcRoutes({
     handle: (connection) => {
@@ -2658,8 +2658,10 @@ export function routeProviders({
   channel,
   programs,
   after,
+  now,
   changed: toldChanged,
 }: {
+  readonly now: () => number
   readonly after: (ms: number, run: () => void) => unknown
   readonly isOwn: (name: string) => boolean
   readonly listsSelf: (name: string) => boolean
@@ -2795,8 +2797,9 @@ export function routeProviders({
   }
 
   type CopiedProvider = ProviderIdentity & { readonly device: Pick<Device, 'id' | 'name'> }
-  type SessionsCopy = { readonly provider: CopiedProvider; readonly rows: Map<string, SessionData>; filled: Promise<void>; changing: Set<string> | undefined; relisting: Promise<void>; listening: Registering | undefined }
+  type SessionsCopy = { readonly provider: CopiedProvider; readonly rows: Map<string, SessionData>; filled: Promise<void>; isFilled: boolean; changing: Set<string> | undefined; relisting: Promise<void>; listening: Registering | undefined }
   const sessionsCopies = new Map<string, SessionsCopy>()
+  const restingUntil = new Map<string, number>()
 
   const listInto = async (copy: SessionsCopy) => {
     const changing = new Set<string>()
@@ -2830,7 +2833,7 @@ export function routeProviders({
     const key = copyKeyOf(provider)
     const known = sessionsCopies.get(key)
     if (known !== undefined) return known
-    const copy: SessionsCopy = { provider, rows: new Map(), filled: Promise.resolve(), changing: undefined, relisting: Promise.resolve(), listening: undefined }
+    const copy: SessionsCopy = { provider, rows: new Map(), filled: Promise.resolve(), isFilled: false, changing: undefined, relisting: Promise.resolve(), listening: undefined }
     sessionsCopies.set(key, copy)
     const heard = (change: unknown) => {
       const session = applyChange(copy.rows, change)
@@ -2841,6 +2844,8 @@ export function routeProviders({
       if (target === undefined) throw new Error(`cmod serve copies no sessions of its own computer.`)
       copy.listening = target.listeners.listen(target.link, { ...listeningOf(sessionsInterface, 'on', 'Change', [], { part: copiedParts }), ...(target.provider === undefined ? {} : { provider: target.provider }) }, heard, { onMissed: () => listAgain(copy) })
       await Promise.all([copy.listening.ready, listInto(copy)])
+      copy.isFilled = true
+      restingUntil.delete(key)
     })()
     copy.filled.catch(() => {
       if (sessionsCopies.get(key) !== copy) return
@@ -2906,11 +2911,13 @@ export function routeProviders({
     const changes: RpcMessage[] = []
     let isCarryingChange = false
     const carryChange = (message: RpcMessage): void =>
-      void carried(message).then(() => {
-        const next = changes.splice(0)
-        if (next.length === 0) isCarryingChange = false
-        else carryChange(next.length === 1 ? (next[0] as RpcMessage) : { jsonrpc: '2.0', method: batchMethod, params: { messages: next } })
-      })
+      void carried(message).then(() =>
+        after(changeGapMs, () => {
+          const next = changes.splice(0)
+          if (next.length === 0) isCarryingChange = false
+          else carryChange(next.length === 1 ? (next[0] as RpcMessage) : { jsonrpc: '2.0', method: batchMethod, params: { messages: next } })
+        }),
+      )
     const link: RpcConnection = channel((message) => {
       if (!isSessionChange(message)) return void carried(message)
       if (isCarryingChange) return queueChange(changes, message)
@@ -3176,8 +3183,22 @@ export function routeProviders({
     const isElsewhere = name === sessionsInterface && asked.mod !== undefined && asked.device !== undefined && asked.device.id !== (await device()).id
     const [given] = Array.isArray(args) ? args : []
     if (isElsewhere && method === 'sessions' && asked.mod !== undefined && asked.device !== undefined) {
-      const copy = copyOf({ ...asked, mod: asked.mod, device: asked.device })
-      await copy.filled
+      let copy = copyOf({ ...asked, mod: asked.mod, device: asked.device })
+      const key = copyKeyOf({ ...asked, mod: asked.mod })
+      const { name: deviceName } = asked.device
+      if (!copy.isFilled) {
+        if ((restingUntil.get(key) ?? 0) > now()) throw new RpcError(rpcCodes.unreached, `${asked.device.name} did not answer its last read, so its sessions are left out.`)
+        if (restingUntil.has(key)) {
+          sessionsCopies.delete(key)
+          copy.listening?.remove()
+          copy = copyOf({ ...asked, mod: asked.mod, device: asked.device })
+        }
+        const silent = new Promise<never>((_, reject) => after(deviceWaitMs, () => reject(new RpcError(rpcCodes.unreached, `${deviceName} did not answer within ${deviceWaitMs / 1000} s, so its sessions are left out.`))))
+        await Promise.race([copy.filled, silent]).catch((error: unknown) => {
+          restingUntil.set(key, now() + deviceRestMs)
+          throw error
+        })
+      }
       return sessionsInScope(copy.rows.values(), given)
     }
     const copied = isElsewhere && method === 'session' ? sessionsCopies.get(copyKeyOf({ ...asked, mod: String(asked.mod) })) : undefined

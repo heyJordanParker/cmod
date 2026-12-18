@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
-import { deviceRestMs, deviceWaitMs } from '../../src/runtime/deadline.js'
+import { changeGapMs, deviceRestMs, deviceWaitMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -1676,7 +1676,7 @@ test("a sessions list of another device answers from this computer's copy of tha
   await devices.close()
 })
 
-test.failing("a sessions list of a device that answers nothing waits deviceWaitMs once, then answers at once that it is unreached until it answers", async () => {
+test("a sessions list of a device that answers nothing waits deviceWaitMs once, then answers at once that it is unreached until it answers", async () => {
   const devices = linkedDevices({ ...noSessions, sessions: () => [{ ...sessionNamed('there', true), device: devboxDevice }] })
   const app = devices.connect(devices.mac, 'boat')
   await devices.linked()
@@ -1724,6 +1724,8 @@ test("a session Change from another device whose cursor skips one, because the l
   await lost
   devices.unsilence(devboxDevice.id)
   await held.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  await devices.settled()
+  devices.devbox.clock.pass(changeGapMs)
   await relisted
 
   expect(lists).toBe(2)
@@ -1753,6 +1755,8 @@ test("300 Changes of one session while a send to a copying device is in flight r
   for (let percent = 0; percent <= 300; percent += 1) await held.plugin.request('$/status', { session: 'worker', status: 'busy', contextPercent: percent })
   await heardAll
   release()
+  await devices.settled()
+  devices.devbox.clock.pass(changeGapMs)
   await newest
   await devices.settled()
   const listed = await devboxSessionsOf(app.client)
@@ -1786,8 +1790,13 @@ test('300 Changes across 30 sessions while a send to a copying device is in flig
   await heardAll
   release()
   await devices.settled()
+  const carriedChanges = () => devices.sent.filter(({ from, message }) => from === devboxDevice.id && isObject(message) && (message['method'] === onMethod || message['method'] === batchMethod))
+  const beforeGap = carriedChanges().length
+  devices.devbox.clock.pass(changeGapMs)
+  await devices.settled()
 
-  const carried = devices.sent.filter(({ from, message }) => from === devboxDevice.id && isObject(message) && (message['method'] === onMethod || message['method'] === batchMethod))
+  const carried = carriedChanges()
+  expect(beforeGap).toBe(1)
   expect(carried.length).toBe(2)
   for (const each of held) await each.plugin.close()
   await devices.close()

@@ -794,7 +794,11 @@ export function serveConversations({
           await providedAgain(identity)()
           return ask(peer)
         })
-        const answered = await within(timeoutMs, asked).catch((error: unknown) => (failed(error), []))
+        const answered = await within(timeoutMs, asked).catch((error: unknown) => {
+          if (error instanceof RpcError && error.code === rpcCodes.unreached) return late
+          failed(error)
+          return []
+        })
         if (answered !== late) return answered
         skipped.push({ device: deviceOf(identity), reason: 'timeout' })
         return []

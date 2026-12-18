@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A sessions list waits for a device that answers nothing at most 10 s once, then names it unreached at once for 30 s while its copy keeps serving, and `cmod serve` sends a device's session Changes at most once a second, so a machine stays inside anyhost's 2 cmod messages a second.
 - A task blocked with `--kind jordan` reaches the person's Board inbox at once, unread, with no assignment, mention, or follow.
 
 ## [23.1.0] - 2026-12-18
