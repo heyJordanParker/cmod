@@ -844,7 +844,7 @@ esac
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
 })
 
-test.failing('cmod sessions start inside a session with --parent lists the session --parent names as the parent, not the caller', async () => {
+test('cmod sessions start inside a session with --parent lists the session --parent names as the parent, not the caller', async () => {
   const home = await backgroundHome()
   const [id, parent, caller] = ['4d5e6f70-0000-4000-8000-000000000005', '2b3c4d5e-0000-4000-8000-000000000002', '3c4d5e6f-0000-4000-8000-000000000003']
   await writeFiles(home, {

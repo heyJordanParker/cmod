@@ -206,7 +206,8 @@ start runs Claude Code, or with --harness the harness a sessions provider
 runs, which cmod sessions harnesses lists. Each flag start does not know goes
 to the harness as a field, camelCase from kebab-case, as --reasoning-effort low
 goes as reasoningEffort, and the harness refuses a field it does not take. A
-start from inside Claude Code makes this session its parent. Outside Claude
+start from inside Claude Code makes this session its parent, unless --parent
+<session> names another. Outside Claude
 Code, a start is a session of its own that no session owns, in --cwd or the
 folder the command runs in, and cmod releases its Claude Code once it idles.
 There it takes no prompt and no --title for an empty Claude Code that names
@@ -577,7 +578,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     process.stdout.write(`Session ${session} restarted with ${pluginDirs.join(', ')} loaded.\n`)
     return 0
   }
-  if (command === 'start' && (own === undefined || rest.length === 0 || pluginDirs !== undefined || values['task'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
+  if (command === 'start' && (own === undefined || rest.length === 0 || pluginDirs !== undefined || values['task'] !== undefined || values['parent'] !== undefined || Object.keys(launches).length > 0) && rest.length <= 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
     const title = typeof values['title'] === 'string' ? values['title'].trim() : ''
     const parent = values['parent'] === undefined ? (own === undefined ? {} : { parent: own }) : { parent: await resolved(String(values['parent'])) }
@@ -589,7 +590,6 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   if (command === 'start' && own !== undefined && rest.length === 1) {
     if (values['at'] !== undefined) throw new Error('cmod sessions start takes --at only with --fork, which copies the conversation through that message.')
-    if (values['parent'] !== undefined) throw new Error('cmod sessions start inside Claude Code makes this session the parent, so it takes no --parent.')
     if (values['id'] !== undefined) throw new Error('cmod sessions start inside Claude Code starts a task this session owns under an id Claude Code picks, so it takes no --id.')
     if (values['attach'] === true) throw new Error('cmod sessions start --attach runs a pane for the new session, so it runs only outside Claude Code, in the terminal that shows it.')
     const task = { ...fields, prompt: rest[0], title: titleOf(values, 'start'), ...(values['agent-type'] === undefined ? {} : { agentType: values['agent-type'] }), ...flags(['model', 'effort', 'device', 'harness', 'color']), ...givenMetadata('start') }
