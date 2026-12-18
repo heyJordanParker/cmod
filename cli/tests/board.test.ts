@@ -626,6 +626,19 @@ test("a Board read with a device's link silent answers that device's threads fro
   expect({ threads: listed.threads.map((each) => each.message.text).sort(), unreached: listed.unreached }).toEqual({ threads: ['held on the devbox', 'held on the mac'], unreached: [{ device: 'devbox', asOf: there.createdAt }] })
 })
 
+test("a post on another device reaches this device's copy through that device's Change, and the next read shows it with no call to that device", async () => {
+  const { mac, devbox, calls, toldMac } = await linkedDevices()
+  await devbox.board.post(worker, 'dev', 'held on the devbox')
+  await mac.board.threads(null, { channel: 'dev' })
+
+  await devbox.board.post(worker, 'dev', 'new on the devbox')
+  await toldMac('new on the devbox')
+  const before = calls.devbox
+  const listed = await mac.board.threads(null, { channel: 'dev' })
+
+  expect({ threads: listed.threads.map((each) => each.message.text).sort(), calls: calls.devbox - before }).toEqual({ threads: ['held on the devbox', 'new on the devbox'], calls: 0 })
+})
+
 test('a device that does not answer leaves its threads out of lists, named as unreached, and refuses a write to them by name', async () => {
   const { mac, devbox, reached } = await linkedDevices()
   const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
