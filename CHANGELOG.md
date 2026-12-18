@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.6.1] - 2026-12-19
+
 ### Changed
 
 - The cmod plugin stamps each `$/status` with the time it sent it, and cmod serve's work line for status Changes adds the longest time from that send to cmod serve's handler, to tell whether a status that reaches Herdr late is late before or after cmod serve.
