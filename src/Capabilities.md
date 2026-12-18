@@ -8,5 +8,4 @@
 - A person can see the session as a map of each prompt and what Claude did for it, and press a row to scroll there (`/history`, `meta+h`).
 - A person can place every mod's widgets by the prompt, while Claude works, after each turn, or on the Dashboard, and move each one in Settings (`moves` in `settings.ts`).
 - A person can reload a session from one `Plugins changed` toast after a plugin is updated, turned on, or turned off, and an idle session reloads by itself two minutes after (`offerReload` and `reloadIfStillIdle` in `mod.ts`).
-- A person can open the Sidebar's sessions in the browser app (`openInBrowser` in `web.ts`).
 - A mod can reach every other session through `cmod serve`, which the plugin keeps running as a service (`program` with `isService` in `mod.ts`).

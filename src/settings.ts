@@ -60,7 +60,6 @@ const logPageSize = 10
 
 const preferenceTitles = {
   showsInstalledModErrors: 'Show errors from installed mods',
-  servesWebUi: 'Show the Sidebar in your browser',
   servesTailnet: 'Open web apps from your other devices, through Tailscale',
   servesApi: 'Let agents on your tailnet reach your sessions, with the token cmod serve status prints',
   runsAgentsAsSessions: "Run Claude's background agents as background sessions, which any session or device can message",

@@ -61,7 +61,7 @@ export type SettingsView = {
 
 const keyOf = ({ mod, id }: Pick<OpenTab, 'mod' | 'id'>) => `${mod}/${id}`
 
-export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (sidebar: Pane, changed: () => void, isShown: () => boolean) => SettingsView,history: (isShown: () => boolean) => HistoryView, openInBrowser: () => Promise<void>) {
+export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (sidebar: Pane, changed: () => void, isShown: () => boolean) => SettingsView, history: (isShown: () => boolean) => HistoryView) {
   const { parts, widgets } = engineOf(mod)
   if (parts === undefined || widgets === undefined) throw new Error('cmod draws no Sidebar, because the cmod plugin started without its views, pages, and widgets.')
   const told = new Set<string>()
@@ -282,7 +282,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         paddingX: 1,
         columnGap: 2,
         flexWrap: 'wrap',
-        children: [...(isFocused ? focusedKeys : unfocusedKeys).map(([keys, does]) => Text({ wrap: 'truncate-end', children: [keys, Text({ dimColor: true, children: ` ${does}` })] })), Button({ plain: true, key: 'open-in-browser', label: 'open in browser', onPress: () => void openInBrowser() })],
+        children: (isFocused ? focusedKeys : unfocusedKeys).map(([keys, does]) => Text({ wrap: 'truncate-end', children: [keys, Text({ dimColor: true, children: ` ${does}` })] })),
       })
       return Box({
         flexDirection: 'column',

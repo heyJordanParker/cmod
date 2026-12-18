@@ -2,7 +2,7 @@ import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
-import { heldInput } from '../node_modules/@cmodjs/core/runtime/claude.js'
+import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
 import { isNotInstalled, isStillInstalling, isUnanswered, loadedMethod } from '../node_modules/@cmodjs/core/runtime/dependencies.js'
 import { engineOf } from '../node_modules/@cmodjs/core/runtime/engine.js'
@@ -27,7 +27,6 @@ import { emphasis, setCommands } from './emphasis.js'
 import { messageRows, messagesMemory, type MessagesState } from './messages.js'
 import { history, historyMemory, historySession, type HistoryState } from './history.js'
 import { sidebar, sidebarSession, type SidebarState } from './sidebar.js'
-import { webUi } from './web.js'
 
 export type CmodPluginState = {
   readonly global: { installedPlugins: readonly string[] | null; boundHotkeys: readonly string[] }
@@ -112,7 +111,6 @@ function tipKeyOf(name: string, tip: string, session: string): string {
 
 async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
   const messages = await engineOf(mod).claude.session.messages({ last: newestMessages })
-  if (!Array.isArray(messages)) throw new Error(`Claude Code did not give the newest messages: ${messages.deny}`)
   if (messages.length === 0) return null
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(messages)))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -202,9 +200,7 @@ export const cmodPlugin = defineMod({
 
     const server = mod.use(program({ command: ['cmod', 'serve'], isService: true, processType: 'Interactive' }))
     engineOf(mod).onServeUnreached(() => void server.ready().catch((error: unknown) => report({ id: 'serve', message: 'cmod serve did not start, so this session reaches no other session', error })))
-    const web = webUi(mod, server)
-    const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown), web.openInBrowser)
-    engineOf(mod).parts?.browse(web.browserUrl)
+    const shown = sidebar(mod, settingsView(mod), (isShown) => history(mod, isShown))
     mod.hotkeys.sidebar.onPress(() => shown.toggle())
     mod.hotkeys.settings.onPress(() => shown.toggleSettings())
     mod.hotkeys.history.onPress(() => shown.toggleHistory())

@@ -6,6 +6,6 @@ The cmod plugin follows VS Code's workbench, which places every extension's stat
 
 # Deviations
 
-- Claude Code, the browser app, and any app that reaches `cmod/UI` each place a mod's widgets, views, and pages, as each VS Code workbench places an extension's parts, so the plugin is one of several workbenches.
+- Claude Code and any app that reaches `cmod/UI` each place a mod's widgets, views, and pages, as each VS Code workbench places an extension's parts, so the plugin is one of several workbenches.
 - Mods draw their parts as cmod's own element data rather than HTML, because Claude Code's terminal draws no HTML.
 - The plugin hears only the session it runs in, as a VS Code window does, and reaches every other session through `cmod serve`.
