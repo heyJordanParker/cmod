@@ -108,6 +108,16 @@ test.concurrent('a cmod serve that gets SIGTERM writes that it exits because of 
   expect((await stopped()).stderr).toMatch(/cmod serve: \S+ exits, because it got SIGTERM\n/)
 })
 
+test.concurrent('a cmod serve that wrote its CPU profile exits 0 so its service starts a fresh one, because the sampler it started never stops and holds every sample in memory', async () => {
+  const { home, exited } = await servedHome()
+
+  await cmod(home, 'serve', 'profile', '0.02')
+  const { exitCode, stderr } = await exited
+
+  expect(exitCode).toBe(0)
+  expect(stderr).toMatch(/cmod serve: \S+ exits, because it wrote its CPU profile, and the sampler it started cannot stop\n/)
+})
+
 test.concurrent('cmod serve profile makes the running cmod serve write a CPU profile to profiles/ in the cmod store once the time passes, keeps the other preferences, and writes no service', async () => {
   const { home, stopped, waitForOutput } = await servedHome()
   const store = join(home, '.local/share/cmod')
