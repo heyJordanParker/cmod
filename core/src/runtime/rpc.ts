@@ -509,6 +509,7 @@ export function connectRpc({
     for (const id of asked(queued)) link.undelivered.add(id)
     queued = []
     link.peer.close(reason)
+    void call(`${rpcPath}/${link.id}`, { method: 'DELETE' }).catch(() => undefined)
     reconnect()
     onLost?.()
   }

@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session that loses its connection to cmod serve closes the old one when it connects again, so cmod serve stops asking its listeners for 30 seconds, and a listener whose connection closes during an ask is no longer logged as a missed message.
 - A session's status Change no longer waits behind the payload builds of its earlier title, metadata, and indexed Changes, so Herdr and other clients show a turn's start and end at once.
 - A harness list that fails for a moment no longer drops the sessions it listed last, so `cmod sessions end` of a foreground session finds its process. An end that finds no process names why in the Log.
 

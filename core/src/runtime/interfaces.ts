@@ -3414,7 +3414,7 @@ async function askInTurn(asked: readonly Asked[], after: ModSession['clock']['af
       ask(passed.signal).then(resolve, reject)
     }).catch((error: unknown) => {
       const failed = new Error(listener === undefined ? messageOf(error) : `${listener}: ${messageOf(error)}`)
-      report(failed)
+      if (!isConnectionGone(error)) report(failed)
       return onFailure === 'refuse' ? { refuse: failed.message } : null
     })
     timer?.cancel()

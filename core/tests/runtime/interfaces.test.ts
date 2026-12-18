@@ -1015,7 +1015,7 @@ test('a client whose poll answer it cannot read connects again, instead of leavi
   serve.close()
 })
 
-test.failing('a client that connects again after a broken poll closes the connection it left, so cmod serve asks no listener of a link nothing polls', async () => {
+test('a client that connects again after a broken poll closes the connection it left, so cmod serve asks no listener of a link nothing polls', async () => {
   const { serve, fetch, clock } = servedComputer()
   let garbles = false
   const closed: string[] = []
@@ -2790,7 +2790,7 @@ test("cmod serve tells the Board's events to every listener and asks a session's
   serve.close()
 })
 
-test.failing("cmod serve reports nothing when a listener's connection closes while it asks the listener", async () => {
+test("cmod serve reports nothing when a listener's connection closes while it asks the listener", async () => {
   const { serve, fetch, clock, reported } = servedComputer({}, {}, { board: {} })
   const failed = (error: unknown) => void reported.push(String(error))
   const listeners = interfaceListeners({ report: failed })
