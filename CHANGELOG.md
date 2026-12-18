@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod terminal`, `cmod task`, `cmod ui`, `cmod board`, and every `cmod sessions` command take an 8-character prefix of a running session that has no transcript yet, such as one just started from outside any session. One lookup finds it in the sessions cmod serve lists.
+
 ## [23.5.0] - 2026-12-18
 
 ### Added

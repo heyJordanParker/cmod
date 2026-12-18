@@ -9,7 +9,7 @@ import { isId } from '../board/ids.js'
 import { retriedAfterDeadline } from '../board/retry.js'
 import { openBoard, readBoard } from '../board/route.js'
 import { ifMissing } from '../files.js'
-import { startingHere } from '../history.js'
+import { startingHere } from '../lookup.js'
 import { withScript } from '../script.js'
 
 export const summary = "Post to channels, hand tasks to sessions, read an inbox, and schedule posts on this computer's Board."
@@ -150,15 +150,15 @@ const count = (value: string | undefined, flag: string): number | undefined => {
   return number
 }
 
-const labelsOf = (pairs: readonly string[] | undefined): Record<string, string> | undefined => {
+const labelsOf = async (pairs: readonly string[] | undefined): Promise<Record<string, string> | undefined> => {
   if (pairs === undefined || pairs.length === 0) return undefined
   return Object.fromEntries(
-    pairs.map((pair) => {
+    await Promise.all(pairs.map(async (pair) => {
       const equals = pair.indexOf('=')
       if (equals <= 0) throw new Error(`${pair} is no label: write key=value.`)
       const [key, value] = [pair.slice(0, equals), pair.slice(equals + 1)]
-      return [key, key === 'wake' ? startingHere(value) : value]
-    }),
+      return [key, key === 'wake' ? await startingHere(value) : value]
+    })),
   )
 }
 
@@ -426,7 +426,7 @@ export async function run(argv: string[]): Promise<number> {
       case 'reply': {
         if (first === undefined) throw new Error(`cmod board ${command} takes ${command === 'post' ? 'a channel' : 'the id of a message in the thread'}.`)
         const text = (await textOf(second, values.file, true)) as string
-        const input = { text, ...(await uploaded(board, as, values.attach)), ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), id: values['idempotency-key'] ?? randomUUID(), ...(values.after === undefined ? {} : { after: values.after }) }
+        const input = { text, ...(await uploaded(board, as, values.attach)), ...(await labelsOf(values.label).then((labels) => (labels === undefined ? {} : { labels }))), ...(values['no-sync'] ? { noSync: true } : {}), id: values['idempotency-key'] ?? randomUUID(), ...(values.after === undefined ? {} : { after: values.after }) }
         const message = await retriedAfterDeadline(() => (command === 'post' ? board.post(as, first, input) : board.reply(as, first, input)))
         out(message, `#${message.id}`)
         return 0
@@ -458,8 +458,8 @@ export async function run(argv: string[]): Promise<number> {
       }
       case 'label': {
         if (first === undefined) throw new Error('cmod board label takes the id of the message.')
-        const set = labelsOf(rest.slice(1))
-        const conditions = { ...labelsOf(values.if), ...Object.fromEntries((values['if-unset'] ?? []).map((key) => [key, null])) }
+        const set = await labelsOf(rest.slice(1))
+        const conditions = { ...(await labelsOf(values.if)), ...Object.fromEntries((values['if-unset'] ?? []).map((key) => [key, null])) }
         out(await board.label(as, first, { ...(set === undefined ? {} : { set }), ...(values.unset === undefined ? {} : { unset: values.unset }), ...(Object.keys(conditions).length === 0 ? {} : { if: conditions }) }), `labeled #${first}`)
         return 0
       }
@@ -477,7 +477,7 @@ export async function run(argv: string[]): Promise<number> {
           ...(values.run === undefined ? {} : { run: values.run, folder: resolve(values.folder ?? process.cwd()) }),
           ...Object.fromEntries((['in', 'at', 'every', 'cron', 'until', 'for'] as const).flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]]))),
           ...(values.times === undefined ? {} : { times: count(values.times, 'times') as number }),
-          ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
+          ...(await labelsOf(values.label).then((labels) => (labels === undefined ? {} : { labels }))),
           ...(values['no-sync'] ? { noSync: true } : {}),
           ...(await uploaded(board, as, values.attach)),
         }
@@ -546,9 +546,10 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       const isThread = isId(first)
       const text = isThread ? undefined : await textOf(more[0], values.file, true)
       const key = values['idempotency-key'] ?? randomUUID()
+      const labels = await labelsOf(values.label)
       const made = await retriedAfterDeadline(async () => board.tasksCreate(as, isThread ? { re: first } : first, {
         ...(text === undefined ? {} : { text }),
-        ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
+        ...(labels === undefined ? {} : { labels }),
         ...(values.needs === undefined ? {} : { needs: values.needs }),
         ...(values.for === undefined ? {} : { for: values.for }),
         ...(values.claim ? { claim: true, ...(values.lease === undefined ? {} : { lease: seconds(values.lease, 'lease') as number }) } : {}),

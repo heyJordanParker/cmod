@@ -424,9 +424,6 @@ export function onlyStarting<Session extends { readonly id: string }>(given: str
   throw new Error(`${matches.length} sessions start with ${given}. Give more of the id:\n${matches.map(lineOf).join('').trimEnd()}`)
 }
 
-export function startingHere(given: string): SessionId {
-  return SessionId.parse(isWhole(given) ? given : onlyStarting(given, transcriptSessions().map((id) => ({ id })), ({ id }) => `${id}\n`))
-}
 
 export function hasTranscript(session: SessionId, project: string): boolean {
   return sessionFolder(session, project) !== undefined

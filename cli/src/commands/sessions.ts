@@ -22,7 +22,7 @@ import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 import { conversationMethods } from '@cmodjs/core/src/runtime/sessions.js'
-import { followSessions, foldersIn, searchQuery, hasTranscript, transcriptSessions, isWhole, onlyStarting, startingHere, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
+import { followSessions, foldersIn, searchQuery, hasTranscript, openHistory, readContexts, readFolders, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, type Scope } from '../history.js'
 import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
 import { removeDevelopment } from '../program.js'
@@ -30,6 +30,7 @@ import { currentSession } from '../harness/claude-code.js'
 import { runningOf, type Running } from '../running.js'
 import { attach } from '../attach.js'
 import { whenParentEnds } from '../process.js'
+import { startingHere } from '../lookup.js'
 import { withScript, withServe, type Script } from '../script.js'
 import { storePath, takeLock } from '../store.js'
 
@@ -398,10 +399,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const flags = (keys: readonly string[]): Readonly<Record<string, unknown>> => Object.fromEntries(keys.flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]])))
   const resolved = async (given: string): Promise<SessionId> => {
     if (agentIdPattern.test(given)) return (await ask<SessionData>(conversationMethods.session, { session: given })).id
-    if (isWhole(given)) return SessionId.parse(given)
-    const [here, ...others] = transcriptSessions().filter((id) => id.startsWith(given))
-    if (here !== undefined && others.length === 0) return here
-    return SessionId.parse(onlyStarting(given, await ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine))
+    return startingHere(given, () => ask<SessionData[]>(conversationMethods.sessions, { everyProject: true }), sessionLine)
   }
   const named = async (verb: string) => {
     const session = rest[0] ?? own
@@ -769,7 +767,7 @@ async function readHere(command: string, rest: readonly string[], project: strin
     if (command === 'read') {
       const given = rest[1] ?? currentSession(process.env)
       if (rest.length > 2 || given === undefined || given === '') throw new Error('cmod sessions read state takes a session id outside Claude Code. cmod sessions list lists them.')
-      const session = startingHere(given)
+      const session = await startingHere(given)
       if (!hasTranscript(session, project)) throw new Error(`cmod sessions read state reads what a conversation on this computer resumes from, and session ${session} has no transcript on this computer. cmod sessions read turns ${session} reads it on any device.`)
       print(readState(history, { session, project }), () => `${JSON.stringify(readState(history, { session, project }))}\n`)
       return 0
@@ -795,7 +793,7 @@ async function followHere(script: Script, rest: readonly string[], values: Value
   const history = openHistory()
   try {
     const isEveryRunning = values['running'] === true
-    const sessions = rest.map(startingHere)
+    const sessions = await Promise.all(rest.map((each) => startingHere(each)))
     let running: readonly Running[] = []
     const harnesses = () => script.providers(harnessInterface)
     const refresh = async () => void (running = runningOf((await Promise.all((await harnesses()).map(runningOn))).flat()))

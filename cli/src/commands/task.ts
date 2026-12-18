@@ -6,7 +6,7 @@ import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import type { SessionData, TaskData } from '@cmodjs/core/src/session/conversation.js'
 import { givenMetadataOf } from '../claude.js'
 import { harnessFieldsOf } from '../launch.js'
-import { startingHere } from '../history.js'
+import { startingHere } from '../lookup.js'
 import { withScript, withServe } from '../script.js'
 import { SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
 
@@ -80,7 +80,7 @@ export async function run(argv: string[]): Promise<number> {
   const session = SessionId.parse(given)
   const cwd = resolve(values.cwd ?? process.cwd())
   const metadata = givenMetadataOf(values.metadata, 'cmod task start')
-  const fork = values.clone ? { source: values.from === undefined ? session : startingHere(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
+  const fork = values.clone ? { source: values.from === undefined ? session : await startingHere(values.from), ...(values.at === undefined ? {} : { at: values.at }) } : undefined
   const asked = { harness: values.harness ?? claudeCodeHarness, title, prompt, cwd, ...handed, parent: session, ...(metadata === undefined ? {} : { metadata }), ...(values.color === undefined ? {} : { color: values.color }), ...(fork === undefined ? {} : { fork }) }
   const opened = await withScript('task', cwd, (script) => (script.serve(sessionsInterface) as { start(task: unknown): Promise<SessionData> }).start(asked))
   const started: TaskData = { id: SubagentId.parse(opened.id), title: opened.title, ...(values.agent === undefined ? {} : { agentType: values.agent }), ...(values.model === undefined ? {} : { model: values.model }), openedBy: '', openedAt: opened.startedAt, isBackground: true, ...(fork === undefined ? {} : { forkedFrom: fork.source }) }
@@ -89,7 +89,7 @@ export async function run(argv: string[]): Promise<number> {
 }
 
 async function stop(given: string, isJson: boolean): Promise<number> {
-  const session = startingHere(given)
+  const session = await startingHere(given)
   const { isStopped } = await withServe('task', (client) => client.request<{ readonly isStopped: boolean }>(sessionActs.stop, { session, by: 'cmod task stop' }), (called) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `cmod task answers no ${called}.`)))
   process.stdout.write(isJson ? `${JSON.stringify({ isStopped })}\n` : isStopped ? `Stopped session ${session}.\n` : `Session ${session} has no process cmod found, so cmod task stop left it alone.\n`)
   return 0
