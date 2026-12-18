@@ -47,6 +47,7 @@ Tasks:
   tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
   tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]
+  tasks release <id>                hands your claim back at once
   tasks complete <id> [<result>]
   tasks fail <id> <reason>
   tasks block <id> <reason> [--kind <kind>]
@@ -373,7 +374,7 @@ async function named(name: string): Promise<{ readonly board: Served; readonly c
   return { board: served.implementation as unknown as Served, close: served.close }
 }
 
-const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'complete', 'fail', 'block', 'unblock', 'cancel', 'assign'])
+const taskVerbs = new Set(['list', 'create', 'claim', 'renew', 'release', 'complete', 'fail', 'block', 'unblock', 'cancel', 'assign'])
 
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options })
@@ -575,6 +576,13 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       const claim = await board.tasksRenew(as, first, await heldClaim(first, as), seconds(values.lease, 'lease'))
       if (claim !== null) await keepClaim(claim, as)
       out(claim, claim === null ? `#${first} is no longer yours` : `#${first}  yours until ${claim.until}`)
+      return 0
+    }
+    case 'release': {
+      if (first === undefined) throw new Error("cmod board tasks release takes the task's id.")
+      await board.tasksRelease(as, first, await heldClaim(first, as))
+      await dropClaim(first, as)
+      out(null, `released #${first}`)
       return 0
     }
     case 'complete':

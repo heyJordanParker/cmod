@@ -30,6 +30,7 @@ declare module 'claude-code' {
         tasksList(as: string | null, query?: BoardTasksQuery): BoardTasks
         tasksClaim(as: string | null, target: BoardClaimTarget, options?: { lease?: number; token?: string }): BoardClaim | null
         tasksRenew(as: string | null, id: string, proof: { epoch: number; token: string }, lease?: number): BoardClaim | null
+        tasksRelease(as: string | null, id: string, proof: { epoch: number; token: string }): BoardMessage
         tasksComplete(as: string | null, id: string, proof: { epoch: number; token: string }, result?: string): BoardMessage
         tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
         tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; proof?: { epoch: number; token: string } }): BoardMessage

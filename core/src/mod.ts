@@ -326,6 +326,7 @@ export type Imports = {
       list(query?: BoardTasksQuery): Promise<BoardTasks>
       claim(target: BoardClaimTarget, options?: { lease?: number; token?: string }): Promise<BoardClaim | null>
       renew(claim: BoardClaim, lease?: number): Promise<BoardClaim | null>
+      release(claim: BoardClaim): Promise<BoardMessage>
       complete(claim: BoardClaim, result?: string): Promise<BoardMessage>
       fail(claim: BoardClaim, reason: string): Promise<BoardMessage>
       block(target: string | BoardClaim, reason: string, options?: { kind?: string }): Promise<BoardMessage>
@@ -436,6 +437,7 @@ export const board: Imports['board'] = {
     list: (query) => bound().board.tasks.list(query),
     claim: (target, options) => bound().board.tasks.claim(target, options),
     renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
+    release: (claim) => bound().board.tasks.release(claim),
     complete: (claim, result) => bound().board.tasks.complete(claim, result),
     fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
     block: (target, reason, options) => bound().board.tasks.block(target, reason, options),

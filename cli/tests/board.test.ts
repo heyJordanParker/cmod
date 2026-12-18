@@ -365,7 +365,7 @@ test('a claimed task is fenced: once its lease lapses, the old claim completes n
   expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
 })
 
-test.failing("a claim lasts its lease while its holder's session runs, so another session claims the task once it lapses", async () => {
+test("a claim lasts its lease while its holder's session runs, so another session claims the task once it lapses", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
@@ -376,7 +376,7 @@ test.failing("a claim lasts its lease while its holder's session runs, so anothe
   expect(await board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
 })
 
-test.failing("a claim made with its task lasts its lease while the session that made it runs", async () => {
+test("a claim made with its task lasts its lease while the session that made it runs", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker } })
   const made = (await board.tasksCreate(worker, 'work', { text: 'fix CVE-123', claim: true, lease: 60 })) as unknown as { readonly task: { readonly id: string } }
@@ -386,7 +386,7 @@ test.failing("a claim made with its task lasts its lease while the session that 
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
 })
 
-test.failing('tasksRelease ends a claim at once, so another session claims the task', async () => {
+test('tasksRelease ends a claim at once, so another session claims the task', async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'fix it')
   const held = (await board.tasksClaim(worker, task.id)) as BoardClaim
@@ -396,7 +396,7 @@ test.failing('tasksRelease ends a claim at once, so another session claims the t
   expect(await board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
 })
 
-test.failing("a refused claim names the session that holds the task, by its title and id", async () => {
+test("a refused claim names the session that holds the task, by its title and id", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'fix it')
   await board.tasksClaim(worker, task.id)

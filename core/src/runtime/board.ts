@@ -34,6 +34,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       list: async (query) => served().tasksList(await session(), query),
       claim: async (target, options) => served().tasksClaim(await session(), target, options),
       renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
       complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
       fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
       block: async (target, reason, options) => (typeof target === 'string' ? served().tasksBlock(await session(), target, reason, options) : served().tasksBlock(await session(), target.task.id, reason, { ...options, proof: proof(target) })),

@@ -4,6 +4,15 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod board tasks release <id>` (`board.tasks.release`) hands a claim back at once, so another session claims the task.
+
+### Fixed
+
+- A Board claim lasts its lease unless its holder renews it: cmod serve no longer renews the claims of a running session, so a lease a holder shortened or let lapse ends, and a stopped session's claim lapses.
+- A refused claim names the session that holds the task, by its title and id.
+
 ## [23.2.2] - 2026-12-18
 
 ### Fixed

@@ -305,6 +305,7 @@ export function createLocalBoard(options: BoardOptions) {
   }
 
   const lapsed = (task: Task) => task.state === 'claimed' && task.claim !== null && Date.parse(task.claim.until) <= now()
+  const claimantOf = (task: Task) => (task.claim === null ? '' : `${authorOf(task.claim.actor).name} (${task.claim.actor.slice(task.claim.actor.indexOf('+') + 1)})`)
   const stateNow = (task: Task) => (lapsed(task) ? 'ready' : task.state)
 
   const expireAt = (place: Held, id: string, epoch: number, until: string) =>
@@ -812,7 +813,7 @@ export function createLocalBoard(options: BoardOptions) {
         if (current.state === 'blocked') return refuse('task_blocked', 409, `#${task.id} is held for a person: ${current.blocked?.reason ?? ''}`)
         if (finished(current.state)) return refuse('task_finished', 409, `#${task.id} is ${current.state}`)
         if (current.for !== null && !assignedTo(current, acting.by)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
-        if (current.state === 'claimed' && !lapsed(current)) return refuse('task_claimed', 409, `#${task.id} is claimed until ${current.claim?.until ?? ''}`)
+        if (current.state === 'claimed' && !lapsed(current)) return refuse('task_claimed', 409, `#${task.id} is claimed by ${claimantOf(current)} until ${current.claim?.until ?? ''}`)
         const token = options?.token ?? randomBytes(16).toString('base64url')
         const made = claimEntries(task, acting, lease, token)
         await write(place, made.entries)
@@ -844,6 +845,15 @@ export function createLocalBoard(options: BoardOptions) {
       const until = new Date(now() + leaseOf(lease) * 1000).toISOString()
       await write(place, [{ type: 'task.renewed', payload: { id, thread: id, epoch: proof.epoch, until, by: acting.by } }])
       return claimed(place, id, proof.epoch, proof.token, until)
+    },
+
+    async tasksRelease(as: string | null, id: string, proof: Proof): Promise<BoardMessage> {
+      const place = heldFor(id)
+      const task = ownTask(place.log, id)
+      caller(as)
+      fenced(task.task, id, proof)
+      await write(place, [{ type: 'task.expired', payload: { id, thread: id, epoch: proof.epoch } }])
+      return view(task)
     },
 
     async tasksComplete(as: string | null, id: string, proof: Proof, result?: string): Promise<BoardMessage> {
