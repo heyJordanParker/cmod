@@ -631,6 +631,23 @@ test("cmod check refuses a mod file that imports claude-code, and keeps a provid
   )
 })
 
+test.failing("cmod check lets the files of a mod's claude-code/ folder, its Claude Code binding, import claude-code", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
+    'package.json': JSON.stringify({ name: 'demo', files: ['claude-code', 'src'] }),
+    'src/greet.ts': "export const greet = (): string => 'hello'\n",
+    'claude-code/register.ts': "import type { Register } from 'claude-code'\nexport type Bound = Register\n",
+    'claude-code/testing/claude-code.ts': "import type { RenderElement } from 'claude-code'\nexport type Drawn = RenderElement\n",
+  })
+
+  const result = await cmod(home, 'check', root)
+
+  expect(result.stdout).toContain('Checking imports…\n✔ Imports reach only the mod and its packages\n')
+})
+
 test('cmod check reads the imports of only the files the release ships, so a library its "files" list leaves out may import claude-code', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
