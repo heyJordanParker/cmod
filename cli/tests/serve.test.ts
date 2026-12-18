@@ -908,6 +908,7 @@ test.concurrent("cmod sessions end of a session whose listed process the harness
   await writeFiles(home, { 'work/app/.keep': '', 'scripted.ts': scriptedProgram(home, { isHosted: true, pid: hosted.pid }), 'bin/scripted-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/scripted.ts"\n` })
   const { stop } = await servedHome({}, home)
   expect(await startCmod(home, 'program', 'scripted', '--no-wait', '--', 'scripted-provider').firstLine()).toBe('provided')
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'wait', 'scripted-1', '--condition', 'starting,ready,running,waiting', '--timeout', '10s')
 
   const ended = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'scripted-1')
   const isAlive = hosted.exitCode === null
