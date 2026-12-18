@@ -180,3 +180,30 @@ test('a watched folder that does not exist yet is listed again at each busy look
 
   expect(heard).toEqual([{ path: join(folder, '1.json'), isNew: true }])
 })
+
+test.failing('a file written just after a watch was set is reported within 8 s, though the watch is not live yet and hears nothing of it', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'observe-'))
+  const heardBy = await Promise.all(
+    Array.from({ length: 16 }, async (_, each) => {
+      const root = join(home, `root-${each}`)
+      await mkdir(root)
+      const heard = { isHeard: false }
+      const observer = observe({
+        folders: () => [root],
+        isRecursive: false,
+        list: async () => (await readdir(root)).map((name) => join(root, name)),
+        onChange: () => void (heard.isHeard = true),
+        report: (error) => {
+          throw error
+        },
+      })
+      await observer.look()
+      await writeFile(join(root, 'new.txt'), 'new')
+      for (let waited = 0; waited < 8000 && !heard.isHeard; waited += 50) await Bun.sleep(50)
+      observer.close()
+      return heard.isHeard
+    }),
+  )
+
+  expect(heardBy.filter((isHeard) => !isHeard).length).toBe(0)
+}, 20_000)
