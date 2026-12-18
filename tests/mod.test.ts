@@ -2578,11 +2578,13 @@ test('a message typed during a turn leaves a Reload pressed in that turn waiting
 
 const installedJson = (versions: Readonly<Record<string, string>>) => JSON.stringify({ version: 2, plugins: Object.fromEntries(Object.entries(versions).map(([id, version]) => [id, [{ scope: 'user', installPath: `/test/home/.claude/plugins/cache/${id}`, version }]])) })
 
+const hooksJson = JSON.stringify({ modules: ['./register.ts'] })
+
 async function mailWhileModsStart(settle: (held: { readonly tested: ReturnType<typeof testMod>; readonly advance: (ms: number) => Promise<void> }) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
   const manifest = (dependencies: readonly object[]) => JSON.stringify({ name: 'mod', version: '1.0.0', dependencies })
   const { tested, tick, advance } = await startedWith(
     { 'totalrecall@market': '1.0.0', 'context7@market': '1.0.0' },
-    { '/test/home/.claude/plugins/cache/totalrecall@market/.claude-plugin/plugin.json': manifest([{ name: 'cmod', version: '>=20.0.0' }]), '/test/home/.claude/plugins/cache/context7@market/.claude-plugin/plugin.json': manifest([]) },
+    { '/test/home/.claude/plugins/cache/totalrecall@market/.claude-plugin/plugin.json': manifest([{ name: 'cmod', version: '>=20.0.0' }]), '/test/home/.claude/plugins/cache/totalrecall@market/hooks/hooks.json': hooksJson, '/test/home/.claude/plugins/cache/context7@market/.claude-plugin/plugin.json': manifest([]) },
   )
   const callUnfaked = tested.fakes.cmod.call
   tested.fakes.cmod.call = async (call) => (call.to === 'totalrecall' && call.method === partMethods.list ? probed(advance) : callUnfaked?.(call))
@@ -2625,6 +2627,18 @@ test("the cmod plugin gives its session mail 90 seconds after it came when a loa
   const timedOut = async ({ advance }: { readonly advance: (ms: number) => Promise<void> }) => advance(90_000)
 
   expect(await mailWhileModsStart(timedOut, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+})
+
+test("the cmod plugin gives its session mail at once while a plugin that depends on cmod ships no hooks module, because such a plugin never starts and would hold every mail for 90 seconds", async () => {
+  const manifest = JSON.stringify({ name: 'cmod-herdr-ui', version: '0.1.0', dependencies: [{ name: 'cmod', version: '>=21.4.0' }] })
+  const { tested, tick } = await startedWith({ 'cmod-herdr-ui@market': '0.1.0' }, { '/test/home/.claude/plugins/cache/cmod-herdr-ui@market/.claude-plugin/plugin.json': manifest })
+  const callUnfaked = tested.fakes.cmod.call
+  tested.fakes.cmod.call = async (call) => (call.to === 'cmod-herdr-ui' ? Promise.reject(new Error(didNotAnswer('cmod-herdr-ui'))) : callUnfaked?.(call))
+
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
+  await tick()
+
+  expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
 async function startedWith(from: Readonly<Record<string, string>>, files: Readonly<Record<string, string>> = {}) {
