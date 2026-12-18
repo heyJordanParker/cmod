@@ -12,6 +12,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session whose prompt box holds typed text no longer reloads its plugins by itself when a turn ends. The `Plugins changed` offer stays with its Reload button, and the session reloads when the person presses it, so a half-typed prompt and the screen stay as they are.
+
 - A file written in the first moments after cmod set a watch on its folder, which the watch does not hear, is reported about a second later instead of at the next 30 s sweep, as when a Claude Code session's record is written right after cmod looks at the sessions folder.
 - A session a mod starts with `asAgent` to answer a message, a mail branch, ends the moment its turn is over, whatever release policy a consumer wrote for it, so branches that answered no longer hold the Mac's memory until a day-long policy ends them. Its own release hold while an app shows it and while it runs background work still applies.
 

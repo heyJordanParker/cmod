@@ -2359,7 +2359,7 @@ test('a plugin update in an idle session runs no /reload-plugins while the sessi
   expect(reloads).toEqual(['reload-plugins'])
 })
 
-test.failing("a plugin update while the prompt holds typed text does not reload when a turn ends, keeps the Reload offer, and Reload reloads once the person presses it", async () => {
+test("a plugin update while the prompt holds typed text does not reload when a turn ends, keeps the Reload offer, and Reload reloads once the person presses it", async () => {
   const { tested, reloads, tick, advance } = await idleSession()
   tested.fakes.prompt.read = async () => ({ text: 'a long half typed prompt'.repeat(20), cursor: 40 })
 
@@ -2371,11 +2371,12 @@ test.failing("a plugin update while the prompt holds typed text does not reload 
   await advance(1_000)
   await tick()
   const held = [...reloads]
+  const offer = offerOf(tested)
   await pressInBand(tested, 'Reload')
   await tick()
 
   expect(held).toEqual([])
-  expect(offerOf(tested)).toMatchObject({ message: 'Plugins changed' })
+  expect(offer).toMatchObject({ message: 'Plugins changed' })
   expect(reloads).toEqual(['reload-plugins'])
 })
 
