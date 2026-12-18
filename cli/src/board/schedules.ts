@@ -241,7 +241,7 @@ export function createScheduler(options: SchedulerOptions) {
           if (forbidden !== null) return await skip(schedule, forbidden)
         }
       }
-      if (schedule.re !== null && board.logOf(holderOf(schedule.re))?.messages.has(schedule.re) !== true) return await record(schedule, { type: 'schedule.canceled', payload: { by: null, reason: 'thread_deleted' } })
+      if (schedule.re !== null && board.logFor(schedule.re)?.messages.has(schedule.re) !== true) return await record(schedule, { type: 'schedule.canceled', payload: { by: null, reason: 'thread_deleted' } })
       const n = schedule.sent
       const output = schedule.run === null ? { text: schedule.text as string, exit: null, log: null } : await ran(schedule, n)
       const acting = { by: schedule.by, author: authorOf(schedule.by.actor) }
@@ -363,9 +363,9 @@ export function createScheduler(options: SchedulerOptions) {
       if (first > start + aheadMs || (stop !== null && stop > start + aheadMs)) return refuse('invalid_request', 400, 'a schedule reaches at most a year out: its first send and its stop')
       const labels = (input['labels'] ?? {}) as Labels
       if (Object.keys(labels).some((key) => key.startsWith('board.'))) return refuse('reserved_label', 400, 'labels under board. are the board\'s own')
-      const root = re === null ? null : (board.logOf(holderOf(re))?.messages.get(re) ?? refuse('message_not_found', 404, `message not found: #${re}`))
+      const root = re === null ? null : (board.logFor(re)?.messages.get(re) ?? refuse('message_not_found', 404, `message not found: #${re}`))
       const thread = root === null ? null : (root.re ?? root.id)
-      const holder: Holder = thread !== null ? holderOf(thread) : labels['wake'] !== undefined ? { kind: 'session', session: labels['wake'] } : { kind: 'device', device: board.deviceKey }
+      const holder: Holder = thread !== null ? (board.homeOf(thread) ?? holderOf(thread)) : labels['wake'] !== undefined ? { kind: 'session', session: labels['wake'] } : { kind: 'device', device: board.deviceKey }
       if (holder.kind === 'provider') return refuse('invalid_request', 400, `${holderKey(holder)} schedules its own sends`)
       if (run !== null) {
         if (folder === null) return refuse('invalid_request', 400, 'run: a command runs in a folder: give `folder`')
@@ -385,7 +385,7 @@ export function createScheduler(options: SchedulerOptions) {
 
     schedules(query: Readonly<Record<string, unknown>> = {}): ScheduleView[] {
       const thread = typeof query['re'] === 'string' ? query['re'] : undefined
-      const root = thread === undefined ? undefined : board.logOf(holderOf(thread))?.messages.get(thread)
+      const root = thread === undefined ? undefined : board.logFor(thread)?.messages.get(thread)
       return [...schedules.values()]
         .filter((schedule) => (query['all'] === true || (schedule.canceled === null && schedule.next !== null)) && (typeof query['channel'] !== 'string' || schedule.channel === query['channel']) && (thread === undefined || schedule.re === (root?.re ?? root?.id ?? thread)))
         .sort((left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : 0))

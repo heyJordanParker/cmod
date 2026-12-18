@@ -161,12 +161,12 @@ test('a post and its replies read back as one thread, each by the session that w
 
   const thread = await board.thread(null, reply.id)
 
-  expect(root.id).toBe('6649fe37-1')
+  expect(root.id).toMatch(/^th_[a-z2-7]{12}$/)
   expect(thread.message).toMatchObject({ id: root.id, channel: 'dev', text: 'checkout times out', labels: { kind: 'bug' }, author: { kind: 'agent', handle: '11111111', name: 'Fix the login bug' } })
   expect(thread.replies).toMatchObject([{ id: reply.id, re: root.id, text: 'on it', author: { name: 'Lead' } }])
 })
 
-test.failing('a new thread gets an id of its own, th_ and 12 base32 characters, and its reply keeps that id in front of its number', async () => {
+test('a new thread gets an id of its own, th_ and 12 base32 characters, and its reply keeps that id in front of its number', async () => {
   const { board } = await boardOn()
   const first = await board.post(worker, 'dev', 'checkout times out')
   const second = await board.post(worker, 'dev', 'deploys are green again')
@@ -218,7 +218,7 @@ test('the Board keeps every thread across a restart of cmod serve', async () => 
   const again = await boardOn({ store: first.store })
 
   expect(await repliesOf(again.board, root.id)).toEqual(['confirmed'])
-  expect((await again.board.post(null, 'dev', 'next')).id).toBe('6649fe37-3')
+  expect((await again.board.post(null, 'dev', 'next')).id).toMatch(/^th_[a-z2-7]{12}$/)
 })
 
 test("the Board drops the local.db that cmod 19's Board left in its folder, and keeps every thread", async () => {
@@ -264,7 +264,7 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
   const open = await board.post(null, 'dev', { text: 'flaky test', labels: { status: 'open', kind: 'bug' } })
   const answered = await board.post(null, 'dev', { text: 'renamed flag', labels: { status: 'answered' } })
   const plain = await board.post(null, 'dev', 'unrelated')
-  const ids = async (label: string | string[]) => (await board.threads(null, { channel: 'dev', label })).threads.map((each) => each.message.id)
+  const ids = async (label: string | string[]) => (await board.threads(null, { channel: 'dev', label })).threads.map((each) => each.message.id).sort()
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123', labels: { step: 'fix' } })
 
   expect({
@@ -273,7 +273,7 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
     neither: await ids('status!=open|answered'),
     both: await ids(['status', '!kind']),
     claimed: (await board.tasksClaim(worker, { channel: 'work', label: ['!blocked', 'step!=review'] }))?.task.id,
-  }).toEqual({ lacking: [answered.id, plain.id], notOpen: [answered.id, plain.id], neither: [plain.id], both: [answered.id], claimed: task.id })
+  }).toEqual({ lacking: [answered.id, plain.id].sort(), notOpen: [answered.id, plain.id].sort(), neither: [plain.id], both: [answered.id], claimed: task.id })
   await expect(board.threads(null, { label: '!kind=bug' })).rejects.toThrow('label filters look like key, key=value, key=a|b, !key, or key!=a|b')
   expect(open.labels).toEqual({ status: 'open', kind: 'bug' })
 })
@@ -645,7 +645,7 @@ test("a thread another device holds reads, takes replies, and lists from this de
   await mac.board.reply(lead, there.id, 'looking')
   await mac.board.label(null, there.id, { set: { status: 'triaged' } })
 
-  expect(there.id).toBe('0a1b2c3d-1')
+  expect(there.id).toMatch(/^th_[a-z2-7]{12}$/)
   expect(await repliesOf(devbox.board, there.id)).toEqual(['looking'])
   expect((await devbox.board.thread(null, there.id)).message.labels).toEqual({ status: 'triaged' })
   expect((await mac.board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id).sort()).toEqual([there.id, here.id].sort())
@@ -669,7 +669,7 @@ test('a thread for a session lives on the device that holds the session, and its
 
   const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
 
-  expect(thread.id).toStartWith(`${worker}-`)
+  expect(thread.id).toMatch(/^th_[a-z2-7]{12}$/)
   expect(devbox.wakes.map((wake) => wake.session)).toEqual([worker])
   expect(mac.wakes).toEqual([])
   expect(await repliesOf(mac.board, thread.id)).toEqual([])

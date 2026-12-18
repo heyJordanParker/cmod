@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A new Board thread gets an id of its own, `th_` and 12 letters and digits, that names no device and no Claude Code session. Its replies read `<thread id>-<number>`. Threads made before keep their ids.
+
 ### Fixed
 
 - A file written in the first moments after cmod set a watch on its folder, which the watch does not hear, is reported about a second later instead of at the next 30 s sweep, as when a Claude Code session's record is written right after cmod looks at the sessions folder.

@@ -9,7 +9,7 @@ import { authorsIn, heldBoard, newestOf, readsOf, type BoardReads, type StoredPa
 import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
-import { holderKey, holderOf, isId, isModChannel, type Holder } from './ids.js'
+import { holderKey, holderOf, isId, isModChannel, isThreadId, type Holder } from './ids.js'
 import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
@@ -246,19 +246,24 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return { entries: board.entries, readers: readers.lines, schedules: schedules.lines, authors: authorsIn(board.entries, authorOf), cursor: cursorText({ ...board.cursor, ...prefixed(inboxKey, readers.counts), ...prefixed(schedulesKey, schedules.counts) }) }
   }
 
+  const notHeldId = (id: string): never => {
+    throw new RpcError(rpcCodes.notHeld, `No device holds thread ${id}.`)
+  }
   const isNotHeld = (error: unknown) => error instanceof RpcError && error.code === rpcCodes.notHeld
   const isUnreached = (error: unknown) => isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided)
   const isUnanswered = (error: unknown) => isUnreached(error) || (error instanceof RpcError && error.code === rpcCodes.methodNotFound)
   const peersNow = async () => (await options.peers?.()) ?? []
   const callOn = (peer: BoardPeer, method: string, args: readonly unknown[], signal?: AbortSignal) => (peer.isDevice ? peer.call('local', [method, args], signal) : peer.call(method, args, signal))
 
+  const homeOfId = (id: string): Holder | undefined => (isThreadId(id) ? (engine.homeOf(id) ?? [...copies.values()].flatMap((copy) => copy.board?.engine.homeOf(id) ?? [])[0]) : holderOf(id))
+
   const onHolder = async (id: string, method: string, args: readonly unknown[]): Promise<unknown> => {
-    const holder = holderOf(id)
-    const isHere = holder.kind === 'device' ? holder.device === engine.deviceKey : holder.kind === 'session' && (await isSessionHere(holder.session))
+    const holder = homeOfId(id)
+    const isHere = holder === undefined ? false : holder.kind === 'device' ? holder.device === engine.deviceKey : holder.kind === 'session' && (await isSessionHere(holder.session))
     if (isHere) return ownMethod(method)?.(...args)
     const peers = await peersNow()
-    const asked = peers.filter((peer) => (holder.kind === 'session' ? peer.isDevice : peer.key === holderKey(holder)))
-    const offline: string[] = holder.kind === 'device' && asked.length === 0 ? [`device ${holder.device}`] : []
+    const asked = peers.filter((peer) => (holder === undefined || holder.kind === 'session' ? peer.isDevice : peer.key === holderKey(holder)))
+    const offline: string[] = holder?.kind === 'device' && asked.length === 0 ? [`device ${holder.device}`] : []
     for (const peer of asked) {
       try {
         return await callOn(peer, method, args)
@@ -276,6 +281,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
         }
       }
     if (offline.length > 0) throw new RpcError(rpcCodes.notProvided, `${listed(offline)} ${offline.length === 1 ? 'is' : 'are'} offline, so ${id} takes no ${method} until it returns.`)
+    if (holder === undefined) return notHeldId(id)
     if (holder.kind === 'session') return ownMethod(method)?.(...args)
     throw new RpcError(rpcCodes.notHeld, `No mod named ${holderKey(holder).slice(0, -1)} provides ${boardInterface}, so nothing holds ${id}.`)
   }
@@ -366,6 +372,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
   }
   const copiedThread = (id: string) => {
+    if (isThreadId(id)) return engine.homeOf(id) !== undefined ? undefined : [...copies.values()].find((copy) => copy.board?.engine.logFor(id)?.messages.has(id) === true)?.reads
     const holder = holderOf(id)
     if (holder.kind === 'provider' || (holder.kind === 'device' && holder.device === engine.deviceKey) || engine.logOf(holder) !== undefined) return undefined
     return [...copies.values()].find((copy) => copy.board?.engine.logOf(holder)?.messages.has(id) === true)?.reads

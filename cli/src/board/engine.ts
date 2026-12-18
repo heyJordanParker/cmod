@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
-import { deviceKeyOf, formatId, holderKey, holderOf, type Holder } from './ids.js'
+import { deviceKeyOf, formatId, holderKey, holderOf, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldChannel, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
 import { actorIdOf as namedActor, byOf } from './identity.js'
@@ -191,9 +191,11 @@ export function createLocalBoard(options: BoardOptions) {
     return fresh
   }
 
+  const homeOf = (id: string): Holder | undefined => (isThreadId(id) ? [...held.values()].find((place) => place.log.messages.has(threadIdOf(id)))?.holder : holderOf(id))
+
   const heldFor = (id: string): Held => {
-    const holder = holderOf(id)
-    const found = held.get(holderKey(holder))
+    const holder = homeOf(id)
+    const found = holder === undefined ? undefined : held.get(holderKey(holder))
     return found ?? notHeld(id)
   }
 
@@ -259,7 +261,7 @@ export function createLocalBoard(options: BoardOptions) {
   const posted = (place: Held, acting: Acting, payload: { readonly channel: string; readonly re: string | null; readonly replyTo: string | null; readonly input: PostInput; readonly schedule?: { readonly id: string; readonly n: number } }): Written & Pick<PostedEntry, 'payload'> => ({
     type: 'message.posted',
     payload: {
-      id: formatId(place.holder, place.log.seq + 1),
+      id: payload.re === null ? newThreadId() : isThreadId(payload.re) ? replyIdOf(threadIdOf(payload.re), place.log.seq + 1) : formatId(place.holder, place.log.seq + 1),
       key: payload.input.key,
       channel: payload.channel,
       text: payload.schedule === undefined ? settled(place.log, payload.input.text) : payload.input.text,
@@ -516,6 +518,13 @@ export function createLocalBoard(options: BoardOptions) {
     },
 
     logOf: (holder: Holder): Log | undefined => held.get(holderKey(holder))?.log,
+
+    homeOf,
+
+    logFor: (id: string): Log | undefined => {
+      const holder = homeOf(id)
+      return holder === undefined ? undefined : held.get(holderKey(holder))?.log
+    },
 
     stored(after: Cursor): { readonly entries: Readonly<Record<string, readonly BoardEntry[]>>; readonly cursor: Cursor } {
       const entries: Record<string, readonly BoardEntry[]> = {}

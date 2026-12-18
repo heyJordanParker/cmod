@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+
 export type Holder = { readonly kind: 'device'; readonly device: string } | { readonly kind: 'session'; readonly session: string } | { readonly kind: 'provider'; readonly mod: string }
 
 const deviceKey = /^[0-9a-f]{8}$/
@@ -25,6 +27,16 @@ export function holderOf(id: string): Holder {
 
 export const seqOf = (id: string): number => Number.parseInt(id.slice(id.lastIndexOf('-') + 1), 36)
 
-export const isId = (text: string): boolean => /^[0-9a-f]{8}-[0-9a-z]+$|^[0-9a-f-]{36}-[0-9a-z]+$|^[a-z0-9-]+:/.test(text)
+export const isId = (text: string): boolean => /^th_[a-z2-7]{12}(?:-[0-9a-z]+)?$|^[0-9a-f]{8}-[0-9a-z]+$|^[0-9a-f-]{36}-[0-9a-z]+$|^[a-z0-9-]+:/.test(text)
 
 export const isModChannel = (channel: string): boolean => channel.indexOf(':') > 0
+
+const base32 = 'abcdefghijklmnopqrstuvwxyz234567'
+
+export const isThreadId = (id: string): boolean => /^th_[a-z2-7]{12}(?:-[0-9a-z]+)?$/.test(id)
+
+export const newThreadId = (): string => `th_${Array.from(randomBytes(12), (byte) => base32[byte % 32]).join('')}`
+
+export const threadIdOf = (id: string): string => (id.startsWith('th_') ? id.slice(0, 15) : id)
+
+export const replyIdOf = (thread: string, seq: number): string => `${thread}-${seq.toString(36)}`
