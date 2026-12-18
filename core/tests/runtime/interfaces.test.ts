@@ -2941,6 +2941,24 @@ const actedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string,
 
 const askedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string, { readonly mail: Record<string, unknown> }][]).filter(([action]) => action === 'askMail').map(([, input]) => input.mail)
 
+test.failing('one prompt to a session whose cmod plugin asks beforeMail costs one $/act round trip, because the ask carries the send', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker', (input, action) => (action === 'askMail' && isObject(input) && isObject(input['send']) ? { sent: true } : null))
+  await worker.holdAsking()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Ship it.' })
+  await watched.deliveredTimes(1)
+
+  expect(actedOf(worker).map(([action]) => action)).toEqual(['askMail'])
+  expect(actedOf(worker)[0]).toMatchObject(['askMail', { send: { type: 'prompt', text: unsigned(1, 'Ship it.') } }])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test("a mail to a session whose cmod plugin asks beforeMail goes where the answer's session redirects it, with its sender kept, the first recipient in via, and the new recipient asked too", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
