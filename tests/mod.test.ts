@@ -2,7 +2,6 @@ import { expect, spyOn, test } from 'bun:test'
 import { BelowPrompt, DeviceId, Prompt, providers, Reply, SessionId, ToolCall, ToolResult, type Subprocess } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { elements, findElement } from '../node_modules/@cmodjs/core/testing/fake-elements.js'
-import type { Claude } from '../node_modules/@cmodjs/core/runtime/claude.js'
 import { readDevice } from '../node_modules/@cmodjs/core/runtime/device.js'
 import { conversationMethods } from '../node_modules/@cmodjs/core/runtime/sessions.js'
 import { providerHoldMs } from '../node_modules/@cmodjs/core/runtime/interfaces.js'
@@ -357,7 +356,7 @@ function testSettings(files: Readonly<Record<string, string>> = {}, projectRoot?
     if (input.method === 'cmod:draw') return { draw: 1, tree: { $cmodElement: 'Text', props: { children: 'last run passed' } } }
     return null
   }
-  const declare = (pages: readonly unknown[]) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages } }, caller: 'demo' } as never)
+  const declare = (pages: readonly unknown[]) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages } }, caller: 'demo' })
   const shown = async () => (await tested.shown.pane.lines()).join('\n')
   return { tested, ran, called, declare, shown }
 }
@@ -449,7 +448,7 @@ test('a hidden Settings asks no mod for its pending steps and reads no changelog
   expect([called.includes('demo cmod:pendingSteps'), readChangelog()]).toEqual([true, true])
 })
 
-const openChangelog = (tested: ReturnType<typeof testMod>, caller = 'demo') => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ settings: true, tab: 'changelog' }] }, caller } as never)
+const openChangelog = (tested: ReturnType<typeof testMod>, caller = 'demo') => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ settings: true, tab: 'changelog' }] }, caller })
 
 test("a mod's Changelog button opens Settings at its installed version, one block per version", async () => {
   const { tested, shown } = testSettings({ '/plugins/demo/CHANGELOG.md': changelog })
@@ -599,7 +598,7 @@ test("a mod's view opens as a Sidebar tab with its number, the × closes it, and
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'sidebar' }])
 
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs', params: { run: 42 } }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs', params: { run: 42 } }] }, caller: 'demo' })
   await tested.settle()
   await shown()
   await tested.settle()
@@ -621,7 +620,7 @@ test("a view with an app draws in Claude Code's Sidebar as a card with its title
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'sidebar', app }])
 
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' })
   await tested.settle()
   await shown()
   await tested.settle()
@@ -645,7 +644,7 @@ test("a mod's page fills the Sidebar's whole width with no panel around it, wher
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'sidebar' }, { id: 'log', title: 'Log' }])
   const shownAt60 = async (id: string) => {
-    await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: id }] }, caller: 'demo' } as never)
+    await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: id }] }, caller: 'demo' })
     await tested.settle()
     await tested.shown.pane.lines({ columns: 60 })
     await tested.settle()
@@ -683,7 +682,7 @@ test("a view keeps its last drawing while its mod draws the next one after a sta
     return { draw: draws, tree: { $cmodElement: 'Text', props: { children: `runs body ${draws}` } } }
   }
   await tested.start()
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ parts: { widgets: [], pages: [{ id: 'runs', title: 'Runs', place: 'sidebar' }] } })
   await changed({ requests: [{ open: 'runs' }] })
   await tested.settle()
@@ -714,7 +713,7 @@ test("a view whose mod fails to draw it shows the mod's error in place of the dr
     return null
   }
   await tested.start()
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ parts: { widgets: [], pages: [{ id: 'items', title: 'Items', place: 'sidebar' }] } })
   await changed({ requests: [{ open: 'items' }] })
   await tested.settle()
@@ -745,7 +744,7 @@ test('a press on a Sidebar button from an older drawing tells the person nothing
     return { draw: draws, tree: { $cmodElement: 'Button', props: { key: 'approve', label: 'Approve', onPress: { $cmodHandler: 0 } } } }
   }
   await tested.start()
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ parts: { widgets: [], pages: [{ id: 'items', title: 'Items', place: 'sidebar' }] } })
   await changed({ requests: [{ open: 'items' }] })
   await tested.settle()
@@ -778,7 +777,7 @@ test('a view opened with params draws, because the cmod plugin sends a plain cop
     return { draw: 1, tree: { $cmodElement: 'Text', props: { children: 'src/a.ts' } } }
   }
   await tested.start()
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ parts: { widgets: [], pages: [{ id: 'file', title: 'File', place: 'sidebar' }] } })
   await changed({ requests: [{ open: 'file', params: { project: '/work/app', path: 'src/a.ts' } }] })
   await tested.settle()
@@ -806,7 +805,7 @@ test('a view keeps its last drawing, and so its place, when its mod fails to dra
     return { draw: 1, tree: { $cmodElement: 'Text', props: { children: 'item 7 of 9' } } }
   }
   await tested.start()
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ parts: { widgets: [], pages: [{ id: 'items', title: 'Items', place: 'sidebar' }] } })
   await changed({ requests: [{ open: 'items' }] })
   await tested.settle()
@@ -824,7 +823,7 @@ test('a view keeps its last drawing, and so its place, when its mod fails to dra
 test('a request of a kind this cmod does not know, from a mod on a newer @cmodjs/core, opens nothing', async () => {
   const tested = testMod(cmodPlugin, { state: bound })
   await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ pin: 'runs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ pin: 'runs' }] }, caller: 'demo' })
   await tested.settle()
 
   expect(tested.shown.debug.join('\n')).toContain('demo sent a request this cmod does not know, so it skips it: {"pin":"runs"}')
@@ -836,7 +835,7 @@ test("a mod's focus request moves the Sidebar's keyboard to the field its view d
   tested.fakes.cmod.call = async (input) => (input.method === 'cmod:draw' ? { draw: 1, tree: { $cmodElement: 'Input', props: { key: 'answer', onSubmit: { $cmodHandler: 0 } } } } : null)
   await tested.start()
   await declare([{ id: 'question', title: 'Question', place: 'sidebar' }])
-  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' } as never)
+  const changed = (input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller: 'demo' })
   await changed({ requests: [{ open: 'question', focus: true }] })
   await tested.settle()
   await tested.shown.pane.lines()
@@ -860,7 +859,7 @@ test("a mod's view in Settings opens inside Settings, not as a Sidebar tab, and 
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'settings' }])
 
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' })
   await tested.settle()
   await shown()
   await tested.settle()
@@ -898,7 +897,7 @@ test("picking another mod in Settings draws that mod's view without the last mod
     return null
   }
   await tested.start()
-  const fire = (caller: string, input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller } as never)
+  const fire = (caller: string, input: object) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input, caller })
   await fire('demo', { parts: { widgets: [], pages: [{ id: 'runs', title: 'Runs', place: 'settings' }] } })
   await fire('other', { parts: { widgets: [], pages: [{ id: 'queue', title: 'Queue', place: 'settings' }] } })
   await fire('demo', { requests: [{ open: 'runs', params: { run: 7 } }] })
@@ -929,7 +928,7 @@ test("a mod's view in Settings draws with the params it opened with, and closing
   }
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'settings' }])
-  const request = (requests: readonly object[]) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests }, caller: 'demo' } as never)
+  const request = (requests: readonly object[]) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests }, caller: 'demo' })
 
   await request([{ open: 'runs', params: { run: 7 } }])
   await tested.settle()
@@ -1327,7 +1326,7 @@ test("a mod's install view is a Sidebar tab named for the mod, drawn by the mod,
   const { tested, called, shown } = testSettings()
   await tested.start()
 
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'cmod:install', focus: true }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'cmod:install', focus: true }] }, caller: 'demo' })
   await tested.settle()
   await shown()
   await tested.settle()
@@ -1343,7 +1342,7 @@ test("a mod's install view is a Sidebar tab named for the mod, drawn by the mod,
 test('two mods that install at once each get an install tab, and the later one shows', async () => {
   const { tested, shown } = testSettings()
   await tested.start()
-  const install = (caller: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'cmod:install', focus: true }] }, caller } as never)
+  const install = (caller: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'cmod:install', focus: true }] }, caller })
 
   await install('demo')
   await install('other')
@@ -1394,7 +1393,7 @@ test('Settings lists the mods, marking only one that needs the person, and a pre
 test('Settings lists a loaded mod that told its parts and has no install record', async () => {
   const { tested, shown } = testSettings()
   await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'notes' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'notes' })
 
   await tested.type('/mods')
   await tested.settle()
@@ -1422,7 +1421,7 @@ test('every Sidebar tab keeps its width whether it shows or not, so switching ta
   const { tested, declare } = testSettings()
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'sidebar' }])
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' })
   await tested.settle()
 
   const pageShown = (await tested.shown.pane.lines())[1]
@@ -1440,7 +1439,7 @@ test("a view tab's × draws as a reversed block, its tab's text color filled beh
     { id: 'runs', title: 'Runs', place: 'sidebar' },
     { id: 'logs', title: 'Logs', place: 'sidebar' },
   ])
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }, { open: 'logs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }, { open: 'logs' }] }, caller: 'demo' })
   await tested.settle()
 
   const buttons = spyOn(elements, 'Button')
@@ -1457,7 +1456,7 @@ test('the key bar of a Sidebar without the focus says a click focuses it, and na
   const { tested, declare } = testSettings()
   await tested.start()
   await declare([{ id: 'runs', title: 'Runs', place: 'sidebar' }])
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { requests: [{ open: 'runs' }] }, caller: 'demo' })
   await tested.settle()
 
   expect((await tested.shown.pane.lines()).at(-1)).toBe(' click focus')
@@ -1510,7 +1509,7 @@ test('cmod.call rejects a call to a loaded mod whose hook gave no answer with th
 
 test('cmod.call rejects a call to a mod run from its checkout with --plugin-dir, which installed_plugins.json never names, as loaded once the mod told cmod its parts', async () => {
   const { tested } = await startedWith({ 'other@market': '1.0.0' })
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'demo' })
   const call = await unansweredCall()
 
   await expect(call({ to: 'demo', method: 'signatures', input: { path: 'src/a.ts' } })).rejects.toThrow(/^demo did not answer in time, so Claude Code went on without it\.$/)
@@ -1519,8 +1518,8 @@ test('cmod.call rejects a call to a mod run from its checkout with --plugin-dir,
 
 test('cmod:isLoaded answers true for a mod this Claude Code loaded or that told cmod its parts, and false for any other', async () => {
   const { tested } = await startedWith({ 'other@market': '1.0.0' })
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'demo' } as never)
-  const isLoaded = (name: unknown) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:isLoaded', input: { name }, caller: 'caller' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'demo' })
+  const isLoaded = (name: unknown) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:isLoaded', input: { name }, caller: 'caller' })
 
   expect([await isLoaded('other'), await isLoaded('demo'), await isLoaded('missing')]).toEqual([{ value: true }, { value: true }, { value: false }])
   expect(await isLoaded(3)).toEqual({ deny: "cmod: cmod:isLoaded takes the name of a mod, as { name: 'my-mod' }." })
@@ -1531,7 +1530,7 @@ test("cmod:isLoaded answers true for a running mod that installed_plugins.json l
   const answer = tested.fakes.cmod.call
   let isRunning = true
   tested.fakes.cmod.call = async (input) => (input.to === 'running' ? (isRunning ? { widgets: [], pages: [] } : Promise.reject(new Error('running is not installed. Install it in Plugins.'))) : answer!(input))
-  const isLoaded = (name: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:isLoaded', input: { name }, caller: 'caller' } as never)
+  const isLoaded = (name: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:isLoaded', input: { name }, caller: 'caller' })
 
   const whileRunning = await isLoaded('running')
   isRunning = false
@@ -1560,7 +1559,7 @@ test("a cmod plugin that starts in a running session, as when Claude Code restar
 
 test('a reload that takes out a mod with widgets asks it for no widgets, so nothing reaches the Log', async () => {
   const { tested, reloads, tick } = await startedWith({ 'other@market': '1.0.0' })
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [{ id: 'count', title: 'Count', areas: ['belowPrompt'] }], pages: [] } }, caller: 'other' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [{ id: 'count', title: 'Count', areas: ['belowPrompt'] }], pages: [] } }, caller: 'other' })
   tested.fakes.cmod.call = await unansweredCall()
 
   await writeStoreFile(tested, installedPlugins, installedJson({}))
@@ -1574,7 +1573,7 @@ test('a reload that takes out a mod with widgets asks it for no widgets, so noth
 
 test('cmod.call rejects a call to a mod removed after it told cmod its parts with the install command, once the reload took it out', async () => {
   const { tested, reloads, tick } = await startedWith({ 'other@market': '1.0.0' })
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'other' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'other' })
 
   await writeStoreFile(tested, installedPlugins, installedJson({}))
   await tick()
@@ -1645,7 +1644,7 @@ test('a session started with a linked mod starts cmod watch only while no watche
   expect(watches).toEqual(['watch'])
 })
 
-const askCmod = (tested: ReturnType<typeof cmodAnswering>['tested'], caller: string, method: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method, input, caller } as never)
+const askCmod = (tested: ReturnType<typeof cmodAnswering>['tested'], caller: string, method: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method, input, caller })
 
 test("the sessions service asks cmod serve with each request's options, and the session start indexes the conversations", async () => {
   const session = { id: SessionId.parse('s1'), title: 'Rename the tree pane', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-10-11T10:00:00.000Z', lastAt: '2026-10-11T10:05:00.000Z', isRunning: false, device: { id: DeviceId.parse('5f0e8c2a9b7d4e31a6c4d2b0e8f71a93'), name: 'test-computer' } }
@@ -1820,7 +1819,7 @@ const failureOf = (mod: string, root: string, at: string, fields: Record<string,
 test('cmod:failed answers show for a mod run from the checkout this session works in and a critical failure, no show for an installed mod until Show errors from installed mods is on, and the Log lists each newest first with Copy', async () => {
   const { tested, shown } = testSettings({}, '/work/other')
   await tested.start()
-  const fail = (caller: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input, caller } as never)
+  const fail = (caller: string, input: unknown) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input, caller })
 
   const linked = await fail('other', failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'))
   const installed = await fail('demo', failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'))
@@ -1851,7 +1850,7 @@ test("a linked mod's failure in a session of another project shows no toast, and
   const { tested } = testSettings({}, '/work/app')
   await tested.start()
 
-  const answer = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'), caller: 'other' } as never)
+  const answer = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'), caller: 'other' })
   const logged = JSON.parse((await ownLogText(tested)) ?? '[]') as { readonly mod: string; readonly message: string }[]
 
   expect(answer).toEqual({ value: { showsToast: false } })
@@ -1862,7 +1861,7 @@ test("a linked mod's failure in a session inside the mod's checkout shows the to
   const { tested } = testSettings({}, '/work/other/src')
   await tested.start()
 
-  const answer = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'), caller: 'other' } as never)
+  const answer = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:00:00.000Z'), caller: 'other' })
 
   expect(answer).toEqual({ value: { showsToast: true } })
 })
@@ -1871,7 +1870,7 @@ test('the Log keeps the failures of every session, and skips a session file that
   const other = [{ mod: 'other', id: 'timer', message: 'The every 1000 ms timer failed', details: 'other 1.0.0', at: '2026-10-25T08:00:00.000Z' }]
   const { tested, shown } = testSettings({ [`${store}/data/cmod/log/other-session.json`]: JSON.stringify(other) })
   await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' })
 
   await tested.type('/mods cmod')
   await tested.settle()
@@ -1909,7 +1908,7 @@ test('the Log skips a file another process is writing that moment with no debug 
   const list = tested.fakes.fs.list
   tested.fakes.fs.list = async (path) => ((await list?.(path)) ?? []).map((entry) => (entry.name === 'other-session.json' ? { ...entry, mtimeMs: Number.MAX_SAFE_INTEGER } : entry))
   await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' })
 
   await tested.type('/mods cmod')
   await tested.settle()
@@ -1921,11 +1920,11 @@ test('the Log skips a file another process is writing that moment with no debug 
 test('two copies of the cmod plugin in one session, as two Claude Code processes on one session id run, each keep their own Log file, so neither cuts the other', async () => {
   const first = testSettings()
   await first.tested.start()
-  await first.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' } as never)
+  await first.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), caller: 'demo' })
   const [firstFile = ''] = await sessionLogs(first.tested)
   const second = testSettings({ [`${store}/data/cmod/log/${firstFile}`]: (await ownLogText(first.tested)) ?? '' })
   await second.tested.start()
-  await second.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:02:00.000Z'), caller: 'other' } as never)
+  await second.tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: failureOf('other', '/work/other', '2026-10-26T09:02:00.000Z'), caller: 'other' })
 
   const files = await sessionLogs(second.tested)
   const messages = await Promise.all(files.map(async (name) => (JSON.parse((await second.tested.fakes.fs.read?.(`${store}/data/cmod/log/${name}`)) ?? '[]') as { readonly mod: string; readonly message: string }[]).filter((entry) => entry.mod !== 'cmod').map((entry) => entry.message)))
@@ -1958,7 +1957,7 @@ test('a warning lands in the Log as a warning with the versions it ran on, count
   const { tested, shown } = testSettings()
   await tested.start()
   const warning = { ...failureOf('demo', installedRoot, '2026-10-26T09:01:00.000Z'), id: 'pages:list:demo', message: 'cmod: demo did not list its pages', level: 'warning', version: '0.2.0', core: '5.3.0' }
-  const warn = (at: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { ...warning, at }, caller: 'demo' } as never)
+  const warn = (at: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { ...warning, at }, caller: 'demo' })
 
   const answers = [await warn('2026-10-26T09:01:00.000Z'), await warn('2026-10-26T09:05:00.000Z')]
   const logged = (JSON.parse((await ownLogText(tested)) ?? '[]') as Record<string, unknown>[]).filter((entry) => entry['mod'] === 'demo')
@@ -2169,7 +2168,7 @@ test('forkParent names the session whose last turn ended on this conversation, a
   expect(await forkParent()).toEqual({ value: null })
 
   const asked: unknown[] = []
-  tested.fakes.session.messages = (async (args?: unknown) => (asked.push(args), conversation)) as unknown as Claude['session']['messages']
+  tested.fakes.session.messages = async (args?: unknown) => (asked.push(args), conversation)
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   await prompt(tested, 'hello')
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
@@ -2194,7 +2193,7 @@ test("forkParent reads one list of the store's keys and no stored value, however
     { role: 'user' as const, text: 'fix the failing test', toolUses: [] },
     { role: 'assistant' as const, text: 'Fixed it.', toolUses: [] },
   ]
-  tested.fakes.session.messages = (async () => conversation) as unknown as Claude['session']['messages']
+  tested.fakes.session.messages = async () => conversation
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   await prompt(tested, 'hello')
   await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
@@ -2443,7 +2442,7 @@ test('a linked checkout that builds offers Reload in the session working inside 
   expect(offerOf(tested)).toEqual(changedOffer)
 })
 
-const startedMod = (tested: ReturnType<typeof testMod>, caller: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] }, isStart: true }, caller } as never)
+const startedMod = (tested: ReturnType<typeof testMod>, caller: string) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] }, isStart: true }, caller })
 
 const linkedOffer = (name: string) => offering(`${name} changed. Reload to use them in this session.`)
 
@@ -2601,7 +2600,7 @@ test("the cmod plugin gives its session mail only once each mod the session load
 })
 
 test('the cmod plugin gives its session mail once a mod the session loaded failed to start, so a broken mod holds no mail', async () => {
-  const failed = ({ tested }: { readonly tested: ReturnType<typeof testMod> }) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { mod: 'totalrecall', id: 'cmod:install', message: 'Could not start', details: '', at: '2026-12-11T10:00:00.000Z', root: '/test/home/.claude/plugins/cache/totalrecall@market', isCritical: true }, caller: 'totalrecall' } as never)
+  const failed = ({ tested }: { readonly tested: ReturnType<typeof testMod> }) => tested.fire('cmod.call', { to: 'cmod', method: 'cmod:failed', input: { mod: 'totalrecall', id: 'cmod:install', message: 'Could not start', details: '', at: '2026-12-11T10:00:00.000Z', root: '/test/home/.claude/plugins/cache/totalrecall@market', isCritical: true }, caller: 'totalrecall' })
 
   expect(await mailWhileModsStart(failed)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
 })
@@ -2662,7 +2661,7 @@ test("cmod-claude-code run from its checkout with --plugin-dir, which installed_
   const reply = { text: 'Press <kbd>ctrl+o</kbd> now.' } as never
 
   const before = (await tested.lines(Reply, reply)).join('\n')
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'cmod-claude-code' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [] } }, caller: 'cmod-claude-code' })
   const after = (await tested.lines(Reply, reply)).join('\n')
 
   expect(before).not.toContain('<kbd>')
@@ -3005,7 +3004,7 @@ test('the Dashboard is a view other apps list only while a running widget is on 
   const layout = { areas: { abovePrompt: [], belowPrompt: [{ left: ['git/branch'], right: [] }], working: [], turnEnd: [], dashboard: [] }, hidden: [] }
   const tested = testMod(cmodPlugin, { state: bound, files: { [`${store}/widgets.json`]: JSON.stringify(layout) }, dependencies: { git: gitWidgets } })
   const views = async () => {
-    const listed = (await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:parts', input: null, caller: 'cmod' } as never)) as { readonly value?: { readonly pages?: readonly { readonly id: string }[] } }
+    const listed = (await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:parts', input: null, caller: 'cmod' })) as { readonly value?: { readonly pages?: readonly { readonly id: string }[] } }
     return (listed.value?.pages ?? []).map((view) => view.id)
   }
   await tested.type('/mods cmod')
@@ -3145,7 +3144,7 @@ test('the cmod plugin answers row with the same element its chat draws for a mai
   await tested.settle()
 
   const chat = await tested.lines(Prompt, props as never)
-  const asked = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { row: 'prompt', props, surface: 'terminal', columns: 80 }, caller: 'cmod' } as never)
+  const asked = await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { row: 'prompt', props, surface: 'terminal', columns: 80 }, caller: 'cmod' })
   const drawn = (asked as { readonly value: { readonly tree: unknown } | null }).value
 
   expect(chat).toEqual(['jordan in #loops · Timer fired'])
@@ -3332,7 +3331,7 @@ test("another mod's markdown, such as a command's reply, draws the same Nerd Fon
     return props === undefined ? [] : texts(props.children)
   }
 
-  const drawn = (await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { markdown: '- [ ] deploy <mark>Pending</mark>', surface: 'terminal', columns: 80 }, caller: 'demo' } as never)) as { readonly value: { readonly tree: unknown } }
+  const drawn = (await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:draw', input: { markdown: '- [ ] deploy <mark>Pending</mark>', surface: 'terminal', columns: 80 }, caller: 'demo' })) as { readonly value: { readonly tree: unknown } }
 
   expect(texts(drawn.value.tree)).toEqual(['\u{F0130}  ', 'deploy ', '\uE0B6', '\uF017 ', 'Pending', '\uE0B4'])
 })

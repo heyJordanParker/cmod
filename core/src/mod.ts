@@ -1,6 +1,6 @@
 import type { CmodDependencies, CmodInterfaces, ConfigRow as ClaudeConfigRow, FsStatOptions, HookStream, HttpInit, HttpResponse, ModelCompleteOptions, ModelCompleteRequest, ModelCompleteResult, ProcessRunInit, ProcessRunResult, ProcessSpawnChunk, ProcessSpawnRequest, ProcessSpawnResult, Settings } from './harness.js'
 import type { AskOptions } from './ui/types.js'
-import type {} from './claude-code/types.js'
+export type {} from './claude-code/types.js'
 import { checkHotkeys, type Hotkey, type HotkeyInit, type Hotkeys } from './hotkeys.js'
 import { checkSteps, type Step } from './installer.js'
 import { checkOptions, type Option, type Options, type OptionValues } from './options.js'

@@ -32,7 +32,7 @@ test("cmod ui open places the view like a mod's own open request", async () => {
     return null
   }
   await tested.start()
-  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'tasks', title: 'Tasks', place: 'sidebar' }] } }, caller: 'inbox' } as never)
+  await tested.fire('cmod.call', { to: 'cmod', method: 'cmod:partsChanged', input: { parts: { widgets: [], pages: [{ id: 'tasks', title: 'Tasks', place: 'sidebar' }] } }, caller: 'inbox' })
   await tested.settle()
 
   const answer = await captured.ui?.open('test-session', { mod: 'inbox', id: 'tasks' })

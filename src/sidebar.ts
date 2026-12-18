@@ -282,7 +282,7 @@ export function sidebar<State extends SidebarState>(mod: Mod<State>, settings: (
         paddingX: 1,
         columnGap: 2,
         flexWrap: 'wrap',
-        children: [...(isFocused ? focusedKeys : unfocusedKeys).map(([keys, does]) => Text({ wrap: 'truncate-end', children: [keys, Text({ dimColor: true, children: ` ${does}` })] }))],
+        children: (isFocused ? focusedKeys : unfocusedKeys).map(([keys, does]) => Text({ wrap: 'truncate-end', children: [keys, Text({ dimColor: true, children: ` ${does}` })] })),
       })
       return Box({
         flexDirection: 'column',

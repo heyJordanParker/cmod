@@ -111,7 +111,6 @@ function tipKeyOf(name: string, tip: string, session: string): string {
 
 async function tipOf(mod: Mod<CmodPluginState>): Promise<string | null> {
   const messages = await engineOf(mod).claude.session.messages({ last: newestMessages })
-  if (!Array.isArray(messages)) throw new Error(`Claude Code did not give the newest messages: ${messages.deny}`)
   if (messages.length === 0) return null
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(messages)))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')

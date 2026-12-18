@@ -1,6 +1,6 @@
-import type { Args, Caught, EngineInterface, EventResult, Frozen, Next, On, PluginOptions } from 'claude-code'
+import type { Args, Caught, EngineInterface, EventResult, Frozen, Next, On, PluginOptions, ToolCallArgs } from 'claude-code'
 import { hotkeyCommand } from '../records.js'
-import { createModRuntime, harnessEventOf, type ModRuntime } from '../harness.js'
+import { createModRuntime, harnessEventOf, type HarnessSession, type HarnessUi, type ModRuntime } from '../harness.js'
 import type { ModDefinition } from '../mod.js'
 import type { Options } from '../options.js'
 import type { RoutedEvent } from '../harness.js'
@@ -9,7 +9,9 @@ import { serveCmodPlugin } from '../runtime/serve-cmod-plugin.js'
 import type { ServeCmodPlugin } from '../runtime/lifecycle.js'
 import type { PartsRedrawn } from '../runtime/widgets.js'
 import { modComponents } from '../ui/styles.js'
-import { claudeCodeSession, type ClaudeCodeSession } from './session.js'
+import { readDevice } from '../runtime/device.js'
+import { cmodStore } from '../runtime/programs.js'
+import { claudeCodeSession, whenUnlocked, type ClaudeCodeSession, type ClaudeCodeTable } from './session.js'
 
 let runtime: ModRuntime
 
@@ -31,8 +33,97 @@ type FailureHandled = { failed(variant: RoutedEvent, input: unknown, next: unkno
 
 const handlerOf = (event: RoutedEvent) => runtime[harnessEventOf(event)] as unknown as Handled & FailureHandled
 
+function claudeCodeOf($: EngineInterface, isInteractive: boolean | undefined): ClaudeCodeTable {
+  const session: HarnessSession = {
+    plugin: { name: $.plugin.name, root: $.plugin.root },
+    process: {
+      run: (argv, init) => $.process.run(argv, init),
+      spawn: (request) => $.process.spawn(request),
+      hookEnv: () => $.process.hookEnv(),
+    },
+    fs: {
+      read: (path) => $.fs.read(path),
+      write: (path, text) => $.fs.write(path, text),
+      list: (path) => $.fs.list(path),
+      exists: (path) => $.fs.exists(path),
+      stat: (path, options) => $.fs.stat(path, options),
+    },
+    http: { fetch: (url, init) => $.http.fetch(url, init as never) },
+    settings: { read: (args) => $.settings.read(args) },
+    config: { list: () => $.config.list() },
+    store: {
+      get: (key) => $.store.get(key),
+      set: (key, value) => whenUnlocked(() => $.store.set(key, value)),
+      delete: (key) => whenUnlocked(() => $.store.delete(key)),
+      keys: () => $.store.keys(),
+    },
+    clock: {
+      now: () => $.clock.now(),
+      after: (ms, fn) => $.clock.after(ms, fn),
+      every: (ms, fn) => $.clock.every(ms, fn),
+    },
+    session: {
+      id: () => $.session.id(),
+      root: () => $.session.root(),
+      cwd: () => $.session.cwd(),
+      model: () => $.session.model(),
+      usage: (args) => $.session.usage(args),
+      surfaces: () => $.session.surfaces(),
+      isInteractive: async () => isInteractive ?? true,
+      version: async () => (await $.session.version()).version,
+      info: () => $.session.info(),
+      messages: (async (args?: object) => {
+        const read: unknown = args === undefined ? await $.session.messages() : await $.session.messages(args as never)
+        if (!Array.isArray(read)) throw new Error(`Claude Code did not give the session's messages: ${String((read as { deny?: unknown }).deny)}`)
+        return read
+      }) as never,
+      append: (args) => $.session.append(args),
+      send: (args) => $.session.send(args),
+    },
+    prompt: { submit: (args) => $.prompt.submit(args), read: () => $.prompt.read(), fill: (args) => $.prompt.fill(args) },
+    turn: { abort: (args) => $.turn.abort(args as never) },
+    model: { complete: (request, options) => $.model.complete(request as never, options) },
+    command: { register: (command) => $.command.register(command), list: () => $.command.list(), run: (args) => $.command.run(args) },
+    tool: { register: (tool) => $.tool.register(tool as never), list: () => $.tool.list(), call: (input) => $.tool.call(input as ToolCallArgs) },
+    agent: {
+      list: () => $.agent.list(),
+      spawn: (args) => $.agent.spawn(args),
+      call: (args, options) => $.agent.call(args, options),
+    },
+    env: {
+      home: () => $.env.get('HOME'),
+      dataHome: () => $.env.get('XDG_DATA_HOME'),
+      cacheHome: () => $.env.get('XDG_CACHE_HOME'),
+      configHome: () => $.env.get('CLAUDE_CONFIG_DIR'),
+      browser: () => $.env.get('BROWSER'),
+      sshConnection: () => $.env.get('SSH_CONNECTION'),
+      display: () => $.env.get('DISPLAY'),
+      waylandDisplay: () => $.env.get('WAYLAND_DISPLAY'),
+      terminal: async () => ({ program: await $.env.get('TERM_PROGRAM'), ghostty: await $.env.get('GHOSTTY_RESOURCES_DIR'), wezterm: await $.env.get('WEZTERM_EXECUTABLE'), kitty: await $.env.get('KITTY_WINDOW_ID') }),
+    },
+    device: { read: async () => readDevice(session, await cmodStore({ ...session, ui })) },
+    cmod: { call: (input) => $.cmod.call(input) },
+  }
+  const ui: HarnessUi = {
+    log: (text, options) => $.ui.log(text, options),
+    warn: (_id, text) => $.ui.log(text, { to: 'debug' }),
+    notice: (toolUseId, text) => $.ui.notice(toolUseId, text),
+    toast: (text, options) => $.ui.toast(text, options),
+    invalidate: (event, loop) => (loop === undefined ? $.ui.invalidate(event as never) : $.ui.invalidate(event as never, loop)),
+    ask: (question, options) => $.ui.ask(question, options),
+    open: (pane) => $.ui.open(pane),
+    close: (pane) => $.ui.close(pane),
+    panes: () => $.ui.panes(),
+    scroll: (args) => $.ui.scroll(args),
+    copy: (args) => $.ui.copy(args),
+    focus: (args) => $.ui.focus(args),
+    resolve: (render) => $.ui.resolve(render as never),
+  }
+  return { session, ui }
+}
+
 function startMod($: EngineInterface, eventInput: Frozen<Args<'session.start'>>, passOn: Next<'session.start'>): Promise<EventResult<'session.start'>> {
-  bound.bind($, (eventInput as { readonly isInteractive?: boolean }).isInteractive)
+  bound.bind(claudeCodeOf($, (eventInput as { readonly isInteractive?: boolean }).isInteractive))
   return handlerOf('session.start')('session.start', eventInput, passOn) as Promise<EventResult<'session.start'>>
 }
 
@@ -44,9 +135,13 @@ function routeFailure<N extends RoutedEvent>(_$: EngineInterface, eventInput: Fr
   return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn) as Promise<EventResult<N>>
 }
 
-const routeCallToMod = routeToMod
+function routeCallToMod(_$: EngineInterface, eventInput: Frozen<Args<'cmod.call'>>, passOn: PassOn<'cmod.call'>): Promise<EventResult<'cmod.call'>> {
+  return handlerOf(passOn.event)(passOn.event, eventInput, passOn) as Promise<EventResult<'cmod.call'>>
+}
 
-const routeCallFailure = routeFailure
+function routeCallFailure(_$: EngineInterface, eventInput: Frozen<Args<'cmod.call'>>, passOn: PassOn<'cmod.call'> & Caught): Promise<EventResult<'cmod.call'>> {
+  return handlerOf(passOn.event).failed(passOn.event, eventInput, passOn) as Promise<EventResult<'cmod.call'>>
+}
 
 function hideHotkey(_$: EngineInterface, eventInput: Frozen<Args<'command.describe'>>, passOn: Next<'command.describe'>): Promise<EventResult<'command.describe'>> {
   return handlerOf('command.describe')('command.describe', eventInput, passOn) as Promise<EventResult<'command.describe'>>
