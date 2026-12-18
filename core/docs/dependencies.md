@@ -108,6 +108,7 @@ An interface is named `<mod>/<Name>`, after the mod that defines it, such as `de
 - `cmod/Repository` keeps whole files in storage off this computer, so cmod moves weeks of its conversation index there and reads them back when a search reaches them, as an Elasticsearch snapshot repository does ([cmod/Repository](#cmod-repository-files-kept-off-this-computer)).
 - `cmod/UI` lists, draws, and presses each session's widgets, views, and pages, and tells a `Change` when a mod adds or removes one and a `Redraw` when one may draw new data, so an app draws every mod's UI. Each session's cmod plugin answers it for its own session, and `cmod serve` sends each call to the plugin that holds the session the call names ([ui.md](ui.md#every-app-reaches-them-through-cmod-ui)).
 - `cmod/Terminal` reads a session's screen, types keys into it, and shows it in a pane. `cmod serve` provides it, first in the list, for each session that runs in a terminal of herdr-core, the terminals the Herdr app shows, and answers not held for any other, so a mod whose program hosts other terminals provides it for those. Its provider tells `Shown { session, place }` after each `show` and `Pressed { session }` after each `press`, so a program that keeps track of which sessions are in use hears an agent's use of one.
+- `cmod/Opener` opens a reference to an agent, thread, channel, or project. `kinds()` lists the reference kinds the provider opens, and `open(reference)` answers `{ href }` for a link the caller opens, `{ isOpened: true }` after it opened the reference itself, or `null` when it cannot ([References](#references-tags-that-open-a-page-or-an-agent)). The cmod plugin provides it for `agent`, by showing that session's terminal focused through `cmod/Terminal`.
 - `cmod/Providers` tells a `Change { interface, device }` each time a provider of an interface starts or stops: a program on this computer or on a device `cmod serve` reaches, or a mod's session code in your own session, and once for each interface you listen for when a device is reached or lost, as VS Code's `extensions.onDidChange` fires when the set of extensions changes. `cmod serve` of this computer provides it, so a caller that waits for a provider listens and calls `providers(name)` again on each `Change`:
 
   ```ts
@@ -328,6 +329,38 @@ A mod that keeps files in storage off this computer, such as cloud object storag
 - `read` writes the file, or `length` bytes of it from `position`, to `path` on this computer, and `write` stores the file at `path` under `name`. The bytes go through the file, because a provider answers over JSON-RPC, which carries no binary data.
 - `write` with `ifAbsent` fails when a file of that name exists, as Elasticsearch's `failIfAlreadyExists` does.
 - The provider keeps a large file whole: `list`, `read`, and `delete` never see the parts it stores it in.
+
+## References: tags that open a page or an agent
+
+A reply or a Board post names an agent, a thread, a channel, or a project with a written reference, and an app draws each as a tag a person presses. Four kinds exist, each written one way:
+
+- agent: `@[person+<session id>]`
+- thread: `#<thread id>`, a Board thread id such as `6649fe37-6z7`
+- channel: `#channel:<path>`
+- project: `#project:<owner>/<name>`
+
+`references`, `describe`, and `open` are imported from `mod.js`, so a mod that draws replies finds each reference, names it, and opens it with no knowledge of the app that shows it, as VS Code's `env.openExternal` routes a link to the extension that claimed it:
+
+```ts
+import { describe, open, references } from '@cmodjs/core/mod.js'
+
+const found = references(reply.text)
+const labels = await describe(found)
+const opened = await open(found[0])
+```
+
+- `references(text)` answers each reference in the text as `{ kind, id, start, end }`, in order, where `text.slice(start, end)` is the written form. A thread id counts only after a `#` with no word character before it, and the punctuation after it is not part of the id.
+- `describe(found)` answers one label per reference, in order: an agent's session title, a thread's first line cut to 80 characters, a channel's path, and a project's `<owner>/<name>`. A session or thread it cannot read answers the first 8 characters of the session id, or the thread id, and `describe` never throws.
+- `open(reference)` asks each `cmod/Opener` provider whose `kinds()` lists the reference's kind, and answers the first `{ href }` or `{ isOpened: true }`. It answers `undefined` when no provider lists the kind, so a mod draws the tag as plain text then.
+
+A mod or program that opens a kind provides `cmod/Opener` ([interfaces](#interfaces-several-mods-answer-one-name)):
+
+```ts
+provide('cmod/Opener', {
+  kinds: () => ['thread', 'channel', 'project'],
+  open: (reference) => ({ href: `https://app.example/${reference.kind}/${reference.id}` }),
+})
+```
 
 ## When a call fails
 

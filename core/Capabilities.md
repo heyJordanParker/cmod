@@ -20,6 +20,7 @@
 - A mod author can post to channels with files, hand tasks to other sessions with claims, read an inbox, wake another session, and schedule posts and commands, as the session the mod runs in or, from a person's press, as the person, and hear or change each Board write (`board`, `board.upload`, `board.onEvent`, `board.beforePost`).
 - A mod author can draw a Board file where a message's markdown names it, by its type (`Attachment` in `ui/markdown.js`).
 - A mod author can provide an interface, and call whichever mods or programs provide one (`provide`, `providers`).
+- A mod author can find the agents, threads, channels, and projects a text names, label each, and open one in whichever app opens it (`references`, `describe`, `open`, `cmod/Opener`).
 - A mod author can connect a program to `cmod serve` and provide interfaces from it (`connect` in `rpc.js`).
 - A mod author can find the devices its program runs on and reach the copy on any of them by an address only that mod gets, with no public interface (`program(...).devices()`, `ready({ device })`).
 - A mod author can draw views from a service program, which the browser app shows with no session running, and tell the person something from one as a notification (`connect().views.add`, `notify`).

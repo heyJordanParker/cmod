@@ -1,6 +1,6 @@
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
-import { defineMod, device, fs, longestMs, messageOf, process, Prompt, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod, device, fs, longestMs, messageOf, process, Prompt, provide, providers, Session, SessionId, sessions, settings, type Mod, type Timer } from '../node_modules/@cmodjs/core/mod.js'
 import { buildFailuresPath, cmodPluginName, hasLinkedMods, isObject, linkedCheckoutsOf, linksPath, parseEvent, parseLinks, parsePluginsChanged, parsePluginsOff, pluginsChangedPath, pluginsOffPath } from '../node_modules/@cmodjs/core/records.js'
 import { heldInput } from '../node_modules/@cmodjs/core/runtime/held.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
@@ -149,6 +149,17 @@ export const cmodPlugin = defineMod({
     const { claude, router, report, widgets, parts } = engineOf(mod)
     if (widgets === undefined) throw new Error('cmod draws no widgets, because the cmod plugin started without them.')
     toldParts = parts
+    provide('cmod/Opener', {
+      kinds: () => ['agent'],
+      open: async (reference) => {
+        if (reference.kind !== 'agent') return null
+        for (const terminal of await providers('cmod/Terminal')) {
+          const isShown = await terminal.show(reference.id, 'focus').then(() => true, (error: unknown) => (error instanceof Error ? false : Promise.reject(error)))
+          if (isShown) return { isOpened: true }
+        }
+        return null
+      },
+    })
     let finishRead = () => {}
     loading = new Promise<void>((resolve) => (finishRead = resolve))
     loaded = {}

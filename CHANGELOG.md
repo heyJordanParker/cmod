@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A mod can find the agents, threads, channels, and projects a reply names, as `@[person+<session id>]`, `#<thread id>`, `#channel:<path>`, and `#project:<owner>/<name>`, label each, and open one, with `references`, `describe`, and `open` from `mod.js`. An app that opens a kind provides `cmod/Opener`, and the cmod plugin opens an agent by focusing its session in the terminal app.
+
 ### Changed
 
 - A Board list's `unreached` names each computer as `{ device, asOf }`, where it named the device alone, and the list still holds that computer's threads as of `asOf`, the time of the last event this computer copied from it. `cmod board` prints `<device> unreached, as of <time>`.

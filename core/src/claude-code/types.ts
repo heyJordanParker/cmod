@@ -129,6 +129,13 @@ declare module 'claude-code' {
       }
       events: { Shown: { readonly session: string; readonly place: 'focus' | 'peek' | 'tab' | 'right' | 'down' | 'hide' }; Pressed: { readonly session: string } }
     }
+    'cmod/Opener': {
+      methods: {
+        kinds(): string[]
+        open(reference: { kind: string; id: string }): { href: string } | { isOpened: true } | null
+      }
+      events: {}
+    }
     'cmod/Providers': {
       methods: {}
       events: { Change: { readonly interface: string; readonly device: { id: string; name: string } } }
