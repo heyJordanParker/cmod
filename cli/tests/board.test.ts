@@ -202,10 +202,11 @@ test('a thread made before th_ ids shows as a th_ id, and its old id and its th_
   expect((await board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id)).toEqual([alias])
 })
 
-test.failing("a device that is off past a thread's lease hands the thread to the device that writes to it, and takes it back through that device when it returns", async () => {
+test("a device that is off past a thread's lease hands the thread to the device that writes to it, and takes it back through that device when it returns", async () => {
   const { mac, devbox, clock, reached } = await linkedDevices()
   const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
   await mac.board.reply(lead, there.id, 'looking')
+  await mac.board.threads(null, { channel: 'dev' })
   reached.devbox = false
 
   const early = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
@@ -214,6 +215,7 @@ test.failing("a device that is off past a thread's lease hands the thread to the
   reached.devbox = true
   mac.served.heard('0a1b2c3d')
   devbox.served.heard('6649fe37')
+  await devbox.board.threads(null, { channel: 'dev' })
   await devbox.board.reply(worker, there.id, 'back')
 
   expect(early).toContain('offline')

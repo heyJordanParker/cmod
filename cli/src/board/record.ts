@@ -65,6 +65,7 @@ export type ThreadEntry =
   | Of<'task.unblocked', OnTask & ByWhom>
   | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
   | Of<'task.reopened', OnTask & ByWhom & { readonly reason: string }>
+  | Of<'thread.adopted', OnMessage & { readonly epoch: number; readonly from: string }>
 
 export type PostedEntry = Extract<ThreadEntry, { readonly type: 'message.posted' }>
 
@@ -92,16 +93,21 @@ export type Log = {
   readonly messages: Map<string, Message>
   readonly threads: Map<string, string[]>
   readonly entries: BoardEntry[]
+  readonly adopted: Map<string, number>
   seq: number
 }
 
-export const emptyLog = (): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], seq: 0 })
+export const emptyLog = (): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), seq: 0 })
 
 export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
   log.entries.push(entry)
   log.seq = Math.max(log.seq, entry.seq)
   if (isChannelEntry(entry)) {
     foldChannel(log, entry)
+    return undefined
+  }
+  if (entry.type === 'thread.adopted') {
+    log.adopted.set(entry.payload.thread, entry.payload.epoch)
     return undefined
   }
   const changed = foldMessage(log, entry)
@@ -111,7 +117,7 @@ export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
   return changed
 }
 
-function foldMessage(log: Log, entry: ThreadEntry): Message | undefined {
+function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thread.adopted' }>): Message | undefined {
   if (entry.type === 'message.posted') {
     const { payload } = entry
     const message: Message = {

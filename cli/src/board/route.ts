@@ -263,7 +263,33 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const peersNow = async () => (await options.peers?.()) ?? []
   const callOn = (peer: BoardPeer, method: string, args: readonly unknown[], signal?: AbortSignal) => (peer.isDevice ? peer.call('local', [method, args], signal) : peer.call(method, args, signal))
 
-  const homeOfId = (id: string): Holder | undefined => (isThreadId(id) ? (engine.homeOf(id) ?? [...copies.values()].flatMap((copy) => copy.board?.engine.homeOf(id) ?? [])[0]) : holderOf(id))
+  const leaseMs = 60_000
+  const lostAt = new Map<string, number>()
+
+  const homeOfId = (id: string): Holder | undefined => {
+    let best: { readonly holder: Holder; readonly epoch: number } | undefined
+    for (const each of [engine, ...[...copies.values()].flatMap((copy) => copy.board?.engine ?? [])]) {
+      const epoch = each.epochOf(id)
+      const holder = epoch > (best?.epoch ?? 0) ? each.homeOf(id) : undefined
+      if (holder !== undefined) best = { holder, epoch }
+    }
+    if (best !== undefined) return best.holder
+    return isThreadId(id) ? (engine.homeOf(id) ?? [...copies.values()].flatMap((copy) => copy.board?.engine.homeOf(id) ?? [])[0]) : holderOf(id)
+  }
+
+  const tookOver = async (id: string, holder: Holder | undefined): Promise<boolean> => {
+    const key = holder === undefined ? id : holderKey(holder)
+    const since = lostAt.get(key) ?? now()
+    lostAt.set(key, since)
+    if (now() - since < leaseMs) return false
+    const sources = [...copies.values()].flatMap((copy) => (copy.board?.engine.epochOf(id) ?? -1) >= 0 ? [copy.board as NonNullable<Copy['board']>] : [])
+    const source = sources.sort((left, right) => right.engine.epochOf(id) - left.engine.epochOf(id))[0]
+    const log = source?.engine.logFor(id)
+    if (source === undefined || log === undefined) return false
+    await engine.adopt(id, log, source.engine.epochOf(id) + 1, holder === undefined ? 'unknown' : holderKey(holder))
+    lostAt.delete(key)
+    return true
+  }
 
   const onHolder = async (id: string, method: string, args: readonly unknown[]): Promise<unknown> => {
     const holder = homeOfId(id)
@@ -274,12 +300,15 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const offline: string[] = holder?.kind === 'device' && asked.length === 0 ? [`device ${holder.device}`] : []
     for (const peer of asked) {
       try {
-        return await callOn(peer, method, args)
+        const answered = await callOn(peer, method, args)
+        lostAt.delete(holder === undefined ? id : holderKey(holder))
+        return answered
       } catch (error) {
         if (isUnreached(error)) offline.push(peer.name)
         else if (!isNotHeld(error)) throw error
       }
     }
+    if (offline.length > 0 && !readMethods.has(method) && (await tookOver(id, holder))) return ownMethod(method)?.(...args)
     if (offline.length > 0 && readMethods.has(method))
       for (const mirror of peers.filter((peer) => !peer.isDevice)) {
         try {

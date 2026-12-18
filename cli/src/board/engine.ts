@@ -24,7 +24,7 @@ export type BoardOptions = {
 
 type Held = { readonly holder: Holder; readonly log: Log; readonly folder: string }
 
-type Written = Omit<BoardEntry, 'seq' | 'at'>
+type Written = Omit<BoardEntry, 'seq' | 'at'> & { readonly at?: string }
 
 type Proof = { readonly epoch: number; readonly token: string }
 
@@ -191,7 +191,9 @@ export function createLocalBoard(options: BoardOptions) {
     return fresh
   }
 
-  const homeOf = (id: string): Holder | undefined => (isThreadId(id) ? [...held.values()].find((place) => place.log.messages.has(threadIdOf(id)))?.holder : holderOf(id))
+  const holderOfMessage = (id: string): Held | undefined => [...held.values()].find((place) => place.log.messages.has(id))
+
+  const homeOf = (id: string): Holder | undefined => holderOfMessage(id)?.holder ?? (isThreadId(id) ? undefined : holderOf(id))
 
   const heldFor = (id: string): Held => {
     const holder = homeOf(id)
@@ -205,9 +207,9 @@ export function createLocalBoard(options: BoardOptions) {
 
   const isoNow = () => new Date(now()).toISOString()
 
-  const write = async (place: Held, written: readonly Written[]): Promise<BoardEntry[]> => {
+  const write = async (place: Held, written: readonly Written[], quiet = false): Promise<BoardEntry[]> => {
     const at = isoNow()
-    const entries = written.map((each, index) => ({ ...each, seq: place.log.seq + 1 + index, at }) as BoardEntry)
+    const entries = written.map((each, index) => ({ ...each, seq: place.log.seq + 1 + index, at: each.at ?? at }) as BoardEntry)
     const lines = new Map<string, BoardEntry[]>()
     for (const entry of entries) {
       foldEntry(place.log, entry)
@@ -217,7 +219,7 @@ export function createLocalBoard(options: BoardOptions) {
     }
     for (const [file, each] of lines) await appendLines(file, each)
     for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until)
-    await onWrite(place.holder, entries)
+    if (!quiet) await onWrite(place.holder, entries)
     return entries
   }
 
@@ -519,6 +521,21 @@ export function createLocalBoard(options: BoardOptions) {
     logOf: (holder: Holder): Log | undefined => held.get(holderKey(holder))?.log,
 
     homeOf,
+
+    epochOf: (id: string): number => {
+      const place = holderOfMessage(id)
+      const root = place === undefined ? undefined : rootOf(place.log, id)
+      return place === undefined || root === undefined ? -1 : (place.log.adopted.get(root.id) ?? 0)
+    },
+
+    adopt: async (id: string, from: Log, epoch: number, source: string): Promise<void> => {
+      const root = rootOf(from, id)
+      if (root === undefined) return notHeld(id)
+      const place = heldOf(device)
+      const replayed = from.entries.filter((entry): entry is Exclude<BoardEntry, { readonly type: `channel.${string}` }> => !isChannelEntry(entry) && rootOf(from, entry.payload.id)?.id === root.id && entry.type !== 'thread.adopted')
+      await write(place, replayed.map(({ type, payload, at }) => ({ type, payload, at })), true)
+      await write(place, [{ type: 'thread.adopted', payload: { id: root.id, thread: root.id, epoch, from: source } }])
+    },
 
     logFor: (id: string): Log | undefined => {
       const holder = homeOf(id)
