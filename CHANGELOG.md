@@ -4,8 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.5.1] - 2026-12-18
+
 ### Fixed
 
+- A session that connects to cmod serve again after a broken poll closes the link it left, so cmod serve stops asking that dead link and the Log no longer fills with "The connection closed: no poll for 30 s".
 - `cmod terminal`, `cmod task`, `cmod ui`, `cmod board`, and every `cmod sessions` command take an 8-character prefix of a running session that has no transcript yet, such as one just started from outside any session. One lookup finds it in the sessions cmod serve lists.
 
 ## [23.5.0] - 2026-12-18
