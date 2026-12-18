@@ -1019,6 +1019,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       entries: () => running,
       isAlive,
       chosen: () => mail.chosenReleases(),
+      isBranch: (session) => mail.computer.isBranch(session),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
           cmodCopy = undefined
@@ -1087,6 +1088,7 @@ export type ReleaseWatch = {
   entries(): readonly Running[]
   isAlive(pid: number): boolean
   chosen(): readonly SessionId[]
+  isBranch(session: SessionId): boolean
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined

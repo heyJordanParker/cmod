@@ -50,6 +50,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     entries: () => [owned, person].map(entryOf),
     isAlive: () => false,
     chosen: () => [],
+    isBranch: () => false,
     policy: async () => releasePolicyOf(options),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
@@ -73,6 +74,14 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
 
   expect(stopped).toEqual([owned])
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
+})
+
+test.failing('releaseIdle ends a mail branch the moment its turn is over, though a consumer wrote a day-long release policy for it, and leaves a session of that policy running', async () => {
+  const { watch, stopped } = watching({}, [launchOf(owned), launchOf(person, { pid: 7 })])
+  const day = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+
+  expect(await releaseIdle({ ...watch, isBranch: (session) => session === owned, read: async (session) => ({ ...dataOf(session), release: day }) })).toEqual([owned])
+  expect(stopped).toEqual([owned])
 })
 
 test('releaseIdle forgets the launch of a process that is gone, where a different process now runs the session', async () => {
