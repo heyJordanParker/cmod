@@ -747,7 +747,7 @@ export type SessionRouting = {
   resolvedSession(id: SessionId): SessionId
   actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
-  changeWork(): { readonly calls: number; readonly ms: number }
+  changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number } }
   callWork(): readonly { readonly key: string; readonly count: number }[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
@@ -876,6 +876,8 @@ export function routeSessions({
   const emitting = new Map<string, Promise<void>>()
   const replaying = new WeakMap<object, Promise<unknown>>()
   const building = { calls: 0, ms: 0 }
+  const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0 }
+  const statusHeardAt = new Map<string, number>()
   const emitChange = (change: SequencedChange) => {
     kept.set(change.session, [...(kept.get(change.session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
@@ -904,18 +906,33 @@ export function routeSessions({
     const count = life.count + 1
     counts.set(session, { epoch: life.epoch, count })
     const change: SequencedChange = { session, part, sequence: Sequence.of(life.epoch, count) }
+    const heardAt = part === 'status' ? (statusHeardAt.get(session) ?? now()) : 0
+    if (part === 'status') statusHeardAt.delete(session)
+    const counted = (emit: () => Promise<void> | void) => async () => {
+      const startedAt = now()
+      await emit()
+      if (part !== 'status') return
+      const waitMs = startedAt - heardAt
+      statusWork.calls += 1
+      statusWork.waitMs += waitMs
+      statusWork.maxWaitMs = Math.max(statusWork.maxWaitMs, waitMs)
+      statusWork.buildMs += now() - startedAt
+    }
     if (isWanted(change))
-      afterPending(session, async () =>
-        emitChange({
-          ...change,
-          ...(await payloadOf(change).catch((error: unknown) => {
-            report(error)
-            return {}
-          })),
-        }),
+      afterPending(
+        session,
+        counted(async () =>
+          emitChange({
+            ...change,
+            ...(await payloadOf(change).catch((error: unknown) => {
+              report(error)
+              return {}
+            })),
+          }),
+        ),
       )
-    else if (emitting.has(session)) afterPending(session, () => emitChange(change))
-    else emitChange(change)
+    else if (emitting.has(session)) afterPending(session, counted(() => emitChange(change)))
+    else void counted(() => emitChange(change))()
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
     if (part === 'status' || part === 'running') void notified(session).catch(report)
     if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
@@ -2376,6 +2393,7 @@ export function routeSessions({
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
+        if (registration !== undefined) statusHeardAt.set(registration.session, now())
         const { session, repositoryUrl, repositoryRoot, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly repositoryUrl?: unknown; readonly repositoryRoot?: unknown }
         const heard = toldOf(wire)
         if (registration === undefined || registration.session !== session) return { result: null }
@@ -2529,9 +2547,10 @@ export function routeSessions({
     },
     carryWork: () => providers.carryWork(),
     changeWork: () => {
-      const work = { ...building }
+      const work = { ...building, status: { ...statusWork } }
       building.calls = 0
       building.ms = 0
+      Object.assign(statusWork, { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0 })
       return work
     },
     close: () => {

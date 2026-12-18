@@ -4585,6 +4585,25 @@ test("the cmod plugin's call to a program's provider for a session mod rejects o
   expect(computer.reported).toEqual([])
 })
 
+test("cmod serve counts the status Changes it emitted, with the time each waited from the session's $/status behind its earlier Changes and the time its payload took", async () => {
+  const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  let heardStatus: () => void = () => undefined
+  const isHeard = new Promise<void>((resolve) => (heardStatus = resolve))
+  const registering = connection.listen('cmod/Sessions', 'Change', () => heardStatus(), { matcher: { part: 'status' } }) as Registering
+  await registering.ready
+
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await isHeard
+  const work = computer.serve.changeWork()
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0 })
+})
+
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
   const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })

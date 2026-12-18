@@ -194,7 +194,7 @@ export async function serve(): Promise<number> {
   const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
   const workLog = setInterval(() => {
     const built = sessions.changeWork()
-    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', ...built, runMs: built.ms }])]
+    const work = [...index.work(), ...(built.calls === 0 ? [] : [{ method: 'changeData', calls: built.calls, ms: built.ms, runMs: built.ms }]), ...(built.status.calls === 0 ? [] : [{ method: `statusChange (longest wait ${Math.round(built.status.maxWaitMs)} ms)`, calls: built.status.calls, ms: built.status.waitMs, runMs: built.status.buildMs }])]
     if (work.length > 0) process.stderr.write(workLine(new Date(), `index work in the last ${workLogMs / 1000} s: ${work.map(({ method, calls, ms, runMs }) => `${method} ${calls}× ${Math.round(ms)} ms, ${Math.round(runMs)} ms running`).join(', ')}`))
     const files = sessions.filesWork()
     if (files.looks > 0) process.stderr.write(workLine(new Date(), `files watch in the last ${workLogMs / 1000} s: ${files.looks} looks, ${files.lists} of them listed every root, ${files.files} files each look`))

@@ -6,6 +6,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [23.3.4] - 2026-12-18
 
+### Added
+
+- The cmod serve log's 60 s work line counts the status Changes it emitted, with the total and longest time each waited from its session's `$/status` and the time its payload took, as `statusChange`.
+
 ### Fixed
 
 - A prompt that a session holds for its person, because the sender runs in another permission mode, counts as delivered only once the person delivers it and it enters the conversation, where 23.3.3 counted it when it was held.
