@@ -21,6 +21,7 @@ import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '
 import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
 import { deviceKeyOf } from './board/ids.js'
+import { boardPeerOf, otherBoardsOf } from './board/peers.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
@@ -384,20 +385,8 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
         return { cancel: () => clearTimeout(timer) }
       }),
   })
-  const otherBoards = async () => {
-    const here = (await device).device?.id ?? noDevice
-    return (await routing.providers.list(boardInterface)).filter((provider) => !(provider.mod === cmodPluginName && provider.program === cmodPluginName && (provider.device === undefined || provider.device.id === here)))
-  }
-  const boardPeers = async (): Promise<BoardPeer[]> =>
-    (await otherBoards()).map((provider) => {
-      const serve = provider.mod === cmodPluginName && provider.program === cmodPluginName ? provider.device : undefined
-      return {
-        key: serve === undefined ? `${provider.mod}:` : deviceKeyOf(serve.id),
-        name: serve === undefined ? provider.mod : serve.name,
-        isDevice: serve !== undefined,
-        call: (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal),
-      }
-    })
+  const otherBoards = async () => otherBoardsOf(await routing.providers.list(boardInterface), (await device).device?.id ?? noDevice)
+  const boardPeers = async (): Promise<BoardPeer[]> => (await otherBoards()).map((provider) => boardPeerOf(provider, (method, args, signal) => routing.providers.call({ interface: boardInterface, method, args, ...provider }, signal)))
   let boardsHeard: readonly Subscription[] = []
   let hearingBoards = Promise.resolve()
   const hearBoards = () =>
