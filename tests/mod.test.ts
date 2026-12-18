@@ -2359,6 +2359,26 @@ test('a plugin update in an idle session runs no /reload-plugins while the sessi
   expect(reloads).toEqual(['reload-plugins'])
 })
 
+test.failing("a plugin update while the prompt holds typed text does not reload when a turn ends, keeps the Reload offer, and Reload reloads once the person presses it", async () => {
+  const { tested, reloads, tick, advance } = await idleSession()
+  tested.fakes.prompt.read = async () => ({ text: 'a long half typed prompt'.repeat(20), cursor: 40 })
+
+  await writeStoreFile(tested, `${store}/plugins-changed`, '1 100\n')
+  await tick()
+  await prompt(tested, 'Rename the parser')
+  await claudeCodeOf(tested).fire('Stop', { stop_hook_active: false })
+  await tick()
+  await advance(1_000)
+  await tick()
+  const held = [...reloads]
+  await pressInBand(tested, 'Reload')
+  await tick()
+
+  expect(held).toEqual([])
+  expect(offerOf(tested)).toMatchObject({ message: 'Plugins changed' })
+  expect(reloads).toEqual(['reload-plugins'])
+})
+
 test('Reload pressed while cmod serve cannot say whether the session is busy reloads at once, because the person asked for it', async () => {
   const { tested, reloads, tick } = await idleSession()
   tested.fakes.serve.sessions = () => {
