@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod check` lets the files of a mod's `claude-code/` folder, its Claude Code binding, import `claude-code`, as the import check keeps every other file harness-agnostic.
+
 ## [23.3.0] - 2026-12-18
 
 ### Added

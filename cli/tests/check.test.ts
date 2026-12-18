@@ -631,7 +631,7 @@ test("cmod check refuses a mod file that imports claude-code, and keeps a provid
   )
 })
 
-test.failing("cmod check lets the files of a mod's claude-code/ folder, its Claude Code binding, import claude-code", async () => {
+test("cmod check lets the files of a mod's claude-code/ folder, its Claude Code binding, import claude-code", async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
   await writeFiles(home, { '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n' })

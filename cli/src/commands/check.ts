@@ -322,6 +322,7 @@ async function checkImports(plugin: Plugin): Promise<Result> {
   for (const file of (await releasedFiles(plugin)).map((path) => join(plugin.root, path))) {
     if (!scriptFile.test(file)) continue
     const isSource = file.startsWith(join(plugin.root, 'src') + sep)
+    const isBinding = file.startsWith(join(plugin.root, 'claude-code') + sep)
     const text = (await readText(file)) ?? ''
     let specifiers: string[]
     try {
@@ -330,7 +331,7 @@ async function checkImports(plugin: Plugin): Promise<Result> {
       problems.push(messageOf(error))
       continue
     }
-    if (claudeCodeImport.test(text)) problems.push(`${relative(plugin.root, file)} imports claude-code: import each type from @cmodjs/core instead. A component returns JSX.Element and takes JSX.Children with no import, element props such as BoxProps and Color come from ui/elements.js, and the rest from mod.js`)
+    if (!isBinding && claudeCodeImport.test(text)) problems.push(`${relative(plugin.root, file)} imports claude-code: import each type from @cmodjs/core instead. A component returns JSX.Element and takes JSX.Children with no import, element props such as BoxProps and Color come from ui/elements.js, and the rest from mod.js`)
     for (const specifier of specifiers) {
       if (specifier.startsWith('.') && resolve(dirname(file), specifier).startsWith(cli)) problems.push(`${relative(plugin.root, file)} imports ${specifier} from cli/, which the release leaves out: move the shared code into src/`)
       if (isSource && isBuiltin(specifier)) problems.push(`${relative(plugin.root, file)} imports ${specifier}: Claude Code runs mods with no Node or Bun, so use fs, process, or http, imported from @cmodjs/core/mod.js`)
