@@ -19,7 +19,7 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
   const target = files[42] ?? ''
   let lists = 0
   const heard: { readonly path: string; readonly size: number | undefined }[] = []
-  let onHeard: () => void = () => undefined
+  let onHeard: (size: number | undefined) => void = () => undefined
   const observer = observe({
     folders: () => roots,
     isRecursive: true,
@@ -29,7 +29,7 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
     },
     onChange: (changed) => {
       for (const [path, stamp] of changed) heard.push({ path, size: stamp?.size })
-      onHeard()
+      onHeard(heard.at(-1)?.size)
     },
     report: (error) => {
       throw error
@@ -40,11 +40,11 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
 
   for (let each = 1; each <= 10; each += 1) {
     if (each === 5) {
-      const isTruncated = new Promise<void>((resolve) => (onHeard = resolve))
+      const isTruncated = new Promise<void>((resolve) => (onHeard = (size) => void (size === 0 && resolve())))
       await truncate(target, 0)
       await isTruncated
     }
-    const isHeard = new Promise<void>((resolve) => (onHeard = resolve))
+    const isHeard = new Promise<void>((resolve) => (onHeard = (size) => void (size === each && resolve())))
     await writeFile(target, 'x'.repeat(each))
     await isHeard
   }
