@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "23.1.0";
+var coreVersion = "23.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1236,6 +1236,7 @@ var board = {
     items: (query) => bound().board.inbox.items(query),
     mark: (id, options) => bound().board.inbox.mark(id, options),
     snooze: (id, until) => bound().board.inbox.snooze(id, until),
+    done: (id) => bound().board.inbox.done(id),
     follow: (target) => bound().board.inbox.follow(target)
   },
   poll: (query) => bound().board.poll(query),
@@ -2869,6 +2870,7 @@ function createModBoard({ served, session, isPersonActing }) {
       items: async (query) => served().inboxItems(await session(), query),
       mark: async (id, options) => served().inboxMark(await session(), id, options),
       snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
+      done: async (id) => served().inboxDone(await session(), id),
       follow: async (target) => served().inboxFollow(await session(), target)
     },
     poll: async (query) => served().poll(await session(), query),
@@ -5210,6 +5212,7 @@ var rpcCodes = {
   closed: -32099,
   notHeld: -32098,
   notProvided: -32097,
+  unreached: -32096,
   cancelled: -32800
 };
 
@@ -6396,6 +6399,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
     });
   };
   const transcriptsKey = `${name}.$transcripts.`;
+  let recordedSession;
   const forgetEndedSessions = async (current) => {
     const stored = await claude.store.keys();
     const ended = async (recorded) => {
@@ -6403,13 +6407,14 @@ function createState({ name, initial, session, root, claude, report, changed: re
       return typeof transcript !== "string" || !await claude.fs.exists(transcript);
     };
     const owners = stored.filter((key) => key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}`);
-    await Promise.all(owners.map(async (recorded) => {
+    for (const recorded of owners) {
       if (!await ended(recorded))
-        return;
+        continue;
       const owner = recorded.slice(transcriptsKey.length);
-      await Promise.all(stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`)).map((value) => claude.store.delete(value)));
+      for (const value of stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`)))
+        await claude.store.delete(value);
       await claude.store.delete(recorded);
-    }));
+    }
   };
   const loadGroups = async (only, next) => {
     const loaded = [];
@@ -6470,8 +6475,9 @@ function createState({ name, initial, session, root, claude, report, changed: re
     }),
     moveTo: (nextRoot) => inTurn(async () => nextRoot === projectRoot ? undefined : loadGroups(["project"], { root: nextRoot, session: sessionId })),
     switchSession: (nextSession, source, transcript) => inTurn(async () => {
-      if (Object.keys(declared.session).length > 0) {
+      if (Object.keys(declared.session).length > 0 && nextSession !== recordedSession) {
         await claude.store.set(`${transcriptsKey}${nextSession}`, transcript);
+        recordedSession = nextSession;
         forgetEndedSessions(nextSession).catch((error) => report({ id: "state:sessions", message: "Could not forget the session values of ended sessions", error }));
       }
       if (nextSession === sessionId)
@@ -11408,7 +11414,12 @@ function serveConversations({ claude, router, store, project, report, clear, kee
         await providedAgain(identity)();
         return ask(peer);
       });
-      const answered = await within(timeoutMs, asked).catch((error) => (failed(error), []));
+      const answered = await within(timeoutMs, asked).catch((error) => {
+        if (error instanceof RpcError && error.code === rpcCodes.unreached)
+          return late;
+        failed(error);
+        return [];
+      });
       if (answered !== late)
         return answered;
       skipped.push({ device: deviceOf(identity), reason: "timeout" });
@@ -13060,7 +13071,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13499,7 +13510,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13557,7 +13568,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13871,7 +13882,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13944,7 +13955,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14224,7 +14235,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14377,7 +14388,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14502,7 +14513,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14544,7 +14555,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14617,7 +14628,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14807,7 +14818,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15156,7 +15167,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15820,7 +15831,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-RvAMYd/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

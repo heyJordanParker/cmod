@@ -4,6 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.2.0] - 2026-12-18
+
+### Added
+
+- `cmod board inbox done <id>` (`board.inbox.done`) removes an inbox item until the next post in its thread.
+
+### Fixed
+
+- A Board read calls no mod of another device that provides the Board, and cmod serve sends a device's session Changes once every 2 s, so a machine stays inside anyhost's 120 cmod messages a minute. Each line of cmod serve's 60 s counts in its log carries its time.
+- A compaction no longer holds its session for minutes before cmod's carry-on prompt. Each mod's SessionStart hook read the store's record of every session it ever kept on every compaction.
+- A sessions list waits for a device that answers nothing at most 10 s once, then names it unreached at once for 30 s while its copy keeps serving, and `cmod serve` sends a device's session Changes at most once a second, so a machine stays inside anyhost's 2 cmod messages a second.
+- A task blocked with `--kind jordan` reaches the person's Board inbox at once, unread, with no assignment, mention, or follow.
+
 ## [23.1.0] - 2026-12-18
 
 ### Fixed
