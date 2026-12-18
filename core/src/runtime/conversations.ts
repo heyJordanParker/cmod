@@ -430,12 +430,17 @@ export function serveConversations({
     if (task === undefined && settingsAfterTurn.size > 0 && !isInterrupted) claude.clock.after(1, () => void changeSettings())
     return below
   }
+  const compaction: { refused: string | undefined } = { refused: undefined }
+  const refusedBy = () => compaction.refused
   const compactNow = async () => {
     const asked = compactsAfterTurn
     compactsAfterTurn = undefined
     if (asked === undefined) return
+    compaction.refused = undefined
     try {
       await claude.command.run({ command: 'compact', ...(asked.keep === undefined ? {} : { args: asked.keep }) })
+      const refusal = refusedBy()
+      if (refusal !== undefined) throw new Error(refusal)
       await claude.prompt.submit({ text: carryOn })
     } catch (error) {
       report('compact', 'Could not compact the conversation', error)
@@ -1000,6 +1005,7 @@ export function serveConversations({
 
   const recordCompaction: RoutedHook<'session.compact'> = async (e, next) => {
     const compacted = await next(e)
+    if (e.trigger !== 'precompute' && compacted.skip !== undefined) compaction.refused = compacted.skip
     if (e.trigger === 'precompute' || compacted.skip !== undefined || session === '') return compacted
     const at = new Date().toISOString()
     const boundary: Row = { id: MessageId.parse(`compact:${e.agentId ?? session}:${at}`), at, type: 'system', name: 'compact_boundary', isMeta: false, isSummary: false, content: [] }

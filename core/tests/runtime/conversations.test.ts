@@ -189,6 +189,20 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
   ])
 })
 
+test("a compaction a mod's beforeContextEnd refused sends no prompt that the conversation was compacted, and reports the refusal to the Log", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const plugin = await connected(serve, 'test-session')
+  plugin.fake.fakes.command.run = async () => {
+    await plugin.router.dispatch('session.compact', { trigger: 'manual', messages: [] } as never, async () => ({ skip: 'totalrecall: its program is unreachable' }))
+    return undefined as never
+  }
+  await plugin.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'compact', input: {} }, caller: 'cmod' })
+  await settled(plugin)
+
+  expect(plugin.fake.calls.filter((call) => call.call === 'prompt.submit')).toEqual([])
+  expect(plugin.reported).toEqual(['Could not compact the conversation: totalrecall: its program is unreachable'])
+})
+
 test('a session asked to reload its plugins while idle answers without waiting for the reload, because the reload restarts the cmod plugin that answers and its call never returns', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   const ran: string[] = []
