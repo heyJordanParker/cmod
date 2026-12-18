@@ -4,6 +4,22 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.0.0] - 2026-12-18
+
+### Added
+
+- A mod can find the agents, threads, channels, and projects a reply names, as `@[person+<session id>]`, `#<thread id>`, `#channel:<path>`, and `#project:<owner>/<name>`, label each, and open one, with `references`, `describe`, and `open` from `mod.js`. An app that opens a kind provides `cmod/Opener`, and the cmod plugin opens an agent by focusing its session in the terminal app.
+
+### Changed
+
+- A Board list's `unreached` names each computer as `{ device, asOf }`, where it named the device alone, and the list still holds that computer's threads as of `asOf`, the time of the last event this computer copied from it. A mod that read `unreached` as device names reads `unreached.map(({ device }) => device)`. `cmod board` prints `<device> unreached, as of <time>`.
+- Board reads and `cmod sessions list` answer from this computer's copy of every other computer's Board and sessions, kept current from their events, so a read asks no other computer, answers at once while a link is silent, and spends none of the relay's messages. Opening an ended session reads the copy too, so it starts here while another computer cannot be reached.
+
+### Fixed
+
+- A Board post or message reaches an idle session in seconds again. The cmod plugin held each one up to 90 s waiting for a plugin that depends on cmod but ships no hooks module, such as cmod-herdr-ui, which never starts.
+- `cmod serve` no longer grows by gigabytes after `cmod serve profile`: it exits once it writes the profile, and its service starts a fresh one.
+
 ## [22.0.0] - 2026-12-18
 
 ### Removed

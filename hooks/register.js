@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "22.0.0";
+var coreVersion = "23.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1251,6 +1251,7 @@ var device = {
 var clipboard = {
   write: (text) => bound().clipboard.write(text)
 };
+var provide = (name, methods) => bound().provide(name, methods);
 var providers = (name) => bound().providers(name);
 function defineMod(definition) {
   if (definition.name.trim() === "")
@@ -5634,6 +5635,20 @@ function interfaceServer({ implementations, onListen, onHeld = () => {
   const syncing = new Map;
   const epoch = globalThis.crypto.randomUUID().slice(0, 8);
   const cursorOf = (listening, count) => listening.initial === undefined ? String(count) : `${epoch}:${count}`;
+  const positions = new Map;
+  const placeAt = (connection, id, count) => {
+    const placed = positions.get(connection) ?? new Map;
+    positions.set(connection, placed);
+    if (count === undefined)
+      placed.delete(id);
+    else
+      placed.set(id, count);
+  };
+  const tell = (connection, listening, payload, count) => {
+    const prior = positions.get(connection)?.get(listening.id);
+    placeAt(connection, listening.id, count);
+    connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, count), ...prior === undefined ? {} : { prior: cursorOf(listening, prior) } });
+  };
   const queued = [];
   let start = 0;
   let counter = 0;
@@ -5686,12 +5701,12 @@ ${event}`;
     syncing.set(connection, list);
     try {
       for (const each of missed)
-        connection.notify(onMethod, { id: listening.id, payload: replayed === undefined ? each.payload : await replayed(listening, each.payload), cursor: cursorOf(listening, each.cursor) });
+        tell(connection, listening, replayed === undefined ? each.payload : await replayed(listening, each.payload), each.cursor);
     } finally {
       list.delete(listening.id);
     }
     for (const each of buffered)
-      connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) });
+      tell(connection, listening, each.payload, each.cursor);
   };
   const isKept = (listening, count) => {
     const log = recent.get(keyOf(listening.interface, listening.event));
@@ -5714,24 +5729,29 @@ ${event}`;
     } finally {
       list.delete(listening.id);
     }
+    placeAt(connection, listening.id, at);
     connection.notify(syncedMethod, { id: listening.id, cursor: cursorOf(listening, at) });
     for (const each of buffered)
-      connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) });
+      tell(connection, listening, each.payload, each.cursor);
   };
   const resume = async (connection, listening, isRepeat) => {
     if (listening.kind !== "on")
       return;
     const position = positionOf(listening.after);
     if (listening.initial === undefined) {
+      placeAt(connection, listening.id, typeof position === "object" ? position.count : recent.get(keyOf(listening.interface, listening.event))?.cursor ?? start);
       if (typeof position !== "object")
         return;
       const isGone = position.count <= start || position.count < (recent.get(keyOf(listening.interface, listening.event))?.dropped ?? 0);
-      if (isGone)
+      if (isGone) {
+        placeAt(connection, listening.id, undefined);
         connection.notify(missedMethod, { id: listening.id });
+      }
       await replay(connection, listening, isGone ? -1 : position.count);
       return;
     }
     if (typeof position === "object" && position.isOwn && isKept(listening, position.count)) {
+      placeAt(connection, listening.id, position.count);
       await replay(connection, listening, position.count);
       return;
     }
@@ -5756,12 +5776,15 @@ ${event}`;
         if (previous?.after !== listening.after || previous === undefined)
           await resume(connection, listening, previous !== undefined);
         await onHeld(listening);
-        return {};
+        const placed = positions.get(connection)?.get(listening.id);
+        return listening.initial !== undefined || placed === undefined ? {} : { cursor: cursorOf(listening, placed) };
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params["id"] : undefined;
         if (typeof id === "string" && held.get(connection)?.delete(id) === true)
           listed.clear();
+        if (typeof id === "string")
+          placeAt(connection, id, undefined);
         return {};
       }
       const extra = await extraMethod?.(connection, method, params, signal);
@@ -5790,7 +5813,7 @@ ${event}`;
             continue;
           const buffered = syncing.get(listening.connection)?.get(listening.id);
           if (buffered === undefined)
-            listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) });
+            tell(listening.connection, listening, payload, log.cursor);
           else
             buffered.push(kept);
         }
@@ -5817,6 +5840,7 @@ ${event ?? ""}`;
       if (held.delete(connection))
         listed.clear();
       syncing.delete(connection);
+      positions.delete(connection);
     }
   };
   return server;
@@ -5830,7 +5854,11 @@ function interfaceListeners({ report: reportAll }) {
     if (!isConnectionGone(error))
       reportAll(error);
   };
-  const send = (request, each) => request.request(listenMethod, { ...each.listening, ...each.cursor === undefined ? {} : { after: each.cursor } }).then(() => void (each.isPending = false), (error) => {
+  const send = (request, each) => request.request(listenMethod, { ...each.listening, ...each.cursor === undefined ? {} : { after: each.cursor } }).then((answer) => {
+    each.isPending = false;
+    if (each.cursor === undefined && isObject(answer) && typeof answer["cursor"] === "string")
+      each.cursor = answer["cursor"];
+  }, (error) => {
     each.isPending = error instanceof RpcError && error.code === rpcCodes.notProvided || isInstalling(error);
     if (!each.isPending)
       report(error);
@@ -5876,8 +5904,11 @@ function interfaceListeners({ report: reportAll }) {
       const each = registered.get(heard.id);
       if (each === undefined)
         return method === beforeMethod ? Promise.resolve({ result: null }) : undefined;
-      if (heard.cursor !== undefined)
+      if (heard.cursor !== undefined) {
+        if (heard.prior !== undefined && each.cursor !== undefined && heard.prior !== each.cursor)
+          (async () => each.synced.onMissed?.())().catch(report);
         each.cursor = heard.cursor;
+      }
       const answers = [...each.joined].map(({ listener }) => (async () => listener(heard.payload, signal))());
       if (method === onMethod) {
         for (const answer of answers)
@@ -7820,14 +7851,14 @@ ${at.toISOString().slice(0, 16)}`;
       return;
     }
   };
-  const fail = ({ id, message, error, description = error === undefined || describe(error) === message ? undefined : describe(error), retry, isCritical = false, root = claude.plugin.root }) => {
+  const fail = ({ id, message, error, description = error === undefined || describe2(error) === message ? undefined : describe2(error), retry, isCritical = false, root = claude.plugin.root }) => {
     if (!isCritical && (isUnanswered(error) || isStoppedFromOutside(error))) {
-      warn(id, `${name}: ${message}: ${describe(error)}`);
+      warn(id, `${name}: ${message}: ${describe2(error)}`);
       return id;
     }
     const hides = `${version() ?? ""}
 ${message}
-${error === undefined ? "" : describe(error)}`;
+${error === undefined ? "" : describe2(error)}`;
     const at = new Date;
     const repeat = `${hides}
 ${description ?? ""}
@@ -8014,7 +8045,7 @@ ${description ?? ""}`.includes(sentence));
     }
   };
 }
-function describe(error) {
+function describe2(error) {
   const messages = [];
   for (let cause = error;cause !== undefined; cause = cause instanceof Error ? cause.cause : undefined) {
     const text = messageOf(cause);
@@ -13037,7 +13068,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13476,7 +13507,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13534,7 +13565,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13848,7 +13879,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13921,7 +13952,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14201,7 +14232,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14354,7 +14385,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14479,7 +14510,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14521,7 +14552,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14594,7 +14625,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14784,7 +14815,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15133,7 +15164,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15210,6 +15241,19 @@ var cmodPlugin = defineMod({
     if (widgets === undefined)
       throw new Error("cmod draws no widgets, because the cmod plugin started without them.");
     toldParts = parts;
+    provide("cmod/Opener", {
+      kinds: () => ["agent"],
+      open: async (reference) => {
+        if (reference.kind !== "agent")
+          return null;
+        for (const terminal of await providers("cmod/Terminal")) {
+          const isShown = await terminal.show(reference.id, "focus").then(() => true, (error) => error instanceof Error ? false : Promise.reject(error));
+          if (isShown)
+            return { isOpened: true };
+        }
+        return null;
+      }
+    });
     let finishRead = () => {};
     loading = new Promise((resolve) => finishRead = resolve);
     loaded = {};
@@ -15335,7 +15379,8 @@ var cmodPlugin = defineMod({
         if (enabled?.[id] !== true || loaded === undefined)
           return [];
         const manifest = JSON.parse(await fs.read(`${loaded.installPath}/.claude-plugin/plugin.json`).catch(ifMissing("{}")));
-        return [{ id, version: typeof manifest.version === "string" ? manifest.version : loaded.version, isMod: isMod(manifest.dependencies) }];
+        const startsHooks = isMod(manifest.dependencies) && await fs.exists(`${loaded.installPath}/hooks/hooks.json`);
+        return [{ id, version: typeof manifest.version === "string" ? manifest.version : loaded.version, isMod: startsHooks }];
       }));
       return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => isMod ? [nameOf3(id)] : [])) };
     };
@@ -15811,7 +15856,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Auc30B/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
