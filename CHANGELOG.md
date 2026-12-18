@@ -4,9 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [22.0.0] - 2026-12-18
+
 ### Removed
 
 - `cmod web`, `cmod web serve`, the browser app `cmod serve` served, the Settings row `Show the Sidebar in your browser`, and the Sidebar's `open in browser` button are gone, because cmod names no browser app now. Run `cmod serve` where you ran `cmod web serve`. A view with an HTML `app` still draws as its card with its fallback, with no `Open in browser` button.
+
+### Changed
+
+- `@cmodjs/core` runs every mod through a harness session contract of its own, and Claude Code's binding lives in one place beside it, the first step to a mod that runs in any harness. Every published mod loads unchanged.
+
+### Fixed
+
+- Board lists, `cmod board channels` and `cmod board read` among them, answer within 10 seconds with this computer's threads when a mod's Board never answers, where they waited on it with no end.
+- A computer whose Board call fails rests for 30 seconds, so each list after it answers at once instead of waiting on it again.
 
 ## [21.16.3] - 2026-12-17
 
