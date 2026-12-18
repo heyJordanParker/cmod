@@ -5,7 +5,8 @@ import type { BoardPeer } from './route.js'
 
 const isServe = (provider: ProviderIdentity) => provider.mod === cmodPluginName
 
-export const otherBoardsOf = (listed: readonly ProviderIdentity[], here: string): ProviderIdentity[] => listed.filter((provider) => !(isServe(provider) && (provider.device === undefined || provider.device.id === here)))
+export const otherBoardsOf = (listed: readonly ProviderIdentity[], here: string): ProviderIdentity[] =>
+  listed.filter((provider) => (isServe(provider) ? provider.device !== undefined && provider.device.id !== here : provider.device === undefined || provider.device.id === here))
 
 export function boardPeerOf(provider: ProviderIdentity, call: BoardPeer['call']): BoardPeer {
   const serve = isServe(provider) ? provider.device : undefined

@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board read calls no mod of another device that provides the Board, and cmod serve sends a device's session Changes once every 2 s, so a machine stays inside anyhost's 120 cmod messages a minute. Each line of cmod serve's 60 s counts in its log carries its time.
 - A compaction no longer holds its session for minutes before cmod's carry-on prompt. Each mod's SessionStart hook read the store's record of every session it ever kept on every compaction.
 
 ## [23.2.0] - 2026-12-18
