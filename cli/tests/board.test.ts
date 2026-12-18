@@ -1058,7 +1058,7 @@ test('a reply sent twice with one id writes one message, and both calls answer i
   expect((await board.thread(null, root.id)).replies).toHaveLength(1)
 })
 
-test.failing('a reply whose first answer passed its deadline tries again with the same id, answers the landed post, and the thread holds one copy', async () => {
+test('a reply whose first answer passed its deadline tries again with the same id, answers the landed post, and the thread holds one copy', async () => {
   const { board } = await boardOn()
   const root = await board.post(lead, 'work', 'hello')
   let asked = 0

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -6,6 +6,7 @@ import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardClaim, Board
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
+import { retriedAfterDeadline } from '../board/retry.js'
 import { openBoard, readBoard } from '../board/route.js'
 import { ifMissing } from '../files.js'
 import { startingHere } from '../history.js'
@@ -422,8 +423,8 @@ export async function run(argv: string[]): Promise<number> {
       case 'reply': {
         if (first === undefined) throw new Error(`cmod board ${command} takes ${command === 'post' ? 'a channel' : 'the id of a message in the thread'}.`)
         const text = (await textOf(second, values.file, true)) as string
-        const input = { text, ...(await uploaded(board, as, values.attach)), ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }), ...(values.after === undefined ? {} : { after: values.after }) }
-        const message = command === 'post' ? await board.post(as, first, input) : await board.reply(as, first, input)
+        const input = { text, ...(await uploaded(board, as, values.attach)), ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }), ...(values['no-sync'] ? { noSync: true } : {}), id: values['idempotency-key'] ?? randomUUID(), ...(values.after === undefined ? {} : { after: values.after }) }
+        const message = await retriedAfterDeadline(() => (command === 'post' ? board.post(as, first, input) : board.reply(as, first, input)))
         out(message, `#${message.id}`)
         return 0
       }
@@ -541,15 +542,16 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board tasks create takes a channel, or the id of a thread to make a task of.')
       const isThread = isId(first)
       const text = isThread ? undefined : await textOf(more[0], values.file, true)
-      const made = await board.tasksCreate(as, isThread ? { re: first } : first, {
+      const key = values['idempotency-key'] ?? randomUUID()
+      const made = await retriedAfterDeadline(async () => board.tasksCreate(as, isThread ? { re: first } : first, {
         ...(text === undefined ? {} : { text }),
         ...(labelsOf(values.label) === undefined ? {} : { labels: labelsOf(values.label) as Record<string, string> }),
         ...(values.needs === undefined ? {} : { needs: values.needs }),
         ...(values.for === undefined ? {} : { for: values.for }),
         ...(values.claim ? { claim: true, ...(values.lease === undefined ? {} : { lease: seconds(values.lease, 'lease') as number }) } : {}),
-        ...(values['idempotency-key'] === undefined ? {} : { id: values['idempotency-key'] }),
+        id: key,
         ...(await uploaded(board, as, values.attach)),
-      })
+      }))
       if (made.claim !== undefined) await keepClaim(made.claim, as)
       out(made, `#${made.task.id}${made.claim === undefined ? '' : `  yours until ${made.claim.until}`}`)
       return 0

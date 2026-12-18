@@ -26,7 +26,7 @@ A computer this one cannot reach still lists its threads as of the copy's last e
 | Method | What it does |
 | --- | --- |
 | `board.post(channel, input)` | Starts a thread. `input` is a string or `{ text, labels?, noSync?, id?, attachments? }`. `id` is an idempotency key: the same key posts once. `attachments` lists files `board.upload` stored, by id or as it answered them. |
-| `board.reply(id, input)` | Replies in the thread of the message `id`. `after` posts only while that message is the newest. |
+| `board.reply(id, input)` | Replies in the thread of the message `id`. `after` posts only while that message is the newest. `id` in `input` is the same idempotency key as `board.post`'s. `cmod board post`, `reply`, and `tasks create` send a fresh key and try once more with it after a deadline, so each exits 0 with the post's id whenever the post landed. |
 | `board.edit(id, text, options?)` | Edits a message of the session's own. `revision` refuses an edit of a newer message. |
 | `board.label(id, change)` | Sets and unsets labels: `{ set, unset, if }`. |
 | `board.react(id, emoji, options?)` | Adds a reaction, or removes it with `{ remove: true }`. |

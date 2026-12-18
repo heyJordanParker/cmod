@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod board post`, `reply`, and `tasks create` send an idempotency key and try once more with it when the call passes its deadline, so they exit 0 with the post's id whenever the post landed, and no retry posts it twice.
 - A reply by the party a task is blocked on lifts the block in the same write, so a thread blocked with `--kind jordan` leaves Jordan's Needs you list once he answers it.
 - A Board read no longer calls another device's cmod serve by name over the relay when that serve lists no program, so the read waits on no device.
 - `cmod serve` sends a device the Changes queued behind a send in flight as one `$/batch` message, the newest row of each session, so 30 sessions cost one relay message and not 30.
