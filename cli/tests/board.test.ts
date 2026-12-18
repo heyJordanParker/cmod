@@ -63,6 +63,7 @@ type Board = {
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
   tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string }): Promise<BoardMessage>
+  tasksAssign(as: string | null, id: string, actor: string): Promise<BoardMessage>
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
@@ -1075,6 +1076,14 @@ test('inbox done removes an item until the next post in its thread, and read, un
 
   expect(await listed()).toEqual([task.id])
   await expect(board.inboxDone(null, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })
+})
+
+test.failing('a task for a name that is no session id is refused, so no wake reads a session id with a space', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+
+  await expect(board.tasksCreate(lead, 'work', { text: 'migrate the schema', for: `${worker} constructor` })).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+  await expect(board.tasksAssign(lead, task.id, `${worker} constructor`)).rejects.toMatchObject({ data: { code: 'invalid_request' } })
 })
 
 test('a reply sent twice with one id writes one message, and both calls answer its id', async () => {
