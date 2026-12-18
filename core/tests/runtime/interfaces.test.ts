@@ -4764,6 +4764,24 @@ test("cmod serve builds one payload for the data Changes of a session that queue
   expect(reads).toBe(2)
 })
 
+test.failing("cmod serve counts no wait for a status Change that a session's earlier unchanged $/status never started", async () => {
+  const computer = servedComputer()
+  const plugin = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await plugin.request('$/status', { session: 's1', status: 'idle' })
+  await plugin.request('$/status', { session: 's1', status: 'idle' })
+  computer.serve.changeWork()
+
+  computer.clock.pass(100_000)
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await plugin.request('$/status', { session: 's1', status: 'idle' })
+  const work = computer.serve.changeWork()
+  await plugin.close()
+  computer.serve.close()
+
+  expect(work.status.maxWaitMs).toBe(0)
+})
+
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
   const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
