@@ -546,7 +546,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "23.0.0";
+var coreVersion = "23.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1007,6 +1007,7 @@ var Notice = "notice";
 // node_modules/@cmodjs/core/runtime/deadline.js
 var longestMs = 600000;
 var callDeadline = { ms: 30000 };
+var deviceWaitMs = 1e4;
 var listenerMs = 1e4;
 var hookMs = 1e4;
 
@@ -11269,17 +11270,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     }
     return carriedParent(id, pid, processes);
   };
-  const branching = new Set;
-  const branchAway = (id, olderProcess) => {
-    if (branching.has(id))
-      return;
-    branching.add(id);
-    claude.clock.after(0, () => void (async () => {
-      await claude.command.run({ command: "branch" });
-      const fork = await claude.session.id();
-      claude.ui.toast(`Session ${id} already runs in Claude Code process ${olderProcess}, so this process continues as its fork ${fork}.`);
-    })().catch((error) => report("branch", `Session ${id} runs in Claude Code process ${olderProcess} too, and this process could not fork away from it`, error)));
-  };
   let lineage = {};
   const registerSession = async (client) => {
     if (session === "")
@@ -11289,9 +11279,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const isHeadless = !await claude.session.isInteractive();
     const { forkedFrom } = startedMetadata((await claude.settings.read())["env"], isHeadless);
     const forked = lineage.replaces === undefined && lineage.forkedFrom === undefined && forkedFrom !== undefined && forkedFrom !== id ? { forkedFrom } : {};
-    const registered = await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...isHeadless ? { isHeadless } : {}, ...pid === undefined ? {} : { pid } });
-    if (registered?.olderProcess !== undefined && session === id)
-      branchAway(id, registered.olderProcess);
+    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...isHeadless ? { isHeadless } : {}, ...pid === undefined ? {} : { pid } });
     readRepository(await claude.session.cwd());
   };
   let serveChanges;
@@ -11406,10 +11394,8 @@ function serveConversations({ claude, router, store, project, report, clear, kee
   const late = Symbol("late");
   const deviceOf = ({ device, mod }) => device?.name ?? device?.id ?? mod;
   const within = (timeoutMs, ask) => {
-    if (timeoutMs === undefined)
-      return ask;
     return new Promise((resolve, reject) => {
-      const timer = claude.clock.after(timeoutMs, () => resolve(late));
+      const timer = claude.clock.after(timeoutMs ?? deviceWaitMs, () => resolve(late));
       ask.then((value) => (timer.cancel(), resolve(value)), (error) => (timer.cancel(), reject(error)));
     });
   };
@@ -11976,8 +11962,14 @@ ${target}`;
       return null;
     }
     if (action === "askMail") {
-      const { mail, process } = input;
-      return askMail(mail, process);
+      const { mail, process, send } = input;
+      const answer = await askMail(mail, process);
+      if (send === undefined || answer !== null && Object.keys(answer).length > 0)
+        return answer;
+      if (!enteredMail.has(mail.id))
+        await perform(caller, "send", send, task);
+      enteredMail.add(mail.id);
+      return { sent: true };
     }
     if (action === "askSend")
       return askSend(input.mail);
@@ -13068,7 +13060,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13507,7 +13499,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13565,7 +13557,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13879,7 +13871,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -13952,7 +13944,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14232,7 +14224,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14385,7 +14377,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14510,7 +14502,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14552,7 +14544,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14625,7 +14617,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14815,7 +14807,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15164,7 +15156,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15189,7 +15181,6 @@ var isLoaded = async (name) => {
 var newestMessages = 8;
 var reloadDelayMs = 500;
 var linkedWaitMs = 35000;
-var idleReloadMs = 120000;
 var linkedAfterTurnMs = 5000;
 var watchCheckMs = 1e4;
 var watchStaleMs = 15000;
@@ -15419,7 +15410,6 @@ var cmodPlugin = defineMod({
     let isLinkedCheckDue = false;
     let linkedWait;
     let isReloadDue = false;
-    let isPressed = false;
     let reloadWait;
     const reloadAfter = (ms, readsRecord = false) => {
       reloadWait?.stop();
@@ -15436,18 +15426,13 @@ var cmodPlugin = defineMod({
       reloading = reloading.then(async () => {
         if (!isReloadDue || isWorking)
           return;
-        const isBusy = readsRecord ? await isBusyByRecord().catch((error) => (claude.ui.warn("reload:status", `cmod: read no status of this session, so Reload waits for the next idle check: ${messageOf(error)}`), undefined)) : false;
-        if (isBusy === undefined && !isPressed) {
-          isReloadDue = false;
-          return waitForIdle();
-        }
+        const isBusy = readsRecord ? await isBusyByRecord().catch((error) => (claude.ui.warn("reload:status", `cmod: read no status of this session, so Reload runs now: ${messageOf(error)}`), false)) : false;
         if (isBusy) {
           isWorking = true;
           offer("Reloads when this turn ends.", false);
           return;
         }
         isReloadDue = false;
-        isPressed = false;
         await reload();
       }).catch((error) => report({ id: reloadToast, message: "Could not reload the plugins", error, retry: reload, isCritical: true }));
     };
@@ -15458,24 +15443,8 @@ var cmodPlugin = defineMod({
       offered = description;
       mod.toast.info("Plugins changed", { id: reloadToast, description, ...hasButton ? { action: { label: "Reload", onClick: pressReload } } : {}, duration: Infinity });
     };
-    let idleWait;
-    let idleDraft;
-    const waitForIdle = async () => {
-      idleWait?.stop();
-      idleDraft = (await claude.prompt.read()).text;
-      idleWait = mod.after(idleReloadMs, () => void reloadIfStillIdle().catch((error) => report({ id: reloadToast, message: "Could not reload the plugins", error, retry: reload, isCritical: true })));
-    };
-    const reloadIfStillIdle = async () => {
-      if (offered === undefined || isWorking || isReloadDue)
-        return;
-      if ((await claude.prompt.read()).text !== idleDraft)
-        return waitForIdle();
-      isReloadDue = true;
-      reloadAfter(1, true);
-    };
     const withdrawOffer = () => {
       offered = undefined;
-      idleWait?.stop();
       mod.toast.dismiss(reloadToast);
     };
     const changesOf = async (linked) => {
@@ -15490,17 +15459,13 @@ var cmodPlugin = defineMod({
     };
     const offerReload = async (linked) => {
       const changes = await changesOf(linked);
-      const wasOffered = offered;
       if (changes.length === 0)
         offer("Reload to use the changes in this session.", true);
       else
         offer(`${changes.length > shownChanges ? `${changes.length} plugins changed` : changes.join(", ")}. Reload to use them in this session.`, true);
-      if (offered !== wasOffered && !isWorking)
-        await waitForIdle();
     };
     const pressReload = () => {
       isReloadDue = true;
-      isPressed = true;
       if (isWorking)
         offer("Reloads when this turn ends.", false);
       reloadAfter(1, true);
@@ -15561,8 +15526,8 @@ var cmodPlugin = defineMod({
     engineOf(mod).onReloadPlugins(reloadNow);
     const stopWorking = () => {
       isWorking = false;
-      if (offered !== undefined && !isReloadDue)
-        waitForIdle().catch((error) => report({ id: reloadToast, message: "Could not read the prompt box", error }));
+      if (offered !== undefined)
+        isReloadDue = true;
       if (isReloadDue && reloadWait?.isRunning !== true)
         reloadAfter(reloadDelayMs);
       if (isLinkedCheckDue)
@@ -15575,7 +15540,6 @@ var cmodPlugin = defineMod({
     router.add("turn.start", async (e, next) => {
       if (e.agentId === undefined) {
         isWorking = true;
-        idleWait?.stop();
         readCommands();
       }
       return next(e);
@@ -15856,7 +15820,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-5FOQGR/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-T9mudw/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

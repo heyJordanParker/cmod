@@ -76,8 +76,6 @@ const reloadDelayMs = 500
 
 const linkedWaitMs = 35_000
 
-const idleReloadMs = 120_000
-
 const linkedAfterTurnMs = 5000
 
 const watchCheckMs = 10_000
@@ -329,7 +327,6 @@ export const cmodPlugin = defineMod({
     let isLinkedCheckDue = false
     let linkedWait: Timer | undefined
     let isReloadDue = false
-    let isPressed = false
     let reloadWait: Timer | undefined
     const reloadAfter = (ms: number, readsRecord = false) => {
       reloadWait?.stop()
@@ -346,18 +343,13 @@ export const cmodPlugin = defineMod({
       reloading = reloading
         .then(async () => {
           if (!isReloadDue || isWorking) return
-          const isBusy = readsRecord ? await isBusyByRecord().catch((error: unknown) => (claude.ui.warn('reload:status', `cmod: read no status of this session, so Reload waits for the next idle check: ${messageOf(error)}`), undefined)) : false
-          if (isBusy === undefined && !isPressed) {
-            isReloadDue = false
-            return waitForIdle()
-          }
+          const isBusy = readsRecord ? await isBusyByRecord().catch((error: unknown) => (claude.ui.warn('reload:status', `cmod: read no status of this session, so Reload runs now: ${messageOf(error)}`), false)) : false
           if (isBusy) {
             isWorking = true
             offer('Reloads when this turn ends.', false)
             return
           }
           isReloadDue = false
-          isPressed = false
           await reload()
         })
         .catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true }))
@@ -368,22 +360,8 @@ export const cmodPlugin = defineMod({
       offered = description
       mod.toast.info('Plugins changed', { id: reloadToast, description, ...(hasButton ? { action: { label: 'Reload', onClick: pressReload } } : {}), duration: Infinity })
     }
-    let idleWait: Timer | undefined
-    let idleDraft: string | undefined
-    const waitForIdle = async () => {
-      idleWait?.stop()
-      idleDraft = (await claude.prompt.read()).text
-      idleWait = mod.after(idleReloadMs, () => void reloadIfStillIdle().catch((error: unknown) => report({ id: reloadToast, message: 'Could not reload the plugins', error, retry: reload, isCritical: true })))
-    }
-    const reloadIfStillIdle = async () => {
-      if (offered === undefined || isWorking || isReloadDue) return
-      if ((await claude.prompt.read()).text !== idleDraft) return waitForIdle()
-      isReloadDue = true
-      reloadAfter(1, true)
-    }
     const withdrawOffer = () => {
       offered = undefined
-      idleWait?.stop()
       mod.toast.dismiss(reloadToast)
     }
     const changesOf = async (linked: readonly string[]) => {
@@ -398,14 +376,11 @@ export const cmodPlugin = defineMod({
     }
     const offerReload = async (linked: readonly string[]) => {
       const changes = await changesOf(linked)
-      const wasOffered = offered
       if (changes.length === 0) offer('Reload to use the changes in this session.', true)
       else offer(`${changes.length > shownChanges ? `${changes.length} plugins changed` : changes.join(', ')}. Reload to use them in this session.`, true)
-      if (offered !== wasOffered && !isWorking) await waitForIdle()
     }
     const pressReload = () => {
       isReloadDue = true
-      isPressed = true
       if (isWorking) offer('Reloads when this turn ends.', false)
       reloadAfter(1, true)
     }
@@ -463,7 +438,7 @@ export const cmodPlugin = defineMod({
     engineOf(mod).onReloadPlugins(reloadNow)
     const stopWorking = () => {
       isWorking = false
-      if (offered !== undefined && !isReloadDue) void waitForIdle().catch((error: unknown) => report({ id: reloadToast, message: 'Could not read the prompt box', error }))
+      if (offered !== undefined) isReloadDue = true
       if (isReloadDue && reloadWait?.isRunning !== true) reloadAfter(reloadDelayMs)
       if (isLinkedCheckDue) mod.after(linkedAfterTurnMs, checkChanges)
       isLinkedCheckDue = false
@@ -473,7 +448,6 @@ export const cmodPlugin = defineMod({
     router.add('turn.start', async (e, next) => {
       if ((e as typeof e & { readonly agentId?: string }).agentId === undefined) {
         isWorking = true
-        idleWait?.stop()
         readCommands()
       }
       return next(e)

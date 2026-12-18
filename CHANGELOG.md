@@ -4,6 +4,28 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.1.0] - 2026-12-18
+
+### Fixed
+
+- `cmod sessions list` and `search` leave out a sessions provider that does not answer within 10 s when no `--timeout` is given, naming its device, so a list on one device no longer hangs on a silent provider of another.
+- `cmod board post`, `reply`, and `tasks create` send an idempotency key and try once more with it when the call passes its deadline, so they exit 0 with the post's id whenever the post landed, and no retry posts it twice.
+- A reply by the party a task is blocked on lifts the block in the same write, so a thread blocked with `--kind jordan` leaves Jordan's Needs you list once he answers it.
+- A Board read no longer calls another device's cmod serve by name over the relay when that serve lists no program, so the read waits on no device.
+- `cmod serve` sends a device the Changes queued behind a send in flight as one `$/batch` message, the newest row of each session, so 30 sessions cost one relay message and not 30.
+- A prompt to a running session costs one round trip into its Claude Code process, not two: the beforeMail ask carries the send.
+- A session woken several ways at once, by a message, `cmod sessions open`, a start with its id, and a `cmod serve` restart, now runs in one Claude Code process. Each could start its own copy before, and the copy moved itself to a new session with `/branch` that nothing released.
+- A task's owner no longer hears that the task ended before it answered while a message wakes it.
+- A session started with `--agent-type` resumes as that agent type, even when its transcript records another.
+- Idle sessions cmod started are released by their release policy again, because only their own turns count as activity. Mail to a session, Board events included, no longer keeps it running.
+- A process cmod started stays cmod's after `/branch` or `/clear` gives it a new session id, so the idle release and `cmod sessions release` reach it.
+- `cmod serve` forgets what it kept for a session once the session ends or is deleted.
+
+### Changed
+
+- The cmod plugin no longer reloads a session that sits idle after a plugin change, because that reload counted as activity. It reloads the session after its next turn ends, or when you press Reload.
+- A session that takes a prompt after `cmod sessions release` runs that prompt, then ends once it is ready, where the prompt cancelled the release.
+
 ## [23.0.0] - 2026-12-18
 
 ### Added
