@@ -1015,6 +1015,37 @@ test('a client whose poll answer it cannot read connects again, instead of leavi
   serve.close()
 })
 
+test.failing('a client that connects again after a broken poll closes the connection it left, so cmod serve asks no listener of a link nothing polls', async () => {
+  const { serve, fetch, clock } = servedComputer()
+  let garbles = false
+  const closed: string[] = []
+  const garbling: HttpFetch = async (url, init) => {
+    if (init.method === 'DELETE') closed.push(url)
+    const answer = await fetch(url, init)
+    if (!garbles || init.method !== 'GET') return answer
+    garbles = false
+    return { ...answer, status: 200, text: '[{"jsonrpc":"2.0","method":"$/part","params":' }
+  }
+  const connects: (() => void)[] = []
+  let connected = 0
+  let lost = () => undefined as void
+  const isLost = new Promise<void>((resolve) => (lost = resolve))
+  const plugin = connectRpc({ call: addressCall(garbling, 'unix:/store/serve.sock'), handle: async () => null, clock, fetchClock: clock, keepsConnecting: true, onLost: () => lost(), onConnect: () => ((connected += 1), connects.shift()?.()) })
+  const connectedTimes = (times: number) => new Promise<void>((resolve) => (connected >= times ? resolve() : connects.push(resolve)))
+
+  plugin.notify('demo/Echo.echo', [])
+  await connectedTimes(1)
+  garbles = true
+  void plugin.request('demo/Echo.missing', []).catch(() => undefined)
+  await isLost
+  clock.pass(2_000)
+  await connectedTimes(2)
+
+  expect(closed).toHaveLength(1)
+  await plugin.close()
+  serve.close()
+})
+
 async function rawProvider(fetch: HttpFetch, program: string) {
   const ask = async (method: 'GET' | 'POST', path: string, body?: unknown) => fetch(`http://localhost${path}`, { method, socketPath: '/store/serve.sock', ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   const { connection } = JSON.parse((await ask('POST', '/rpc/connect')).text) as { readonly connection: string }
@@ -2756,6 +2787,27 @@ test("cmod serve tells the Board's events to every listener and asks a session's
   expect(refused).toBe('cmod/Board tells only Change, Event and Post.')
   expect(reported).toEqual([])
   await app.close()
+  serve.close()
+})
+
+test.failing("cmod serve reports nothing when a listener's connection closes while it asks the listener", async () => {
+  const { serve, fetch, clock, reported } = servedComputer({}, {}, { board: {} })
+  const failed = (error: unknown) => void reported.push(String(error))
+  const listeners = interfaceListeners({ report: failed })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method, params, signal) => (await listeners.handler(method, params, signal))?.result ?? null, clock: retriesAtOnce })
+  let received: () => void = () => undefined
+  const isReceived = new Promise<void>((resolve) => (received = resolve))
+  await listeners.listen(app, listeningOf(boardInterface, 'before', 'Post', [], { session: 'worker' }), () => {
+    received()
+    return new Promise(() => undefined)
+  }).ready
+
+  const asking = askListeners(serve.interfaces, boardInterface, 'Post', { session: 'worker', action: 'post', target: 'dev', text: 'deployed' }, clock.after, failed)
+  await isReceived
+  await app.close()
+  await asking
+
+  expect(reported).toEqual([])
   serve.close()
 })
 
