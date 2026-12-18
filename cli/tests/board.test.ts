@@ -470,7 +470,7 @@ test("a run schedule posts what its command printed at each send, and keeps the 
   expect(await readFile(join(store, 'schedules', made.id, '0.log'), 'utf8')).toBe('loop.md says: fix the flaky test\n')
 })
 
-test.failing("a run schedule a session holds runs its command as that session, as cron runs a job as the user who owns it, so a cmod sessions start in it makes that session the parent", async () => {
+test("a run schedule a session holds runs its command as that session, as cron runs a job as the user who owns it, so a cmod sessions start in it makes that session the parent", async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })
   const root = await board.post(lead, 'work', { text: 'retro', labels: { wake: lead } })

@@ -39,7 +39,7 @@ export type BoardOptions = {
   readonly after: (ms: number, run: () => unknown) => void
   readonly sessions: BoardSessions
   readonly report: (error: unknown) => void
-  readonly run?: (command: string, folder: string, limitMs: number) => Promise<Ran>
+  readonly run?: (command: string, folder: string, limitMs: number, session?: string) => Promise<Ran>
   readonly peers?: () => Promise<readonly BoardPeer[]>
   readonly changed?: (change: BoardChange) => void
   readonly told?: (event: BoardEvent) => void

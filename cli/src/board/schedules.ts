@@ -67,7 +67,7 @@ export type SchedulerOptions = {
   readonly authorOf: (actor: string) => Author
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
-  readonly run: (command: string, folder: string, limitMs: number) => Promise<Ran>
+  readonly run: (command: string, folder: string, limitMs: number, session?: string) => Promise<Ran>
   readonly onFail: (schedule: string, error: unknown) => void
 }
 
@@ -205,7 +205,7 @@ export function createScheduler(options: SchedulerOptions) {
 
   const ran = async (schedule: Schedule, n: number): Promise<{ readonly text: string; readonly exit: number; readonly log: string }> => {
     const limit = schedule.every ?? (crons.has(schedule.id) ? Math.max(slotAfter(schedule, now(), now()) ?? now() + runLimitMs, now() + minEveryMs) - now() : runLimitMs)
-    const result = await options.run(schedule.run as string, schedule.folder as string, limit)
+    const result = await options.run(schedule.run as string, schedule.folder as string, limit, sessionOf(schedule) ?? undefined)
     const log = join(store, 'schedules', schedule.id, `${n}.log`)
     await mkdir(join(store, 'schedules', schedule.id), { recursive: true })
     await writeFile(log, result.output)
@@ -419,8 +419,9 @@ export function createScheduler(options: SchedulerOptions) {
   }
 }
 
-export async function runInShell(command: string, folder: string, limitMs: number): Promise<Ran> {
-  const child = Bun.spawn([process.env['SHELL'] ?? '/bin/sh', '-lc', command], { cwd: folder, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+export async function runInShell(command: string, folder: string, limitMs: number, session?: string): Promise<Ran> {
+  const { CLAUDE_CODE_SESSION_ID: _, ...env } = process.env
+  const child = Bun.spawn([process.env['SHELL'] ?? '/bin/sh', '-lc', command], { cwd: folder, env: session === undefined ? env : { ...env, CLAUDE_CODE_SESSION_ID: session }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const timer = setTimeout(() => child.kill('SIGKILL'), limitMs)
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
   clearTimeout(timer)
