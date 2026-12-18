@@ -1174,3 +1174,72 @@ test.concurrent("cmod serve takes fd 3 only from its parent's LISTEN_PID, and no
   expect([strangerAnswer.exitCode, strangerAnswer.stderr]).toEqual([0, ''])
   expect(readFileSync(join(home, 'child-state'), 'utf8')).toBe('0\nclosed\n')
 })
+
+const runsOf = (home: string) => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((line) => line === 'run').length : 0)
+
+const terminalClaude = `#!/bin/sh
+case "$1" in
+  agents) echo '[]' ;;
+  *) exit 1 ;;
+esac
+`
+
+async function launchedOnce(home: string): Promise<number> {
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, { 'bin/claude': terminalClaude, 'hc-terminals.json': JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [{ address: 't9', pid: copy.pid }] } }) })
+  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  mail.run("insert into sessions (session, isTurnOpen, at) values ('ended', 0, '2026-11-19T10:00:00.000Z')")
+  mail.close()
+  const fireAll = (served: Awaited<ReturnType<typeof servedHome>>) => Promise.all([served.act('open', 'ended'), served.act('send', 'ended', { type: 'prompt', text: 'Run it again' }), served.client.request('cmod/Sessions.start', [{ id: 'ended', cwd: project(home) }])])
+  const first = await servedHome({}, home)
+  await fireAll(first)
+  await first.stopped()
+  const { client, stop } = await servedHome({}, home)
+
+  await fireAll({ ...first, client, act: (action: string, session: string, input: unknown = null) => client.request(`cmod/Sessions.${action}`, [session, input, { project: project(home) }]) })
+  await writeFiles(home, { '.claude/sessions/9.json': JSON.stringify({ pid: copy.pid, sessionId: 'ended', cwd: project(home), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
+  await cmod(home, 'sessions', 'wait', 'ended', '--condition', 'ready', '--timeout', '10s')
+  const delivered = await serveChanges(home).listen('cmod/Sessions', { session: 'ended', part: 'mail' })
+  await client.request('$/registerSession', { session: 'ended', project: project(home), cwd: project(home), pid: copy.pid })
+  await delivered()
+  stop()
+  copy.kill()
+  return runsOf(home)
+}
+
+test.concurrent('open, a mail wake, a start by id, and the restore of a cmod serve that restarts while the launch runs, fired at one ended session, start one Claude Code process, in 10 runs of 10', async () => {
+  const template = await servedHome()
+  await template.stopped()
+  const homes = await Promise.all(Array.from({ length: 10 }, async () => {
+    const home = await temporaryHome()
+    await Bun.$`cp -R ${`${template.home}/.`} ${home}`.quiet()
+    return home
+  }))
+
+  const runs = await Promise.all(homes.map(launchedOnce))
+
+  expect(runs).toEqual(Array.from({ length: 10 }, () => 1))
+})
+
+test.concurrent("a task's owner gets no ended notice while a message wakes the task, before Claude Code records the woken process", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    '.claude/sessions/2.json': JSON.stringify({ pid: process.pid, sessionId: 'owner', cwd: project(home), procStart: await procStartOf(process.pid), kind: 'interactive' }),
+    '.local/share/cmod/data/cmod/tasks/owner/ended.json': JSON.stringify({ id: 'ended', title: 'Fix', openedBy: '', openedAt: '2026-11-19T10:00:00.000Z', closedAt: '2026-11-19T10:05:00.000Z', isBackground: true }),
+  })
+  const { client, act, mailChanges, stop } = await servedHome({}, await servedFiles(home))
+  const mail = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  mail.run("update sessions set endedAt = '2026-11-19T10:06:00.000Z', endReason = 'idle' where session = 'ended'")
+  mail.close()
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  await act('send', 'ended', { type: 'note', text: 'One more thing.' })
+  await nextMailChange()
+  const owners = await client.request<readonly { readonly text: string }[]>('cmod/Sessions.read', ['owner', 'mail', {}])
+  stop()
+
+  expect(owners.filter((each) => each.text.includes('[ended]'))).toEqual([])
+})
