@@ -800,7 +800,7 @@ export function routeSessions({
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
-  type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number }
+  type Registration = RegisteredSession & { readonly connection: Pick<Peer, 'request' | 'notify'>; readonly told: SessionStatus; readonly toldAt: number; readonly isEnded?: true }
   let openTasks: Promise<{ readonly open: readonly KeptTask[]; readonly owed: readonly KeptTask[] }> | undefined
   const writing =
     <Args extends readonly unknown[], Result>(write: (...args: Args) => Promise<Result>) =>
@@ -856,6 +856,7 @@ export function routeSessions({
     changed({ session: registration.session, part: 'running' })
     if (Object.keys(registration.told).length > 0) changed({ session: registration.session, part: 'status' })
     if (registration.isHeadless !== true) after(lossGraceMs, () => void lost(registration.session).catch(report))
+    if (registration.isEnded === true && registrationOf(registration.session) === undefined) afterPending(registration.session, () => forgetSession(registration.session))
   }
   const names =[sessionsInterface, ...aliases]
 
@@ -863,7 +864,9 @@ export function routeSessions({
   const held = new Map<SessionId, Held>()
 
   const epoch = globalThis.crypto.randomUUID().slice(0, 8)
-  const counts = new Map<string, number>()
+  let dropped = 0
+  const lifeEpoch = () => (dropped === 0 ? epoch : `${epoch}.${dropped.toString(36)}`)
+  const counts = new Map<string, { readonly epoch: string; readonly count: number }>()
   const kept = new Map<string, SequencedChange[]>()
 
   const emitting = new Map<string, Promise<void>>()
@@ -893,9 +896,10 @@ export function routeSessions({
 
   const changed = ({ session, part }: SessionsChange) => {
     if (part === 'tasks') openTasks = undefined
-    const count = (counts.get(session) ?? 0) + 1
-    counts.set(session, count)
-    const change: SequencedChange = { session, part, sequence: Sequence.of(epoch, count) }
+    const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
+    const count = life.count + 1
+    counts.set(session, { epoch: life.epoch, count })
+    const change: SequencedChange = { session, part, sequence: Sequence.of(life.epoch, count) }
     if (isWanted(change))
       afterPending(session, async () =>
         emitChange({
@@ -913,13 +917,13 @@ export function routeSessions({
     if (part === 'running' && held.get(session)?.claim !== undefined) void settle(session).catch(report)
   }
 
-  const latestOf = (session: string) => Sequence.of(epoch, counts.get(session) ?? 0)
+  const latestOf = (session: string) => Sequence.of(counts.get(session)?.epoch ?? lifeEpoch(), counts.get(session)?.count ?? 0)
 
   const missedSince = (session: string, after: unknown): readonly SequencedChange[] | undefined => {
-    if (after === undefined) return undefined
-    if (!Sequence.is(after) || Sequence.epochOf(after) !== epoch) return undefined
+    const life = counts.get(session) ?? { epoch: lifeEpoch(), count: 0 }
+    if (!Sequence.is(after) || Sequence.epochOf(after) !== life.epoch) return undefined
     const since = Sequence.countOf(after)
-    const latest = counts.get(session) ?? 0
+    const latest = life.count
     if (since > latest) return undefined
     const held = kept.get(session) ?? []
     if (latest - since > held.length) return undefined
@@ -1090,6 +1094,7 @@ export function routeSessions({
       await computer.remove(session, context, registeredSession)
       held.delete(session)
       changed({ session, part: 'deleted' })
+      afterPending(session, () => forgetSession(session))
       await endTasks(unstopped)
       return null
     }
@@ -2157,6 +2162,10 @@ export function routeSessions({
   const toldShown = new Map<string, string>()
   const shownAt = new Map<SessionId, number>()
   const perSession = { counts, kept, lastTurns, toldUrls, shownAt }
+  const forgetSession = (session: string) => {
+    for (const each of Object.values(perSession)) each.delete(session as SessionId)
+    dropped += 1
+  }
   const toldNothing = JSON.stringify({ union: [], isHosted: false })
 
   const tellShown = (session: string) => {
@@ -2345,6 +2354,7 @@ export function routeSessions({
         const registration = registrations.get(connection)
         const { session, reason } = (isObject(params) ? params : {}) as Partial<SessionEnded>
         if (registration === undefined || registration.session !== session || typeof reason !== 'string' || reason === 'other') return { result: null }
+        registrations.set(connection, { ...registration, isEnded: true })
         const row = (await computer.keptSessions(session))[0]
         if (row !== undefined && row.pausedWith === undefined) await computer.endSession(session, endOf('quit'))
         return { result: null }

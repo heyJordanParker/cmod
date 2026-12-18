@@ -5927,7 +5927,7 @@ test("cmod serve builds an interface's listener list once, and builds it again o
   expect(grown.map(({ id }) => id)).toEqual(['1', '2'])
 })
 
-test.failing('a session that ended and one that was deleted leave no entry in the per-session state of cmod serve', async () => {
+test('a session that ended and one that was deleted leave no entry in the per-session state of cmod serve', async () => {
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'worker' || id === 'helper' ? sessionNamed(id, true) : undefined), keepRepository: async () => undefined } })
   const { app } = appOn(fetch)
   const held = async (session: string) => {

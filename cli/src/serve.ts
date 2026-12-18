@@ -344,6 +344,11 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const supervised = new Map<string, Supervised>()
   const reportBoard = (error: unknown) => report('missed a message of the Board', error, 'warning')
   const titles = new Map<string, string>()
+  const touched = new Map<SessionId, number>()
+  const forgetSession = (session: SessionId) => {
+    titles.delete(session)
+    touched.delete(session)
+  }
   const indexedSession = (session: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions() })
   const titleOf = (session: string) => {
     const title = newestRunning(session)?.title
@@ -682,6 +687,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
           await rm(join(folder, session), { recursive: true, force: true })
         }
         await rm(join(cmod, 'goals', `${session}.txt`), { force: true })
+        forgetSession(session)
         mail.keepRelease(session, null)
         mail.forgetTasks(session)
         mail.forgetSession(session)
@@ -794,6 +800,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     for (const session of new Set([...known.keys(), ...read.keys()])) {
       const [before, after] = [known.get(session), read.get(session)]
       if (before === undefined || after === undefined) {
+        if (after === undefined) forgetSession(session)
         routing.changed({ session, part: 'running' })
         continue
       }
@@ -940,7 +947,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     filesWatch,
   ]
 
-  const touched = new Map<SessionId, number>()
   const pendingRelease = new Map<SessionId, SessionEnd>()
   const touch = (session: SessionId) => {
     touched.set(session, Date.now())
@@ -1029,6 +1035,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
 
   return {
     ...routing,
+    heldFor: (session) => [...routing.heldFor(session), ...(titles.has(session) ? ['titles'] : []), ...(touched.has(session) ? ['touched'] : [])],
     filesWork: () => filesWatch.work(),
     visits: readVisits,
     harnessesStarted,
