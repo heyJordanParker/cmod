@@ -1735,6 +1735,20 @@ test("300 Changes of one session while a send to a copying device is in flight r
   await devices.close()
 })
 
+test("opening an ended session starts it here, with the other device's link carrying nothing, when this computer's copy of that device's sessions shows it not running there", async () => {
+  const opened = { id: ProcessId.of(7, '2026-11-20T10:00:00.000Z'), pid: 7, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' as const, jobs: [], hasBackgroundWork: false, runner: { kind: 'detached' as const }, isOwned: true }
+  const devices = linkedDevices({ ...noSessions, sessions: () => [{ ...sessionNamed('ended', false), device: devboxDevice }] }, { ...noSessions, session: (id) => (id === 'ended' ? sessionNamed('ended', false) : undefined), open: async () => opened })
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await devboxSessionsOf(app.client)
+  devices.silence(devboxDevice.id)
+
+  const started = await app.client.request(methodName(sessionsInterface, 'open'), ['ended'])
+
+  expect(started).toEqual(opened)
+  await devices.close()
+})
+
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
   const devices = linkedDevices()
   const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })
