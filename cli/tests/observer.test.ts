@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ifMissing } from '../src/files.js'
-import { busyScanMs, observe, quietScanMs } from '../src/observer.js'
+import { busyScanMs, observe, quietScanMs, watchLiveMs } from '../src/observer.js'
 
 async function watchedRoots(count: number, filesEach: number): Promise<{ readonly roots: string[]; readonly files: string[] }> {
   const home = await mkdtemp(join(tmpdir(), 'observe-'))
@@ -36,6 +36,7 @@ test('rewriting one watched file ten times reports each rewrite, ends on the las
     },
   })
   await observer.look()
+  await Bun.sleep(watchLiveMs + 2 * busyScanMs)
   const listedBefore = lists
 
   for (let each = 1; each <= 10; each += 1) {
@@ -78,6 +79,7 @@ test('a watched folder whose name starts another watched folder\'s name hears no
     },
   })
   await observer.look()
+  await Bun.sleep(watchLiveMs + 2 * busyScanMs)
   const listedBefore = lists
 
   for (let each = 1; each <= 3; each += 1) {
@@ -180,3 +182,30 @@ test('a watched folder that does not exist yet is listed again at each busy look
 
   expect(heard).toEqual([{ path: join(folder, '1.json'), isNew: true }])
 })
+
+test('a file written just after a watch was set is reported within 8 s, though the watch is not live yet and hears nothing of it', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'observe-'))
+  const heardBy = await Promise.all(
+    Array.from({ length: 16 }, async (_, each) => {
+      const root = join(home, `root-${each}`)
+      await mkdir(root)
+      const heard = { isHeard: false }
+      const observer = observe({
+        folders: () => [root],
+        isRecursive: false,
+        list: async () => (await readdir(root)).map((name) => join(root, name)),
+        onChange: () => void (heard.isHeard = true),
+        report: (error) => {
+          throw error
+        },
+      })
+      await observer.look()
+      await writeFile(join(root, 'new.txt'), 'new')
+      for (let waited = 0; waited < 8000 && !heard.isHeard; waited += 50) await Bun.sleep(50)
+      observer.close()
+      return heard.isHeard
+    }),
+  )
+
+  expect(heardBy.filter((isHeard) => !isHeard).length).toBe(0)
+}, 20_000)
