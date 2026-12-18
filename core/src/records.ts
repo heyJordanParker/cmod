@@ -417,15 +417,15 @@ export function devicePath(store: string): string {
   return `${store}/device.json`
 }
 
-export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesWebUi: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean; readonly profileServeUntil?: string }
+export type Preferences = { readonly showsInstalledModErrors: boolean; readonly servesTailnet: boolean; readonly servesApi: boolean; readonly runsAgentsAsSessions: boolean; readonly roundsBarEnds: boolean; readonly profileServeUntil?: string }
 
-const preferenceKeys = ['showsInstalledModErrors', 'servesWebUi', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
+const preferenceKeys = ['showsInstalledModErrors', 'servesTailnet', 'servesApi', 'runsAgentsAsSessions', 'roundsBarEnds'] as const satisfies readonly (keyof Preferences)[]
 
 export function parsePreferences(value: unknown, path: string): Preferences {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== 'boolean'))) throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`)
   const saved = isObject(value) ? value : {}
   const until = saved['profileServeUntil']
-  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesWebUi: saved['servesWebUi'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true, ...(typeof until === 'string' && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {}) }
+  return { showsInstalledModErrors: saved['showsInstalledModErrors'] === true, servesTailnet: saved['servesTailnet'] !== false, servesApi: saved['servesApi'] === true, runsAgentsAsSessions: saved['runsAgentsAsSessions'] === true, roundsBarEnds: saved['roundsBarEnds'] === true, ...(typeof until === 'string' && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {}) }
 }
 
 export function tailnetFolder(store: string, mod: string): string {
@@ -443,18 +443,6 @@ export function parseTailnetRecord(value: unknown, path: string): TailnetRecord 
   const isRecord = isObject(value) && (value['port'] === null || Number.isInteger(value['port'])) && (value['url'] === null || typeof value['url'] === 'string') && (value['reason'] === null || typeof value['reason'] === 'string')
   if (!isRecord) throw new Error(`${path} is not the tailnet address cmod keeps for a web app. Delete it, and the web app's next start writes it again.`)
   return { port: value['port'] as number | null, url: value['url'] as string | null, reason: value['reason'] as string | null }
-}
-
-export function webPath(store: string): string {
-  return `${store}/web.json`
-}
-
-export type WebUi = { readonly port: number }
-
-export function parseWebUi(value: unknown, path: string): WebUi | undefined {
-  if (value === undefined) return undefined
-  if (!isObject(value) || !Number.isInteger(value['port'])) throw new Error(`${path} is not the web UI's port. Delete it, and cmod web serve writes it again.`)
-  return { port: value['port'] as number }
 }
 
 export type BrowserEnv = { readonly os: string; readonly browser?: string | undefined; readonly sshConnection?: string | undefined; readonly display?: string | undefined; readonly waylandDisplay?: string | undefined }
