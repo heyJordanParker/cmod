@@ -396,6 +396,24 @@ test("mail that reaches an idle session is accepted at once and enters only once
   expect(tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])).toEqual([{ text: 'Rerun the deploy' }])
 })
 
+test("the mail hold hears every mod that ever listened before mail or prompts, from the store, so a fork's first mail waits for it before it listens again, and no mod that listens only before other events", async () => {
+  const heard: ReadonlySet<string>[] = []
+  const tested = testMod(defineMod({ name: 'cmod', setup: (mod) => engineOf(mod).holdMailUntil(async (deciders) => void heard.push(deciders)) }))
+  const code = claudeCodeOf(tested)
+  await code.fire('SessionStart', { source: 'startup' })
+  const watchBefore = (caller: string, event: string | undefined) => code.fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: event === undefined ? [] : [{ event }] }, caller } as never)
+  await watchBefore('totalrecall', 'mail')
+  await watchBefore('rulebook', 'prompt')
+  await watchBefore('tracer', 'turnEnd')
+  await watchBefore('totalrecall', undefined)
+  await watchBefore('rulebook', undefined)
+
+  await code.fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
+  await tested.settle()
+
+  expect(heard.map((deciders) => [...deciders].toSorted())).toEqual([['rulebook', 'totalrecall']])
+})
+
 test("mail cmod serve delivers before the cmod plugin's setup holds it waits for that hold, so a fork's first mail, queued before its session registered, enters only once every mod has started", async () => {
   const plugin = await heldByStub({})
   const holder = plugin.holder()

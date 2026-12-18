@@ -2611,7 +2611,7 @@ test("the cmod plugin gives its session mail 90 seconds after it came when a loa
   expect(await mailWhileModsStart(timedOut, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
 })
 
-test.failing("the cmod plugin gives its session mail at once while a mod that never listened before mail or prompts is still starting, as a broker holds a queue only for its own consumers", async () => {
+test("the cmod plugin gives its session mail at once while a mod that never listened before mail or prompts is still starting, as a broker holds a queue only for its own consumers", async () => {
   const stillStarting = async () => Promise.reject(new Error(stillInstalling('totalrecall')))
 
   expect(await mailWhileModsStart(async () => undefined, stillStarting, false)).toMatchObject({ accepted: { value: null }, whileStarting: [{ text: 'Rerun the deploy' }] })

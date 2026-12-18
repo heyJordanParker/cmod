@@ -3,6 +3,7 @@ import type { EventInput, EventAnswer } from '../harness.js'
 import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
+import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import { createConversation, emptyConversation, historyOf, ownerOfSpawn, startedColor, startedMetadata, tasksWithAgents, type Conversation, type ConversationState, type ContextData, type SessionChange, type SessionData, type TaskData, type TurnData, type TurnEnding } from '../session/conversation.js'
 import { Mail, Send, Session, UsageChange, type BeforeEvent, type Job, type Surface, type SessionSend, type TaskStartArgs, type ToolCallArgs } from '../session/session.js'
@@ -148,7 +149,7 @@ export type Conversations = {
   onUnreached(listener: () => void): void
   onStoreChange(listener: (part: StorePart | undefined) => void): void
   onReloadPlugins(reload: () => Promise<void>): void
-  holdMailUntil(started: () => Promise<void>): void
+  holdMailUntil(started: (deciders: ReadonlySet<string>) => Promise<void>): void
   ready(): void
   tellStore(part: StorePart): void
   serveUi(methods: Implementation): void
@@ -234,7 +235,18 @@ export function serveConversations({
   }
   let markReady = () => {}
   const isReady = new Promise<void>((resolve) => (markReady = resolve))
-  let modsStarted = (): Promise<void> => Promise.resolve()
+  let modsStarted: (deciders: ReadonlySet<string>) => Promise<void> = async () => undefined
+  const decidersKey = `${cmodPluginName}.mailDeciders`
+  const decidesMail = (list: readonly Listened[]) => list.some(({ event }) => event === Mail || event === Prompt)
+  let keptDeciders: Promise<readonly string[]> | undefined
+  const deciderMods = () => (keptDeciders ??= claude.store.get(decidersKey).then((kept) => (Array.isArray(kept) ? kept.filter((each): each is string => typeof each === 'string') : []), (error: unknown) => (report('listeners', 'Holds mail for no mod it learned from earlier sessions', error), [])))
+  const keepDecider = async (mod: string) => {
+    const kept = await deciderMods()
+    if (kept.includes(mod)) return
+    keptDeciders = Promise.resolve([...kept, mod])
+    await claude.store.set(decidersKey, [...kept, mod]).catch((error: unknown) => report('listeners', `Holds mail for ${mod} in this session alone`, error))
+  }
+  const mailDeciders = async (): Promise<ReadonlySet<string>> => new Set([...(await deciderMods()), ...[...watched.values()].filter((each) => decidesMail(each.list)).map((each) => each.mod)])
   let isWorking = false
   let waitingFor: ToldWire['waitingFor']
   let waitingOn: string | undefined
@@ -1322,7 +1334,7 @@ export function serveConversations({
           })
           .catch((error: unknown) => report('send', 'Could not deliver a message to this session', error))
       if (as !== Person && engineTurns.has('')) intoTurn.push({ text, enter: landed })
-      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(() => modsStarted()).then(() => submitMail(text)))
+      else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)))
       return null
     }
     if (action === 'askMail') {
@@ -1587,6 +1599,7 @@ export function serveConversations({
       const target = String(request['session'])
       const list = Array.isArray(request['subscriptions']) ? (request['subscriptions'] as readonly Listened[]) : []
       watch(caller, target, list)
+      if (decidesMail(list)) await keepDecider(caller)
       await saveListeners()
       return null
     },
