@@ -19,6 +19,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod serve's statusChange work line counts a status Change's wait from the `$/status` that caused it, not from an unchanged one minutes earlier, and gives the longest time in the handler, in the queue, and building, and how late its event loop ran.
 - A session's title, metadata, running, visit, indexed, and release Changes that queue behind a slow payload build share the next build, so cmod serve reads the conversation index once for them instead of once for each.
 - A mod that listens again with the listener it already holds no longer makes its session remove that listener at cmod serve and send it again, which cut a starting session's `$/unlisten` calls.
 - A session that loses its connection to cmod serve closes the old one when it connects again, so cmod serve stops asking its listeners for 30 seconds, and a listener whose connection closes during an ask is no longer logged as a missed message.

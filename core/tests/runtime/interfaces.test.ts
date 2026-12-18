@@ -4764,7 +4764,7 @@ test("cmod serve builds one payload for the data Changes of a session that queue
   expect(reads).toBe(2)
 })
 
-test.failing("cmod serve counts no wait for a status Change that a session's earlier unchanged $/status never started", async () => {
+test("cmod serve counts no wait for a status Change that a session's earlier unchanged $/status never started", async () => {
   const computer = servedComputer()
   const plugin = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })

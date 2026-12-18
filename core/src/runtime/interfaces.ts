@@ -2417,7 +2417,7 @@ export function routeSessions({
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
-        if (registration !== undefined) statusHeardAt.set(registration.session, now())
+        const heardAt = now()
         const { session, repositoryUrl, repositoryRoot, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly repositoryUrl?: unknown; readonly repositoryRoot?: unknown }
         const heard = toldOf(wire)
         if (registration === undefined || registration.session !== session) return { result: null }
@@ -2433,6 +2433,7 @@ export function routeSessions({
         const isMoved = told.status !== registration.told.status || JSON.stringify(told.waitingFor) !== JSON.stringify(registration.told.waitingFor)
         registrations.set(connection, { ...registration, told, toldAt: isMoved ? now() : registration.toldAt })
         if (told.status !== undefined && told.status !== 'ready' && registration.told.status !== told.status && (registration.told.status === undefined || registration.told.status === 'ready')) prompted.delete(registration.session)
+        statusHeardAt.set(registration.session, heardAt)
         if (told.status !== undefined && told.status !== registration.told.status) await computer.moveSession(registration.session, { isTurnOpen: told.status !== 'ready' })
         changed({ session: registration.session, part: 'status' })
         return { result: null }
