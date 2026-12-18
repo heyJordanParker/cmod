@@ -3,7 +3,7 @@ import type { ProviderIdentity } from '@cmodjs/core/src/runtime/interfaces.js'
 import { deviceKeyOf } from './ids.js'
 import type { BoardPeer } from './route.js'
 
-const isServe = (provider: ProviderIdentity) => provider.mod === cmodPluginName && provider.program === cmodPluginName
+const isServe = (provider: ProviderIdentity) => provider.mod === cmodPluginName
 
 export const otherBoardsOf = (listed: readonly ProviderIdentity[], here: string): ProviderIdentity[] => listed.filter((provider) => !(isServe(provider) && (provider.device === undefined || provider.device.id === here)))
 
