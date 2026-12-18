@@ -76,7 +76,7 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
-test.failing('releaseIdle ends a mail branch the moment its turn is over, though a consumer wrote a day-long release policy for it, and leaves a session of that policy running', async () => {
+test('releaseIdle ends a mail branch the moment its turn is over, though a consumer wrote a day-long release policy for it, and leaves a session of that policy running', async () => {
   const { watch, stopped } = watching({}, [launchOf(owned), launchOf(person, { pid: 7 })])
   const day = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
 

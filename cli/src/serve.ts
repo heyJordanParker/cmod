@@ -1138,7 +1138,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     if (process === undefined) continue
     const shownAt = watch.shownAt(session)
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
-    if (!mayRelease(process, withRelease(policy, data?.release), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
+    if (!mayRelease(process, withRelease(policy, { ...data?.release, ...(watch.isBranch(session) ? { idleAfterMs: 0 } : {}) }), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
     await watch.stop(session, sessionEnd('idle', now))
     released.push(session)
   }
