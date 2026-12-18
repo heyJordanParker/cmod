@@ -463,3 +463,26 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(back).toEqual([])
   expect(lostAgain).toEqual([[], [owned]])
 })
+
+test.failing('a session cmod opened is released by its idle policy once its own turns stop, though mail keeps arriving for it', async () => {
+  const home = await temporaryHome()
+  const before = new Date(Date.now() - 3_600_000).toISOString()
+  await fakeSession(home, 'owned', { status: 'ready', startedAt: before })
+  await writeFiles(home, { 'work/.keep': '', '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: before } }) })
+  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
+  await cmod(home, 'sessions', 'list', '--running', '--json')
+  await cmod(home, 'sessions', 'update', 'owned', '--release', '{"idleAfterMs":1000}')
+  const endings = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
+  let isReleased = false
+  const released = endings().then(() => void (isReleased = true))
+
+  let sent = 0
+  while (!isReleased) {
+    await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', '<board-event>{"type":"message.posted"}</board-event>', '--note')
+    sent += 1
+  }
+  await released
+
+  expect(sent).toBeGreaterThan(1)
+  expect(existsSync(ownedFile(home))).toBe(false)
+})
