@@ -339,7 +339,7 @@ export const cmodPlugin = defineMod({
       const session = (await claude.cmod.call({ to: mod.name, method: conversationMethods.session, input: { session: await claude.session.id() } })) as SessionData
       return session.process?.status === 'running' || session.process?.status === 'waiting'
     }
-    const isPromptHeld = async () => (await claude.prompt.read()).text.trim() !== ''
+    const isPromptHeld = async () => parts?.isShown() === true || (await claude.prompt.read()).text.trim() !== ''
     const reloadWhenIdle = (readsRecord: boolean) => {
       reloading = reloading
         .then(async () => {

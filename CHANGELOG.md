@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.6.2] - 2026-12-19
+
+### Fixed
+
+- `cmod board tasks claim`, `complete`, `renew`, and `release` find a claim by a task's old id as well as its th_ id, where 23.6.0 answered that a live claim was over when the old id was typed.
+- An automatic plugin reload waits while the session's prompt holds typed text, so a half-typed prompt is never wiped.
+
 ## [23.6.1] - 2026-12-19
 
 ### Changed
@@ -15,6 +22,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod board tasks complete`, `fail`, `renew`, and `release` find the claim that `tasks claim` saved whichever id of the task you type, the id the task had before th_ ids or its th_ id. Before, a claim made or finished by the old id answered `this claim is over: claim it again`.
 
 - A session whose prompt box holds typed text no longer reloads its plugins by itself when a turn ends. The `Plugins changed` offer stays with its Reload button, and the session reloads when the person presses it, so a half-typed prompt and the screen stay as they are.
+- A session an app shows, such as a Herdr pane, no longer reloads its plugins by itself either. cmod serve tells the cmod plugin that an app shows its session, and the session keeps the `Plugins changed` offer until the person presses Reload, while a session no app shows still reloads when a turn ends.
 
 - A file written in the first moments after cmod set a watch on its folder, which the watch does not hear, is reported about a second later instead of at the next 30 s sweep, as when a Claude Code session's record is written right after cmod looks at the sessions folder.
 - A session a mod starts with `asAgent` to answer a message, a mail branch, ends the moment its turn is over, whatever release policy a consumer wrote for it, so branches that answered no longer hold the Mac's memory until a day-long policy ends them. Its own release hold while an app shows it and while it runs background work still applies.
