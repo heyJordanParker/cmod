@@ -997,6 +997,20 @@ test.concurrent('cmod sessions update --title on an ended session appends a cust
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: ended is not running, so its color changes when it runs again. Resume it, then update it.\n'])
 })
 
+test.concurrent.failing("a Board post by a running session shows the session's current title, the one the list shows, and not the name its harness record kept", async () => {
+  const { home, folder, indexChanges, stop } = await servedHome({ name: 'Harness name' })
+  const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
+  const indexed = await indexChanges()
+
+  await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', 'older', '--title', 'Current title')
+  await indexed()
+  const posted = await cmodWith(home, inside, 'board', 'post', 'dev', 'hello', '--json')
+  const read = await cmodWith(home, inside, 'board', 'read', (JSON.parse(posted.stdout) as { readonly id: string }).id, '--json')
+  stop()
+
+  expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Current title')
+})
+
 test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
   const home = await servedFiles(await temporaryHome())
   const headless = transcript('headless', project(home))
