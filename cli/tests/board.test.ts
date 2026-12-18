@@ -664,6 +664,16 @@ test("a reply on another device's thread carries a file this device stored, and 
   expect(Buffer.from((await devbox.board.download(worker, log.id)).data, 'base64').toString()).toBe('red on step 3')
 })
 
+test.failing('a thread labeled wake for a session is written in the device log that holds the session, and the session folder keeps no log of it', async () => {
+  const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
+
+  const thread = await mac.board.post(lead, 'dev', { text: 'take the login bug', labels: { wake: worker } })
+
+  expect(await readdir(join(devbox.store, 'board', 'dev'))).toEqual([`${thread.id}.jsonl`])
+  expect(await readdir(join(devbox.store, 'sessions')).catch(ifMissing([]))).toEqual([])
+  expect(devbox.wakes.map((wake) => wake.session)).toEqual([worker])
+})
+
 test('a thread for a session lives on the device that holds the session, and its posts wake the session there', async () => {
   const { mac, devbox } = await linkedDevices({ mac: (session) => session !== worker, devbox: (session) => session === worker })
 
