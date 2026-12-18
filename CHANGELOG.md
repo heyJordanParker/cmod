@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.5.0] - 2026-12-18
+
+### Added
+
+- `cmod board tasks reopen <id> <reason>` (`board.tasks.reopen`) puts a completed, failed, or canceled Board task back to ready and unclaimed, keeps its thread and history, posts the reason in the thread, and lists it again.
+
+### Fixed
+
+- A session's status Change no longer waits behind the payload builds of its earlier title, metadata, and indexed Changes, so Herdr and other clients show a turn's start and end at once.
+- A harness list that fails for a moment no longer drops the sessions it listed last, so `cmod sessions end` of a foreground session finds its process. An end that finds no process names why in the Log.
+
 ## [23.4.0] - 2026-12-18
 
 ### Added
