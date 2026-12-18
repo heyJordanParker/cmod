@@ -998,7 +998,7 @@ test.concurrent('cmod sessions update --title on an ended session appends a cust
 })
 
 test.concurrent("a Board post by a running session shows the session's current title, the one the list shows, and not the name its harness record kept", async () => {
-  const { home, folder, indexChanges, stop } = await servedHome({ name: 'Harness name' })
+  const { home, indexChanges, stop } = await servedHome({ name: 'Harness name' })
   const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
   const indexed = await indexChanges()
 
