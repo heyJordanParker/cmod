@@ -4,11 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-## [23.2.1] - 2026-12-18
+## [23.2.2] - 2026-12-18
 
 ### Fixed
 
 - A post that mentions or is followed by a session of the poster's own agent, a branch included, wakes no session of that agent, as the wake label already did.
+- A session that a Board schedule held by a session starts, such as a 4-hour retro, lists that session as its parent, as cron runs a job as its owner.
+- `cmod sessions start --parent <session>` inside a session starts the session under that parent, where it was refused; with no `--parent` the caller stays the parent.
+
+## [23.2.1] - 2026-12-18
+
+### Fixed
+
 - A Board post no longer waits 10 s on a beforePost listener that missed its last answer: the listener is skipped for 30 s, and the Log names the session that holds it.
 - `cmod board tasks create --for` and `tasks assign` refuse a name that is no session id, which made every event of such a thread fail to wake anyone.
 
