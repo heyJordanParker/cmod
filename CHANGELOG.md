@@ -4,9 +4,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session a mod starts with `asAgent` to answer a message, a mail branch, ends the moment its turn is over, whatever release policy a consumer wrote for it, so branches that answered no longer hold the Mac's memory until a day-long policy ends them. Its own release hold while an app shows it and while it runs background work still applies.
+
+## [23.6.0] - 2026-12-19
+
 ### Added
 
 - A new Board thread gets an id of its own, `th_` and 12 letters and digits, that names no device and no Claude Code session. Its replies read `<thread id>-<number>`. Threads made before keep their ids.
+- A Board thread posted with a `wake` label is written in the log of the device that holds the session, not in a log of the session, so it stays when the session moves. A schedule on such a thread still follows the session.
+- A Board thread made before th_ ids shows with a th_ id, in every read and event, and takes either its old id or its th_ id in every call. Its storage keeps the old ids, so no device's copy changes.
+- A write to a Board thread whose device has been off for a minute takes the thread over: the writing device copies the thread into its own log with a new epoch, writes there, and the device that was off sends its next write for the thread through the new holder when it returns. Before, the write failed as offline until that device came back.
+- A Board thread held in a Claude Code session's log on a device that is off is taken over the same way, and the device that took it reads its replies from its own log, not from its older copy of the thread.
 
 ### Fixed
 
