@@ -4604,6 +4604,29 @@ test("cmod serve counts the status Changes it emitted, with the time each waited
   expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0 })
 })
 
+test.todo("a status Change reaches a listener while the session's earlier title Change still builds its payload", async () => {
+  const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
+  let release: () => void = () => undefined
+  const building = new Promise<undefined>((resolve) => (release = () => resolve(undefined)))
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => building, status: () => ({ process }) } })
+  const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
+  const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
+  const heard: unknown[] = []
+  const registering = connection.listen('cmod/Sessions', 'Change', (payload) => {
+    heard.push(isObject(payload) ? payload['part'] : payload)
+    if (isObject(payload) && payload['part'] === 'status') release()
+  }, { matcher: { part: ['title', 'status'] } }) as Registering
+  await registering.ready
+
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'title' })
+  computer.serve.changed({ session: SessionId.parse('s1'), part: 'status' })
+  await building
+  await caller.client.close()
+  computer.serve.close()
+
+  expect(heard).toEqual(['status', 'title'])
+})
+
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
   const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
