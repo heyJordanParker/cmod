@@ -972,6 +972,34 @@ test.failing("a compaction reads no other session's record from the store, so it
   expect(tested.state.session.draft).toBe('buy milk')
 })
 
+test.failing("a session start checks the transcripts of the sessions a mod kept one at a time, so a hook's store call waits on one check, not on all of them", async () => {
+  const kept = ['earlier-1', 'earlier-2', 'earlier-3']
+  const tested = testMod(notes)
+  let checking = 0
+  const most: number[] = []
+  const checked: string[] = []
+  let allChecked = () => {}
+  tested.fakes.fs.exists = async (path) => {
+    checking += 1
+    most.push(checking)
+    await Promise.resolve()
+    checking -= 1
+    checked.push(path)
+    if (kept.every((session) => checked.includes(`/test/transcripts/${session}.jsonl`))) allChecked()
+    return true
+  }
+  for (const session of kept) await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: session, transcript_path: `/test/transcripts/${session}.jsonl` })
+  await tested.settle()
+  most.length = 0
+  checked.length = 0
+  const isChecked = new Promise<void>((resolve) => (allChecked = resolve))
+
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: 'now', transcript_path: '/test/transcripts/now.jsonl' })
+  await isChecked
+
+  expect(Math.max(...most)).toBe(1)
+})
+
 const gitChanges = defineMod({ name: 'demo', state: { memory: { changed: [] as string[] }, session: { touched: [] as string[] } }, setup() {} })
 
 test('a memory value resets on /clear', async () => {
