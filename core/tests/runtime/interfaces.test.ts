@@ -1550,6 +1550,8 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
   const sent: { readonly from: string; readonly message: unknown }[] = []
   const carriers = new Map<string, { readonly served: ServedProviders; flush(): Promise<unknown> }>()
   const silenced = new Set<string>()
+  const holding = new Map<string, Promise<void>>()
+  const watching: { readonly from: string; readonly wanted: (message: unknown) => boolean; readonly resolve: () => void }[] = []
   let answered: () => void = () => undefined
   const isAnswered = new Promise<void>((resolve) => {
     answered = resolve
@@ -1561,8 +1563,10 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
     carriers.set(here, { served: relay.served, flush })
     const devices = relay.served.provide('cmod/Devices', {
       devices: () => listed,
-      send: (device: string, message: unknown) => {
+      send: async (device: string, message: unknown) => {
         sent.push({ from: here, message })
+        for (const each of watching.filter((watch) => watch.from === here && watch.wanted(message))) each.resolve()
+        await holding.get(here)
         if (silenced.has(here)) return
         const to = carriers.get(device)
         to?.served.tell('cmod/Devices', 'Message', { device: here, message })
@@ -1590,6 +1594,15 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
     linked: () => isAnswered,
     settled,
     silence: (device: string) => void silenced.add(device),
+    hold: (device: string) => {
+      const held = Promise.withResolvers<void>()
+      holding.set(device, held.promise)
+      return () => {
+        holding.delete(device)
+        held.resolve()
+      }
+    },
+    carried: (from: string, wanted: (message: unknown) => boolean) => new Promise<void>((resolve) => void watching.push({ from, wanted, resolve })),
     unsilence: (device: string) => void silenced.delete(device),
     connect: (served: ReturnType<typeof servedComputer>, name: string, provider?: ProviderIdentity) => {
       const connected = served.connect(name, provider)
@@ -1630,6 +1643,33 @@ test("a providers list leaves out a device whose answer does not come within pro
   expect(withoutDevbox).toEqual([])
   expect(devices.mac.reported).toContain('Error: cmod serve lists no demo/Echo of devbox: The cmod serve of devbox did not list its demo/Echo providers within 2.5 s.')
   expect(withDevbox.map(({ mod, device }) => [mod, device?.name])).toEqual([['demo', 'devbox']])
+})
+
+const devboxServe = { mod: 'cmod', program: 'cmod', device: devboxDevice }
+
+const devboxSessionsOf = (app: { request<Result>(method: string, params?: unknown): Promise<Result> }) => app.request<readonly SessionData[]>(providerActs.call, { interface: sessionsInterface, method: 'sessions', args: [{ everyProject: true }], ...devboxServe })
+
+const sessionChangeOf = (message: unknown, session: string) => {
+  const params = isObject(message) && message['method'] === onMethod && isObject(message['params']) ? message['params'] : undefined
+  const payload = params !== undefined && isObject(params['payload']) ? params['payload'] : undefined
+  return payload?.['session'] === session ? payload : undefined
+}
+
+test("a sessions list of another device answers from this computer's copy of that device's sessions within 100 ms, though the device's link carries nothing", async () => {
+  const there = { ...sessionNamed('there', true), device: devboxDevice }
+  const devices = linkedDevices({ ...noSessions, sessions: () => [there] })
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await devboxSessionsOf(app.client)
+  devices.silence(devboxDevice.id)
+
+  const startedAt = performance.now()
+  const listed = await devboxSessionsOf(app.client)
+  const tookMs = performance.now() - startedAt
+
+  expect(listed.map((each) => each.id)).toEqual([SessionId.parse('there')])
+  expect(tookMs).toBeLessThan(100)
+  await devices.close()
 })
 
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
