@@ -639,6 +639,17 @@ test("a post on another device reaches this device's copy through that device's 
   expect({ threads: listed.threads.map((each) => each.message.text).sort(), calls: calls.devbox - before }).toEqual({ threads: ['held on the devbox', 'new on the devbox'], calls: 0 })
 })
 
+test("the first read of another device fills this device's copy of its whole Board with one poll of its stored entries", async () => {
+  const { mac, devbox, requests, toldMac } = await linkedDevices()
+  for (let each = 0; each < 250; each += 1) await devbox.board.post(worker, 'dev', `post ${each}`)
+  await toldMac('post 249')
+  requests.devbox.length = 0
+
+  const listed = await mac.board.threads(null, { channel: 'dev', limit: 500 })
+
+  expect({ threads: listed.threads.length, requests: requests.devbox }).toEqual({ threads: 250, requests: [['poll', { entries: true }]] })
+})
+
 test('a device that does not answer leaves its threads out of lists, named as unreached, and refuses a write to them by name', async () => {
   const { mac, devbox, reached } = await linkedDevices()
   const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
