@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldBefore, installBefore, relayOf, type Decide, type
 import type { ModSession } from '../harness.js'
 import { heldInput } from './held.js'
 import type { ToldWire } from './claude-code-process.js'
-import { beforeDeadline, callDeadline, listenerMs, longestMs } from './deadline.js'
+import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
 import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
@@ -776,9 +776,8 @@ export function serveConversations({
   const deviceOf = ({ device, mod }: ProviderIdentity) => device?.name ?? device?.id ?? mod
 
   const within = <Value>(timeoutMs: number | undefined, ask: Promise<Value>): Promise<Value | typeof late> => {
-    if (timeoutMs === undefined) return ask
     return new Promise((resolve, reject) => {
-      const timer = claude.clock.after(timeoutMs, () => resolve(late))
+      const timer = claude.clock.after(timeoutMs ?? deviceWaitMs, () => resolve(late))
       ask.then(
         (value) => (timer.cancel(), resolve(value)),
         (error: unknown) => (timer.cancel(), reject(error)),

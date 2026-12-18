@@ -8,6 +8,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod sessions list` and `search` leave out a sessions provider that does not answer within 10 s when no `--timeout` is given, naming its device, so a list on one device no longer hangs on a silent provider of another.
 - `cmod board post`, `reply`, and `tasks create` send an idempotency key and try once more with it when the call passes its deadline, so they exit 0 with the post's id whenever the post landed, and no retry posts it twice.
 - A reply by the party a task is blocked on lifts the block in the same write, so a thread blocked with `--kind jordan` leaves Jordan's Needs you list once he answers it.
 - A Board read no longer calls another device's cmod serve by name over the relay when that serve lists no program, so the read waits on no device.

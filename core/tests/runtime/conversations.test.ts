@@ -2057,18 +2057,21 @@ test("a session list with timeoutMs answers this machine's sessions and leaves o
   silent.close()
 })
 
-test.failing('a session list with no timeout given leaves out a provider that does not answer within deviceWaitMs, naming it', async () => {
+test('a session list with no timeout given leaves out a provider that does not answer within deviceWaitMs, naming it', async () => {
   const silent = sessionsProvider('devbox', { isSilent: true })
   const timers: { readonly ms: number; readonly fire: () => void }[] = []
   const here = [{ id: 'here-session', project: '/work/app', cwd: '/work/app', model: 'opus', startedAt: '', lastAt: '', isRunning: true }] as unknown as readonly SessionData[]
   const opener = await connected(silent.serve(here), 'test-session', {
     configure: (fake) => {
-      const real = fake.fakes.clock.after
-      fake.fakes.clock.after = (ms, fire) => (ms === deviceWaitMs ? (timers.push({ ms, fire }), { cancel: () => undefined }) : real(ms, fire))
+      fake.fakes.clock.after = (ms, fire) => {
+        if (ms === deviceWaitMs) timers.push({ ms, fire })
+        if (ms === 0) void Promise.resolve().then(fire)
+        return { cancel: () => undefined }
+      }
     },
   })
   const asked = opener.served.answer({ to: 'cmod', method: conversationMethods.sessions, input: { isReported: true }, caller: 'demo' })
-  while (timers.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
+  while (timers.length === 0) await new Promise<void>((resolve) => setTimeout(resolve, 5))
   timers[0]?.fire()
 
   const answer = (await asked) as { readonly value: { readonly sessions: readonly SessionData[]; readonly skipped: readonly unknown[] } }

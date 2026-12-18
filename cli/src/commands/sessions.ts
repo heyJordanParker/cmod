@@ -15,6 +15,7 @@ import { ToolResult } from '@cmodjs/core/src/session/context/turn/message/tool-r
 import type { ContextData, SessionChange, SessionData, TaskData, TurnData } from '@cmodjs/core/src/session/conversation.js'
 import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition } from '@cmodjs/core/src/session/session.js'
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
+import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
 import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
@@ -975,7 +976,7 @@ function timeoutOf(value: unknown): { readonly timeoutMs?: number } {
 function reportSkipped(skipped: readonly Skipped[], timeout: unknown, isJson: boolean): void {
   if (skipped.length === 0) return
   if (isJson) process.stderr.write(`${JSON.stringify({ skipped })}\n`)
-  else for (const { device } of skipped) process.stderr.write(`cmod sessions: ${device} did not answer within ${String(timeout)}, so its sessions are left out.\n`)
+  else for (const { device } of skipped) process.stderr.write(`cmod sessions: ${device} did not answer within ${timeout === undefined ? `${deviceWaitMs / 1000} s` : String(timeout)}, so its sessions are left out.\n`)
 }
 
 function durationOf(flag: string, value: string): number {
