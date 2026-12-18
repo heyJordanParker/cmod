@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.5.0] - 2026-12-18
+
 ### Added
 
 - `cmod board tasks reopen <id> <reason>` (`board.tasks.reopen`) puts a completed, failed, or canceled Board task back to ready and unclaimed, keeps its thread and history, posts the reason in the thread, and lists it again.
