@@ -18,7 +18,7 @@ import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, changeGapMs, deviceRestMs, deviceWaitMs, hookMs, listenerMs, listenerRestMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
-import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields } from './session-copies.js'
+import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields, withStatus as withStatusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
@@ -874,11 +874,17 @@ export function routeSessions({
   const kept = new Map<string, SequencedChange[]>()
 
   const emitting = new Map<string, Promise<void>>()
+  const emittingStatus = new Map<string, Promise<void>>()
+  const latestStatus = new Map<string, { readonly count: number; readonly status: SessionStatusData }>()
   const replaying = new WeakMap<object, Promise<unknown>>()
   const building = { calls: 0, ms: 0 }
   const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0 }
   const statusHeardAt = new Map<string, number>()
   const emitChange = (change: SequencedChange) => {
+    const count = Sequence.countOf(change.sequence)
+    if (change.status !== undefined) latestStatus.set(change.session, { count, status: change.status })
+    const newer = latestStatus.get(change.session)
+    if (change.data !== undefined && newer !== undefined && newer.count > count) change = { ...change, data: withStatusFields(change.data, newer.status) as SessionData }
     kept.set(change.session, [...(kept.get(change.session) ?? []), change].slice(-keptChanges))
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
   }
@@ -894,10 +900,10 @@ export function routeSessions({
       building.ms += now() - startedAt
     }
   }
-  const afterPending = (session: string, emit: () => Promise<void> | void) => {
-    const next = (emitting.get(session) ?? Promise.resolve()).then(emit)
-    const done = next.finally(() => void (emitting.get(session) === done && emitting.delete(session)))
-    emitting.set(session, done)
+  const afterPending = (session: string, emit: () => Promise<void> | void, lane = emitting) => {
+    const next = (lane.get(session) ?? Promise.resolve()).then(emit)
+    const done = next.finally(() => void (lane.get(session) === done && lane.delete(session)))
+    lane.set(session, done)
   }
 
   const changed = ({ session, part }: SessionsChange) => {
@@ -918,6 +924,7 @@ export function routeSessions({
       statusWork.maxWaitMs = Math.max(statusWork.maxWaitMs, waitMs)
       statusWork.buildMs += now() - startedAt
     }
+    const lane = part === 'status' ? emittingStatus : emitting
     if (isWanted(change))
       afterPending(
         session,
@@ -930,8 +937,9 @@ export function routeSessions({
             })),
           }),
         ),
+        lane,
       )
-    else if (emitting.has(session)) afterPending(session, counted(() => emitChange(change)))
+    else if (lane.has(session)) afterPending(session, counted(() => emitChange(change)), lane)
     else void counted(() => emitChange(change))()
     if (part === 'status' || part === 'running' || part === 'tasks' || part === 'mail') void moveTaskOf(session).catch(report)
     if (part === 'status' || part === 'running') void notified(session).catch(report)
@@ -2223,7 +2231,7 @@ export function routeSessions({
   const shownSets = new Map<string, Map<string, ShownSet>>()
   const toldShown = new Map<string, string>()
   const shownAt = new Map<SessionId, number>()
-  const perSession = { counts, kept, lastTurns, toldUrls, shownAt }
+  const perSession = { counts, kept, lastTurns, toldUrls, shownAt, latestStatus }
   const forgetSession = (session: string) => {
     for (const each of Object.values(perSession)) each.delete(session as SessionId)
     dropped += 1

@@ -9,7 +9,7 @@ export const copiedParts: readonly SessionPart[] = ['running', 'title', 'metadat
 
 type Row = Readonly<Record<string, unknown>>
 
-const withStatus = (row: Row, status: Row): Row => ({ ...Object.fromEntries(Object.entries(row).filter(([key]) => !(statusFields as readonly string[]).includes(key))), ...status })
+export const withStatus = (row: Row, status: Row): Row => ({ ...Object.fromEntries(Object.entries(row).filter(([key]) => !(statusFields as readonly string[]).includes(key))), ...status })
 
 export function applyChange(rows: Map<string, SessionData>, change: unknown): string | undefined {
   if (!isObject(change) || typeof change['session'] !== 'string') return undefined
