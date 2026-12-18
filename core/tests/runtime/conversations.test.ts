@@ -3088,7 +3088,7 @@ test("the cmod plugin answers the askMail act with what a mod's beforeMail answe
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'mail', change: { type: 'mail', mail: arrivedMail } } }])
 })
 
-test.failing("the cmod plugin sends the message an askMail act carries when no mod answers it, and sends nothing when a mod answers", async () => {
+test("the cmod plugin sends the message an askMail act carries when no mod answers it, and sends nothing when a mod answers", async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   tested.fakes.cmod.call = async () => ({ refuse: 'No deploys from here.' })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })

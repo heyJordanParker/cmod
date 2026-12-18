@@ -2941,7 +2941,7 @@ const actedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string,
 
 const askedOf = (held: { readonly acted: unknown[] }) => (held.acted as [string, { readonly mail: Record<string, unknown> }][]).filter(([action]) => action === 'askMail').map(([, input]) => input.mail)
 
-test.failing('one prompt to a session whose cmod plugin asks beforeMail costs one $/act round trip, because the ask carries the send', async () => {
+test('one prompt to a session whose cmod plugin asks beforeMail costs one $/act round trip, because the ask carries the send', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker', (input, action) => (action === 'askMail' && isObject(input) && isObject(input['send']) ? { sent: true } : null))

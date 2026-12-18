@@ -1323,8 +1323,12 @@ export function serveConversations({
       return null
     }
     if (action === 'askMail') {
-      const { mail, process } = input as { readonly mail: Mail; readonly process?: SessionData['process'] }
-      return askMail(mail, process)
+      const { mail, process, send } = input as { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }
+      const answer = await askMail(mail, process)
+      if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return answer
+      if (!enteredMail.has(mail.id)) await perform(caller, 'send', send, task)
+      enteredMail.add(mail.id)
+      return { sent: true }
     }
     if (action === 'askSend') return askSend((input as { readonly mail: Mail }).mail)
     if (action === 'tellMail') {

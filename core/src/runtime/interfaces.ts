@@ -1809,7 +1809,9 @@ export function routeSessions({
 
   const asked = new Set<string>()
 
-  const consult = async (mail: Mail, registration: Registration): Promise<Mail | undefined> => {
+  const sentWithAsk = new Set<number>()
+
+  const consult = async (mail: Mail, registration: Registration, send?: object): Promise<Mail | undefined> => {
     const key = `${mail.id}@${mail.session}`
     if (registration.asksMail !== true || asked.has(key)) return mail
     asked.add(key)
@@ -1817,8 +1819,9 @@ export function routeSessions({
     try {
       const here = await computer.session(registration.session, registeredSession, toldAt())
       const process = here === undefined ? undefined : (await viewOf(here)).process
-      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }) } })
+      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }), ...(send === undefined ? {} : { send }) } })
       if (isObject(given)) answer = given
+      if (answer['sent'] === true) sentWithAsk.add(mail.id)
     } catch (error) {
       if (error instanceof NotTaken) {
         asked.delete(key)
@@ -1885,7 +1888,7 @@ export function routeSessions({
         }
         if (route.to === 'wake' && done.length > 0) break
         if (route.to === 'registration') {
-          const consulted = await consult(mail, route.registration).catch((error: unknown) => {
+          const consulted = await consult(mail, route.registration, senderOf(mail) === undefined ? { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) } : undefined).catch((error: unknown) => {
             if (error instanceof NotTaken) return null
             throw error
           })
@@ -1900,7 +1903,7 @@ export function routeSessions({
           else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
-            if (sender === undefined || !(await messagedBySender(sender, mail))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
+            if (!sentWithAsk.delete(mail.id) && (sender === undefined || !(await messagedBySender(sender, mail)))) await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
           }
         } catch (error) {
           if (error instanceof NotTaken) break
