@@ -113,6 +113,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
   const clock = fakeClock()
   const reached: { devbox: boolean | 'silent' | 'refused' } = { devbox: true }
   const calls = { devbox: 0 }
+  const requests: { devbox: (readonly [unknown, unknown])[] } = { devbox: [] }
   const asked = Promise.withResolvers<void>()
   const boards: { mac?: Awaited<ReturnType<typeof boardOn>>; devbox?: Awaited<ReturnType<typeof boardOn>> } = {}
   const peerOf = (name: 'mac' | 'devbox', key: string): BoardPeer => ({
@@ -121,6 +122,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
     isDevice: true,
     call: async (method, args, signal) => {
       if (name === 'devbox') calls.devbox += 1
+      if (name === 'devbox') requests.devbox.push(method === 'local' ? [args[0], (args[1] as readonly unknown[])[1]] : [method, args[1]])
       if (name === 'devbox' && reached.devbox === 'refused') throw new Error('anyhost carries at most 2 cmod messages a second from each machine, so this message did not go.')
       if (name === 'devbox' && reached.devbox === 'silent') {
         asked.resolve()
@@ -132,11 +134,17 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
     },
   })
   const told: { mac: BoardEvent[]; devbox: BoardEvent[] } = { mac: [], devbox: [] }
-  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: (event) => told.mac.push(event) })
+  const toldWaits: { readonly text: string; readonly resolve: () => void }[] = []
+  const toldMac = (text: string) => new Promise<void>((resolve) => (told.mac.some((event) => event.message?.text === text) ? resolve() : void toldWaits.push({ text, resolve })))
+  const tellMac = (event: BoardEvent) => {
+    told.mac.push(event)
+    for (const each of toldWaits.filter((wait) => wait.text === event.message?.text)) each.resolve()
+  }
+  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: tellMac })
   boards.devbox = await boardOn({ clock, device: devboxDevice, sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
   boards.mac.served.heard('0a1b2c3d')
   boards.devbox.served.heard('6649fe37')
-  return { mac: boards.mac, devbox: boards.devbox, clock, reached, calls, told, asked: asked.promise }
+  return { mac: boards.mac, devbox: boards.devbox, clock, reached, calls, requests, told, toldMac, asked: asked.promise }
 }
 
 const repliesOf = async (board: Board, id: string) => (await board.thread(null, id)).replies.map((reply) => reply.text)
@@ -600,6 +608,22 @@ test("a wait on this device's events returns as soon as another device's Board c
   expect(heard.events.map((event) => event.message?.text)).toEqual(['deployed'])
   expect(clock.now()).toBe(Date.parse('2026-12-11T09:00:00Z'))
   expect((await mac.board.poll(null, { after: heard.cursor })).events).toEqual([])
+})
+
+test("a Board read with a device's link silent answers that device's threads from this device's copy, and names the device unreached as of the copy's last event", async () => {
+  const { mac, devbox, reached, clock, asked } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'held on the devbox')
+  await mac.board.post(lead, 'dev', 'held on the mac')
+  await mac.board.threads(null, { channel: 'dev' })
+  reached.devbox = 'silent'
+
+  await clock.advance(60_000)
+  await devbox.board.post(worker, 'dev', 'posted while the link is silent')
+  await asked
+  await clock.advance(deviceWaitMs)
+  const listed = await mac.board.threads(null, { channel: 'dev' })
+
+  expect({ threads: listed.threads.map((each) => each.message.text).sort(), unreached: listed.unreached }).toEqual({ threads: ['held on the devbox', 'held on the mac'], unreached: [{ device: 'devbox', asOf: there.createdAt }] })
 })
 
 test('a device that does not answer leaves its threads out of lists, named as unreached, and refuses a write to them by name', async () => {
