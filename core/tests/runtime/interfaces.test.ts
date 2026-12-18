@@ -1672,6 +1672,38 @@ test("a sessions list of another device answers from this computer's copy of tha
   await devices.close()
 })
 
+test("a session Change from another device whose cursor skips one, because the link lost the Change before it, lists that device's sessions again", async () => {
+  let lists = 0
+  const relisted = Promise.withResolvers<void>()
+  const worker = { ...sessionNamed('worker', true), device: devboxDevice }
+  const devices = linkedDevices({
+    ...noSessions,
+    sessions: () => {
+      lists += 1
+      if (lists === 2) relisted.resolve()
+      return [worker]
+    },
+    session: (id) => (id === 'worker' ? worker : undefined),
+  })
+  const held = heldBy(devices.devbox.fetch, 'worker')
+  await held.hold()
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await devboxSessionsOf(app.client)
+  devices.silence(devboxDevice.id)
+  const lost = devices.carried(devboxDevice.id, (message) => sessionChangeOf(message, 'worker') !== undefined)
+
+  await held.plugin.request('$/status', { session: 'worker', status: 'busy' })
+  await lost
+  devices.unsilence(devboxDevice.id)
+  await held.plugin.request('$/status', { session: 'worker', status: 'idle' })
+  await relisted.promise
+
+  expect(lists).toBe(2)
+  await held.plugin.close()
+  await devices.close()
+})
+
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
   const devices = linkedDevices()
   const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })
