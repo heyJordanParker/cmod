@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.1.0] - 2026-12-18
+
 ### Fixed
 
 - `cmod board post`, `reply`, and `tasks create` send an idempotency key and try once more with it when the call passes its deadline, so they exit 0 with the post's id whenever the post landed, and no retry posts it twice.
