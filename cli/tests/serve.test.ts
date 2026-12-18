@@ -1262,3 +1262,21 @@ test.concurrent('a session started with --agent-type jarvis resumes as jarvis, t
   expect(resumed).toContain('--agent\njarvis\n')
   expect(resumed).not.toContain('cto')
 })
+
+test.failing('a launch whose terminal exits before Claude Code records a process frees its session at once, and the next message starts one process again', async () => {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { 'bin/claude': terminalClaude })
+  const { act, mailChanges, stop } = await servedHome({}, home)
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  await writeFiles(home, { 'hc-finished-t9': '' })
+  await act('send', 'ended', { type: 'prompt', text: 'Try once more' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+
+  expect(runsOf(home)).toBe(2)
+})
