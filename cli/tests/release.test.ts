@@ -481,7 +481,7 @@ test('a session cmod opened is released by its idle policy once its own turns st
   expect(existsSync(ownedFile(home))).toBe(false)
 })
 
-test.failing('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
+test('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
   const { watch, stopped, forgotten, advance } = watching({}, opened)
   const branched = SessionId.parse('branched')
 
@@ -493,7 +493,7 @@ test.failing('releaseIdle releases a process cmod launched once /branch or /clea
   expect(forgotten).toEqual([])
 })
 
-test.failing('a process cmod sessions open launched stays owned after /clear gives it another session id', async () => {
+test('a process cmod sessions open launched stays owned after /clear gives it another session id', async () => {
   const home = await temporaryHome()
   const copy = spawned(['sleep', '60'])
   await writeFiles(home, {

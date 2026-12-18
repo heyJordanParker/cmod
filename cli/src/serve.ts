@@ -212,7 +212,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const found = mail.launchOf(session)
     return found !== undefined && isLive(found, running) ? found : undefined
   }
-  const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid && each.session === entry.session)
+  const launchOf = (entry: Running) => launches.find((each) => each.pid === entry.pid)
   const ownedBy = (entry: Running | undefined): boolean => entry !== undefined && launchOf(entry) !== undefined
 
   const launch = async (session: SessionId, place: { readonly harness: string; readonly cwd: string }, start: () => Promise<string | undefined>, started?: SessionData): Promise<boolean> => {
@@ -1105,7 +1105,7 @@ export function watchUnreached(graceMs: number): (now: number, running: readonly
 export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   const launches = watch.launches()
   const entries = watch.entries()
-  const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid && launch.session === entry.session)
+  const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid)
   const chosen = watch.chosen().filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
   if (launches.length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
