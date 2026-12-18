@@ -1244,7 +1244,7 @@ test.concurrent("a task's owner gets no ended notice while a message wakes the t
   expect(owners.filter((each) => each.text.includes('[ended]'))).toEqual([])
 })
 
-test.failing('a session started with --agent-type jarvis resumes as jarvis, though its transcript holds agent-setting rows of cto', async () => {
+test.concurrent('a session started with --agent-type jarvis resumes as jarvis, though its transcript holds agent-setting rows of cto', async () => {
   const { home, folder, client, act, mailChanges, stop } = await servedHome()
   const started = await client.request<{ readonly id: string }>('cmod/Sessions.start', [{ title: 'Jarvis', cwd: project(home), agentType: 'jarvis' }])
   await writeFiles(home, { [`${folder}/${started.id}.jsonl`]: `${transcript(started.id, project(home))}${JSON.stringify({ type: 'agent-setting', agentSetting: 'cto', sessionId: started.id })}\n` })
