@@ -11,7 +11,7 @@ export type Arrival = { readonly actor: string; readonly entry: ThreadEntry; rea
 
 const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 
-type ReaderEntry =
+export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
@@ -24,6 +24,7 @@ type Item = { thread: string; reasons: Reason[]; unread: string[]; task: 'assign
 
 type Reader = {
   readonly actor: string
+  readonly lines: ReaderEntry[]
   readonly channels: Map<string, string>
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
@@ -38,9 +39,10 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
-  const blank = (actor: string): Reader => ({ actor, channels: new Map(), threads: new Map(), items: new Map(), order: 0 })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), threads: new Map(), items: new Map(), order: 0 })
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
+    reader.lines.push(entry)
     reader.order += 1
     const item = 'thread' in entry && entry.type !== 'thread.followed' ? reader.items.get(entry.thread) : undefined
     switch (entry.type) {
@@ -203,6 +205,21 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
         const reader = readerOf(file.slice(0, -'.jsonl'.length))
         for (const entry of (await readLines(join(folder, file))) as ReaderEntry[]) fold(reader, entry)
       }
+    },
+
+    stored(after: Readonly<Record<string, number>>): { readonly lines: Readonly<Record<string, readonly ReaderEntry[]>>; readonly counts: Readonly<Record<string, number>> } {
+      const lines: Record<string, readonly ReaderEntry[]> = {}
+      for (const [actor, reader] of readers) {
+        const from = after[actor] ?? 0
+        if (from > reader.lines.length) return refuse('cursor_gone', 410, `this board holds ${reader.lines.length} inbox lines of ${actor}, fewer than the cursor's ${from}: read it again from its start`)
+        if (reader.lines.length > from) lines[actor] = reader.lines.slice(from)
+      }
+      return { lines, counts: Object.fromEntries([...readers].map(([actor, reader]) => [actor, reader.lines.length])) }
+    },
+
+    take(actor: string, entries: readonly ReaderEntry[]): void {
+      const reader = readerOf(actor)
+      for (const entry of entries) fold(reader, entry)
     },
 
     async heard(log: Log, entries: readonly BoardEntry[]): Promise<readonly Arrival[]> {

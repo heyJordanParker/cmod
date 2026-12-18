@@ -1,10 +1,11 @@
 import { rm } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
-import type { BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardInboxPage, BoardTasks, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardTasks, BoardUnreached, BoardThreads, BoardWrite, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { boardInterface, type Implementation } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isConnectionGone, RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { listed } from '@cmodjs/core/src/utils/text.js'
+import { authorsIn, heldBoard, newestOf, readsOf, type BoardReads, type StoredPage } from './copies.js'
 import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 import { appendLines, readLines } from './files.js'
 import { byOf, sessionOfActor } from './identity.js'
@@ -48,7 +49,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly heard: (device?: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly heard: (device?: string) => void; readonly relinked: (device: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -76,37 +77,20 @@ const authorsOf = (titleOf: (session: string) => string | undefined) => {
 export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
 
 export async function readBoard(options: { readonly store: string; readonly device: string; readonly now?: () => number }): Promise<ReadBoard> {
-  const { store, device } = options
-  const now = options.now ?? Date.now
-  const after = () => undefined
-  const authorOf = authorsOf(() => undefined)
-  const engine = createLocalBoard({ store, device, now, after, authorOf, onWrite: async () => undefined })
-  const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, write: async () => undefined })
-  const scheduler = createScheduler({
-    store,
-    board: engine,
-    now,
-    after,
-    authorOf,
-    holds: async () => false,
-    forbids: async () => null,
-    run: runInShell,
-    onFail: (_schedule, error) => {
-      throw error
-    },
-  })
-  await engine.open()
-  await inbox.open()
-  await scheduler.open()
+  const board = heldBoard({ store: options.store, device: options.device, now: options.now ?? Date.now, authorOf: authorsOf(() => undefined) })
+  await board.engine.open()
+  await board.inbox.open()
+  await board.scheduler.open()
+  const reads = readsOf(board)
   return {
-    thread: async (as, id, range) => engine.thread(as, id, range),
-    threads: async (as, query) => engine.threads(as, query),
-    tasksList: async (as, query) => engine.tasksList(as, query),
+    thread: async (as, id, range) => reads.thread(as, id, range),
+    threads: async (as, query) => reads.threads(as, query),
+    tasksList: async (as, query) => board.engine.tasksList(as, query),
     inboxItems: async (as, query) => {
-      const page = await inbox.items(byOf(as).actor, query)
+      const page = await reads.inboxItems(as, query)
       return { items: page.items, older: page.older, unread: page['unread'] ?? 0 }
     },
-    schedules: async (_as, query) => scheduler.schedules(query),
+    schedules: async (as, query) => reads.schedules(as, query),
   }
 }
 
@@ -153,12 +137,15 @@ export function openBoard(options: BoardOptions): ServedBoard {
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
   }
+  let changes = 0
   const wakeWaiters = () => {
+    changes += 1
     for (const waiter of waiters) waiter()
   }
   let engine: LocalBoard
   let inbox: Inbox
   let scheduler: Scheduler
+  let own: BoardReads
   let hasScheduler = false
   const closing = new AbortController()
   const claimsFile = join(store, 'board', 'claims.jsonl')
@@ -193,6 +180,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     hasScheduler = true
+    own = readsOf({ engine, inbox, scheduler })
     for (const left of olderBoardFiles) await rm(join(store, 'board', left), { force: true })
     await engine.open()
     await inbox.open()
@@ -206,8 +194,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const waited = async <Answer>(ms: number, read: () => Promise<Answer>, isEmpty: (answer: Answer) => boolean): Promise<Answer> => {
     const until = now() + ms
     for (;;) {
+      const seen = changes
       const answer = await read()
       if (!isEmpty(answer) || now() >= until) return answer
+      if (changes !== seen) continue
       await new Promise<void>((resolve) => {
         const done = () => {
           waiters.delete(done)
@@ -239,23 +229,20 @@ export function openBoard(options: BoardOptions): ServedBoard {
     label: (as, id, change) => engine.label(as as string | null, id as string, change as { readonly set?: unknown; readonly unset?: unknown; readonly if?: unknown }),
     react: (as, id, emoji, given) => engine.react(as as string | null, id as string, emoji as string, given as { readonly remove?: boolean }),
     schedule: (as, target, input) => scheduler.schedule(as as string | null, target as string | { readonly re: string }, input as Readonly<Record<string, unknown>>, typeof (input as Record<string, unknown>)['folder'] === 'string' ? ((input as Record<string, unknown>)['folder'] as string) : null),
-    schedules: (...[, query]) => scheduler.schedules(query as Readonly<Record<string, unknown>> | undefined),
+    schedules: (as, query) => own.schedules(as as string | null, query as Readonly<Record<string, unknown>> | undefined),
     cancelSchedule: (as, id) => scheduler.cancelSchedule(as as string | null, id as string),
     pauseSchedule: (as, id) => scheduler.pauseSchedule(as as string | null, id as string),
     resumeSchedule: (as, id) => scheduler.resumeSchedule(as as string | null, id as string),
-    thread: (as, id, range) => engine.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }),
-    threads: (as, query) => engine.threads(as as string | null, query as Readonly<Record<string, unknown>>),
-    channels: (as, query) => engine.channels(as as string | null, query as Readonly<Record<string, unknown>>),
+    thread: (as, id, range) => own.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }),
+    threads: (as, query) => own.threads(as as string | null, query as Readonly<Record<string, unknown>>),
+    channels: (as, query) => own.channels(as as string | null, query as Readonly<Record<string, unknown>>),
     createChannel: (as, path, options) => engine.createChannel(as as string | null, path as string, options),
     renameChannel: (as, path, to) => engine.renameChannel(as as string | null, path as string, to as string),
     archiveChannel: (as, path) => engine.archiveChannel(as as string | null, path as string),
     unarchiveChannel: (as, path) => engine.unarchiveChannel(as as string | null, path as string),
     deleteChannel: (as, path) => engine.deleteChannel(as as string | null, path as string),
     tasksCreate: async (as, target, input) => (await heldHere(typeof target === 'string' ? wakeOf(input) : undefined), engine.tasksCreate(as as string | null, target as string | { readonly re: string }, input)),
-    tasksList: (as, query) => {
-      const page = engine.tasksList(as as string | null, query as Readonly<Record<string, unknown>>)
-      return { ...page, active: page.tasks.map((task) => engine.activeOf(task.id)) }
-    },
+    tasksList: (as, query) => own.tasksList(as as string | null, query as Readonly<Record<string, unknown>>),
     tasksClaim: (as, target, given) => engine.tasksClaim(as as string | null, target, given as { readonly lease?: number; readonly token?: string }),
     tasksRenew: (as, id, proof, lease) => engine.tasksRenew(as as string | null, id as string, proof as Proof, lease as number | undefined),
     tasksComplete: (as, id, proof, result) => engine.tasksComplete(as as string | null, id as string, proof as Proof, result as string | undefined),
@@ -266,18 +253,26 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksAssign: (as, id, to) => engine.tasksAssign(as as string | null, id as string, to as string | null),
     poll: (as, query) => {
       const given = query as Readonly<Record<string, unknown>> | undefined
-      return engine.poll(as as string | null, given?.['after'] === undefined && given?.['last'] === undefined ? { ...given, after: cursorText(engine.cursor()) } : given)
+      return given?.['entries'] === true ? storedAfter(given['after']) : own.poll(as as string | null, given)
     },
-    inboxItems: async (as, query) => {
-      const reader = actor(as as string | null)
-      const page = await inbox.items(reader, query as Readonly<Record<string, unknown>>)
-      return { ...page, orders: page.items.map((item) => inbox.orderOf(reader, item.id)) }
-    },
+    inboxItems: (as, query) => own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>>),
     inboxMark: (as, id, given) => inbox.mark(actor(as as string | null), id as string, given as { readonly unread?: boolean }),
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
   } satisfies Methods
   const ownMethod = (method: string) => (local as Methods)[method]
+
+  const inboxKey = 'inbox/'
+  const schedulesKey = 'schedules/'
+  const storedAfter = (after: unknown): StoredPage => {
+    const start = parseCursor(typeof after === 'string' ? after : undefined)
+    const under = (prefix: string) => Object.fromEntries(Object.entries(start).flatMap(([key, count]) => (key.startsWith(prefix) ? [[key.slice(prefix.length), count]] : [])))
+    const prefixed = (prefix: string, counts: Readonly<Record<string, number>>) => Object.fromEntries(Object.entries(counts).map(([key, count]) => [`${prefix}${key}`, count]))
+    const board = engine.stored(start)
+    const readers = inbox.stored(under(inboxKey))
+    const schedules = scheduler.stored(under(schedulesKey))
+    return { entries: board.entries, readers: readers.lines, schedules: schedules.lines, authors: authorsIn(board.entries, authorOf), cursor: cursorText({ ...board.cursor, ...prefixed(inboxKey, readers.counts), ...prefixed(schedulesKey, schedules.counts) }) }
+  }
 
   const isNotHeld = (error: unknown) => error instanceof RpcError && error.code === rpcCodes.notHeld
   const isUnreached = (error: unknown) => isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided)
@@ -325,31 +320,117 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return here()
   }
 
-  const restingUntil = new Map<string, number>()
-  const gathered = async <Page>(method: string, args: readonly unknown[], here: () => Page | Promise<Page>, withMods = false): Promise<{ readonly pages: readonly Page[]; readonly unreached: readonly string[] }> => {
-    const peers = (await peersNow()).filter((peer) => withMods || peer.isDevice)
-    const answers = await Promise.all(
-      peers.map(async (peer) => {
-        if ((restingUntil.get(peer.key) ?? 0) > now()) return { unreached: peer.name }
-        const waited = new AbortController()
-        after(deviceWaitMs, () => waited.abort())
-        try {
-          const page = (await callOn(peer, method, args, waited.signal)) as Page
-          restingUntil.delete(peer.key)
-          return { page }
-        } catch (error) {
-          if (waited.signal.aborted || peer.isDevice) {
-            restingUntil.set(peer.key, now() + deviceRestMs)
-            return { unreached: peer.name }
-          }
-          if (!isUnanswered(error)) report(new Error(`${peer.name} answered no ${boardInterface}.${method}`, { cause: error }))
-          return { skipped: peer.name }
-        }
-      }),
-    )
-    return { pages: [await here(), ...answers.flatMap((answer) => ('page' in answer ? [answer.page] : []))], unreached: answers.flatMap((answer) => ('unreached' in answer ? [answer.unreached] : [])) }
+  type Copy = { readonly key: string; name: string; board: ReturnType<typeof heldBoard> | undefined; reads: BoardReads | undefined; cursor: string | undefined; asOf: string | null; isCurrent: boolean; restUntil: number; work: Promise<void>; filling: Promise<void> | undefined }
+  const copies = new Map<string, Copy>()
+  const copyFor = (peer: BoardPeer): Copy => {
+    const known = copies.get(peer.key)
+    if (known !== undefined) return ((known.name = peer.name), known)
+    const made: Copy = { key: peer.key, name: peer.name, board: undefined, reads: undefined, cursor: undefined, asOf: null, isCurrent: false, restUntil: 0, work: Promise.resolve(), filling: undefined }
+    copies.set(peer.key, made)
+    return made
   }
-  const withUnreached = <Page extends object>(page: Page, unreached: readonly string[]) => (unreached.length === 0 ? page : { ...page, unreached: [...unreached] })
+  const isCursorGone = (error: unknown) => error instanceof RpcError && (error.data as { readonly code?: string } | undefined)?.code === 'cursor_gone'
+  const storedOf = async (copy: Copy, cursor: string | undefined): Promise<StoredPage> => {
+    const peer = (await peersNow()).find((each) => each.isDevice && each.key === copy.key)
+    if (peer === undefined) throw new RpcError(rpcCodes.notProvided, `cmod serve reaches no device ${copy.name}.`)
+    const waited = new AbortController()
+    after(deviceWaitMs, () => waited.abort())
+    return (await callOn(peer, 'poll', [null, { entries: true, ...(cursor === undefined ? {} : { after: cursor }) }], waited.signal)) as StoredPage
+  }
+  const missed = (copy: Copy, error: unknown) => {
+    copy.isCurrent = false
+    copy.restUntil = now() + deviceRestMs
+    const bytes = error instanceof RpcError ? (error.data as { readonly bytes?: unknown } | undefined)?.bytes : undefined
+    if (typeof bytes === 'number') report(new Error(`${copy.name}'s Board is ${(bytes / 1_048_576).toFixed(1)} MB, over the relay's limit a message`))
+  }
+  const filled = async (copy: Copy) => {
+    try {
+      const page = await storedOf(copy, undefined)
+      const board = heldBoard({ store, device: copy.key, now, authorOf })
+      board.take(page)
+      copy.board = board
+      copy.reads = readsOf(board)
+      copy.cursor = page.cursor
+      copy.asOf = newestOf(page) ?? null
+      copy.isCurrent = true
+      wakeWaiters()
+    } catch (error) {
+      missed(copy, error)
+    }
+  }
+  const fill = (copy: Copy): Promise<void> => {
+    const filling = copy.work.then(() => filled(copy))
+    copy.work = filling
+    copy.filling = filling
+    void filling.then(() => copy.filling === filling && (copy.filling = undefined))
+    return filling
+  }
+  const caughtUp = (copy: Copy) => {
+    copy.work = copy.work.then(async () => {
+      const { board, cursor } = copy
+      if (board === undefined || cursor === undefined) return filled(copy)
+      try {
+        const page = await storedOf(copy, cursor)
+        const events = board.take(page)
+        copy.cursor = page.cursor
+        copy.asOf = newestOf(page) ?? copy.asOf
+        copy.isCurrent = true
+        for (const event of events) options.told?.(event)
+        wakeWaiters()
+      } catch (error) {
+        if (isCursorGone(error)) return filled(copy)
+        missed(copy, error)
+      }
+    })
+  }
+  const copiesRead = async () => {
+    const devices = (await peersNow()).filter((peer) => peer.isDevice)
+    for (const copy of devices.map(copyFor)) if (copy.board === undefined && copy.filling === undefined && now() >= copy.restUntil) void fill(copy)
+    await Promise.all([...copies.values()].flatMap((copy) => (copy.board === undefined && copy.filling !== undefined ? [copy.filling] : [])))
+    const linked = new Set(devices.map((peer) => peer.key))
+    return {
+      held: [...copies.values()].flatMap((copy) => (copy.reads === undefined ? [] : [{ key: copy.key, reads: copy.reads }])),
+      unreached: [...copies.values()].filter((copy) => !copy.isCurrent || !linked.has(copy.key)).map((copy): BoardUnreached => ({ device: copy.name, asOf: copy.asOf })),
+    }
+  }
+  const copiedThread = (id: string) => {
+    const holder = holderOf(id)
+    if (holder.kind === 'provider' || (holder.kind === 'device' && holder.device === engine.deviceKey) || engine.logOf(holder) !== undefined) return undefined
+    return [...copies.values()].find((copy) => copy.board?.engine.logOf(holder)?.messages.has(id) === true)?.reads
+  }
+
+  const restingUntil = new Map<string, number>()
+  const modsGathered = async <Page>(method: string, args: readonly unknown[]): Promise<{ readonly pages: readonly Page[]; readonly unreached: readonly BoardUnreached[] }> => {
+    const answers = await Promise.all(
+      (await peersNow())
+        .filter((peer) => !peer.isDevice)
+        .map(async (peer) => {
+          if ((restingUntil.get(peer.key) ?? 0) > now()) return { unreached: peer.name }
+          const waited = new AbortController()
+          after(deviceWaitMs, () => waited.abort())
+          try {
+            const page = (await callOn(peer, method, args, waited.signal)) as Page
+            restingUntil.delete(peer.key)
+            return { page }
+          } catch (error) {
+            if (waited.signal.aborted) {
+              restingUntil.set(peer.key, now() + deviceRestMs)
+              return { unreached: peer.name }
+            }
+            if (!isUnanswered(error)) report(new Error(`${peer.name} answered no ${boardInterface}.${method}`, { cause: error }))
+            return { skipped: peer.name }
+          }
+        }),
+    )
+    return { pages: answers.flatMap((answer) => ('page' in answer ? [answer.page] : [])), unreached: answers.flatMap((answer) => ('unreached' in answer ? [{ device: answer.unreached, asOf: null }] : [])) }
+  }
+  const gathered = async <Page>(method: Exclude<keyof BoardReads, 'thread' | 'inboxItems'>, args: readonly [unknown, unknown], here: () => Page | Promise<Page>, withMods = false): Promise<{ readonly pages: readonly Page[]; readonly unreached: readonly BoardUnreached[] }> => {
+    const [copied, mods] = await Promise.all([copiesRead(), withMods ? modsGathered<Page>(method, args) : { pages: [], unreached: [] }])
+    const [as, query] = args as readonly [string | null, Readonly<Record<string, unknown>> | undefined]
+    const fromCopies = copied.held.map(({ reads }) => (reads[method] as (as: string | null, query: Readonly<Record<string, unknown>> | undefined) => Page)(as, query))
+    return { pages: [await here(), ...fromCopies, ...mods.pages], unreached: [...copied.unreached, ...mods.unreached] }
+  }
+  const withUnreached = <Page extends object>(page: Page, unreached: readonly BoardUnreached[]) => (unreached.length === 0 ? page : { ...page, unreached: [...unreached] })
   const mergedCursor = (cursors: readonly string[]) => {
     const merged: Record<string, number> = {}
     for (const each of cursors) for (const [key, seq] of Object.entries(parseCursor(each))) merged[key] = Math.max(merged[key] ?? 0, seq)
@@ -424,22 +505,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const given = (query ?? {}) as Readonly<Record<string, unknown>>
     const limit = typeof given['limit'] === 'number' ? given['limit'] : 50
     const before = typeof given['before'] === 'string' ? parseCursor(given['before']) : undefined
-    const asked = (key: string) => (before === undefined ? query : { ...given, before: String(before[key]) })
-    const holders = [{ key: engine.deviceKey, name: undefined, ask: () => local.inboxItems(as, asked(engine.deviceKey)) }, ...(await peersNow()).filter((peer) => peer.isDevice).map((peer) => ({ key: peer.key, name: peer.name, ask: () => callOn(peer, 'inboxItems', [as, asked(peer.key)]) }))].filter((each) => before === undefined || before[each.key] !== undefined)
-    const unreached: string[] = []
-    const pages = (
-      await Promise.all(
-        holders.map(async ({ key, name, ask }) => {
-          try {
-            return [{ key, page: (await ask()) as BoardInboxPage & { readonly orders: readonly number[] } }]
-          } catch (error) {
-            if (name === undefined || !isUnanswered(error)) throw error
-            if (isUnreached(error)) unreached.push(name)
-            return []
-          }
-        }),
-      )
-    ).flat()
+    const asked = (key: string) => (before === undefined ? given : { ...given, before: String(before[key]) })
+    const { held, unreached } = await copiesRead()
+    const holders = [{ key: engine.deviceKey, reads: own }, ...held].filter((each) => before === undefined || before[each.key] !== undefined)
+    const pages = await Promise.all(holders.map(async ({ key, reads }) => ({ key, page: await reads.inboxItems(as as string | null, asked(key)) })))
     const items = pages.flatMap(({ key, page }) => page.items.map((item, index) => ({ key, item, order: page.orders[index] ?? 0 }))).sort((left, right) => (String(left.item['at']) < String(right.item['at']) ? 1 : -1))
     const shown = items.slice(0, limit)
     const older: Record<string, number> = {}
@@ -454,7 +523,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   const pollMerged = async (as: unknown, query: unknown) => {
     const given = (query ?? {}) as Readonly<Record<string, unknown>>
-    const ask = (from: Readonly<Record<string, unknown>>) => gathered<BoardEvents>('poll', [as, from], () => local.poll(as, from))
+    const ask = (from: Readonly<Record<string, unknown>>) => gathered<BoardEvents>('poll', [as, from], () => local.poll(as, from) as BoardEvents)
     const start = given['after'] === undefined && given['last'] === undefined ? { ...given, after: mergedCursor(deviceCursors((await ask({ ...given, wait: 0 })).pages)) } : given
     const read = async () => {
       const { pages, unreached } = await ask({ ...start, wait: 0 })
@@ -467,8 +536,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   const peerCursors = new Map<string, string>()
   let hearingPeers = Promise.resolve()
-  const heardDevice = (device: string) =>
-    (hearingPeers = hearingPeers
+  const heardDevice = (device: string) => {
+    const copy = copies.get(device)
+    if (copy !== undefined) return caughtUp(copy)
+    hearingPeers = hearingPeers
       .then(async () => {
         const peer = (await peersNow()).find((each) => each.isDevice && each.key === device)
         if (peer === undefined) return
@@ -479,7 +550,8 @@ export function openBoard(options: BoardOptions): ServedBoard {
       })
       .catch((error: unknown) => {
         if (!isUnreached(error)) report(error)
-      }))
+      })
+  }
 
   const written = async (as: unknown, action: BoardWrite['action'], target: string, text: string, labels: Record<string, string> | undefined) => {
     if (typeof as !== 'string' || options.ask === undefined) return { text, labels }
@@ -544,11 +616,11 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const sent = folder === undefined ? given : { ...given, folder }
       return typeof target === 'object' && target !== null ? onHolder((target as { readonly re: string }).re, 'schedule', [as, target, sent]) : local.schedule(as, target, sent)
     },
-    schedules: async (as, query) => (await gathered<readonly unknown[]>('schedules', [as, query], () => local.schedules(as, query) as readonly unknown[])).pages.flat(),
+    schedules: async (as, query) => (await gathered<readonly unknown[]>('schedules', [as, query], () => local.schedules(as, query))).pages.flat(),
     cancelSchedule: (as, id) => onHolder(id as string, 'cancelSchedule', [as, id]),
     pauseSchedule: (as, id) => onHolder(id as string, 'pauseSchedule', [as, id]),
     resumeSchedule: (as, id) => onHolder(id as string, 'resumeSchedule', [as, id]),
-    thread: (as, id, range) => onHolder(id as string, 'thread', [as, id, range]),
+    thread: (as, id, range) => copiedThread(id as string)?.thread(as as string | null, id as string, range as { readonly after?: string; readonly limit?: number }) ?? onHolder(id as string, 'thread', [as, id, range]),
     threads: threadsMerged,
     channels: channelsMerged,
     createChannel: (as, path, options) => channelChange('createChannel', as, [path, options]),
@@ -587,7 +659,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxFollow: async (as, target) => {
       const id = typeof target === 'string' ? (isId(target) ? target : undefined) : (target as { readonly id?: string }).id
       if (id !== undefined) return onHolder(id, 'inboxFollow', [as, target])
-      await gathered('inboxFollow', [as, target], () => null)
+      await Promise.all(
+        (await peersNow()).map((peer) =>
+          callOn(peer, 'inboxFollow', [as, target]).catch((error: unknown) => {
+            if (!isUnanswered(error)) report(new Error(`${peer.name} follows nothing for ${String(as)}`, { cause: error }))
+          }),
+        ),
+      )
       return local.inboxFollow(as, target)
     },
     local: (method, args) => {
@@ -599,8 +677,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   async function claimWithin(as: unknown, target: unknown, given: unknown, until: number): Promise<unknown> {
     for (;;) {
+      const seen = changes
       const claim = await claimAnywhere(as, target, given)
       if (claim !== null || now() >= until) return claim
+      if (changes !== seen) continue
       await new Promise<void>((resolve) => {
         const done = () => {
           waiters.delete(done)
@@ -626,8 +706,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     implementation,
     opened,
     heard: (device) => {
-      if (device !== undefined) void heardDevice(device)
+      if (device !== undefined) heardDevice(device)
       wakeWaiters()
+    },
+    relinked: (device) => {
+      const copy = copies.get(device)
+      if (copy !== undefined) copy.work = copy.work.then(() => filled(copy))
     },
     openSession,
     close: async () => {

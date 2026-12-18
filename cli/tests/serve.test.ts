@@ -278,7 +278,7 @@ test.concurrent('cmod serve lists a session Claude Code records as waiting with 
     { id: 'ended', status: undefined, waitingFor: undefined },
     { id: 'older', status: 'waiting', waitingFor: { dialog: 'permission prompt' } },
   ])
-  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String) })
+  expect(change).toEqual({ id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String), prior: expect.any(String) })
   expect(busy.find(({ id }) => id === 'older')).toEqual({ id: 'older', status: 'running', waitingFor: undefined })
   expect(withoutExitLine(stderr)).toBe('')
 })
@@ -296,8 +296,8 @@ test.concurrent('cmod serve tells one title Change and no status Change when the
   const { stderr } = await stopped()
 
   expect(heardAll).toEqual([
-    { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: expect.any(String) },
-    { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String) },
+    { id: '1', payload: { session: 'older', part: 'title', sequence: expect.any(String) }, cursor: expect.any(String), prior: expect.any(String) },
+    { id: '1', payload: { session: 'older', part: 'status', sequence: expect.any(String) }, cursor: expect.any(String), prior: expect.any(String) },
   ])
   expect(withoutExitLine(stderr)).toBe('')
 })
@@ -315,7 +315,7 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listed.map((session) => session.id).toSorted()).toEqual(['ended', 'older'])
   expect(goal).toEqual({ text: 'Fix the login test' })
   expect(unknown).toBe('No session gone on this computer.')
-  expect(change).toEqual({})
+  expect(change).toEqual({ cursor: expect.any(String) })
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
@@ -695,7 +695,7 @@ test.concurrent('a cmod command that changes the set of mods tells every listene
   const told = await heard
   stop()
 
-  expect(told).toEqual({ id: 'store', payload: { part: 'plugins' }, cursor: expect.any(String) })
+  expect(told).toEqual({ id: 'store', payload: { part: 'plugins' }, cursor: expect.any(String), prior: expect.any(String) })
   expect(existsSync(join(home, '.local/share/cmod/plugins-changed'))).toBe(true)
 })
 

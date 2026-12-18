@@ -417,9 +417,10 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     },
     board: board.implementation,
     onFilesWatched: () => filesWatch.look(),
-    onProvidersChange: async (name) => {
+    onProvidersChange: async (name, from) => {
       if (name === harnessInterface) void hearHarnesses()
       if (name === sessionsInterface) void hearBoards()
+      if (name === boardInterface && from !== undefined) board.relinked(deviceKeyOf(from.id))
       if (name === boardInterface) await hearBoards()
     },
     device: async () => (await device).device ?? { id: noDevice, name: '' },

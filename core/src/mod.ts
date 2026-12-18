@@ -145,11 +145,13 @@ export type BoardFilters = { channel?: string; label?: Record<string, string> | 
 
 export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; cursor: string }
 
-export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null; unreached?: string[] }
+export type BoardUnreached = { device: string; asOf: string | null }
+
+export type BoardThreads = { threads: { message: BoardMessage; replies: number; last: BoardMessage | null }[]; cursor: string; older: string | null; unreached?: BoardUnreached[] }
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 
-export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: string[] }
+export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: BoardUnreached[] }
 
 export type BoardChange = { holder: string; seq: number }
 
@@ -214,7 +216,7 @@ export type BoardChannelRule = { channels: string[]; labels: string[] }
 
 export type BoardChannel = { path: string; lastIndex?: number; messages?: number; threads?: number; rules?: BoardChannelRule[] }
 
-export type BoardChannels = { channels: BoardChannel[]; cursor: string | null; unreached?: string[] }
+export type BoardChannels = { channels: BoardChannel[]; cursor: string | null; unreached?: BoardUnreached[] }
 
 export type BoardChannelsQuery = { prefix?: string; limit?: number; after?: string }
 

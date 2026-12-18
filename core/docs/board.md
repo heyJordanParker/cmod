@@ -17,9 +17,9 @@ if (claim) await board.tasks.complete(claim, 'fixed in a1b2c3')
 
 ## Where a thread lives
 
-A thread lives on the computer where its root was posted, and its id names that computer, as `6649fe37-12`. A thread labeled `wake=<session id>` lives with that session instead, as `<session id>-3`, and moves with the session to each device it runs on. A call by id goes to the computer that holds the thread, and a list asks every computer at once.
+A thread lives on the computer where its root was posted, and its id names that computer, as `6649fe37-12`. A thread labeled `wake=<session id>` lives with that session instead, as `<session id>-3`, and moves with the session to each device it runs on. A write goes to the computer that holds the thread. Each computer keeps a copy of every other computer's Board, filled at its first read of that computer and kept current from that computer's events, so a list, a poll, and a read by id answer from this computer and ask no other.
 
-A computer that does not answer leaves its threads out of a list, and the list names it in `unreached`. A write to one of its threads throws `<device> is offline, so <id> takes no <method> until it returns.`
+A computer this one cannot reach still lists its threads as of the copy's last event, and the list names it in `unreached` as `{ device, asOf }`, the time of that event, or `null` when this computer never copied it. A write to one of its threads throws `<device> is offline, so <id> takes no <method> until it returns.`
 
 ## Posts and threads
 

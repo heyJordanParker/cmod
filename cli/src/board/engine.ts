@@ -509,6 +509,28 @@ export function createLocalBoard(options: BoardOptions) {
 
     logOf: (holder: Holder): Log | undefined => held.get(holderKey(holder))?.log,
 
+    stored(after: Cursor): { readonly entries: Readonly<Record<string, readonly BoardEntry[]>>; readonly cursor: Cursor } {
+      const entries: Record<string, readonly BoardEntry[]> = {}
+      for (const [key, place] of held) {
+        const from = after[key] ?? 0
+        if (from > place.log.seq) return refuse('cursor_gone', 410, `this board holds ${key} only to ${place.log.seq}, before the cursor's ${from}: read it again from its start`)
+        const newer = place.log.entries.filter((entry) => entry.seq > from)
+        if (newer.length > 0) entries[key] = newer
+      }
+      return { entries, cursor: headCursor() }
+    },
+
+    take(key: string, entries: readonly BoardEntry[]): void {
+      const holder = holderOf(`${key}-0`)
+      const isNew = !held.has(key)
+      const place = heldOf(holder)
+      if (isNew && holder.kind === 'session') replayChannels(place.log)
+      for (const entry of entries) {
+        foldEntry(place.log, entry)
+        if (isChannelEntry(entry)) for (const other of held.values()) if (other !== place) foldChannel(other.log, entry)
+      }
+    },
+
     activeOf(id: string): number {
       const place = heldFor(id)
       const message = messageIn(place.log, id)

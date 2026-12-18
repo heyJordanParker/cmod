@@ -53,7 +53,7 @@ type Line =
   | { readonly type: 'schedule.resumed'; readonly payload: { readonly by: By; readonly next: string | null } }
   | { readonly type: 'schedule.canceled'; readonly payload: Canceled }
 
-type Stored = Line & { readonly schedule: number; readonly at: string }
+export type Stored = Line & { readonly schedule: number; readonly at: string }
 
 export type ScheduleView = Omit<Schedule, 'holder' | 'skipped' | 'attachments'> & { readonly attachments: Attachment[]; readonly state: 'pending' | 'paused' | 'done' | 'canceled'; readonly author: Author }
 
@@ -99,6 +99,8 @@ export function createScheduler(options: SchedulerOptions) {
   const schedules = new Map<string, Schedule>()
   const crons = new Map<string, Cron>()
   const counts = new Map<string, number>()
+  const kept = new Map<string, Stored[]>()
+  const keep = (holder: Holder, lines: readonly Stored[]) => kept.set(holderKey(holder), [...(kept.get(holderKey(holder)) ?? []), ...lines])
   const firing = new Set<string>()
 
   const fileOf = (holder: Holder) => (holder.kind === 'session' ? join(store, 'sessions', holder.session, 'schedules.jsonl') : join(store, 'board', 'schedules.jsonl'))
@@ -175,6 +177,7 @@ export function createScheduler(options: SchedulerOptions) {
   }
 
   const append = async (holder: Holder, lines: readonly Stored[]) => {
+    keep(holder, lines)
     await appendLines(fileOf(holder), lines)
   }
 
@@ -261,8 +264,8 @@ export function createScheduler(options: SchedulerOptions) {
     }
   }
 
-  const load = async (holder: Holder, file: string) => {
-    const lines = (await readLines(file)) as Stored[]
+  const take = (holder: Holder, lines: readonly Stored[]) => {
+    keep(holder, lines)
     for (const line of lines) {
       const id = scheduleIdOf(holder, line.schedule)
       if (line.type === 'schedule.created') {
@@ -275,6 +278,10 @@ export function createScheduler(options: SchedulerOptions) {
       const schedule = schedules.get(id)
       if (schedule !== undefined) fold(schedule, line)
     }
+  }
+
+  const load = async (holder: Holder, file: string) => {
+    take(holder, (await readLines(file)) as Stored[])
     caught(holder, now())
   }
 
@@ -298,6 +305,18 @@ export function createScheduler(options: SchedulerOptions) {
         if (session !== undefined && name === 'schedules.jsonl') await load({ kind: 'session', session }, join(store, 'sessions', file))
       }
     },
+
+    stored(after: Readonly<Record<string, number>>): { readonly lines: Readonly<Record<string, readonly Stored[]>>; readonly counts: Readonly<Record<string, number>> } {
+      const lines: Record<string, readonly Stored[]> = {}
+      for (const [key, each] of kept) {
+        const from = after[key] ?? 0
+        if (from > each.length) return refuse('cursor_gone', 410, `this board holds ${each.length} schedule lines of ${key}, fewer than the cursor's ${from}: read it again from its start`)
+        if (each.length > from) lines[key] = each.slice(from)
+      }
+      return { lines, counts: Object.fromEntries([...kept].map(([key, each]) => [key, each.length])) }
+    },
+
+    take: (key: string, lines: readonly Stored[]) => take(holderOf(`${key}-0`), lines),
 
     closeSession(session: string): void {
       for (const schedule of schedules.values()) {

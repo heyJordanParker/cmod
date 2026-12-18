@@ -797,7 +797,7 @@ export function routeSessions({
   readonly terminals?: SessionTerminals
   readonly files?: Implementation
   readonly board?: Implementation
-  readonly onProvidersChange?: (name: string) => void | Promise<void>
+  readonly onProvidersChange?: (name: string, device?: Pick<Device, 'id' | 'name'>) => void | Promise<void>
   readonly onFilesWatched?: () => void | Promise<void>
   readonly cursors?: CursorStore
 }): SessionRouting {
@@ -2405,7 +2405,7 @@ export function routeSessions({
       for (const each of name === undefined ? new Set([...toldNames, ...listened.filter((named): named is string => typeof named === 'string')]) : [name]) {
         toldNames.add(each)
         interfaces.emit(providersInterface, 'Change', { interface: each, device: at } satisfies ProvidersChange)
-        await onProvidersChange(each)
+        await onProvidersChange(each, from)
         if (each === sessionsInterface) void followTasksOn(at.id, from !== undefined).catch(report)
         if (each === computerViewsInterface && from === undefined) void hearComputerViews().catch(report)
       }
@@ -2903,8 +2903,9 @@ export function routeProviders({
         () => undefined,
         (error: unknown) => {
           const failed = `${named(carrier.identity)} carried no message to ${name}: ${messageOf(error)}`
-          if ('method' in message && 'id' in message) link.receive({ jsonrpc: '2.0', id: message.id, error: { code: rpcCodes.closed, message: failed } })
-          else report(new Error(failed))
+          if ('method' in message && 'id' in message) return link.receive({ jsonrpc: '2.0', id: message.id, error: { code: rpcCodes.closed, message: failed } })
+          report(new Error(failed))
+          if ('id' in message) void carry(carrier, id, { jsonrpc: '2.0', id: message.id, error: { code: rpcCodes.internal, message: failed, data: { bytes: new TextEncoder().encode(JSON.stringify(message)).length } } }).catch(report)
         },
       )
     const changes: RpcMessage[] = []

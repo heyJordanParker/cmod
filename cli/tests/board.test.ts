@@ -660,7 +660,7 @@ test('a device that does not answer leaves its threads out of lists, named as un
   const refused = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
 
   expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
-  expect(listed.unreached).toEqual(['devbox'])
+  expect(listed.unreached).toEqual([{ device: 'devbox', asOf: null }])
   expect(refused).toBe(`devbox is offline, so ${there.id} takes no reply until it returns.`)
 })
 
@@ -679,7 +679,7 @@ test('a device whose call fails leaves its threads out of lists, named as unreac
   await clock.advance(deviceRestMs)
   const back = await mac.board.threads(null, { channel: 'dev' })
 
-  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: ['devbox'], asked: 1, resting: ['devbox'], restingCalls: 0, back: ['held on the devbox', 'held on the mac'] })
+  expect({ first: first.unreached, asked, resting: resting.unreached, restingCalls, back: back.threads.map((each) => each.message.text).sort() }).toEqual({ first: [{ device: 'devbox', asOf: null }], asked: 1, resting: [{ device: 'devbox', asOf: null }], restingCalls: 0, back: ['held on the devbox', 'held on the mac'] })
 })
 
 test('a device whose answer does not come within deviceWaitMs leaves its threads and tasks out of lists, named as unreached', async () => {
@@ -694,7 +694,7 @@ test('a device whose answer does not come within deviceWaitMs leaves its threads
   const listed = await listing
 
   expect(listed.threads.map((each) => each.message.text)).toEqual(['held on the mac'])
-  expect(listed.unreached).toEqual(['devbox'])
+  expect(listed.unreached).toEqual([{ device: 'devbox', asOf: null }])
 })
 
 test('a mod Board that never answers leaves channels and threads answering with this computer\'s rows within deviceWaitMs', async () => {

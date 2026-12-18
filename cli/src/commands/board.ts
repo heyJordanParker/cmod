@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
@@ -352,6 +352,11 @@ async function channels(board: Served, as: string | null, values: Values, rest: 
   }
 }
 
+function unreachedLines(page: unknown): string[] {
+  const unreached = typeof page === 'object' && page !== null ? (page as { readonly unreached?: unknown }).unreached : undefined
+  return Array.isArray(unreached) ? (unreached as readonly BoardUnreached[]).map(({ device, asOf }) => (asOf === null ? `${device} unreached` : `${device} unreached, as of ${asOf}`)) : []
+}
+
 async function named(name: string): Promise<{ readonly board: Served; readonly close: () => Promise<void> }> {
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) throw new Error(`--board takes a name of lowercase letters, digits, - and _, got: ${name}`)
   const served = openBoard({
@@ -398,7 +403,7 @@ export async function run(argv: string[]): Promise<number> {
   return withScript('board', process.cwd(), (script) => reading(script.serve(boardInterface) as Served))
 
   async function reading(board: Served): Promise<number> {
-    const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${text}\n`)
+    const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${[text, ...unreachedLines(json)].join('\n')}\n`)
     const given = inputOf(values['cli-input-json'])
     const [first, second] = rest
     switch (command) {

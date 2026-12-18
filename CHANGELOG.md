@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A Board list's `unreached` names each computer as `{ device, asOf }`, where it named the device alone, and the list still holds that computer's threads as of `asOf`, the time of the last event this computer copied from it. `cmod board` prints `<device> unreached, as of <time>`.
+- Board reads and `cmod sessions list` answer from this computer's copy of every other computer's Board and sessions, kept current from their events, so a read asks no other computer, answers at once while a link is silent, and spends none of the relay's messages. Opening an ended session reads the copy too, so it starts here while another computer cannot be reached.
+
 ## [22.0.0] - 2026-12-18
 
 ### Removed
