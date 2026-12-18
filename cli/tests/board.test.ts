@@ -320,7 +320,7 @@ test("a post by an agent's branch wakes no session of that agent, as a post by t
   ])
 })
 
-test.failing("a post by an agent's branch that mentions or follows no wake label wakes no session of that agent either", async () => {
+test("a post by an agent's branch that mentions or follows no wake label wakes no session of that agent either", async () => {
   const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
   const { board, wakes } = await boardOn({ sessions: { runs: async () => true, agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
   const root = await board.post(worker, 'work', 'review the fix')
