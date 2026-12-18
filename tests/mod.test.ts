@@ -1543,6 +1543,7 @@ test("a cmod plugin that starts in a running session, as when Claude Code restar
   const { tested } = testRemovals(['cmod'], { 'cmod@fixtures': true, 'other@market': true })
   await tested.fakes.fs.write?.(installedPlugins, installedJson({ 'other@market': '1.0.0' }))
   await tested.fakes.fs.write?.('/test/home/.claude/plugins/cache/other@market/.claude-plugin/plugin.json', JSON.stringify({ name: 'other', version: '1.0.0', dependencies: ['cmod'] }))
+  await tested.fakes.fs.write?.('/test/home/.claude/plugins/cache/other@market/hooks/hooks.json', JSON.stringify({ modules: ['./register.js'] }))
   const answer = tested.fakes.cmod.call
   const stylers: unknown[] = []
   tested.fakes.cmod.call = async (input) => {
