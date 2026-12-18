@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { aliasOfRoot } from '../src/board/aliases.js'
+import { claimFile } from '../src/commands/board.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
 import { RpcUnreached } from '@cmodjs/core/src/runtime/rpc.js'
 import { deviceRestMs, deviceWaitMs, openBoard, readBoard, type BoardPeer, type BoardSessions } from '../src/board/route.js'
@@ -244,6 +245,14 @@ test("a thread in a session's log on a device that is off past its lease is take
   await mac.board.reply(lead, `${lead}-1`, 'taking it')
 
   expect(await repliesOf(mac.board, `${lead}-1`)).toEqual(['on it', 'taking it'])
+})
+
+test("a task's saved claim is found by its old id and by its th_ id, whichever id claimed it", () => {
+  const old = '6649fe37-9db'
+  const alias = aliasOfRoot(old)
+
+  expect([claimFile(old, null), claimFile(alias, null)]).toEqual([claimFile(alias, null), claimFile(alias, null)])
+  expect(claimFile(old, 'person+a')).toBe(claimFile(alias, 'person+a'))
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {

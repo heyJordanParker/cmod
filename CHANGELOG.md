@@ -12,6 +12,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod board tasks complete`, `fail`, `renew`, and `release` find the claim that `tasks claim` saved whichever id of the task you type, the id the task had before th_ ids or its th_ id. Before, a claim made or finished by the old id answered `this claim is over: claim it again`.
+
 - A session whose prompt box holds typed text no longer reloads its plugins by itself when a turn ends. The `Plugins changed` offer stays with its Reload button, and the session reloads when the person presses it, so a half-typed prompt and the screen stay as they are.
 
 - A file written in the first moments after cmod set a watch on its folder, which the watch does not hear, is reported about a second later instead of at the next 30 s sweep, as when a Claude Code session's record is written right after cmod looks at the sessions folder.

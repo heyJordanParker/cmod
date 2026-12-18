@@ -15,6 +15,8 @@ export const aliasOfRoot = (root: string): string => {
   return alias
 }
 
+export const canonicalId = (id: string): string => (oldId.test(id) ? aliasOfRoot(id) : id)
+
 const suffixOf = (id: string): string => id.slice(id.lastIndexOf('-') + 1)
 
 const mapped = (value: unknown, change: (text: string) => string): unknown => {
