@@ -2561,7 +2561,7 @@ const installedJson = (versions: Readonly<Record<string, string>>) => JSON.strin
 
 const hooksJson = JSON.stringify({ modules: ['./register.ts'] })
 
-async function mailWhileModsStart(settle: (held: { readonly tested: ReturnType<typeof testMod>; readonly advance: (ms: number) => Promise<void> }) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall')))) {
+async function mailWhileModsStart(settle: (held: { readonly tested: ReturnType<typeof testMod>; readonly advance: (ms: number) => Promise<void> }) => Promise<unknown>, probed: (advance: (ms: number) => Promise<void>) => Promise<unknown> = async () => Promise.reject(new Error(stillInstalling('totalrecall'))), decidesMail = true) {
   const manifest = (dependencies: readonly object[]) => JSON.stringify({ name: 'mod', version: '1.0.0', dependencies })
   const { tested, tick, advance } = await startedWith(
     { 'totalrecall@market': '1.0.0', 'context7@market': '1.0.0' },
@@ -2570,6 +2570,7 @@ async function mailWhileModsStart(settle: (held: { readonly tested: ReturnType<t
   const callUnfaked = tested.fakes.cmod.call
   tested.fakes.cmod.call = async (call) => (call.to === 'totalrecall' && call.method === partMethods.list ? probed(advance) : callUnfaked?.(call))
   const submitted = () => tested.calls.filter((call) => call.call === 'prompt.submit').map((call) => call.args[0])
+  if (decidesMail) await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'mail' }] }, caller: 'totalrecall' } as never)
   const accepted = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'send', input: { type: 'prompt', text: 'Rerun the deploy' } }, caller: 'demo' } as never)
   await tick()
   const whileStarting = submitted()
@@ -2608,6 +2609,12 @@ test("the cmod plugin gives its session mail 90 seconds after it came when a loa
   const timedOut = async ({ advance }: { readonly advance: (ms: number) => Promise<void> }) => advance(90_000)
 
   expect(await mailWhileModsStart(timedOut, neverLoaded)).toEqual({ accepted: { value: null }, whileStarting: [], after: [{ text: 'Rerun the deploy' }] })
+})
+
+test.failing("the cmod plugin gives its session mail at once while a mod that never listened before mail or prompts is still starting, as a broker holds a queue only for its own consumers", async () => {
+  const stillStarting = async () => Promise.reject(new Error(stillInstalling('totalrecall')))
+
+  expect(await mailWhileModsStart(async () => undefined, stillStarting, false)).toMatchObject({ accepted: { value: null }, whileStarting: [{ text: 'Rerun the deploy' }] })
 })
 
 test("the cmod plugin gives its session mail at once while a plugin that depends on cmod ships no hooks module, because such a plugin never starts and would hold every mail for 90 seconds", async () => {
