@@ -4,6 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A busy session that takes mail from a session of its own permission mode at its next tool call lists as working, not as waiting for its person: it lists as waiting for a message only when the two modes differ, which is when Claude Code holds the message in its dialog.
+
+## [23.5.2] - 2026-12-19
+
+### Fixed
+
+- A mod that listens again with the same id and listener no longer makes its session unlisten and listen again with cmod serve.
+- Changes of one session that queue behind a slow payload build share the next build, so cmod serve reads the session index once for them instead of once each.
+
+### Changed
+
+- cmod serve's work line times each stage of a status Change (handler, queue, build) and how late its event loop runs, and a status wait counts only from the `$/status` that caused the Change.
+
 ## [23.5.1] - 2026-12-18
 
 ### Fixed
