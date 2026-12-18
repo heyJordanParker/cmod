@@ -1704,6 +1704,37 @@ test("a session Change from another device whose cursor skips one, because the l
   await devices.close()
 })
 
+test("300 Changes of one session while a send to a copying device is in flight reach that device as one send of the newest row, after the send in flight", async () => {
+  const worker = { ...sessionNamed('worker', true), device: devboxDevice }
+  const devices = linkedDevices({ ...noSessions, sessions: () => [worker], session: (id) => (id === 'worker' ? worker : undefined) })
+  const held = heldBy(devices.devbox.fetch, 'worker')
+  await held.hold()
+  const app = devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  await devboxSessionsOf(app.client)
+  const watcher = devices.connect(devices.devbox, 'watcher')
+  let heard = 0
+  const heardAll = Promise.withResolvers<void>()
+  await watcher.listeners.listen(watcher.client, listeningOf(sessionsInterface, 'on', 'Change', ['worker'], { part: ['status'] }), () => {
+    heard += 1
+    if (heard === 301) heardAll.resolve()
+  }).ready
+  const release = devices.hold(devboxDevice.id)
+  const newest = devices.carried(devboxDevice.id, (message) => (sessionChangeOf(message, 'worker')?.['status'] as { readonly contextPercent?: number } | undefined)?.contextPercent === 300)
+
+  for (let percent = 0; percent <= 300; percent += 1) await held.plugin.request('$/status', { session: 'worker', status: 'busy', contextPercent: percent })
+  await heardAll.promise
+  release()
+  await newest
+  await devices.settled()
+  const listed = await devboxSessionsOf(app.client)
+
+  expect(devices.sent.filter(({ from, message }) => from === devboxDevice.id && sessionChangeOf(message, 'worker') !== undefined).map(({ message }) => (sessionChangeOf(message, 'worker')?.['status'] as { readonly contextPercent?: number }).contextPercent)).toEqual([0, 300])
+  expect(listed.map((each) => [each.id, each.contextPercent])).toEqual([[SessionId.parse('worker'), 300]])
+  await held.plugin.close()
+  await devices.close()
+})
+
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
   const devices = linkedDevices()
   const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })
