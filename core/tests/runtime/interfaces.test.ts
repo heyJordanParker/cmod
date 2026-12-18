@@ -2811,6 +2811,22 @@ test("cmod serve reports nothing when a listener's connection closes while it as
   serve.close()
 })
 
+test.failing("a mod that listens again with the same id and the same listener sends cmod serve no unlisten and no second listen", async () => {
+  const { serve, connect, reported } = servedComputer()
+  const plugin = connect('cmod')
+  const listening = { id: 'cmod/Providers#1', interface: 'cmod/Providers', kind: 'on', event: 'Change', mod: 'cmod', program: 'cmod' }
+  await plugin.served.answer(interfaceMethods.listen, listening, 'demo')
+  serve.callWork()
+
+  await plugin.served.answer(interfaceMethods.listen, listening, 'demo')
+  const calls = serve.callWork().map(({ key }) => key)
+
+  expect(calls).toEqual([])
+  expect(reported).toEqual([])
+  await plugin.client.close()
+  serve.close()
+})
+
 function appOn(fetch: HttpFetch) {
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
   return { app, send: (session: string, message: object, context: object = {}) => app.request('cmod/Sessions.send', [session, message, context]) }
