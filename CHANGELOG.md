@@ -17,6 +17,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board post or message reaches an idle session in seconds again. The cmod plugin held each one up to 90 s waiting for a plugin that depends on cmod but ships no hooks module, such as cmod-herdr-ui, which never starts.
 - `cmod serve` no longer grows by gigabytes after `cmod serve profile`: it exits once it writes the profile, and its service starts a fresh one.
 
 ## [22.0.0] - 2026-12-18
