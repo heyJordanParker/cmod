@@ -285,7 +285,8 @@ export const cmodPlugin = defineMod({
           const loaded = copies.find((copy) => copy.projectPath === root) ?? copies.find((copy) => copy.projectPath === undefined)
           if (enabled?.[id] !== true || loaded === undefined) return []
           const manifest = JSON.parse(await fs.read(`${loaded.installPath}/.claude-plugin/plugin.json`).catch(ifMissing('{}'))) as { readonly version?: unknown; readonly dependencies?: unknown }
-          return [{ id, version: typeof manifest.version === 'string' ? manifest.version : loaded.version, isMod: isMod(manifest.dependencies) }]
+          const startsHooks = isMod(manifest.dependencies) && (await fs.exists(`${loaded.installPath}/hooks/hooks.json`))
+          return [{ id, version: typeof manifest.version === 'string' ? manifest.version : loaded.version, isMod: startsHooks }]
         }),
       )
       return { versions: Object.fromEntries(plugins.flat().map(({ id, version }) => [id, version])), mods: new Set(plugins.flat().flatMap(({ id, isMod }) => (isMod ? [nameOf(id)] : []))) }
