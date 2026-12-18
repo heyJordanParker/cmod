@@ -997,7 +997,7 @@ test.concurrent('cmod sessions update --title on an ended session appends a cust
   expect([refused.exitCode, refused.stderr]).toEqual([1, 'cmod sessions: ended is not running, so its color changes when it runs again. Resume it, then update it.\n'])
 })
 
-test.concurrent.failing("a Board post by a running session shows the session's current title, the one the list shows, and not the name its harness record kept", async () => {
+test.concurrent("a Board post by a running session shows the session's current title, the one the list shows, and not the name its harness record kept", async () => {
   const { home, folder, indexChanges, stop } = await servedHome({ name: 'Harness name' })
   const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
   const indexed = await indexChanges()

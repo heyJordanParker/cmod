@@ -351,10 +351,16 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     touched.delete(session)
   }
   const indexedSession = (session: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions() })
+  const titleRead = new Set<string>()
   const titleOf = (session: string) => {
-    const title = newestRunning(session)?.title
-    if (title !== undefined && title !== '') titles.set(session, title)
-    else if (!titles.has(session)) void indexedSession(session).then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
+    if (!titleRead.has(session)) {
+      titleRead.add(session)
+      void indexedSession(session)
+        .then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
+        .finally(() => titleRead.delete(session))
+    }
+    const named = newestRunning(session)?.title
+    if (!titles.has(session) && named !== undefined && named !== '') titles.set(session, named)
     return titles.get(session)
   }
   const board = openBoard({

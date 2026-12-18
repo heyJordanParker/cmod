@@ -4,6 +4,9 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A Board post by a running session shows the session's current title, the one the session list shows, and not the name its Claude Code record kept at launch.
 ## [23.3.1] - 2026-12-18
 
 ### Fixed
