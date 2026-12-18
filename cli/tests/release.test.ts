@@ -480,3 +480,41 @@ test('a session cmod opened is released by its idle policy once its own turns st
   expect(sent).toBeGreaterThan(1)
   expect(existsSync(ownedFile(home))).toBe(false)
 })
+
+test.failing('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {
+  const { watch, stopped, forgotten, advance } = watching({}, opened)
+  const branched = SessionId.parse('branched')
+
+  advance(120_000)
+  const released = await releaseIdle({ ...watch, entries: () => [entryOf(branched)], isAlive: (pid) => pid === 7 })
+
+  expect(released).toEqual([branched])
+  expect(stopped).toEqual([branched])
+  expect(forgotten).toEqual([])
+})
+
+test.failing('a process cmod sessions open launched stays owned after /clear gives it another session id', async () => {
+  const home = await temporaryHome()
+  const copy = spawned(['sleep', '60'])
+  await writeFiles(home, {
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${copy.pid}}]}}' ;;
+  run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'work/.keep': '',
+    [transcriptPath(home)]: endedTranscript(home),
+  })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  await cmod(home, 'sessions', 'open', 'ended')
+  await writeFiles(home, { '.claude/sessions/1.json': JSON.stringify({ pid: copy.pid, sessionId: 'cleared', cwd: join(home, 'work'), procStart: await procStartOf(copy.pid), kind: 'interactive', entrypoint: 'cli', status: 'idle', startedAt: Date.now(), statusUpdatedAt: Date.now() }) })
+  await cmod(home, 'sessions', 'wait', 'cleared', '--condition', 'ready', '--timeout', '5s')
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--running', '--json')).stdout) as { id: string; process: { isOwned: boolean } }[]
+  copy.kill()
+
+  expect(listed.map(({ id, process: running }) => [id, running.isOwned])).toEqual([['cleared', true]])
+})
