@@ -115,7 +115,7 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
 
 const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}) {
+async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}, devboxStore?: string) {
   const clock = fakeClock()
   const reached: { devbox: boolean | 'silent' | 'refused' } = { devbox: true }
   const calls = { devbox: 0 }
@@ -147,7 +147,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
     for (const each of toldWaits.filter((wait) => wait.text === event.message?.text)) each.resolve()
   }
   boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: tellMac })
-  boards.devbox = await boardOn({ clock, device: devboxDevice, sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
+  boards.devbox = await boardOn({ clock, device: devboxDevice, ...(devboxStore === undefined ? {} : { store: devboxStore }), sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
   boards.mac.served.heard('0a1b2c3d')
   boards.devbox.served.heard('6649fe37')
   return { mac: boards.mac, devbox: boards.devbox, clock, reached, calls, requests, told, toldMac, asked: asked.promise }
@@ -223,6 +223,27 @@ test("a device that is off past a thread's lease hands the thread to the device 
   expect(await repliesOf(mac.board, there.id)).toEqual(['looking', 'taking it', 'back'])
   expect(await repliesOf(devbox.board, there.id)).toEqual(['looking', 'taking it', 'back'])
   expect(await readdir(join(mac.store, 'board', 'dev'))).toEqual([`${there.id}.jsonl`])
+})
+
+test("a thread in a session's log on a device that is off past its lease is taken by the device that writes to it", async () => {
+  const made = await boardOn()
+  const root = await made.board.post(worker, 'dev', 'checkout times out')
+  await made.board.reply(lead, root.id, 'on it')
+  const text = (await readFile(join(made.store, 'board', 'dev', `${root.id}.jsonl`), 'utf8')).replaceAll(`${root.id}-`, `${lead}-`).replaceAll(root.id, `${lead}-1`)
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-session-'))
+  folders.push(store)
+  await mkdir(join(store, 'sessions', lead, 'threads'), { recursive: true })
+  await writeFile(join(store, 'sessions', lead, 'threads', `${lead}-1.jsonl`), text)
+  const { mac, devbox, clock, reached } = await linkedDevices({ mac: () => false, devbox: () => true }, store)
+  await devbox.served.openSession(lead)
+  await mac.board.threads(null, { channel: 'dev' })
+  reached.devbox = false
+
+  await expect(mac.board.reply(lead, `${lead}-1`, 'still there?')).rejects.toThrow('offline')
+  await clock.advance(61_000)
+  await mac.board.reply(lead, `${lead}-1`, 'taking it')
+
+  expect(await repliesOf(mac.board, `${lead}-1`)).toEqual(['on it', 'taking it'])
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {

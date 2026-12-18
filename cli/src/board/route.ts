@@ -409,6 +409,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
   }
   const copiedThread = (id: string) => {
+    if (engine.epochOf(id) > 0) return undefined
     if (isThreadId(id)) return engine.homeOf(id) !== undefined ? undefined : [...copies.values()].find((copy) => copy.board?.engine.logFor(id)?.messages.has(id) === true)?.reads
     const holder = holderOf(id)
     if (holder.kind === 'provider' || (holder.kind === 'device' && holder.device === engine.deviceKey) || engine.logOf(holder) !== undefined) return undefined
