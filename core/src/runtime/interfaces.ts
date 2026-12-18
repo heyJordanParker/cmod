@@ -1834,9 +1834,15 @@ export function routeSessions({
 
   const prompted = new Map<SessionId, { readonly at: number; process?: string }>()
 
-  const handing = new Map<MailId, { readonly session: SessionId; readonly at: number }>()
+  const handing = new Map<MailId, { readonly session: SessionId; readonly from: string | undefined; readonly at: number }>()
 
-  const isHeldForPerson = (session: SessionId) => [...handing.values()].some((each) => each.session === session && now() - each.at > acceptMs)
+  const modeOf = (session: string | undefined) => (session === undefined ? undefined : registrationOf(session)?.told.permissionMode)
+
+  const isHeldForPerson = (session: SessionId) =>
+    [...handing.values()].some((each) => {
+      const [sent, took] = [modeOf(each.from), modeOf(session)]
+      return each.session === session && now() - each.at > acceptMs && sent !== undefined && took !== undefined && sent !== took
+    })
 
   const handedPrompt = (session: SessionId) => {
     prompted.set(session, { at: now() })
@@ -1932,7 +1938,7 @@ export function routeSessions({
           continue
         }
         if (mail.handedAt !== undefined) {
-          if (!handing.has(mail.id)) handing.set(mail.id, { session, at: Date.parse(mail.handedAt) })
+          if (!handing.has(mail.id)) handing.set(mail.id, { session, from: mail.from, at: Date.parse(mail.handedAt) })
           continue
         }
         const registration = registrationOf(session)
@@ -1979,7 +1985,7 @@ export function routeSessions({
         refused.delete(mail.id)
         if (isHanded) {
           await computer.handed(mail.id, new Date(now()).toISOString())
-          handing.set(mail.id, { session, at: now() })
+          handing.set(mail.id, { session, from: mail.from, at: now() })
           after(acceptMs + 1, () => handing.has(mail.id) && changed({ session, part: 'status' }))
           changed({ session, part: 'mail' })
           continue

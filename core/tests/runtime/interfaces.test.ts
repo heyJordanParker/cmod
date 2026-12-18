@@ -2946,7 +2946,7 @@ test("a session that holds a handed prompt from a session of another permission 
   serve.close()
 })
 
-test.failing("a busy session handed a prompt from a session of its own permission mode takes it at its next tool call, so past acceptMs it lists as running, not as waiting for its person", async () => {
+test("a busy session handed a prompt from a session of its own permission mode takes it at its next tool call, so past acceptMs it lists as running, not as waiting for its person", async () => {
   const watched = watchedMail()
   const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
   const worker = heldBy(fetch, 'worker')
