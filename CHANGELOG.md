@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.5.1] - 2026-12-18
+
+### Fixed
+
+- A session that connects to cmod serve again after a broken poll closes the link it left, so cmod serve stops asking that dead link and the Log no longer fills with "The connection closed: no poll for 30 s".
+- `cmod terminal`, `cmod task`, `cmod ui`, `cmod board`, and every `cmod sessions` command take an 8-character prefix of a running session that has no transcript yet, such as one just started from outside any session. One lookup finds it in the sessions cmod serve lists.
+
 ## [23.5.0] - 2026-12-18
 
 ### Added
@@ -12,6 +19,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session that loses its connection to cmod serve closes the old one when it connects again, so cmod serve stops asking its listeners for 30 seconds, and a listener whose connection closes during an ask is no longer logged as a missed message.
 - A session's status Change no longer waits behind the payload builds of its earlier title, metadata, and indexed Changes, so Herdr and other clients show a turn's start and end at once.
 - A harness list that fails for a moment no longer drops the sessions it listed last, so `cmod sessions end` of a foreground session finds its process. An end that finds no process names why in the Log.
 
