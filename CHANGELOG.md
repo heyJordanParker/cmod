@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.2.1] - 2026-12-18
+
+### Fixed
+
+- A Board post no longer waits 10 s on a beforePost listener that missed its last answer: the listener is skipped for 30 s, and the Log names the session that holds it.
+- `cmod board tasks create --for` and `tasks assign` refuse a name that is no session id, which made every event of such a thread fail to wake anyone.
+
 ## [23.2.0] - 2026-12-18
 
 ### Added
