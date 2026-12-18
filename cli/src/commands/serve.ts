@@ -1,4 +1,4 @@
-import { workLine } from './worklog.js'
+import { workLine } from '../worklog.js'
 import { samplingProfilerStackTraces, startSamplingProfiler } from 'bun:jsc'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
