@@ -4728,12 +4728,18 @@ test("a title Change built before a newer status Change still carries that newer
   expect(heard).toEqual([newer])
 })
 
-test.failing("cmod serve builds one payload for the data Changes of a session that queued while an earlier payload built", async () => {
+test("cmod serve builds one payload for the data Changes of a session that queued while an earlier payload built", async () => {
   let reads = 0
+  let started: () => void = () => undefined
+  const isStarted = new Promise<void>((resolve) => (started = resolve))
   let release: (found: SessionData) => void = () => undefined
   const first = new Promise<SessionData>((resolve) => (release = resolve))
   const found = { id: 's1', title: 'a', cwd: '/', project: '/', lastAt: '2026-12-14T07:00:00.000Z' } as unknown as SessionData
-  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => ((reads += 1) === 1 ? first : Promise.resolve(found)) } })
+  const computer = servedComputer({}, {}, { computer: { ...noSessions, session: () => {
+    reads += 1
+    started()
+    return reads === 1 ? first : Promise.resolve(found)
+  } } })
   const caller = computer.connect('notes', { mod: 'notes', program: 'notes' })
   const connection = programConnection({ client: caller.client, listeners: caller.listeners, served: caller.served, after: computer.clock.after })
   let heard = 0
@@ -4746,6 +4752,7 @@ test.failing("cmod serve builds one payload for the data Changes of a session th
   await registering.ready
 
   computer.serve.changed({ session: SessionId.parse('s1'), part: 'title' })
+  await isStarted
   computer.serve.changed({ session: SessionId.parse('s1'), part: 'metadata' })
   computer.serve.changed({ session: SessionId.parse('s1'), part: 'title' })
   computer.serve.changed({ session: SessionId.parse('s1'), part: 'metadata' })

@@ -889,12 +889,23 @@ export function routeSessions({
     for (const name of names) interfaces.emit(name, 'Change', change, [change.session])
   }
   const isWanted = (change: SequencedChange) => payloadParts.includes(change.part) && names.some((name) => interfaces.listeners(name, 'Change').some((listening) => listening.kind === 'on' && isHeardAt(listening, [change.session], change) && wantsPart(listening, change.part)))
-  const payloadOf = async ({ session, part }: SequencedChange): Promise<Pick<SessionsChange, 'data' | 'status'>> => {
+  let stamped = 0
+  const builds = new Map<string, { readonly stamp: number; readonly built: Promise<Pick<SessionsChange, 'data'>> }>()
+  const dataOf = (session: SessionId, stamp: number | undefined): Promise<Pick<SessionsChange, 'data'>> => {
+    const shared = builds.get(session)
+    if (stamp !== undefined && shared !== undefined && shared.stamp >= stamp) return shared.built
+    const built = (async () => {
+      const found = await computer.session(session, registeredSession, toldAt())
+      return found === undefined ? {} : { data: await viewOf(found) }
+    })()
+    builds.set(session, { stamp: stamped, built })
+    return built
+  }
+  const payloadOf = async ({ session, part }: SequencedChange, stamp?: number): Promise<Pick<SessionsChange, 'data' | 'status'>> => {
     const startedAt = now()
     try {
       if (part === 'status') return { status: statusDataOf(withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session), await waitingParents(session))) }
-      const found = await computer.session(session, registeredSession, toldAt())
-      return found === undefined ? {} : { data: await viewOf(found) }
+      return await dataOf(session, stamp)
     } finally {
       building.calls += 1
       building.ms += now() - startedAt
@@ -912,6 +923,7 @@ export function routeSessions({
     const count = life.count + 1
     counts.set(session, { epoch: life.epoch, count })
     const change: SequencedChange = { session, part, sequence: Sequence.of(life.epoch, count) }
+    const stamp = (stamped += 1)
     const heardAt = part === 'status' ? (statusHeardAt.get(session) ?? now()) : 0
     if (part === 'status') statusHeardAt.delete(session)
     const counted = (emit: () => Promise<void> | void) => async () => {
@@ -931,7 +943,7 @@ export function routeSessions({
         counted(async () =>
           emitChange({
             ...change,
-            ...(await payloadOf(change).catch((error: unknown) => {
+            ...(await payloadOf(change, stamp).catch((error: unknown) => {
               report(error)
               return {}
             })),
@@ -2231,7 +2243,7 @@ export function routeSessions({
   const shownSets = new Map<string, Map<string, ShownSet>>()
   const toldShown = new Map<string, string>()
   const shownAt = new Map<SessionId, number>()
-  const perSession = { counts, kept, lastTurns, toldUrls, shownAt, latestStatus }
+  const perSession = { counts, kept, lastTurns, toldUrls, shownAt, latestStatus, builds }
   const forgetSession = (session: string) => {
     for (const each of Object.values(perSession)) each.delete(session as SessionId)
     dropped += 1
