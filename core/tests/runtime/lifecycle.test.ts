@@ -821,6 +821,18 @@ test("the cmod plugin's parts tell which interfaces a mod's session code starts 
   expect(served.providers('rulebook/Checks')).toEqual(['rulebook'])
 })
 
+test.failing('a session an app shows tells isShown, with no part listed, and tells it no longer once the app stops showing it', () => {
+  const fake = fakeClaude({ name: 'cmod', root })
+  const served = serveParts({ claude: fake.claude, router: createRouter(), report: () => undefined, tellRefusedPress: () => undefined, widgets: { update: () => undefined }, parts: drawnParts({ claude: fake.claude }) } as never)
+  const shown = served.ui['shown'] as (session: string, listed: readonly unknown[], isHosted: boolean, isShown: boolean) => unknown
+
+  shown('s1', [], false, true)
+  const whileShown = served.isShown()
+  shown('s1', [], false, false)
+
+  expect([whileShown, served.isShown()]).toEqual([true, false])
+})
+
 test('while an app hosts the session, an open the person asked for tells Open with isAsked, a Settings request tells Open of the Settings view, and the cmod plugin reveals its own views in the app', () => {
   const fake = fakeClaude({ name: 'cmod', root })
   const told: (readonly [string, unknown])[] = []
