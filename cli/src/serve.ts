@@ -369,7 +369,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       agentOf: (session) => routing.agentOf(SessionId.parse(session)),
       actingAs: (session) => (SessionId.is(session) ? routing.actingAs(session) : session),
       runs: async (session) => SessionId.is(session) && (runs(session) || routing.registeredSession(session) !== undefined),
-      wake: ({ session, text, from }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text, ...(from === undefined ? {} : { from: { session: SessionId.parse(from.session), title: from.title } }) }),
+      wake: ({ session, text }) => routing.call(SessionId.parse(session), 'send', { type: Prompt, text }),
       holds: async (given) => {
         const session = routing.resolvedSession(SessionId.parse(given))
         return runs(session) || routing.registeredSession(SessionId.parse(session)) !== undefined || ((await routing.ownerHolds(SessionId.parse(session))) ?? hasTranscript(SessionId.parse(session), ''))

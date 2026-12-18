@@ -263,18 +263,14 @@ test('a label filter that starts with ! or holds != reads the threads that lack 
   expect(open.labels).toEqual({ status: 'open', kind: 'bug' })
 })
 
-test("a post in a thread labeled wake=<session> wakes that session, from the posting session when another session posts and from the Board when a person does, except its own posts", async () => {
+test("a post in a thread labeled wake=<session> wakes that session, except its own posts", async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(worker, root.id, 'looking')
   await board.reply(lead, root.id, 'thanks')
   await board.reply(null, root.id, 'ship it')
 
-  expect(wakes.map((wake) => [wake.session, wake.from ?? null])).toEqual([
-    [worker, { session: lead, title: 'Lead' }],
-    [worker, { session: lead, title: 'Lead' }],
-    [worker, null],
-  ])
+  expect(wakes.map((wake) => wake.session)).toEqual([worker, worker, worker])
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })
 
@@ -307,12 +303,12 @@ test("a post in a thread whose task finished wakes no one, the session its wake 
   expect(wakes).toEqual([])
 })
 
-test.failing("a Board wake names no sender, so its delivery waits on no session of the poster", async () => {
+test("a Board wake names no sender, so its delivery waits on no session of the poster", async () => {
   const { board, wakes } = await boardOn()
   const root = await board.post(lead, 'work', { text: 'review the fix', labels: { wake: worker } })
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => wake.from ?? null)).toEqual([null, null])
+  expect(wakes.map((wake) => Object.keys(wake).sort())).toEqual([['session', 'text'], ['session', 'text']])
 })
 
 test("a post by an agent's branch wakes no session of that agent, as a post by the agent itself wakes none", async () => {
@@ -322,10 +318,7 @@ test("a post by an agent's branch wakes no session of that agent, as a post by t
   await board.reply(branch, root.id, 'looked at it in a branch')
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => [wake.session, wake.from?.session ?? null])).toEqual([
-    [worker, lead],
-    [worker, lead],
-  ])
+  expect(wakes.map((wake) => wake.session)).toEqual([worker, worker])
 })
 
 test("a post by an agent's branch that mentions or follows no wake label wakes no session of that agent either", async () => {
@@ -335,7 +328,7 @@ test("a post by an agent's branch that mentions or follows no wake label wakes n
   await board.reply(branch, root.id, `@[person+${worker}] looked at it in a branch`)
   await board.reply(lead, root.id, 'thanks')
 
-  expect(wakes.map((wake) => [wake.session, wake.from?.session ?? null])).toEqual([[worker, lead]])
+  expect(wakes.map((wake) => wake.session)).toEqual([worker])
 })
 
 test("a post by an agent's branch is authored by the agent's instance, as every write of the branch is", async () => {
