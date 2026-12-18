@@ -2916,13 +2916,15 @@ test("a prompt handed to its receiver through the sender is delivered only once 
   serve.close()
 })
 
-test("a session that holds a handed prompt for its person past acceptMs lists as waiting for a message, and as running again once it takes it", async () => {
+test("a session that holds a handed prompt from a session of another permission mode past acceptMs lists as waiting for a message, and as running again once it takes it", async () => {
   const watched = watchedMail()
   const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
   await worker.holdTelling()
   await sender.hold()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy', permissionMode: 'default' })
+  await sender.plugin.request('$/status', { session: planner.session, status: 'idle', permissionMode: 'bypassPermissions' })
   const { app, send } = appOn(fetch)
   const read = async () => (await app.request('cmod/Sessions.session', ['worker'])) as { readonly process?: { readonly status?: string }; readonly waitingFor?: { readonly dialog: string } }
 
@@ -2935,9 +2937,34 @@ test("a session that holds a handed prompt for its person past acceptMs lists as
   await taken(worker, 'Rerun the deploy')
   const released = await read()
 
-  expect([before.process?.status, before.waitingFor]).toEqual([undefined, undefined])
+  expect([before.process?.status, before.waitingFor]).toEqual(['running', undefined])
   expect([held.process?.status, held.waitingFor?.dialog]).toEqual(['waiting', 'message'])
-  expect([released.process?.status, released.waitingFor]).toEqual([undefined, undefined])
+  expect([released.process?.status, released.waitingFor]).toEqual(['running', undefined])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test.failing("a busy session handed a prompt from a session of its own permission mode takes it at its next tool call, so past acceptMs it lists as running, not as waiting for its person", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.holdTelling()
+  await sender.hold()
+  await worker.plugin.request('$/status', { session: 'worker', status: 'busy', permissionMode: 'bypassPermissions' })
+  await sender.plugin.request('$/status', { session: planner.session, status: 'idle', permissionMode: 'bypassPermissions' })
+  const { app, send } = appOn(fetch)
+  const read = async () => (await app.request('cmod/Sessions.session', ['worker'])) as { readonly process?: { readonly status?: string }; readonly waitingFor?: { readonly dialog: string } }
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await send('worker', { type: 'note', text: 'The deploy key rotated.', from: planner })
+  await watched.deliveredTimes(1)
+  clock.pass(acceptMs + 1)
+  const held = await read()
+
+  expect([held.process?.status, held.waitingFor]).toEqual(['running', undefined])
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
