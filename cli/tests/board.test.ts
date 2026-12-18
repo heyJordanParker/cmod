@@ -202,6 +202,27 @@ test('a thread made before th_ ids shows as a th_ id, and its old id and its th_
   expect((await board.threads(null, { channel: 'dev' })).threads.map((each) => each.message.id)).toEqual([alias])
 })
 
+test.failing("a device that is off past a thread's lease hands the thread to the device that writes to it, and takes it back through that device when it returns", async () => {
+  const { mac, devbox, clock, reached } = await linkedDevices()
+  const there = await devbox.board.post(worker, 'dev', 'the devbox build is red')
+  await mac.board.reply(lead, there.id, 'looking')
+  reached.devbox = false
+
+  const early = await mac.board.reply(lead, there.id, 'still there?').catch((error: unknown) => (error as Error).message)
+  await clock.advance(61_000)
+  const taken = await mac.board.reply(lead, there.id, 'taking it')
+  reached.devbox = true
+  mac.served.heard('0a1b2c3d')
+  devbox.served.heard('6649fe37')
+  await devbox.board.reply(worker, there.id, 'back')
+
+  expect(early).toContain('offline')
+  expect(taken.re).toBe(there.id)
+  expect(await repliesOf(mac.board, there.id)).toEqual(['looking', 'taking it', 'back'])
+  expect(await repliesOf(devbox.board, there.id)).toEqual(['looking', 'taking it', 'back'])
+  expect(await readdir(join(mac.store, 'board', 'dev'))).toEqual([`${there.id}.jsonl`])
+})
+
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
   const { board } = await boardOn()
   const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])
