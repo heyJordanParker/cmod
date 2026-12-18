@@ -10,3 +10,9 @@ export function runningOf(listed: readonly HarnessRunning[]): Running[] {
 export function isIn(running: Pick<Running, 'cwd'>, project: string): boolean {
   return running.cwd === project || running.cwd.startsWith(`${project}/`)
 }
+
+export function keptWhenListFailed(next: readonly Running[], previous: readonly Running[], hasFailed: boolean): readonly Running[] {
+  if (!hasFailed) return next
+  const answered = new Set(next.map((each) => each.native.harness))
+  return [...next, ...previous.filter((each) => !answered.has(each.native.harness))]
+}

@@ -7,6 +7,9 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - `cmod board tasks reopen <id> <reason>` (`board.tasks.reopen`) puts a completed, failed, or canceled Board task back to ready and unclaimed, keeps its thread and history, posts the reason in the thread, and lists it again.
+### Fixed
+
+- A harness list that fails for a moment no longer drops the sessions it listed last, so `cmod sessions end` of a foreground session finds its process. An end that finds no process names why in the Log.
 
 ## [23.4.0] - 2026-12-18
 

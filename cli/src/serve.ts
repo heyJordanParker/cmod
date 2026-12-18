@@ -27,7 +27,8 @@ import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
 import { herdrTerminals, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
-import { runningOf, type Running } from './running.js'
+import { messageOf } from '@cmodjs/core/src/utils/text.js'
+import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, stopCopy } from './program.js'
@@ -301,6 +302,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
     }
+    if (!isStopped && copies.length === 0) report(`found no process of session ${session} to stop`, new Error(`no harness listed a process of it${listFailure === undefined ? '' : `, and the last harness list that failed, at ${listFailure.at}, said: ${listFailure.message}`}`), 'warning')
     return isStopped || copies.some((each) => !each.isHosted)
   }
 
@@ -816,6 +818,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       routing.changed({ session: each.session, part: 'running' })
     }
   }
+  let listFailure: { readonly at: string; readonly message: string } | undefined
   const refreshRunning = (): Promise<void> => {
     if (refreshing !== undefined) {
       isRefreshDue = true
@@ -825,8 +828,14 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       do {
         isRefreshDue = false
         await endGoneLaunches()
-        const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => (isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided) ? [] : (report('lists the sessions a harness runs', error, 'warning'), [])))))
-        readRunning(runningOf(listed.flat()))
+        let hasFailed = false
+        const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => {
+          hasFailed = true
+          listFailure = { at: new Date().toISOString(), message: messageOf(error) }
+          if (!(isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided))) report('lists the sessions a harness runs', error, 'warning')
+          return []
+        })))
+        readRunning(keptWhenListFailed(runningOf(listed.flat()), running, hasFailed))
       } while (isDue())
     }
     refreshing = refresh().finally(() => void (refreshing = undefined))
