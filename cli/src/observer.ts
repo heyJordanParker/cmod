@@ -17,8 +17,6 @@ export const quietScanMs = 30_000
 
 export const quietAfterMs = 60_000
 
-export const watchLiveMs = 1000
-
 export type Observing = {
   readonly folders: () => readonly string[]
   readonly isRecursive: boolean
@@ -43,7 +41,6 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   let looks = 0
   let lists = 0
   let isWatchingAll = false
-  let liveAt: number | undefined
 
   const hint = () => {
     const wanted = new Map<string, { readonly folder: string; readonly recursive: boolean }>([...shallowFolders().map((folder) => [`shallow:${folder}`, { folder, recursive: false }] as const), ...folders().map((folder) => [`${isRecursive ? 'recursive' : 'shallow'}:${folder}`, { folder, recursive: isRecursive }] as const)])
@@ -61,7 +58,6 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
           watchers.delete(key)
         })
         watchers.set(key, watcher)
-        liveAt = Date.now() + watchLiveMs
       } catch (error) {
         report(error)
       }
@@ -72,10 +68,8 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   const scan = async () => {
     const known = stamps
     const hinted = [...named]
-    const isSettling = liveAt !== undefined && Date.now() >= liveAt
-    const wasFullDue = isFullDue || isSettling
+    const wasFullDue = isFullDue
     isFullDue = false
-    if (isSettling) liveAt = undefined
     named.clear()
     looks += 1
     const arrivals = known === undefined ? [] : hinted.filter((path) => !known.has(path))
@@ -104,8 +98,7 @@ export function observe({ folders, isRecursive, shallowFolders = () => [], list,
   const next = () => {
     clearTimeout(timer)
     if (isClosed) return
-    const scanMs = Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs
-    timer = setTimeout(() => void look(null), liveAt === undefined ? scanMs : Math.min(scanMs, Math.max(liveAt - Date.now(), 0)))
+    timer = setTimeout(() => void look(null), Date.now() - changedAt < quietAfterMs ? busyScanMs : quietScanMs)
   }
 
   const look = (path?: string | null): Promise<void> => {

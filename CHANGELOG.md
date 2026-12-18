@@ -10,7 +10,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- A file written in the first moments after cmod set a watch on its folder, which the watch does not hear, is reported about a second later instead of at the next 30 s sweep, as when a Claude Code session's record is written right after cmod looks at the sessions folder.
 - A busy session that takes mail from a session of its own permission mode at its next tool call lists as working, not as waiting for its person: it lists as waiting for a message only when the two modes differ, which is when Claude Code holds the message in its dialog.
 
 ## [23.5.2] - 2026-12-19
