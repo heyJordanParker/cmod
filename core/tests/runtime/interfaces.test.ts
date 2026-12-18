@@ -2697,6 +2697,7 @@ function heldBy(fetch: HttpFetch, session: string, act: (input: unknown, action:
     callers,
     plugin,
     hold: (acceptsMail = false, pid?: number) => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', ...(acceptsMail ? { acceptsMail } : {}), ...(pid === undefined ? {} : { pid }) }),
+    holdTelling: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, tellsTook: true }),
     holdAsking: () => plugin.request('$/registerSession', { session, project: '/work/app', cwd: '/work/app', acceptsMail: true, asksMail: true }),
     holdAsBefore12: () => plugin.request('$/hold', { session, project: '/work/app', cwd: '/work/app' }),
     actedTimes: (count: number) => new Promise<void>((resolve) => (acted.length >= count ? resolve() : (heard = { count, resolve }))),
@@ -2801,7 +2802,7 @@ test("a prompt from a held session to another goes through the sender's cmod plu
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
-  await worker.hold()
+  await worker.holdTelling()
   await sender.hold()
   const { app, send } = appOn(fetch)
 
@@ -2827,7 +2828,7 @@ test("a prompt handed to its receiver through the sender is delivered only once 
   const { serve, fetch, computer, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
-  await worker.hold()
+  await worker.holdTelling()
   await sender.hold()
   const { app, send } = appOn(fetch)
 
@@ -2852,7 +2853,7 @@ test("a session that holds a handed prompt for its person past acceptMs lists as
   const { serve, fetch, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
-  await worker.hold()
+  await worker.holdTelling()
   await sender.hold()
   const { app, send } = appOn(fetch)
   const read = async () => (await app.request('cmod/Sessions.session', ['worker'])) as { readonly process?: { readonly status?: string }; readonly waitingFor?: { readonly dialog: string } }
@@ -2880,7 +2881,7 @@ test("a prompt the receiver never takes bounces to its sender at mailTtlMs, with
   const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
   const worker = heldBy(fetch, 'worker')
   const sender = heldBy(fetch, planner.session, undefined, () => null)
-  await worker.hold()
+  await worker.holdTelling()
   await sender.hold(true)
   const { app, send } = appOn(fetch)
 
@@ -2894,6 +2895,26 @@ test("a prompt the receiver never takes bounces to its sender at mailTtlMs, with
   const [first] = await computer.mail(SessionId.parse('worker'), {})
   expect(first?.failure).toContain('did not take it')
   expect((sender.acted as readonly (readonly [string, { readonly text: string }])[]).map(([, input]) => input.text)).toEqual([expect.stringContaining('Mail 1 to session worker bounced: ')])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
+test("a prompt handed to a receiver that declared no took acknowledgement is delivered at hand-off, as before its cmod plugin sent one", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => null)
+  await worker.hold()
+  await sender.hold()
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await watched.deliveredTimes(1)
+  clock.pass(mailTtlMs + 1)
+
+  expect((await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, mail.failure])).toEqual([[false, undefined]])
   await app.close()
   await worker.plugin.close()
   await sender.plugin.close()
@@ -2923,7 +2944,7 @@ test("cmod serve drains a session before it stops it: the drain waits for the se
   const beforeAnswer = isDrained
   answerMessage()
   await drained
-  await watched.deliveredTimes(1)
+  await watched.deliveredTimes(2)
 
   expect({ beforeAnswer, messaged: sender.messaged, acted: reviewer.acted.map((each) => (each as readonly [string, unknown])[0]) }).toEqual({ beforeAnswer: false, messaged: [{ to: 'worker', text: 'Rerun the deploy' }], acted: ['send'] })
   expect(reported).toEqual([])

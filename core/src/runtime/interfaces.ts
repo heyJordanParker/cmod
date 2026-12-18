@@ -94,7 +94,7 @@ export type SessionTerminals = {
   show(session: string, place: TerminalPlace): Promise<void>
 }
 
-export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly isHeadless?: true; readonly pid?: number; readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string }
+export type RegisteredSession = { readonly session: SessionId; readonly project: string; readonly cwd: string; readonly acceptsMail?: true; readonly asksMail?: true; readonly tellsTook?: true; readonly isHeadless?: true; readonly pid?: number; readonly replaces?: SessionId; readonly forkedFrom?: SessionId; readonly agentType?: string }
 
 export type SessionEnded = { readonly session: SessionId; readonly reason: string }
 
@@ -1921,7 +1921,7 @@ export function routeSessions({
           else {
             const sender = senderOf(mail)
             if (!sentWithAsk.delete(mail.id)) {
-              if (sender !== undefined && (await messagedBySender(sender, mail))) isHanded = true
+              if (sender !== undefined && (await messagedBySender(sender, mail))) isHanded = route.registration.tellsTook === true
               else await accepted(route.registration, sessionActs.act, { action: 'send', input: sent, ...context, mail: mail.id })
             }
           }
@@ -2340,12 +2340,12 @@ export function routeSessions({
         return { result: null }
       }
       if (method === sessionActs.register || method === registerBefore12) {
-        const { session, project, cwd, acceptsMail, asksMail, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
+        const { session, project, cwd, acceptsMail, asksMail, tellsTook, isHeadless, pid, replaces, forkedFrom, agentType } = params as RegisteredSession
         if (replaces !== undefined && replaces !== session) computer.joinAgent(session, replaces)
         else computer.agentOf(session, forkedFrom)
         const known = registrations.get(connection)
         for (const [each, registration] of registrations) if (registration.session === session && each !== connection) registrations.delete(each)
-        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
+        registrations.set(connection, { session, project, cwd, connection, ...(acceptsMail === true ? { acceptsMail } : {}), ...(asksMail === true ? { asksMail } : {}), ...(tellsTook === true ? { tellsTook } : {}), ...(isHeadless === true ? { isHeadless } : {}), ...(known?.session === session ? { told: known.told, toldAt: known.toldAt } : { told: {}, toldAt: 0 }) })
         for (const done of registeredWaits.get(session) ?? []) done()
         changed({ session, part: 'running' })
         relisted(session)

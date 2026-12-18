@@ -665,7 +665,7 @@ export function serveConversations({
     const isHeadless = !(await claude.session.isInteractive())
     const { forkedFrom } = startedMetadata((await claude.settings.read())['env'], isHeadless)
     const forked = lineage.replaces === undefined && lineage.forkedFrom === undefined && forkedFrom !== undefined && forkedFrom !== id ? { forkedFrom } : {}
-    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, ...lineage, ...forked, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
+    await client.request(sessionActs.register, { session: id, project: project(), cwd: await claude.session.cwd(), acceptsMail: true, asksMail: true, tellsTook: true, ...lineage, ...forked, ...(isHeadless ? { isHeadless } : {}), ...(pid === undefined ? {} : { pid }) } satisfies RegisteredSession)
     readRepository(await claude.session.cwd())
   }
 
