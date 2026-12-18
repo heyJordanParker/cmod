@@ -4,9 +4,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Fixed
-
-- A message to a session waits only for the mods that decide on messages or prompts to start, so a mod that starts slowly no longer holds it for 90 seconds.
+## [23.3.0] - 2026-12-18
 
 ### Added
 
@@ -14,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A message to a session waits only for the mods that decide on messages or prompts to start, so a mod that starts slowly no longer holds it for 90 seconds.
 - A Board claim lasts its lease unless its holder renews it: cmod serve no longer renews the claims of a running session, so a lease a holder shortened or let lapse ends, and a stopped session's claim lapses.
 - A refused claim names the session that holds the task, by its title and id.
 
