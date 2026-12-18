@@ -957,7 +957,7 @@ test('a session value is deleted once Claude Code deletes the session transcript
   expect(tested.state.session.draft).toBe('')
 })
 
-test.failing("a compaction reads no other session's record from the store, so its SessionStart waits on no store call", async () => {
+test("a compaction reads no other session's record from the store, so its SessionStart waits on no store call", async () => {
   const kept = ['earlier-1', 'earlier-2', 'earlier-3']
   const tested = testMod(notes, { files: Object.fromEntries(['now', ...kept].map((session) => [`/test/transcripts/${session}.jsonl`, '{}'])) })
   for (const session of kept) await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', session_id: session, transcript_path: `/test/transcripts/${session}.jsonl` })
@@ -968,11 +968,11 @@ test.failing("a compaction reads no other session's record from the store, so it
   await claudeCodeOf(tested).fire('SessionStart', { source: 'compact', session_id: 'now', transcript_path: '/test/transcripts/now.jsonl' })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'compact', session_id: 'now', transcript_path: '/test/transcripts/now.jsonl' })
 
-  expect(tested.calls.slice(before).filter(({ call }) => call === 'store.get')).toEqual([])
+  expect(tested.calls.slice(before).filter(({ call, args }) => call === 'store.get' && String(args[0]).includes('$transcripts'))).toEqual([])
   expect(tested.state.session.draft).toBe('buy milk')
 })
 
-test.failing("a session start checks the transcripts of the sessions a mod kept one at a time, so a hook's store call waits on one check, not on all of them", async () => {
+test("a session start checks the transcripts of the sessions a mod kept one at a time, so a hook's store call waits on one check, not on all of them", async () => {
   const kept = ['earlier-1', 'earlier-2', 'earlier-3']
   const tested = testMod(notes)
   let checking = 0

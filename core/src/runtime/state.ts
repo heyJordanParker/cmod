@@ -136,6 +136,7 @@ export function createState<State extends object>({ name, initial, session, root
   }
 
   const transcriptsKey = `${name}.$transcripts.`
+  let recordedSession: string | undefined
 
   const forgetEndedSessions = async (current: string) => {
     const stored = await claude.store.keys()
@@ -144,14 +145,12 @@ export function createState<State extends object>({ name, initial, session, root
       return typeof transcript !== 'string' || !(await claude.fs.exists(transcript))
     }
     const owners = stored.filter((key) => key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}`)
-    await Promise.all(
-      owners.map(async (recorded) => {
-        if (!(await ended(recorded))) return
-        const owner = recorded.slice(transcriptsKey.length)
-        await Promise.all(stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`)).map((value) => claude.store.delete(value)))
-        await claude.store.delete(recorded)
-      }),
-    )
+    for (const recorded of owners) {
+      if (!(await ended(recorded))) continue
+      const owner = recorded.slice(transcriptsKey.length)
+      for (const value of stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`))) await claude.store.delete(value)
+      await claude.store.delete(recorded)
+    }
   }
 
   const loadGroups = async (only: readonly Lifetime[], next: { readonly root: string; readonly session: string }) => {
@@ -213,8 +212,9 @@ export function createState<State extends object>({ name, initial, session, root
     moveTo: (nextRoot) => inTurn(async () => (nextRoot === projectRoot ? undefined : loadGroups(['project'], { root: nextRoot, session: sessionId }))),
     switchSession: (nextSession, source, transcript) =>
       inTurn(async () => {
-        if (Object.keys(declared.session).length > 0) {
+        if (Object.keys(declared.session).length > 0 && nextSession !== recordedSession) {
           await claude.store.set(`${transcriptsKey}${nextSession}`, transcript)
+          recordedSession = nextSession
           void forgetEndedSessions(nextSession).catch((error: unknown) => report({ id: 'state:sessions', message: 'Could not forget the session values of ended sessions', error }))
         }
         if (nextSession === sessionId) return
