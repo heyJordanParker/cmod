@@ -4696,7 +4696,7 @@ test("cmod serve counts the status Changes it emitted, with the time each waited
   await caller.client.close()
   computer.serve.close()
 
-  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0 })
+  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0 })
 })
 
 test("a status Change reaches a listener while the session's earlier title Change still builds its payload", async () => {
@@ -4807,6 +4807,22 @@ test("cmod serve counts no wait for a status Change that a session's earlier unc
   computer.serve.close()
 
   expect(work.status.maxWaitMs).toBe(0)
+})
+
+test("cmod serve counts the longest time from a $/status the cmod plugin sent to the time cmod serve heard it, and keeps sentAt out of the session's told status", async () => {
+  const computer = servedComputer()
+  const plugin = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  computer.serve.changeWork()
+
+  await plugin.request('$/status', { session: 's1', status: 'busy', sentAt: computer.clock.now() - 750 })
+  await plugin.request('$/status', { session: 's1', status: 'busy', sentAt: computer.clock.now() - 20 })
+  const work = computer.serve.changeWork()
+  await plugin.close()
+  computer.serve.close()
+
+  expect(work.status.maxTransitMs).toBeGreaterThanOrEqual(750)
+  expect(work.status.calls).toBe(1)
 })
 
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {

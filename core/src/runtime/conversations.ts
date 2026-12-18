@@ -305,7 +305,7 @@ export function serveConversations({
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
     const jobs = jobsNow()
-    local.client.notify(sessionActs.status, { session, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
+    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly sentAt: number; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
   }
   let repositoryUrl: string | undefined
   let repositoryRoot: string | undefined
