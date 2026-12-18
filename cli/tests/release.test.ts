@@ -40,7 +40,6 @@ const dataOf = (session: SessionId): SessionData => ({
 
 function watching(options: Record<string, unknown>, launches: readonly Launch[]) {
   const stopped: string[] = []
-  const abandoned: string[] = []
   const forgotten: string[] = []
   const ends: SessionEnd[] = []
   let now = readyAt
@@ -56,9 +55,8 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     shownAt: () => undefined,
     touchedAt: () => undefined,
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
-    abandon: async (launch, end) => void (abandoned.push(`${launch.session} ${launch.terminal}`), ends.push(end)),
   }
-  return { watch, stopped, abandoned, forgotten, ends, advance: (ms: number) => void (now += ms) }
+  return { watch, stopped, forgotten, ends, advance: (ms: number) => void (now += ms) }
 }
 
 const launchOf = (session: SessionId, fields: Partial<Launch> = {}): Launch => ({ session, openedAt: new Date(startedAt).toISOString(), harness: claudeCodeHarness, cwd: '/work', pid: 7, ...fields })
@@ -75,21 +73,6 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
 
   expect(stopped).toEqual([owned])
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
-})
-
-test('releaseIdle stops the terminal of a session cmod launched whose Claude Code recorded no process within the idle time of the release policy, and ends it lost', async () => {
-  const stuck: Launch = { session: SessionId.parse('stuck'), openedAt: new Date(readyAt).toISOString(), harness: claudeCodeHarness, cwd: '/work', terminal: 't2sw' }
-  const { watch, abandoned, ends, advance } = watching({}, [stuck])
-
-  advance(119_000)
-  await releaseIdle(watch)
-  const early = [...abandoned]
-  advance(1_000)
-  await releaseIdle(watch)
-
-  expect(early).toEqual([])
-  expect(abandoned).toEqual(['stuck t2sw'])
-  expect(ends).toEqual([{ reason: 'lost', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
 test('releaseIdle forgets the launch of a process that is gone, where a different process now runs the session', async () => {
@@ -320,6 +303,7 @@ case "$1" in
     done
     printf '{"pid":${process.pid},"sessionId":"%s","cwd":"${join(home, 'work')}","kind":"interactive","entrypoint":"cli","status":"idle","startedAt":%s}' "$session" "$(date +%s)000" > "$HOME/.claude/sessions/777.json"
     echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
   *) exit 2 ;;
 esac
 `

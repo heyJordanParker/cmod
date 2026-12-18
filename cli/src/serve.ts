@@ -25,7 +25,7 @@ import { boardPeerOf, otherBoardsOf } from './board/peers.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, killTerminal, parentTerminalPids, pidOfTerminal, screenOfTerminal, stopTerminal, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
@@ -801,6 +801,15 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     for (const listener of runningListeners) listener()
     void releasePending().catch((error: unknown) => report('did not release a session it was asked to release', error))
   }
+  const endGoneLaunches = async () => {
+    for (const each of mail.launches()) {
+      if (each.listedAt !== undefined || (each.pid === undefined && each.terminal === undefined)) continue
+      if (each.pid === undefined ? await terminalIsLive(each.terminal ?? '') : isAlive(each.pid)) continue
+      mail.endLaunch(each.session, each.openedAt)
+      await mail.computer.endSession(each.session, sessionEnd('lost', Date.now()))
+      routing.changed({ session: each.session, part: 'running' })
+    }
+  }
   const refreshRunning = (): Promise<void> => {
     if (refreshing !== undefined) {
       isRefreshDue = true
@@ -809,6 +818,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const refresh = async () => {
       do {
         isRefreshDue = false
+        await endGoneLaunches()
         const listed = await Promise.all((await localHarnesses()).map((harness) => harness.list().catch((error: unknown) => (isNotHeld(error) || isConnectionGone(error) || (error instanceof RpcError && error.code === rpcCodes.notProvided) ? [] : (report('lists the sessions a harness runs', error, 'warning'), [])))))
         readRunning(runningOf(listed.flat()))
       } while (isDue())
@@ -1006,13 +1016,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
       stop: stopped,
-      abandon: async ({ session, terminal, openedAt }, end) => {
-        const screen = terminal === undefined ? 'no terminal' : await screenOfTerminal(terminal).catch((error: unknown) => `its screen did not read: ${error instanceof Error ? error.message : String(error)}`)
-        if (terminal !== undefined) await killTerminal(terminal)
-        await mail.computer.endSession(session, end)
-        mail.endLaunch(session, openedAt)
-        report(`stopped session ${session}, whose Claude Code recorded no process within the idle time of its release policy`, new Error(`Its terminal ${terminal ?? 'none'} showed:\n${screen.split('\n').filter((line) => line.trim() !== '').slice(-12).join('\n')}`), 'warning')
-      },
     }).then(
       (released) => {
         for (const session of released) routing.changed({ session, part: 'running' })
@@ -1074,7 +1077,6 @@ export type ReleaseWatch = {
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
-  abandon(launch: Launch, end: SessionEnd): Promise<unknown>
 }
 
 export const unreachedGraceMs = 5 * 60_000
@@ -1110,9 +1112,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   for (const launch of launches) {
     const entry = entries.find((each) => launchOf(each) === launch)
     if (entry !== undefined) watched.push({ session: entry.session, openedAt: Date.parse(launch.openedAt) })
-    else if (launch.pid !== undefined) {
-      if (!watch.isAlive(launch.pid)) watch.forget(launch)
-    } else if (policy.idleAfterMs !== 'never' && now - Date.parse(launch.openedAt) >= policy.idleAfterMs) await watch.abandon(launch, sessionEnd('lost', now))
+    else if (launch.pid !== undefined && !watch.isAlive(launch.pid)) watch.forget(launch)
   }
   const released: SessionId[] = []
   for (const { session, openedAt } of watched) {

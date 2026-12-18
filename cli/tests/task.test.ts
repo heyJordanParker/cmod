@@ -254,6 +254,7 @@ test('cmod sessions start trusts a git repository inside a trusted folder, becau
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
   run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
   *) exit 2 ;;
 esac
 `,
@@ -273,6 +274,7 @@ test('a session cmod sessions start just launched is found at once, before Claud
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
   run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
   *) exit 2 ;;
 esac
 `,
@@ -295,6 +297,7 @@ test('cmod sessions start in a folder reached through a symbolic link trusts the
 case "$1" in
   connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
   run) echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  get) echo '{"address":"t9","state":"live"}' ;;
   *) exit 2 ;;
 esac
 `,
