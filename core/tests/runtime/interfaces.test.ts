@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defineMod, provide, providers, sessions, type Provided } from '../../src/mod.js'
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
-import { changeGapMs, deviceRestMs, deviceWaitMs } from '../../src/runtime/deadline.js'
+import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
@@ -239,6 +239,19 @@ test("a Board post asks only the beforePost listeners of the session that posts,
   const answers = await serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
 
   expect(answers).toEqual([{ text: 'deployed [checked]' }])
+})
+
+test.failing("a beforePost listener that passes its time is named in the Log with the session that holds it", async () => {
+  const { serve, fetch, clock, reported } = servedComputer({}, {}, { board: { post: async () => null } })
+  const client = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async (method) => (method === '$/before' ? new Promise(() => undefined) : null), clock: retriesAtOnce })
+  await client.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  await client.request(listenMethod, { id: '1', interface: boardInterface, event: 'Post', kind: 'before' })
+
+  const asking = serve.askSession(boardInterface, 'Post', { session: 's1', action: 'post', target: 'dev', text: 'deployed' }, SessionId.parse('s1'), clock.after)
+  clock.pass(listenerMs)
+  await asking
+
+  expect(reported).toEqual(['Error: session s1: beforePost passed its 10 s timeout'])
 })
 
 test("a session-code provider's ask returns what another mod's beforeCheck listener in the same session answers", async () => {
