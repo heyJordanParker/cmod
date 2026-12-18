@@ -339,6 +339,21 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   expect(JSON.parse(readFileSync(join(home, '.local/share/cmod/visited.json'), 'utf8'))).toEqual({})
 })
 
+test.failing("cmod serve runs a woken session as the child of cmod sessions run, so the herdr-core terminal a pane shows is the one Claude Code runs in", async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  const args = readFileSync(join(home, 'hc-args'), 'utf8').trimEnd().split('\n')
+  const supervisor = args.indexOf('sessions')
+
+  expect(args.slice(supervisor, supervisor + 4)).toEqual(['sessions', 'run', 'ended', '--'])
+  expect(args.indexOf('--resume')).toBeGreaterThan(supervisor)
+})
+
 test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
