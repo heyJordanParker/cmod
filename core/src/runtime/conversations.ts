@@ -1240,12 +1240,14 @@ export function serveConversations({
   }
   router.add('agent.spawn', recordSpawn, (e, _error, next) => recordSpawn(e, next))
 
+  router.add('prompt.submit', async (e, next) => {
+    if (e.origin.kind === 'peer' && session !== '') local.client.notify(sessionActs.took, { session, text: e.text })
+    return next(e)
+  })
+
   router.add('session.receive', async (e, next) => {
     const sent = relayOf(e)
-    if (sent === undefined) {
-      if (e.origin.kind === 'peer') local.client.notify(sessionActs.took, { session, text: e.text })
-      return next(e)
-    }
+    if (sent === undefined) return next(e)
     const relay = JSON.parse(sent) as unknown
     claude.clock.after(0, () => void (isRelay(relay) ? received(relay) : refuse(relay)).catch((error: unknown) => report('relay', 'Could not answer another session', error)))
     return { consumed: 'cmod relay' }

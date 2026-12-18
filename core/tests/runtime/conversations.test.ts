@@ -2134,6 +2134,26 @@ test('a messages or turns request that carries the reader reaches cmod serve wit
   expect(reads).toEqual([{ part: 'messages', reader: 'parent' }, { part: 'turns', reader: 'parent' }])
 })
 
+test("a session tells cmod serve it took a peer's message when the message enters its conversation as a prompt, and not when Claude Code only holds it for its person", async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const took: unknown[] = []
+  const spy: FakeServe['fetch'] = (url, init) => {
+    const sent = init?.body === undefined ? [] : ([JSON.parse(String(init.body))] as unknown[]).flat() as { readonly method?: string; readonly params?: unknown }[]
+    for (const { method, params } of sent) if (method === '$/took') took.push(params)
+    return serve.fetch(url, init)
+  }
+  const here = await connected({ ...serve, fetch: spy }, 'here')
+  const text = '<cross-session-message from="uds:/tmp/cc-socks/1.sock">Rerun the deploy</cross-session-message>'
+
+  await here.router.dispatch('session.receive', { origin: { kind: 'peer', plugin: 'cmod' }, text } as never, async () => ({ text }))
+  await settled(here)
+  const held = [...took]
+  await here.router.dispatch('prompt.submit', { origin: { kind: 'peer' }, text, wait: false } as never, async () => ({ text }))
+  await settled(here)
+
+  expect({ held, took }).toEqual({ held: [], took: [{ session: 'here', text }] })
+})
+
 test("a session tells cmod serve the permission mode of a main-agent classic hook input, once for each change, and none of a subagent's", async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const statuses: unknown[] = []
