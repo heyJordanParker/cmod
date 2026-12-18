@@ -1565,9 +1565,10 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
       devices: () => listed,
       send: async (device: string, message: unknown) => {
         sent.push({ from: here, message })
+        const isSilenced = silenced.has(here)
         for (const each of watching.filter((watch) => watch.from === here && watch.wanted(message))) each.resolve()
         await holding.get(here)
-        if (silenced.has(here)) return
+        if (isSilenced) return
         const to = carriers.get(device)
         to?.served.tell('cmod/Devices', 'Message', { device: here, message })
         if ((message as { readonly params?: { readonly answers?: string } }).params?.answers !== undefined) void to?.flush().then(answered)
@@ -1595,11 +1596,11 @@ function linkedDevices(devboxComputer: Computer = noSessions, macComputer: Compu
     settled,
     silence: (device: string) => void silenced.add(device),
     hold: (device: string) => {
-      const held = Promise.withResolvers<void>()
-      holding.set(device, held.promise)
+      let release = () => undefined as void
+      holding.set(device, new Promise<void>((resolve) => (release = resolve)))
       return () => {
         holding.delete(device)
-        held.resolve()
+        release()
       }
     },
     carried: (from: string, wanted: (message: unknown) => boolean) => new Promise<void>((resolve) => void watching.push({ from, wanted, resolve })),
@@ -1647,7 +1648,10 @@ test("a providers list leaves out a device whose answer does not come within pro
 
 const devboxServe = { mod: 'cmod', program: 'cmod', device: devboxDevice }
 
-const devboxSessionsOf = (app: { request<Result>(method: string, params?: unknown): Promise<Result> }) => app.request<readonly SessionData[]>(providerActs.call, { interface: sessionsInterface, method: 'sessions', args: [{ everyProject: true }], ...devboxServe })
+const devboxSessionsOf = async (app: { request<Result>(method: string, params?: unknown): Promise<Result> }) => {
+  await app.request(providerActs.providers, { interface: sessionsInterface })
+  return app.request<readonly SessionData[]>(providerActs.call, { interface: sessionsInterface, method: 'sessions', args: [{ everyProject: true }], ...devboxServe })
+}
 
 const sessionChangeOf = (message: unknown, session: string) => {
   const params = isObject(message) && message['method'] === onMethod && isObject(message['params']) ? message['params'] : undefined
@@ -1674,13 +1678,14 @@ test("a sessions list of another device answers from this computer's copy of tha
 
 test("a session Change from another device whose cursor skips one, because the link lost the Change before it, lists that device's sessions again", async () => {
   let lists = 0
-  const relisted = Promise.withResolvers<void>()
+  let listedAgain = () => undefined as void
+  const relisted = new Promise<void>((resolve) => (listedAgain = resolve))
   const worker = { ...sessionNamed('worker', true), device: devboxDevice }
   const devices = linkedDevices({
     ...noSessions,
     sessions: () => {
       lists += 1
-      if (lists === 2) relisted.resolve()
+      if (lists === 2) listedAgain()
       return [worker]
     },
     session: (id) => (id === 'worker' ? worker : undefined),
@@ -1697,7 +1702,7 @@ test("a session Change from another device whose cursor skips one, because the l
   await lost
   devices.unsilence(devboxDevice.id)
   await held.plugin.request('$/status', { session: 'worker', status: 'idle' })
-  await relisted.promise
+  await relisted
 
   expect(lists).toBe(2)
   await held.plugin.close()
@@ -1714,22 +1719,23 @@ test("300 Changes of one session while a send to a copying device is in flight r
   await devboxSessionsOf(app.client)
   const watcher = devices.connect(devices.devbox, 'watcher')
   let heard = 0
-  const heardAll = Promise.withResolvers<void>()
+  let heardEvery = () => undefined as void
+  const heardAll = new Promise<void>((resolve) => (heardEvery = resolve))
   await watcher.listeners.listen(watcher.client, listeningOf(sessionsInterface, 'on', 'Change', ['worker'], { part: ['status'] }), () => {
     heard += 1
-    if (heard === 301) heardAll.resolve()
+    if (heard === 301) heardEvery()
   }).ready
   const release = devices.hold(devboxDevice.id)
   const newest = devices.carried(devboxDevice.id, (message) => (sessionChangeOf(message, 'worker')?.['status'] as { readonly contextPercent?: number } | undefined)?.contextPercent === 300)
 
   for (let percent = 0; percent <= 300; percent += 1) await held.plugin.request('$/status', { session: 'worker', status: 'busy', contextPercent: percent })
-  await heardAll.promise
+  await heardAll
   release()
   await newest
   await devices.settled()
   const listed = await devboxSessionsOf(app.client)
 
-  expect(devices.sent.filter(({ from, message }) => from === devboxDevice.id && sessionChangeOf(message, 'worker') !== undefined).map(({ message }) => (sessionChangeOf(message, 'worker')?.['status'] as { readonly contextPercent?: number }).contextPercent)).toEqual([0, 300])
+  expect(devices.sent.flatMap(({ from, message }) => (from === devboxDevice.id ? [sessionChangeOf(message, 'worker')?.['status']] : [])).flatMap((status) => (isObject(status) ? [status['contextPercent']] : []))).toEqual([0, 300])
   expect(listed.map((each) => [each.id, each.contextPercent])).toEqual([[SessionId.parse('worker'), 300]])
   await held.plugin.close()
   await devices.close()
@@ -2025,7 +2031,7 @@ test("a cmod serve that starts a task through startTask for a parent on another 
   const watched = watchedMail()
   const devices = linkedDevices(
     { ...noSessions, ...memoryMail(), session: (id) => (id === 'worker' ? { ...sessionNamed('worker', true), device: devboxDevice } : undefined), unheld: async (_session, _action, task) => startsWorker(task) },
-    { ...noSessions, ...watched.mailbox, session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
+    { ...noSessions, ...watched.mailbox, sessions: () => [sessionNamed('planner', true)], session: (id) => (id === 'planner' ? sessionNamed('planner', true) : undefined) },
   )
   const planner = heldBy(devices.mac.fetch, 'planner')
   await planner.hold(true)
@@ -3771,7 +3777,7 @@ test("a send to an ended session answers queued while another device's cmod/Sess
 test("an ended session's mail goes to the device whose cmod/Sessions provider says it runs the session, and turns delivered here, with no copy woken here", async () => {
   const watched = watchedMail()
   const resumed: unknown[] = []
-  const devices = linkedDevices({ ...noSessions, session: (id) => (id === 'moved' ? sessionNamed('moved', true) : undefined) }, { ...noSessions, ...watched.mailbox, session: (id) => (id === 'moved' ? sessionNamed('moved', false) : undefined), unheld: async (session, action) => void resumed.push([session, action]) })
+  const devices = linkedDevices({ ...noSessions, sessions: () => [sessionNamed('moved', true)], session: (id) => (id === 'moved' ? sessionNamed('moved', true) : undefined) }, { ...noSessions, ...watched.mailbox, session: (id) => (id === 'moved' ? sessionNamed('moved', false) : undefined), unheld: async (session, action) => void resumed.push([session, action]) })
   const moved = heldBy(devices.devbox.fetch, 'moved')
   await moved.hold()
   const session = devices.connect(devices.mac, 'boat')
@@ -4649,7 +4655,7 @@ test("a running Change cmod serve told while no listener named running reaches a
 
 function listenedServer(initial: () => Promise<readonly Initial[]> = async () => [], cursors?: CursorStore) {
   const server = interfaceServer({ implementations: { 'demo/Echo': {} }, initialOf: () => initial(), ...(cursors === undefined ? {} : { cursors }) })
-  const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown }[] = []
+  const told: { readonly method: string; readonly id: unknown; readonly payload?: unknown; readonly cursor?: unknown; readonly prior?: unknown }[] = []
   const connection = { request: async <Result>() => null as Result, notify: (method: string, params?: unknown) => void told.push({ method, ...(params as { readonly id: unknown }) }) }
   const listen = (params: Readonly<Record<string, unknown>>) => server.handler(connection)(listenMethod, { interface: 'demo/Echo', event: 'Change', kind: 'on', ...params }, new AbortController().signal)
   const emit = (count: number) => {
@@ -4678,7 +4684,7 @@ test("a Change told while cmod serve reads a listener's initial set reaches that
   expect(told).toEqual([
     { method: onMethod, id: '1', payload: { session: 's1', title: 'old' } },
     { method: syncedMethod, id: '1', cursor: expect.stringMatching(/^\w+:0$/) },
-    { method: onMethod, id: '1', payload: { session: 's1', title: 'new' }, cursor: expect.stringMatching(/^\w+:1$/) },
+    { method: onMethod, id: '1', payload: { session: 's1', title: 'new' }, cursor: expect.stringMatching(/^\w+:1$/), prior: expect.stringMatching(/^\w+:0$/) },
   ])
 })
 
@@ -4723,8 +4729,8 @@ test("a released client's bare cursor replays the kept Changes after it as befor
   await listen({ id: 'unreadable', after: 'x:y' })
 
   expect(told).toEqual([
-    { method: onMethod, id: 'released', payload: { text: 'change 4' }, cursor: '4' },
-    { method: onMethod, id: 'released', payload: { text: 'change 5' }, cursor: '5' },
+    { method: onMethod, id: 'released', payload: { text: 'change 4' }, cursor: '4', prior: '3' },
+    { method: onMethod, id: 'released', payload: { text: 'change 5' }, cursor: '5', prior: '4' },
   ])
 })
 
@@ -4790,7 +4796,7 @@ test("a listener without initial hears none of another listener's initial set, a
   await listen({ id: 'synced', initial: {} })
   server.emit('demo/Echo', 'Change', { text: 'next' })
 
-  expect(told.filter(({ id }) => id === 'plain')).toEqual([{ method: onMethod, id: 'plain', payload: { text: 'next' }, cursor: '1' }])
+  expect(told.filter(({ id }) => id === 'plain')).toEqual([{ method: onMethod, id: 'plain', payload: { text: 'next' }, cursor: '1', prior: '0' }])
   expect(told.filter(({ id }) => id === 'synced').map(({ method, payload }) => [method, payload ?? null])).toEqual([[onMethod, { text: 'listed' }], [syncedMethod, null], [onMethod, { text: 'next' }]])
 })
 

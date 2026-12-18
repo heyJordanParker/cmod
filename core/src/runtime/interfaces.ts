@@ -18,6 +18,7 @@ import type { ModSession } from '../harness.js'
 import { beforeDeadline, callDeadline, hookMs, listenerMs, listenerOf, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, whileCmodInstalls } from './dependencies.js'
 import { conversationMethods } from './sessions.js'
+import { applyChange, copiedParts, isSessionChange, queueChange, sessionsInScope, statusFields } from './session-copies.js'
 import { toldOf, type Told, type ToldWire } from './claude-code-process.js'
 import { historyPrompt, spokenIn } from './handoff.js'
 import { unaborted } from './router.js'
@@ -156,7 +157,7 @@ export type Listening = {
   readonly provider?: ProviderIdentity
 }
 
-export type Heard = { readonly id: string; readonly payload: unknown; readonly cursor?: string }
+export type Heard = { readonly id: string; readonly payload: unknown; readonly cursor?: string; readonly prior?: string }
 
 export type Initial = { readonly args: readonly unknown[]; readonly payload: unknown }
 
@@ -230,7 +231,6 @@ const payloadParts: readonly SessionPart[] = ['running', 'title', 'metadata', 'v
 
 type StatusSource = Pick<SessionData, 'id' | 'process' | 'waitingFor'>
 
-const statusFields = ['process', 'waitingFor', 'contextPercent', 'lastTurn', 'openCall'] as const satisfies readonly (keyof SessionStatusData)[]
 
 function statusDataOf(viewed: SessionStatusData): SessionStatusData {
   return Object.fromEntries(statusFields.flatMap((field) => (viewed[field] === undefined ? [] : [[field, viewed[field]]])))
@@ -300,6 +300,18 @@ export function interfaceServer({
   const syncing = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, Kept[]>>()
   const epoch = globalThis.crypto.randomUUID().slice(0, 8)
   const cursorOf = (listening: Pick<Listening, 'initial'>, count: number) => (listening.initial === undefined ? String(count) : `${epoch}:${count}`)
+  const positions = new Map<Pick<Peer, 'request' | 'notify'>, Map<string, number>>()
+  const placeAt = (connection: Pick<Peer, 'request' | 'notify'>, id: string, count: number | undefined) => {
+    const placed = positions.get(connection) ?? new Map<string, number>()
+    positions.set(connection, placed)
+    if (count === undefined) placed.delete(id)
+    else placed.set(id, count)
+  }
+  const tell = (connection: Pick<Peer, 'request' | 'notify'>, listening: Pick<Listening, 'id' | 'initial'>, payload: unknown, count: number) => {
+    const prior = positions.get(connection)?.get(listening.id)
+    placeAt(connection, listening.id, count)
+    connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, count), ...(prior === undefined ? {} : { prior: cursorOf(listening, prior) }) } satisfies Heard)
+  }
   const queued: (() => void)[] = []
   let start = 0
   let counter = 0
@@ -352,11 +364,11 @@ export function interfaceServer({
     list.set(listening.id, buffered)
     syncing.set(connection, list)
     try {
-      for (const each of missed) connection.notify(onMethod, { id: listening.id, payload: replayed === undefined ? each.payload : await replayed(listening, each.payload), cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+      for (const each of missed) tell(connection, listening, replayed === undefined ? each.payload : await replayed(listening, each.payload), each.cursor)
     } finally {
       list.delete(listening.id)
     }
-    for (const each of buffered) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+    for (const each of buffered) tell(connection, listening, each.payload, each.cursor)
   }
 
   const isKept = (listening: Listening, count: number) => {
@@ -378,21 +390,27 @@ export function interfaceServer({
     } finally {
       list.delete(listening.id)
     }
+    placeAt(connection, listening.id, at)
     connection.notify(syncedMethod, { id: listening.id, cursor: cursorOf(listening, at) })
-    for (const each of buffered) connection.notify(onMethod, { id: listening.id, payload: each.payload, cursor: cursorOf(listening, each.cursor) } satisfies Heard)
+    for (const each of buffered) tell(connection, listening, each.payload, each.cursor)
   }
 
   const resume = async (connection: Pick<Peer, 'request' | 'notify'>, listening: Listening, isRepeat: boolean) => {
     if (listening.kind !== 'on') return
     const position = positionOf(listening.after)
     if (listening.initial === undefined) {
+      placeAt(connection, listening.id, typeof position === 'object' ? position.count : (recent.get(keyOf(listening.interface, listening.event))?.cursor ?? start))
       if (typeof position !== 'object') return
       const isGone = position.count <= start || position.count < (recent.get(keyOf(listening.interface, listening.event))?.dropped ?? 0)
-      if (isGone) connection.notify(missedMethod, { id: listening.id })
+      if (isGone) {
+        placeAt(connection, listening.id, undefined)
+        connection.notify(missedMethod, { id: listening.id })
+      }
       await replay(connection, listening, isGone ? -1 : position.count)
       return
     }
     if (typeof position === 'object' && position.isOwn && isKept(listening, position.count)) {
+      placeAt(connection, listening.id, position.count)
       await replay(connection, listening, position.count)
       return
     }
@@ -415,11 +433,13 @@ export function interfaceServer({
         listed.clear()
         if (previous?.after !== listening.after || previous === undefined) await resume(connection, listening, previous !== undefined)
         await onHeld(listening)
-        return {}
+        const placed = positions.get(connection)?.get(listening.id)
+        return listening.initial !== undefined || placed === undefined ? {} : { cursor: cursorOf(listening, placed) }
       }
       if (method === unlistenMethod) {
         const id = isObject(params) ? params['id'] : undefined
         if (typeof id === 'string' && held.get(connection)?.delete(id) === true) listed.clear()
+        if (typeof id === 'string') placeAt(connection, id, undefined)
         return {}
       }
       const extra = await extraMethod?.(connection, method, params, signal)
@@ -443,7 +463,7 @@ export function interfaceServer({
         for (const listening of server.listeners(name, event)) {
           if (!isHeard(listening, args, payload)) continue
           const buffered = syncing.get(listening.connection)?.get(listening.id)
-          if (buffered === undefined) listening.connection.notify(onMethod, { id: listening.id, payload, cursor: cursorOf(listening, log.cursor) } satisfies Heard)
+          if (buffered === undefined) tell(listening.connection, listening, payload, log.cursor)
           else buffered.push(kept)
         }
       }
@@ -465,6 +485,7 @@ export function interfaceServer({
     closed(connection) {
       if (held.delete(connection)) listed.clear()
       syncing.delete(connection)
+      positions.delete(connection)
     },
   }
   return server
@@ -494,7 +515,10 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
 
   const send = (request: Pick<Peer, 'request'>, each: Registered) =>
     request.request(listenMethod, { ...each.listening, ...(each.cursor === undefined ? {} : { after: each.cursor }) } satisfies Listening).then(
-      () => void (each.isPending = false),
+      (answer: unknown) => {
+        each.isPending = false
+        if (each.cursor === undefined && isObject(answer) && typeof answer['cursor'] === 'string') each.cursor = answer['cursor']
+      },
       (error: unknown) => {
         each.isPending = (error instanceof RpcError && error.code === rpcCodes.notProvided) || isInstalling(error)
         if (!each.isPending) report(error)
@@ -535,7 +559,10 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
       const heard = params as Heard
       const each = registered.get(heard.id)
       if (each === undefined) return method === beforeMethod ? Promise.resolve({ result: null }) : undefined
-      if (heard.cursor !== undefined) each.cursor = heard.cursor
+      if (heard.cursor !== undefined) {
+        if (heard.prior !== undefined && each.cursor !== undefined && heard.prior !== each.cursor) void (async () => each.synced.onMissed?.())().catch(report)
+        each.cursor = heard.cursor
+      }
       const answers = [...each.joined].map(({ listener }) => (async () => listener(heard.payload as never, signal))())
       if (method === onMethod) {
         for (const answer of answers) void answer.catch(report)
@@ -1365,9 +1392,12 @@ export function routeSessions({
   const nameOf = (provider: ProviderIdentity) => provider.device?.name ?? provider.mod
 
   const runnerElsewhere = async (session: string): Promise<ProviderIdentity | undefined> => {
+    const here = (await device()).id
     const runners = await Promise.all(
       (await providers.list(sessionsInterface)).map(async (other) => {
-        const found = await findSession((method, args) => providers.call({ interface: sessionsInterface, method, args, ...other }), session, { running: true }).catch((error: unknown) => {
+        const ask = (method: string, args: readonly unknown[]) => providers.call({ interface: sessionsInterface, method, args, ...other })
+        const isCopied = other.device !== undefined && other.device.id !== here
+        const found = await (isCopied ? ask('sessions', [{ everyProject: true, running: true }]).then((rows) => (rows as readonly SessionData[]).find((row) => row.id === session)) : findSession(ask, session, { running: true })).catch((error: unknown) => {
           throw new Error(`cmod could not ask ${nameOf(other)} whether it runs session ${session}, so it starts no copy of it here: ${messageOf(error)}`)
         })
         return found?.isRunning === true ? other : undefined
@@ -2650,6 +2680,7 @@ export function routeProviders({
   const devices = new Map<DeviceId, DeviceServe>()
   const deviceListeners = new Map<DeviceId, InterfaceListeners>()
   const deviceProviders = new Map<DeviceId, Map<string, Promise<ProviderIdentity[]>>>()
+  const listedBefore = new Map<DeviceId, Map<string, ProviderIdentity[]>>()
   const followed = new WeakSet<ProviderEnd>()
   let following: Promise<void> = Promise.resolve()
   const keyOf = ({ mod, program, session }: ProviderIdentity) => `${mod}\n${program ?? ''}\n${session ?? ''}`
@@ -2747,18 +2778,81 @@ export function routeProviders({
   const providersOn = (id: DeviceId, each: DeviceServe, name: string): Promise<ProviderIdentity[]> => {
     const known = deviceProviders.get(id) ?? new Map<string, Promise<ProviderIdentity[]>>()
     deviceProviders.set(id, known)
+    const before = listedBefore.get(id) ?? new Map<string, ProviderIdentity[]>()
+    listedBefore.set(id, before)
     const kept = known.get(name)
     if (kept !== undefined) return kept
     const waited = new AbortController()
     after(providerHoldMs, () => waited.abort())
     const asked = peerOf(each)
       .request<ProviderIdentity[]>(providerActs.providers, { interface: name, device: id }, waited.signal)
-      .catch((error: unknown) => {
-        throw waited.signal.aborted ? new RpcUnreached(`The cmod serve of ${each.name} did not list its ${name} providers within ${providerHoldMs / 1000} s.`) : error
-      })
+      .then(
+        (found) => (before.set(name, found), found),
+        (error: unknown) => {
+          const last = before.get(name)
+          if (last !== undefined) return last
+          throw waited.signal.aborted ? new RpcUnreached(`The cmod serve of ${each.name} did not list its ${name} providers within ${providerHoldMs / 1000} s.`) : error
+        },
+      )
     known.set(name, asked)
     void asked.catch(() => known.get(name) === asked && known.delete(name))
     return asked
+  }
+
+  type CopiedProvider = ProviderIdentity & { readonly device: Pick<Device, 'id' | 'name'> }
+  type SessionsCopy = { readonly provider: CopiedProvider; readonly rows: Map<string, SessionData>; filled: Promise<void>; changing: Set<string> | undefined; relisting: Promise<void>; listening: Registering | undefined }
+  const sessionsCopies = new Map<string, SessionsCopy>()
+
+  const listInto = async (copy: SessionsCopy) => {
+    const changing = new Set<string>()
+    copy.changing = changing
+    try {
+      const target = await targetOf(sessionsInterface, copy.provider)
+      const listed = (await target?.link.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [{ everyProject: true }])) ?? []
+      const ids = new Set<string>(listed.map((row) => row.id))
+      for (const id of copy.rows.keys()) if (!ids.has(id) && !changing.has(id)) copy.rows.delete(id)
+      for (const row of listed) if (!changing.has(row.id)) copy.rows.set(row.id, row)
+    } finally {
+      if (copy.changing === changing) copy.changing = undefined
+    }
+  }
+
+  const listAgain = (copy: SessionsCopy) => {
+    copy.relisting = copy.relisting
+      .then(() => listInto(copy))
+      .catch((error: unknown) => {
+        if (!isConnectionGone(error) && !(error instanceof RpcError && error.code === rpcCodes.notProvided)) report(new Error(`cmod serve lists no sessions of ${copy.provider.device.name} again: ${messageOf(error)}`))
+      })
+  }
+
+  const listAgainOn = (id: DeviceId) => {
+    for (const copy of sessionsCopies.values()) if (copy.provider.device.id === id) listAgain(copy)
+  }
+
+  const copyKeyOf = (provider: ProviderIdentity) => `${provider.device?.id ?? ''}\n${keyOf(provider)}`
+
+  const copyOf = (provider: CopiedProvider): SessionsCopy => {
+    const key = copyKeyOf(provider)
+    const known = sessionsCopies.get(key)
+    if (known !== undefined) return known
+    const copy: SessionsCopy = { provider, rows: new Map(), filled: Promise.resolve(), changing: undefined, relisting: Promise.resolve(), listening: undefined }
+    sessionsCopies.set(key, copy)
+    const heard = (change: unknown) => {
+      const session = applyChange(copy.rows, change)
+      if (session !== undefined) copy.changing?.add(session)
+    }
+    copy.filled = (async () => {
+      const target = await targetOf(sessionsInterface, provider)
+      if (target === undefined) throw new Error(`cmod serve copies no sessions of its own computer.`)
+      copy.listening = target.listeners.listen(target.link, { ...listeningOf(sessionsInterface, 'on', 'Change', [], { part: copiedParts }), ...(target.provider === undefined ? {} : { provider: target.provider }) }, heard, { onMissed: () => listAgain(copy) })
+      await Promise.all([copy.listening.ready, listInto(copy)])
+    })()
+    copy.filled.catch(() => {
+      if (sessionsCopies.get(key) !== copy) return
+      sessionsCopies.delete(key)
+      copy.listening?.remove()
+    })
+    return copy
   }
 
   const listenersOf = (id: DeviceId) => {
@@ -2782,6 +2876,7 @@ export function routeProviders({
   const drop = (id: DeviceId, each: DeviceServe) => {
     devices.delete(id)
     deviceProviders.delete(id)
+    listedBefore.delete(id)
     void changed(undefined, { id, name: each.name })
     if (!isLinked(each)) return each.client.close()
     each.link.close(new Error(`cmod serve dropped ${each.name}`))
@@ -2803,12 +2898,28 @@ export function routeProviders({
   }
 
   const linkTo = (id: DeviceId, name: string, carrier: ProviderEnd, theirs: string | undefined) => {
-    const link: RpcConnection = channel((message) => {
-      void carry(carrier, id, message).catch((error: unknown) => {
-        const failed = `${named(carrier.identity)} carried no message to ${name}: ${messageOf(error)}`
-        if ('method' in message && 'id' in message) link.receive({ jsonrpc: '2.0', id: message.id, error: { code: rpcCodes.closed, message: failed } })
-        else report(new Error(failed))
+    const carried = (message: RpcMessage) =>
+      carry(carrier, id, message).then(
+        () => undefined,
+        (error: unknown) => {
+          const failed = `${named(carrier.identity)} carried no message to ${name}: ${messageOf(error)}`
+          if ('method' in message && 'id' in message) link.receive({ jsonrpc: '2.0', id: message.id, error: { code: rpcCodes.closed, message: failed } })
+          else report(new Error(failed))
+        },
+      )
+    const changes: RpcMessage[] = []
+    let isCarryingChange = false
+    const carryChange = (message: RpcMessage): void =>
+      void carried(message).then(() => {
+        const next = changes.shift()
+        if (next === undefined) isCarryingChange = false
+        else carryChange(next)
       })
+    const link: RpcConnection = channel((message) => {
+      if (!isSessionChange(message)) return void carried(message)
+      if (isCarryingChange) return queueChange(changes, message)
+      isCarryingChange = true
+      carryChange(message)
     })
     const each: MessageServe = { name, listeners: listenersOf(id), carrier, link, theirs }
     devices.set(id, each)
@@ -2818,6 +2929,7 @@ export function routeProviders({
     if (theirs === undefined) return
     void changed(undefined, { id, name })
     void each.listeners.replay(peerOf(each))
+    listAgainOn(id)
   }
 
   const greeted = (id: DeviceId, known: MessageServe | undefined, carrier: ProviderEnd, hello: Hello) => {
@@ -2831,6 +2943,7 @@ export function routeProviders({
     if (hello.answers !== known.link.id) known.link.notify(providerActs.link, { link: known.link.id, answers: hello.link } satisfies Hello)
     void changed(undefined, { id, name: known.name })
     void known.listeners.replay(peerOf(known))
+    listAgainOn(id)
   }
 
   const heardThrough = (carrier: ProviderEnd, told: unknown) => {
@@ -2856,6 +2969,7 @@ export function routeProviders({
         deviceProviders.delete(id)
         void changed(undefined, { id, name })
         await listeners.replay(connected)
+        listAgainOn(id)
       },
       clock: reach.clock,
       keepsConnecting: true,
@@ -3059,6 +3173,16 @@ export function routeProviders({
   }
 
   const call = async (caller: RpcConnection | undefined, { interface: name, method, args, ...asked }: ProvidedCall, signal: AbortSignal | undefined) => {
+    const isElsewhere = name === sessionsInterface && asked.mod !== undefined && asked.device !== undefined && asked.device.id !== (await device()).id
+    const [given] = Array.isArray(args) ? args : []
+    if (isElsewhere && method === 'sessions' && asked.mod !== undefined && asked.device !== undefined) {
+      const copy = copyOf({ ...asked, mod: asked.mod, device: asked.device })
+      await copy.filled
+      return sessionsInScope(copy.rows.values(), given)
+    }
+    const copied = isElsewhere && method === 'session' ? sessionsCopies.get(copyKeyOf({ ...asked, mod: String(asked.mod) })) : undefined
+    const found = copied?.rows.get(String(given)) ?? [...(copied?.rows.values() ?? [])].find((row) => row.agent === given)
+    if (found !== undefined) return found
     const target = await targetOf(name, asked.mod === undefined ? undefined : { ...asked, mod: asked.mod })
     const sent = Array.isArray(args) ? args : []
     if (target !== undefined) return target.link.request(methodName(name, method), sent, signal)
