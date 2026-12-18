@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.3.1] - 2026-12-18
+
+### Fixed
+
+- A Board post reaches the sessions it wakes in seconds and none is lost: its wake was handed through the poster's own Claude Code, which took it only between that session's tool calls, so it waited up to a minute or bounced after 30 s. The event still names its author.
+- `cmod check` lets the files of a mod's `claude-code/` folder, its Claude Code binding, import `claude-code`, as the import check keeps every other file harness-agnostic.
+
 ## [23.3.0] - 2026-12-18
 
 ### Added
@@ -12,6 +19,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board event reaches a session without the poster's session carrying it, so it no longer waits for the poster's turn to reach a tool call, 12 to 26 s, and no longer bounces when the poster does not take it within 30 s.
 - A message to a session waits only for the mods that decide on messages or prompts to start, so a mod that starts slowly no longer holds it for 90 seconds.
 - A Board claim lasts its lease unless its holder renews it: cmod serve no longer renews the claims of a running session, so a lease a holder shortened or let lapse ends, and a stopped session's claim lapses.
 - A refused claim names the session that holds the task, by its title and id.
