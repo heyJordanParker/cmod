@@ -4,6 +4,18 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.1.0] - 2026-12-19
+
+### Added
+
+- The `answer times` line in the `cmod serve` log names each before listener it forwards, as `$/before <interface>.<event>` with its count, total and longest ms, so the slow ones show.
+- `cmod board tasks block <id> <reason> --message <post id>` records the post a block points at, and `board.tasks.block(id, reason, { message })` takes it too. Without it the block points at the blocker's latest post in the thread. The inbox item of a task blocked on `jordan` carries it as `message`, so the browser app highlights the post that needs him.
+
+### Fixed
+
+- A task wake mail handed to its parent is never rewritten: a task that answered afterwards, or answered again, used to join the handed mail and change its text, so the text the parent read no longer matched, the mail never read as delivered, and its parent listed background work for hours. It now gets a wake of its own, and `cmod serve` marks the four wake mails already stuck that way delivered.
+- Mail to an ended session whose files are on this computer resumes it through `cmod serve`, and reaches another program on this computer that also lists it only when the files are not here. Mail to the project manager's branch went to anyhost, which refused it, and bounced after 10 minutes with `No session took it`.
+
 ## [27.0.1] - 2026-12-19
 
 ### Fixed
