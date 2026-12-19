@@ -5,7 +5,7 @@ const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', 
 
 test('a pane keeps its terminal after Claude Code exits, and a keystroke opens the session and runs the spec serve answers with', async () => {
   const ran: string[] = []
-  const wakes: Wake[] = [{ isKey: true }, { isKey: true }, { spec: specOf('again') }]
+  const wakes: Wake[] = [{ isKey: true }, { spec: specOf('again') }]
   const opened: number[] = []
   let exits = 0
   const stopped = supervise(specOf('first'), {
@@ -24,10 +24,10 @@ test('a pane keeps its terminal after Claude Code exits, and a keystroke opens t
   await expect(stopped).rejects.toThrow('done')
 
   expect(ran).toEqual(['first', 'again'])
-  expect(opened.length).toBe(2)
+  expect(opened.length).toBe(1)
 })
 
-test.failing('a pane runs the spec serve sends while the keystroke that asked for it waits for open to answer', async () => {
+test('a pane runs the spec serve sends while the keystroke that asked for it waits for open to answer', async () => {
   const ran: string[] = []
   const wakes: Wake[] = [{ isKey: true }, { isKey: true }, { spec: specOf('again') }]
   let opened = 0

@@ -23,10 +23,13 @@ export async function supervise(first: Spec, supervision: Supervision): Promise<
 }
 
 async function woken(supervision: Supervision): Promise<Spec> {
+  let isOpening = false
   for (;;) {
     const wake = await supervision.nextWake()
     if ('spec' in wake) return wake.spec
-    await supervision.reopen().catch(supervision.report)
+    if (isOpening) continue
+    isOpening = true
+    void supervision.reopen().catch(supervision.report).finally(() => void (isOpening = false))
   }
 }
 
