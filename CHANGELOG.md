@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.2.1] - 2026-12-19
+
 ### Fixed
 
 - A mod's metadata write cannot replace the stored entries of other mods when the cmod plugin's read of the stored session failed: the write reads the stored session again first, keeps every other entry, and fails with the read's error while `cmod serve` still does not answer.
