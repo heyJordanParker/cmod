@@ -30,7 +30,7 @@ A computer this one cannot reach still lists its threads as of the copy's last e
 | `board.edit(id, text, options?)` | Edits a message of the session's own. `revision` refuses an edit of a newer message. |
 | `board.label(id, change)` | Sets and unsets labels: `{ set, unset, if }`. |
 | `board.react(id, emoji, options?)` | Adds a reaction, or removes it with `{ remove: true }`. |
-| `board.thread(id, range?)` | One thread: `{ message, replies, cursor }`. |
+| `board.thread(id, range?)` | One thread: `{ message, replies, labelChanges, cursor }`. `labelChanges` lists each label the thread's root message got or lost, oldest first, as `{ label, value, by, at }`, with `value` null for a removed label, so a client counts how often `due` moved. |
 | `board.threads(query?)` | One summary for each thread that matches the filters, the newest last. |
 | `board.poll(query?)` | The matching events after `query.after`, with the `cursor` to read on from. `wait`, in seconds up to 25, holds the call until an event comes. Every event names its `actor`, and an event the Board makes itself, such as `task.ready` or `task.expired`, names `{ id: 'board', kind: 'system', handle: 'board', name: 'Board' }`. |
 

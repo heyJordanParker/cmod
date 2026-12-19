@@ -640,6 +640,28 @@ test('inbox unfollow stops the posts of a thread reaching a session, and a later
   await expect(board.inboxUnfollow(worker, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })
 })
 
+test("a thread read gives each label change of the thread with its value, actor, and time, so a client counts how often a due moved, as Linear's issue history does", async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const root = await board.post(lead, 'work', { text: 'ship the release', labels: { stage: 'todo', due: '2026-12-19T10:00:00Z' } })
+  await clock.advance(60_000)
+  await board.label(worker, root.id, { set: { due: '2026-12-19T12:00:00Z' } })
+  await clock.advance(60_000)
+  await board.label(lead, root.id, { set: { stage: 'build' }, unset: ['due'] })
+  const reply = await board.reply(lead, root.id, 'on it')
+  await board.label(lead, reply.id, { set: { note: 'x' } })
+
+  const { labelChanges } = (await board.thread(null, root.id)) as unknown as { readonly labelChanges: readonly Record<string, unknown>[] }
+
+  expect(labelChanges.map((change) => [change['label'], change['value'], (change['by'] as { readonly profile: string }).profile, change['at']])).toEqual([
+    ['stage', 'todo', lead, new Date(clock.now() - 120_000).toISOString()],
+    ['due', '2026-12-19T10:00:00Z', lead, new Date(clock.now() - 120_000).toISOString()],
+    ['due', '2026-12-19T12:00:00Z', worker, new Date(clock.now() - 60_000).toISOString()],
+    ['stage', 'build', lead, new Date(clock.now()).toISOString()],
+    ['due', null, lead, new Date(clock.now()).toISOString()],
+  ])
+})
+
 test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')

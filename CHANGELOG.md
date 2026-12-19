@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `board.thread` and `cmod board read <id> --json` give `labelChanges`, each label change of the thread with its value, actor, and time, as Linear's issue history does, so a rule counts how often a thread's `due` moved.
 - `cmod board inbox unfollow <id>` and `board.inbox.unfollow(id)` stop a thread's posts reaching the session, as GitHub's Unsubscribe does. A later post that @mentions the session reaches it again.
 
 ### Fixed

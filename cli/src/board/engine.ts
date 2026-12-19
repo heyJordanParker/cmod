@@ -2,7 +2,7 @@ import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
 import { deviceKeyOf, formatId, holderKey, holderOf, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
@@ -313,6 +313,13 @@ export function createLocalBoard(options: BoardOptions) {
   const lapsed = (task: Task) => task.state === 'claimed' && task.claim !== null && Date.parse(task.claim.until) <= now()
   const claimantOf = (task: Task) => (task.claim === null ? '' : `${authorOf(task.claim.actor).name} (${task.claim.actor.slice(task.claim.actor.indexOf('+') + 1)})`)
   const stateNow = (task: Task) => (lapsed(task) ? 'ready' : task.state)
+
+  const labelChangesOf = (log: Log, id: string): BoardLabelChange[] =>
+    log.entries.flatMap((entry) => {
+      if (entry.type === 'message.posted' && entry.payload.id === id) return Object.entries(entry.payload.labels).map(([label, value]) => ({ label, value, by: { ...entry.payload.by }, at: entry.at }))
+      if (entry.type === 'labels.changed' && entry.payload.id === id) return [...Object.entries(entry.payload.set).map(([label, value]) => ({ label, value, by: { ...entry.payload.by }, at: entry.at })), ...entry.payload.unset.map((label) => ({ label, value: null, by: { ...entry.payload.by }, at: entry.at }))]
+      return []
+    })
 
   const renewAheadMs = 10_000
 
@@ -660,7 +667,7 @@ export function createLocalBoard(options: BoardOptions) {
       const start = range?.after === undefined ? undefined : range.after === root.id ? 0 : replies.findIndex((reply) => reply.id === range.after) + 1
       if (start === 0 && range?.after !== undefined && range.after !== root.id) return refuse('invalid_request', 400, `after: ${range.after} isn't a message of this thread`)
       const shown = start === undefined ? (limit === undefined ? replies : replies.slice(-limit)) : replies.slice(start, limit === undefined ? undefined : start + limit)
-      return { message: view(root), replies: shown.map(view), cursor: cursorText(headCursor()) }
+      return { message: view(root), replies: shown.map(view), labelChanges: labelChangesOf(place.log, root.id), cursor: cursorText(headCursor()) }
     },
 
     threads(as: string | null, query?: Readonly<Record<string, unknown>>): BoardThreads {

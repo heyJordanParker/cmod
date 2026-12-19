@@ -143,7 +143,9 @@ export type BoardReply = string | { text: string; labels?: Record<string, string
 
 export type BoardFilters = { channel?: string; label?: Record<string, string> | string[]; [filter: string]: JsonValue | undefined }
 
-export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; cursor: string }
+export type BoardLabelChange = { label: string; value: string | null; by: BoardActor; at: string }
+
+export type BoardThread = { message: BoardMessage; replies: BoardMessage[]; labelChanges: BoardLabelChange[]; cursor: string }
 
 export type BoardUnreached = { device: string; asOf: string | null }
 
