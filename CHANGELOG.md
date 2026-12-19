@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.2.1] - 2026-12-19
+
+### Fixed
+
+- `cmod sessions read hooks` lists the mods that report their times and leaves out a mod built on an older `@cmodjs/core`, where one such mod failed the whole read.
+- `cmod check` in a fresh clone writes the cmod plugin's types beside a mod that depends on cmod, so a mod that uses `CmodDependencies` or the `cmod.call` event passes `tsc` with no extra step.
+- `cmod sessions move` carries the Board claims of the session's agent to the copy, which takes each over on the new device and renews or releases it there, as the claim proof stayed on the first device.
+
 ## [24.2.0] - 2026-12-19
 
 ### Added
