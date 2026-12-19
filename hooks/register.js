@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.11.0";
+var coreVersion = "27.12.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5368,11 +5368,12 @@ function addressCall(fetch, address) {
   };
 }
 var longestRetryMs = 30000;
-function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, pollWaitMs }) {
+function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, pollWaitMs }) {
   let current;
   let connecting;
   let isClosed = false;
   let queued = [];
+  let queuedAt = [];
   let flushing;
   const answered = (path, init) => new Promise((resolve) => {
     const deadlineMs = callDeadline.ms + (init.timeoutMs ?? 0);
@@ -5385,8 +5386,12 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
       await Promise.resolve();
       while (queued.length > 0 && current === link) {
         const batch = queued;
+        const oldest = queuedAt[0] ?? performance.now();
         queued = [];
+        queuedAt = [];
+        const postedAt = performance.now();
         const answer = await answered(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch) });
+        onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt });
         if (answer.status !== 204) {
           if (answer.status === goneStatus)
             for (const id of asked(batch))
@@ -5408,6 +5413,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
     for (const id of asked(queued))
       link.undelivered.add(id);
     queued = [];
+    queuedAt = [];
     link.peer.close(reason);
     call(`${rpcPath}/${link.id}`, { method: "DELETE" }).catch(() => {
       return;
@@ -5470,6 +5476,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
           send: (message) => {
             link.lastAsked = asked([message])[0] ?? link.lastAsked;
             queued.push(message);
+            queuedAt.push(performance.now());
             flush(link);
           },
           handle
@@ -10915,7 +10922,9 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const open = [...openCalls.values()].at(-1);
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) };
     const jobs = jobsNow();
-    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode }, ...repositoryUrl === undefined ? {} : { repositoryUrl }, ...repositoryRoot === undefined ? {} : { repositoryRoot } });
+    const lag = { ...posts };
+    Object.assign(posts, { waitedMs: 0, hopMs: 0, fetchMs: 0 });
+    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? "waiting" : isWorking ? "busy" : "idle", hasBackgroundWork: jobs.length > 0, jobs, ...waitingFor === undefined ? {} : { waitingFor }, ...contextPercent === undefined ? {} : { contextPercent }, ...endedTurn === undefined ? {} : { lastTurn: endedTurn }, ...openCall === undefined ? {} : { openCall }, ...permissionMode === undefined ? {} : { permissionMode }, ...repositoryUrl === undefined ? {} : { repositoryUrl }, ...repositoryRoot === undefined ? {} : { repositoryRoot } });
   };
   let repositoryUrl;
   let repositoryRoot;
@@ -11147,7 +11156,16 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return below;
   });
   const ended = (id) => new Error(`session ${id} has ended`);
-  const call = (address) => addressCall((url, init) => new Promise((resolve, reject) => void claude.clock.after(0, () => void claude.http.fetch(url, init).then(resolve, reject))), address);
+  const posts = { waitedMs: 0, hopMs: 0, fetchMs: 0 };
+  const call = (address) => addressCall((url, init) => {
+    const askedAt = performance.now();
+    return new Promise((resolve, reject) => void claude.clock.after(0, () => {
+      const startedAt = performance.now();
+      if (init.method === "POST")
+        posts.hopMs = Math.max(posts.hopMs, startedAt - askedAt);
+      claude.http.fetch(url, init).then((answer) => (init.method === "POST" && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)), reject);
+    }));
+  }, address);
   const held = interfaceListeners({ report: (error) => report("listen", "Missed a change a sessions provider told", error) });
   let ui = {};
   const liveTasksOver = async (saved, request) => {
@@ -11307,6 +11325,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       call: call(`unix:${serveSocketPath(store)}`),
       pollWaitMs: longestPollMs,
       handle,
+      onPosted: ({ waitedMs }) => void (posts.waitedMs = Math.max(posts.waitedMs, waitedMs)),
       onConnect: async (client) => {
         isUnreached = false;
         if (initialize !== undefined)
@@ -11745,8 +11764,18 @@ ${target}`;
       const color = startedColor(env);
       if (session === id && color !== undefined)
         await claude.command.run({ command: settingCommands.color, args: color });
-    }
+    } else
+      await recordLineage(id).catch((error) => report("lineage", `Could not read the parent of session ${id} from cmod serve`, error));
     await tellMetadata(id);
+  };
+  const recordLineage = async (id) => {
+    const held = await heldMetadata();
+    if (held.forkedFrom !== undefined && held.parent !== undefined)
+      return;
+    const found = await findSession(sessionsAsk(local.client), id);
+    const lineage = { ...held.forkedFrom === undefined && found?.forkedFrom !== undefined ? { forkedFrom: found.forkedFrom } : {}, ...held.parent === undefined && found?.parent !== undefined ? { parent: found.parent } : {} };
+    if (session === id && Object.keys(lineage).length > 0)
+      await describe((metadata) => ({ ...metadata, ...lineage }));
   };
   const update = async (caller, input) => {
     const changes = updateOf(input);
@@ -13132,7 +13161,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13571,7 +13600,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13602,7 +13631,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13792,7 +13821,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14141,7 +14170,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14801,7 +14830,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-aDECsI/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
