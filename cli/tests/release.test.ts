@@ -109,6 +109,18 @@ test('releaseIdle releases a session that runs in a herdr-core terminal by the d
   expect(stopped).toEqual([person])
 })
 
+test.failing('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
+  const { watch, stopped, advance } = watching({}, opened)
+  let isTyping = true
+  const typing = { ...watch, hasDraft: async () => isTyping } as ReleaseWatch
+  advance(120_000)
+
+  expect(await releaseIdle(typing)).toEqual([])
+  expect(stopped).toEqual([])
+  isTyping = false
+  expect(await releaseIdle(typing)).toEqual([owned])
+})
+
 test('a session cmod did not open sleeps by the release policy set for it, and one with no policy of its own keeps running', async () => {
   const { watch, stopped, advance } = watching({}, [])
   const chosen = { ...watch, chosen: () => [person], read: async (session: SessionId) => ({ ...dataOf(session), release: releasePolicyOf({ releaseIdleAfter: '5m' }) }) }
