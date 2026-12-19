@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.8.2] - 2026-12-19
+
 ### Fixed
 
 - `cmod board tasks claim` lets the holder of a live claim claim its task again, with a new proof, though the task is assigned to someone else.
