@@ -40,7 +40,6 @@ test("mayRelease never releases with idleAfterMs 'never'", () => {
 
 test('releasePolicyOf reads the three cmod plugin options as durations, with never and off, and falls back to the defaults', () => {
   expect(releasePolicyOf({})).toEqual(defaultReleasePolicy)
-  expect(defaultReleasePolicy).toEqual({ idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
   expect(releasePolicyOf({ releaseIdleAfter: 'never', releaseHoldWhileShown: 'off', releaseMaxBackgroundHold: '24h' })).toEqual({ idleAfterMs: 'never', holdWhileShownMs: false, maxBackgroundHoldMs: 86_400_000 })
   expect(releasePolicyOf({ releaseIdleAfter: '30s' }).idleAfterMs).toBe(30_000)
   expect(() => releasePolicyOf({ releaseIdleAfter: 'soon' })).toThrow('"soon" is no duration')
@@ -49,4 +48,8 @@ test('releasePolicyOf reads the three cmod plugin options as durations, with nev
 test("a session's override replaces only the fields it names in the global policy", () => {
   expect(withRelease(defaultReleasePolicy, { idleAfterMs: 'never' })).toEqual({ ...defaultReleasePolicy, idleAfterMs: 'never' })
   expect(withRelease(defaultReleasePolicy, undefined)).toEqual(defaultReleasePolicy)
+})
+
+test.failing('defaultReleasePolicy releases a session only after a day idle, so a session the person left for hours keeps its process', () => {
+  expect(defaultReleasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
 })

@@ -51,7 +51,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     isAlive: () => false,
     chosen: () => [],
     isBranch: () => false,
-    policy: async () => releasePolicyOf(options),
+    policy: async () => releasePolicyOf({ releaseIdleAfter: '2m', ...options }),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
     touchedAt: () => undefined,
