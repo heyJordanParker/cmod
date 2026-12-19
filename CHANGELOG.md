@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.9.2] - 2026-12-19
+
 ### Fixed
 
 - `cmod check` reads the options and hotkeys of a mod that registers through a package that bundles its own copy of `@cmodjs/core`, such as `@cmodjs/claude-code`, because every copy of core records the registered mod in one place.
