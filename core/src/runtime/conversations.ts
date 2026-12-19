@@ -1725,7 +1725,7 @@ export function serveConversations({
       const forProviders = method === undefined ? served.answer(e.method, e.input, e.caller) : undefined
       if (method === undefined && forProviders === undefined) return undefined
       try {
-        return { value: method === undefined ? await forProviders : await method(isObject(e.input) ? e.input : {}, e.caller) }
+        return await recordAsk(`call ${e.method} ${e.caller ?? ''}`.trimEnd(), () => performance.now(), async () => ({ value: method === undefined ? await forProviders : await method(isObject(e.input) ? e.input : {}, e.caller) }))
       } catch (error) {
         return { deny: messageOf(error) }
       }

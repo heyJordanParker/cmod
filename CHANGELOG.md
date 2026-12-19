@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod sessions read hooks` also prints each call a mod makes to the cmod plugin, as `call <method> <mod>`, with its count and the milliseconds the cmod plugin took to answer, so a slow `sessions.get` or `board.thread` from a mod shows whether the wait is in cmod or around it.
+
 ### Fixed
 
 - `cmod serve` no longer starts a program again after it closed, so a `cmod-claude-code` holder that exited just before serve ended is not left running with no parent to end it.
