@@ -4,11 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.3.0] - 2026-12-19
+
 ### Added
 
 - `cmod sessions read hooks` also prints, for each mod the cmod plugin asks before a prompt, an append, or another event, its calls and the milliseconds it took to answer, so the mod that holds a prompt names itself with no republish.
-
-## [24.2.2] - 2026-12-19
 
 ### Fixed
 
