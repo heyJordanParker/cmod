@@ -1300,6 +1300,7 @@ export function routeSessions({
     eachTask(
       open.filter((task) => task.pausedWith === undefined),
       async (task) => {
+        if (task.device === undefined && registrationOf(task.child) === undefined && (await computer.session(task.child, registeredSession, toldAt()))?.isRunning !== true) return
         await computer.pauseTask(task.child, parent)
         await endTask(task, parent)
       },
