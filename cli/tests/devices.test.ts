@@ -61,7 +61,7 @@ test("a session lists another device's sessions with that device, and a message 
   expect(readFileSync(join(devbox.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-8)).toEqual(['--resume', 'devbox-1', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'])
 })
 
-test('a message to an ended session that a program on this computer owns goes to that program, and cmod wakes nothing itself', async () => {
+test('a message to an ended session that a program on this computer owns resumes here, and never reaches the program that also lists it', async () => {
   const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', (home) => ({ ...endedOn(home), 'owner.ts': ownerProgram, 'bin/owner-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/owner.ts"\n` }))
   expect(await startCmod(mac.home, 'program', 'owner', '--no-wait', '--', 'owner-provider').firstLine()).toBe('provided')
   await sessionOn(mac.home).start()
@@ -72,7 +72,20 @@ test('a message to an ended session that a program on this computer owns goes to
   await nextMailChange()
 
   expect(sent).toMatchObject({ id: 1, state: 'queued', isConnected: false })
-  expect(readFileSync(join(mac.home, 'owner-sent'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['devbox-1', '<cmod-message id="1">\nRun it again\n</cmod-message>']])
+  expect(readFileSync(join(mac.home, 'hc-args'), 'utf8').trimEnd().split('\n').slice(-3)).toEqual(['<cmod-message id="1">', 'Run it again', '</cmod-message>'])
+  expect(existsSync(join(mac.home, 'owner-sent'))).toBe(false)
+})
+
+test('a message to an ended session that a program on this computer owns whose files are not on this computer goes to the program that owns it, and cmod wakes nothing itself', async () => {
+  const mac = await deviceHome('mac', '11111111-1111-1111-1111-111111111111', () => ({ 'owner.ts': ownerProgram, 'bin/owner-provider': `#!/bin/sh\nexec "${process.execPath}" "$HOME/owner.ts"\n` }))
+  expect(await startCmod(mac.home, 'program', 'owner', '--no-wait', '--', 'owner-provider').firstLine()).toBe('provided')
+  await sessionOn(mac.home).start()
+
+  const sent = await (await sessions.get(SessionId.parse('devbox-1'))).send({ type: 'prompt', text: 'Run it again' })
+  await until(() => existsSync(join(mac.home, 'owner-sent')))
+
+  expect(sent).toMatchObject({ state: 'delivered' })
+  expect(readFileSync(join(mac.home, 'owner-sent'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as unknown)).toEqual([['devbox-1', 'Run it again']])
   expect(existsSync(join(mac.home, 'hc-args'))).toBe(false)
 })
 
