@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- The `index work` line in the `cmod serve` log tells the most calls of each index method in flight at once, so a wait before the index worker starts shows how large its burst was.
+
 ## [27.12.3] - 2026-12-20
 
 ### Fixed

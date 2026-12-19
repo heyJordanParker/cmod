@@ -172,7 +172,7 @@ type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] exte
 
 export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
-export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number }
+export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -218,12 +218,18 @@ const refreshWaitMs = 2000
 
 export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number } = {}): HistoryIndex {
   let work = new Map<string, IndexWork>()
+  const inFlight = new Map<string, number>()
   const counted = (worker: IndexWorker): IndexWorker => ({
     ask: async (method, args) => {
       const startedAt = performance.now()
+      const asked = (inFlight.get(method) ?? 0) + 1
+      inFlight.set(method, asked)
+      const before = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
+      work.set(method, { ...before, peak: Math.max(before.peak ?? 0, asked) })
       try {
         return await worker.ask(method, args)
       } finally {
+        inFlight.set(method, (inFlight.get(method) ?? 1) - 1)
         const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
         work.set(method, { ...done, calls: done.calls + 1, ms: done.ms + performance.now() - startedAt })
       }
@@ -342,7 +348,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     checkoutsOf: read('checkoutsOf', reads),
     work() {
       const done = [...work.values()].toSorted((first, second) => second.ms - first.ms)
-      work = new Map()
+      work = new Map([...inFlight].flatMap(([method, asked]) => (asked > 0 ? [[method, { method, calls: 0, ms: 0, runMs: 0, peak: asked }] as const] : [])))
       return done
     },
     async close() {
