@@ -100,7 +100,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
   const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, { ...(start.fork.at === undefined ? {} : { at: start.fork.at }), ...(start.id === undefined ? {} : { native: nativeOf(harnessId, start.id).id }) }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
-  const parentTerminal = start.parent === undefined ? undefined : await terminalOfPid(await pidOf(start.parent))
+  const parentTerminal = start.parent === undefined || start.isBranch === true ? undefined : await terminalOfPid(await pidOf(start.parent))
   const native = forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id
   if (start.pluginDirs !== undefined) await prepareDevelopment(sessionOfNative({ harness: harnessId, id: native }), start.pluginDirs)
   const intent: LaunchIntent = {

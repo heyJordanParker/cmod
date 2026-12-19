@@ -866,6 +866,32 @@ esac
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string; readonly parent?: string }[]).filter((each) => each.id === id).map((each) => each.parent)).toEqual([parent])
 })
 
+test("a session a script starts asAgent under a session in a herdr-core terminal runs in a terminal with no parent, so Herdr pulls it into no tab, and a list of the parent's children names it", async () => {
+  const home = await backgroundHome()
+  const [id, parent] = ['4d5e6f70-0000-4000-8000-000000000007', '2b3c4d5e-0000-4000-8000-000000000002']
+  await writeFiles(home, {
+    '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: parent, cwd: home, procStart: await procStartOf(process.pid), kind: 'interactive' }),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t2","pid":1},{"address":"t7","pid":7,"foreground":{"pid":${process.pid}}}]}}' ;;
+  run) printf '%s\\n' "$@" > "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"${id}","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/2.json"; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;
+  *) exit 2 ;;
+esac
+`,
+    'children.ts': `import { sessions } from '@cmodjs/core/mod.js'\nconsole.log(JSON.stringify((await sessions.list({ parent: '${parent}' as never, everyProject: true })).map((each) => each.id)))\n`,
+    'branch.ts': `import { sessions } from '@cmodjs/core/mod.js'\nawait sessions.start({ id: '${id}', parent: '${parent}', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.', cwd: '${join(home, 'work')}' } as never)\n`,
+  })
+
+  const ran = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', ...asCmodProgramRuns(home) }, 'run', 'branch.ts')
+  const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '', ...asCmodProgramRuns(home) }, 'run', 'children.ts')
+  const args = await lines(home, 'hc-args')
+
+  expect([ran.exitCode, ran.stderr, listed.exitCode, listed.stderr]).toEqual([0, '', 0, ''])
+  expect(args.slice(0, 5)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent'])
+  expect(args).not.toContain('--parent')
+  expect(JSON.parse(listed.stdout)).toEqual([id])
+})
+
 test('cmod sessions start from outside any session lists no parent, as a person\'s own start', async () => {
   const home = await backgroundHome()
   const id = '4d5e6f70-0000-4000-8000-000000000006'
