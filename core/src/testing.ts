@@ -437,7 +437,7 @@ export function testMod<State extends object, Declared extends Options = Options
       },
       remove: () => void modeling(reached().then((each) => (each.remove(), given[index]?.program === undefined ? inSessionChanged(index, each) : each))),
       tell: (event, payload) => void modeling(reached().then((each) => each.tell(event, payload))),
-      ask: (event, payload) => modeling(reached().then((each) => each.ask(event, payload))),
+      ask: (event, payload, options) => modeling(reached().then((each) => each.ask(event, payload, options))),
       get ready() {
         return modeling(reached().then((each) => each.ready))
       },

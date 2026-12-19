@@ -3484,19 +3484,22 @@ export type ProvidedListen = Omit<Listening, 'id' | 'args' | 'after' | 'provider
 
 export type ProvidedHeard = { readonly id: string; readonly payload: unknown; readonly replyTo?: string }
 
-export type ProvidedTell = { readonly interface: string; readonly event: string; readonly payload: unknown }
+export type ProvidedAskOptions = { readonly first?: boolean }
+
+export type ProvidedTell = { readonly interface: string; readonly event: string; readonly payload: unknown; readonly first?: boolean }
 
 type Asked = Pick<Listening, 'event' | 'timeoutMs' | 'onFailure'> & { readonly listener?: string; ask(signal: AbortSignal): Promise<unknown> }
 
-export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: string, event: string, payload: unknown, after: ModSession['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
+export function askListeners(server: Pick<InterfaceServer, 'listeners'>, name: string, event: string, payload: unknown, after: ModSession['clock']['after'], report: (error: unknown) => void, isFirst = false): Promise<unknown[]> {
   return askInTurn(
     server.listeners(name, event).filter((listening) => listening.kind === 'before' && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal: AbortSignal) => listening.connection.request(beforeMethod, { id: listening.id, payload } satisfies Heard, signal) })),
     after,
     report,
+    isFirst,
   )
 }
 
-async function askInTurn(asked: readonly Asked[], after: ModSession['clock']['after'], report: (error: unknown) => void): Promise<unknown[]> {
+async function askInTurn(asked: readonly Asked[], after: ModSession['clock']['after'], report: (error: unknown) => void, isFirst = false): Promise<unknown[]> {
   const answers: unknown[] = []
   for (const { event, timeoutMs = listenerMs, onFailure, listener, ask } of asked) {
     const passed = new AbortController()
@@ -3515,7 +3518,7 @@ async function askInTurn(asked: readonly Asked[], after: ModSession['clock']['af
     timer?.cancel()
     if (answer === null || answer === undefined) continue
     answers.push(answer)
-    if (isObject(answer) && typeof answer['refuse'] === 'string') break
+    if (isFirst || (isObject(answer) && typeof answer['refuse'] === 'string')) break
   }
   return answers
 }
@@ -3544,11 +3547,11 @@ function sessionCodeListeners(hear: (caller: string, heard: ProvidedHeard, signa
       for (const { caller, listening } of heldFor(provider, told, 'on')) void hear(caller, { id: listening.id, payload: told.payload }, unaborted).catch(report)
       return null
     },
-    ask: (provider, asked) => askInTurn(heldFor(provider, asked, 'before').map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal: AbortSignal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report),
+    ask: (provider, asked) => askInTurn(heldFor(provider, asked, 'before').map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal: AbortSignal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report, asked.first === true),
   }
 }
 
-export type Provided = Subscription & { readonly ready: Promise<void>; tell(event: string, payload: unknown): void; ask(event: string, payload: unknown): Promise<unknown[]> }
+export type Provided = Subscription & { readonly ready: Promise<void>; tell(event: string, payload: unknown): void; ask(event: string, payload: unknown, options?: ProvidedAskOptions): Promise<unknown[]> }
 
 export type Providers = {
   provided(): readonly string[]
@@ -3638,13 +3641,13 @@ export function createProviders({ name, call, changed, after, report, held }: { 
       checkInterfaceName(named)
       provided.set(named, methods)
       const ready = Promise.resolve(changed())
-      const send = (method: string, event: string, payload: unknown) => toCmod(method, { interface: named, event, payload } satisfies ProvidedTell)
+      const send = (method: string, event: string, payload: unknown, options?: ProvidedAskOptions) => toCmod(method, { interface: named, event, payload, ...(options?.first === true ? { first: true } : {}) } satisfies ProvidedTell)
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named)) void changed()
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
-        ask: (event, payload) => send(interfaceMethods.ask, event, payload) as Promise<unknown[]>,
+        ask: (event, payload, options) => send(interfaceMethods.ask, event, payload, options) as Promise<unknown[]>,
         ready,
       }
     },
@@ -3666,7 +3669,7 @@ export type ServedProviders = {
   answer(method: string, input: unknown, caller: string | undefined): Promise<unknown> | undefined
   provide(name: string, methods: Implementation): Provided
   tell(name: string, event: string, payload: unknown): void
-  ask(name: string, event: string, payload: unknown): Promise<unknown[]>
+  ask(name: string, event: string, payload: unknown, options?: ProvidedAskOptions): Promise<unknown[]>
   handler(method: string, params: unknown, signal: AbortSignal): Promise<unknown> | undefined
   replay(): Promise<void>
 }
@@ -3734,7 +3737,7 @@ export function serveProviders({
     if (kept.delete(`${caller}\n${id}`)) changed()
     return null
   }
-  const ask = (name: string, event: string, payload: unknown) => askListeners(server, name, event, payload, after, report)
+  const ask = (name: string, event: string, payload: unknown, options?: ProvidedAskOptions) => askListeners(server, name, event, payload, after, report, options?.first === true)
   const listed = async (named: string): Promise<ProviderList> => {
     const mods = sessionCode(named)
     const asking = session?.()
@@ -3781,7 +3784,7 @@ export function serveProviders({
           void serve.request(providerActs.unprovide, { interface: name }).catch(reported)
         },
         tell: (event, payload) => server.emit(name, event, payload),
-        ask: (event, payload) => ask(name, event, payload),
+        ask: (event, payload, options) => ask(name, event, payload, options),
         ready,
       }
     },
@@ -3816,7 +3819,7 @@ export type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
   listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: ConnectionListen): Subscription
   tell(name: string, event: string, payload: unknown): void
-  ask(name: string, event: string, payload: unknown): Promise<unknown[]>
+  ask(name: string, event: string, payload: unknown, options?: ProvidedAskOptions): Promise<unknown[]>
   close(): Promise<void>
 }
 
@@ -3828,7 +3831,7 @@ export function programConnection({ client, listeners, served, after }: { readon
     },
     listen: (name, event, listener, { matcher, initial, onMissed, onSynced } = {}) => listeners.listen(client, { ...listeningOf(name, 'on', event, [], matcher), ...(initial === undefined ? {} : { initial }) }, listener, { ...(onMissed === undefined ? {} : { onMissed }), ...(onSynced === undefined ? {} : { onSynced }) }),
     tell: (name, event, payload) => served.tell(name, event, payload),
-    ask: (name, event, payload) => served.ask(name, event, payload),
+    ask: (name, event, payload, options) => served.ask(name, event, payload, options),
     close: () => client.close(),
   }
 }

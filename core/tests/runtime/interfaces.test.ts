@@ -461,6 +461,30 @@ test('cmod serve times each before listener a program asks through it by its int
   serve.close()
 })
 
+test('a program ask with first set stops at the first answer, and asks no later listener', async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('rulebook', { mod: 'rulebook', program: 'rules' })
+  const sessions = ['one', 'two', 'three'].map((name) => connect(name))
+  const rules = program.served.provide('demo/Rules', {})
+  await program.client.request('$/providers', { interface: 'demo/Rules' })
+  const asked: string[] = []
+  for (const [index, session] of sessions.entries()) {
+    const [found] = (await session.mod.providers('demo/Rules')) as unknown as readonly (Rules & { beforeCheck(listener: () => unknown): unknown })[]
+    found?.beforeCheck(() => (asked.push(String(index)), { rules: { owner: index } }))
+    await session.client.request('$/providers', { interface: 'demo/Rules' })
+  }
+
+  const every = await rules.ask('Check', { tool: 'Bash' })
+  asked.length = 0
+  const first = await rules.ask('Check', { tool: 'Bash' }, { first: true })
+
+  expect(every).toHaveLength(3)
+  expect(first).toHaveLength(1)
+  expect(asked).toHaveLength(1)
+  for (const each of [program, ...sessions]) await each.client.close()
+  serve.close()
+})
+
 test("a program's provide is ready once cmod serve holds it, so another connection's list names it at once, as a server is ready once it listens", async () => {
   const { serve, connect } = servedComputer()
   const program = connect('demo', { mod: 'demo', program: 'echo' })

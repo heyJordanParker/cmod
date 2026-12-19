@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `ask(event, payload, { first: true })` on a `Provided` asks the before listeners one at a time and stops at the first answer, so a caller that reads one answer no longer asks every session's listener.
+
 ## [27.1.1] - 2026-12-19
 
 ### Added

@@ -445,7 +445,7 @@ Every call and listener goes through the routing a session uses: the cmod plugin
 Each fake is a `Provided` ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)):
 
 - `tell(event, payload)` tells each `onE` listener on the fake.
-- `ask(event, payload)` asks each `beforeE` listener and resolves with their answers.
+- `ask(event, payload, options?)` asks each `beforeE` listener and resolves with their answers, or with `{ first: true }` only the first.
 - `remove()` makes the fake leave, so `providers(name)` no longer lists it, and a call to it fails with `<mod>'s <program> program does not run, so it answers no <interface>.`
 - `start()` starts a fake listed with `isStarted: false`, which runs nothing until then, so a mod tests a provider that arrives after it starts. `cmod/Providers` tells its `Change` for a start and a `remove()` as it does in a session.
 

@@ -651,10 +651,10 @@ Answers whether a mod runs in this Claude Code process, so a mod calls another m
 provide<Name extends InterfaceName>(name: Name, methods: InterfaceMethods<Name>): Provided<Name>
 providers<Name extends InterfaceName>(name: Name): Promise<InterfaceProvider<Name>[]>
 
-type Provided<Name> = Subscription & { tell(event, payload): void; ask(event, payload): Promise<unknown[]> }
+type Provided<Name> = Subscription & { tell(event, payload): void; ask(event, payload, options?: { first?: boolean }): Promise<unknown[]> }
 ```
 
-`provide` answers the interface's methods while the mod runs in this session, for callers in this session, until `remove()` on the `Provided` it returns. From a program, after `connect()` from `rpc.js`, it answers them for every session on the computer. `tell` tells one of the interface's events, typed from its `events`, to every `on` listener that hears this provider, and `ask` asks every `before` listener of the event and resolves their answers. `providers` answers each mod and program that provides the interface now, with its methods and its events ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)).
+`provide` answers the interface's methods while the mod runs in this session, for callers in this session, until `remove()` on the `Provided` it returns. From a program, after `connect()` from `rpc.js`, it answers them for every session on the computer. `tell` tells one of the interface's events, typed from its `events`, to every `on` listener that hears this provider, and `ask` asks every `before` listener of the event and resolves their answers, or with `{ first: true }` only up to the first answer. `providers` answers each mod and program that provides the interface now, with its methods and its events ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)).
 
 ## messageOf
 
