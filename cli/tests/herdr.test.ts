@@ -95,16 +95,16 @@ test('a pane supervisor owns its terminal for the Claude Code child it runs, so 
   }
 })
 
-test.failing("a release stops the Claude Code process of a pane whose terminal is its own shell and never kills that terminal, so the pane keeps its last screen", async () => {
+test("a release stops the Claude Code process of a pane whose terminal is its own shell and never kills that terminal, so the pane keeps its last screen", async () => {
   const folder = await mkdtemp(join(tmpdir(), 'pane-'))
   const kills = join(folder, 'kills')
   await mkdir(join(folder, 'bin'))
   const hc = join(folder, 'bin', 'hc')
   await writeFile(hc, `#!/bin/sh\nread -r line\ncase "$line" in *terminal.kill*) echo "$line" >> "${kills}"; echo '{"jsonrpc":"2.0","id":1,"result":{}}' ;; *) cat "${folder}/list" ;; esac\n`)
   await chmod(hc, 0o755)
-  const terminal = { address: 't3tr', pid: process.pid, foreground: { pid: process.pid }, argv: ['zsh'] }
-  await writeFile(join(folder, 'list'), JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [terminal] } }))
   const claude = Bun.spawn(['sleep', '30'])
+  const terminal = { address: 't3tr', pid: process.pid, foreground: { pid: claude.pid }, argv: ['zsh'] }
+  await writeFile(join(folder, 'list'), JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [terminal] } }))
   const path = process.env['PATH']
   process.env['PATH'] = `${join(folder, 'bin')}:${path}`
   try {

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A release or an idle end stops only a session's Claude Code process and never kills the herdr-core terminal a pane shows, so Herdr keeps the pane and its last screen.
+
 ### Added
 
 - `cmod sessions update --pinned true|false --resting true|false` marks a session's agent, shown as `pinned` and `resting` in `cmod sessions list --json`. A pinned session never releases, and a resting one, snoozed, settled, or archived in an app, releases `releaseRestingAfter` (5m) after it was last shown or ready.

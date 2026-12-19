@@ -125,7 +125,7 @@ export async function terminalsOfPids(pids: readonly number[]): Promise<Readonly
 
 export async function stopTerminal(pid: number, isRelease: boolean): Promise<boolean> {
   const terminal = (await coreTerminalsOfPids([pid])).get(pid)
-  if (terminal === undefined || (isRelease && isSupervised(terminal))) return false
+  if (terminal === undefined || isRelease) return false
   await killTerminal(terminal.address)
   return true
 }
