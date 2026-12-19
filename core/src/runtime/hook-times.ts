@@ -16,14 +16,16 @@ export async function recordHook<Result>(event: string, now: () => number, run: 
   try {
     return await run(
       <Chain extends (...args: never[]) => Promise<unknown>>(chain: Chain) =>
-        Object.assign(async (...args: never[]) => {
-          const begun = now()
-          try {
-            return await chain(...args)
-          } finally {
-            chained += now() - begun
-          }
-        }, chain),
+        new Proxy(chain, {
+          async apply(target, _this, args: never[]) {
+            const begun = now()
+            try {
+              return await target(...args)
+            } finally {
+              chained += now() - begun
+            }
+          },
+        }),
     )
   } finally {
     time.calls += 1
