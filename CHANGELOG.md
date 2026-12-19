@@ -4,14 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.0.1] - 2026-12-19
+
+### Fixed
+
+- A session shows background work only while one of its jobs runs or a `waitUntil` hold is pending. A session that only started tasks, or whose task wake mail was never delivered, read as working, so Herdr showed "Tasks running" with nothing running.
+- cmod serve's log line for each open says whether the session ran or slept, and who asked.
+
 ## [27.0.0] - 2026-12-19
 
 ### Fixed
 
+- A session lists `process.hasBackgroundWork` only while a job or a `waitUntil` hold runs. A session that started tasks, or one a wake message was handed to and never delivered, listed `true` with no job, so Herdr showed Tasks running on sessions doing nothing: of 30 listed sessions, 18 listed `true` and 11 of those had no job.
 - cmod serve no longer waits for the runner-terminal labels before it serves, and labels the terminals in parallel, so a serve start is not slower by one `hc label` per runner.
 
 ### Added
 
+- The serve log line for an open of a session says whether the session ran or slept, so a reader can tell an open that woke a sleeping session from one of a running session.
 - cmod serve logs, each minute, how long it took to answer each method, with the count and the longest answer, so a slow answer is named in `cmod.log` instead of guessed from call counts.
 
 ### Removed
