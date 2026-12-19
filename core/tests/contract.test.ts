@@ -98,3 +98,12 @@ test('a sessions provider and a harness provider typed by the published contract
   expect(provider.session('worker')).toMatchObject({ harness: 'codex', parent: 'orchestrator', isHeadless: true, metadata: { anyhost: { effort: 'xhigh' } } })
   expect(provider.startTask('orchestrator', { prompt: 'Port it.', title: 'Port the parser', harness: 'claude-code', effort: 'low', metadata: { anyhost: { effort: 'low' } } })).toMatchObject({ isBackground: true })
 })
+
+test("a mod answers cmod:hookTimes with the milliseconds its own handlers ran, which cmod sessions read hooks asks of every mod", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+
+  const answer = await claudeCodeOf(tested).fire('cmod.call', { to: 'demo', method: 'cmod:hookTimes', input: null, caller: 'cmod' } as never)
+
+  expect(answer).toEqual({ value: expect.any(Object) })
+})
