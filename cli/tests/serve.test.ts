@@ -415,6 +415,31 @@ esac
   expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
+test.concurrent('cmod serve restarts a running session no cmod plugin reaches, as docker restart does: it ends the process and opens the session again', async () => {
+  const home = await temporaryHome()
+  const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
+  await writeFiles(home, {
+    '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'stuck', cwd: project(home), procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }),
+    'work/app/.keep': '',
+    [`${projectFolder(home)}/stuck.jsonl`]: transcript('stuck', project(home)),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"stuck","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, stop } = await servedHome({}, home)
+
+  const restarted = await act('restart', 'stuck').then((answer) => answer, (error: unknown) => (error as Error).message)
+  const exitCode = await stuck.exited
+  stop()
+
+  expect([restarted, exitCode === 0 ? 'ended' : 'killed']).toEqual([{ runs: 'now' }, 'killed'])
+  expect(woken(home).claude.slice(0, 2)).toEqual(['--resume', 'stuck'])
+})
+
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
   const { home, folder, act, waitForOutput, stopped } = await servedHome()
   await writeFiles(home, { [`${folder}/alive.jsonl`]: transcript('alive', project(home)) })

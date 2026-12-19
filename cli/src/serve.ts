@@ -453,6 +453,41 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const unindexed = scope['running'] === false ? [] : [...records.values()].filter((entry) => !listed.some((session) => session.id === entry.session)).map(recordedSession).filter(isInScope)
     return sessionsData([...unindexed, ...listed], here, visits, records, told)
   }
+  const open: SessionComputer['open'] = async (session, context, registeredSession, prompt) => {
+    if (rolls.has(session)) await releasePending()
+    await Promise.allSettled([stopping.get(session)])
+    touch(session)
+    const project = projectOf(session, context, registeredSession)
+    if (!runs(session)) {
+      await index.indexSessions([session])
+      const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
+      if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+      const owner = mail.parentOf(session)
+      const cwd = found.cwd || project || process.cwd()
+      const checkouts = await checkoutsOf(found)
+      await launch(session, { harness: found.harness, cwd }, () =>
+        resumeSession(localHarnesses, {
+          harness: found.harness,
+          session,
+          cwd,
+          checkouts,
+          ...resumedOn(found, mail.agentTypeOf(session)),
+          ...(owner === undefined ? {} : { owner }),
+          ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
+          ...(prompt === undefined ? {} : { prompt }),
+        }, pidSettled),
+      )
+      if (!runs(session)) {
+        const launched = liveLaunch(session)
+        if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
+        await recorded(session)
+      }
+    }
+    const opened = await openedProcess(session)
+    if (opened === undefined) throw new Error(`Session ${session} did not start.`)
+    return opened
+  }
+
   const routing = routeSessions({
     note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
@@ -581,6 +616,11 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (action === 'end' && (await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined, isObject(input) && typeof input['message'] === 'string' && input['message'] !== '' ? input['message'] : undefined)))) return { ends: 'now' }
         const harness = newestRunning(session)?.native.harness
         if ((action === 'reloadPlugins' || action === 'reloadSkills') && harness !== undefined && harness !== claudeCodeHarness) throw new Error(`The ${harness} harness cannot ${action === 'reloadPlugins' ? 'reload plugins' : 'reload skills'}.`)
+        if (runs(session) && action === 'restart') {
+          await stopped(session, sessionEnd('end', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
+          await open(session, context, registeredSession)
+          return { runs: 'now' }
+        }
         if (runs(session)) throw runsUnreached(session, action)
         const project = projectOf(session, context, registeredSession)
         if (!hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -612,40 +652,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         }
         return started
       },
-      open: async (session, context, registeredSession, prompt) => {
-        if (rolls.has(session)) await releasePending()
-        await Promise.allSettled([stopping.get(session)])
-        touch(session)
-        const project = projectOf(session, context, registeredSession)
-        if (!runs(session)) {
-          await index.indexSessions([session])
-          const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
-          if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
-          const owner = mail.parentOf(session)
-          const cwd = found.cwd || project || process.cwd()
-          const checkouts = await checkoutsOf(found)
-          await launch(session, { harness: found.harness, cwd }, () =>
-            resumeSession(localHarnesses, {
-              harness: found.harness,
-              session,
-              cwd,
-              checkouts,
-              ...resumedOn(found, mail.agentTypeOf(session)),
-              ...(owner === undefined ? {} : { owner }),
-              ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
-              ...(prompt === undefined ? {} : { prompt }),
-            }, pidSettled),
-          )
-          if (!runs(session)) {
-            const launched = liveLaunch(session)
-            if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
-            await recorded(session)
-          }
-        }
-        const opened = await openedProcess(session)
-        if (opened === undefined) throw new Error(`Session ${session} did not start.`)
-        return opened
-      },
+      open,
       release: async (session, end) => {
         if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
         pendingRelease.set(session, end)
