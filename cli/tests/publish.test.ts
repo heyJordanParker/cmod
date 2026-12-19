@@ -580,7 +580,7 @@ test('publish builds only the machines the "os" and "cpu" keys of package.json l
   expect(result.stdout).toContain('Built hello: hello-darwin-arm64\n')
 })
 
-test.failing("a mod's marketplace lists what the cmod plugin depends on too, since Claude Code resolves cmod's dependencies in the mod's marketplace", async () => {
+test("a mod's marketplace lists what the cmod plugin depends on too, since Claude Code resolves cmod's dependencies in the mod's marketplace", async () => {
   const home = await temporaryHome()
   const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo' }) })
   await writeFiles(home, {

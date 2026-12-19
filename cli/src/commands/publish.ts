@@ -97,14 +97,21 @@ export async function run(argv: string[]): Promise<number> {
   const notes = changelogSections(await answer('show', 'HEAD:CHANGELOG.md')).find((section) => section.version === plugin.version)?.text
   if (notes === undefined || notes === '') throw new Error(`The committed CHANGELOG.md has no "## [${plugin.version}]" section with notes. Write what changed for the people who use ${plugin.name} under it, commit it, then run cmod publish again.`)
   const written =(await readJson(`${plugin.root}/.claude-plugin/plugin.json`)) as Record<string, unknown>
-  const dependedOn = (Array.isArray(written['dependencies']) ? written['dependencies'] : [])
-    .map((dependency: unknown) => (isObject(dependency) ? dependency['name'] : dependency))
-    .filter((name): name is string => typeof name === 'string' && name !== cmodPluginEntry.name)
-  const installed = dependedOn.length === 0 ? [] : await listPlugins()
+  const dependedOn = (manifest: unknown): string[] =>
+    (isObject(manifest) && Array.isArray(manifest['dependencies']) ? manifest['dependencies'] : [])
+      .map((dependency: unknown) => (isObject(dependency) ? dependency['name'] : dependency))
+      .filter((name): name is string => typeof name === 'string')
+  const pending = [...dependedOn(written), ...(plugin.name === cmodPluginEntry.name ? [] : [cmodPluginEntry.name])]
+  const installed = pending.length === 0 ? [] : await listPlugins()
   const dependencies: { name: string; repo: string; description: string | undefined }[] = []
   const unlisted: string[] = []
-  for (const name of dependedOn) {
+  const seen = new Set([plugin.name])
+  for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+    if (seen.has(name)) continue
+    seen.add(name)
     const copy = installed.find((each) => each.name === name)
+    pending.push(...dependedOn(copy === undefined ? undefined : await readJson(`${copy.installPath}/.claude-plugin/plugin.json`).catch(() => undefined)))
+    if (name === cmodPluginEntry.name) continue
     const dependency = copy === undefined ? undefined : await readPlugin(copy.installPath)
     const repo = dependency?.repository === undefined ? undefined : githubRepositoryOf(dependency.repository)
     if (repo === undefined) unlisted.push(name)
