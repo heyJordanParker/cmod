@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
 import corePackage from '../package.json' with { type: 'json' }
-import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
+import { clipboard, commands, config, defineMod, fs, http, MailId, messageOf, model, Note, Person, process, Prompt, provide, providers, Reply, Session, sessions, settings, ToolCall, ToolResult, DeviceId, SessionId, type CwdChange, type Job, type Listener, type Mail, type ListenerTime, type Mod, type Page, type Pane, type View, type PaneInit, type Subscription, type Timer } from '../src/mod.js'
 import { coreVersion } from '../src/records.js'
 import type { ModSession } from '../src/harness.js'
 import { createLifecycle } from '../src/runtime/lifecycle.js'
@@ -1323,6 +1323,21 @@ test('sessions.search finds the messages of the project that hold every word, ne
   await expect(Array.fromAsync(sessions.search('...'))).rejects.toThrow('cmod sessions search takes at least one word to find.')
   expect((await sessions.list()).map((session) => session.id)).toEqual([SessionId.parse('test-session'), SessionId.parse('older')])
   expect((await sessions.list({ running: true })).map((session) => session.id)).toEqual([SessionId.parse('test-session')])
+})
+
+test("sessions.list takes the project and device the CLI's list takes, and running lists the running sessions of every project unless a project is named", async () => {
+  const away: FakeSession = { id: 'away', title: 'Deploy', project: '/srv/other', cwd: '/srv/other', isRunning: true, lastAt: '2026-10-11T09:00:00.000Z', device: { id: DeviceId.parse('devbox-id'), name: 'devbox' } }
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [older, away] })
+  await tested.start()
+  const ids = async (options: Parameters<typeof sessions.list>[0]) => (await sessions.list(options)).map((session) => String(session.id)).toSorted()
+
+  expect({
+    running: await ids({ running: true }),
+    runningInProject: await ids({ running: true, project: '/srv/other' }),
+    runningInOwn: await ids({ running: true, project: sessions.current.project }),
+    inProject: await ids({ project: '/srv/other' }),
+    onDevice: await ids({ device: 'devbox', everyProject: true }),
+  }).toEqual({ running: ['away', 'test-session'], runningInProject: ['away'], runningInOwn: ['test-session'], inProject: ['away'], onDevice: ['away'] })
 })
 
 test('sessions.start starts a session no session owns, in the project unless the task names a folder, empty when it names no prompt, which sessions.list then lists', async () => {

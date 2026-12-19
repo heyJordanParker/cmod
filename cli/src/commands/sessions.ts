@@ -441,8 +441,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   }
   const task = typeof values['task'] === 'string' ? { task: SubagentId.parse(values['task']) } : {}
   if (command === 'list' && rest.length === 0) {
-    const isEveryProject = values['every-project'] === true || values['all'] === true || (values['running'] === true && values['project'] === undefined)
-    const { sessions, skipped } = await ask<{ readonly sessions: SessionData[]; readonly skipped: readonly Skipped[] }>(conversationMethods.sessions, { isReported: true, ...timeoutOf(values['timeout']), ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['running'] === true ? { running: true } : {}), ...(values['device'] === undefined ? {} : { device: String(values['device']) }), ...metadataFilter('list') })
+    const isEveryProject = values['every-project'] === true || values['all'] === true
+    const { sessions, skipped } = await ask<{ readonly sessions: SessionData[]; readonly skipped: readonly Skipped[] }>(conversationMethods.sessions, { isReported: true, ...timeoutOf(values['timeout']), ...sinceOf(values['since']), ...(isEveryProject ? { everyProject: true } : {}), ...(values['project'] === undefined ? {} : { project: String(values['project']) }), ...(values['running'] === true ? { running: true } : {}), ...(values['device'] === undefined ? {} : { device: String(values['device']) }), ...metadataFilter('list') })
     print(sessions, () => sessions.map(sessionLine).join(''))
     reportSkipped(skipped, values['timeout'], values['json'] === true)
     return 0

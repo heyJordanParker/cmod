@@ -1654,7 +1654,7 @@ test("a session list that names a parent reaches cmod serve with the parent, so 
 
   await served.answer({ to: 'cmod', method: conversationMethods.sessions, input: { parent: 'test-session', running: true }, caller: 'demo' })
 
-  expect(scopes).toEqual([{ project: '/work/app', running: true, parent: 'test-session' }])
+  expect(scopes).toEqual([{ project: '/work/app', running: true, parent: 'test-session', everyProject: true }])
 })
 
 test('a clone starts through cmod serve as a fork of this session with the agent type it asks for and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
@@ -3042,6 +3042,17 @@ test("a mod lists the sessions whose metadata holds what it names, and the harne
 
   expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.sessions`).map(({ params }) => params)).toEqual([[{ project: '/work/app', metadata: { anyhost: { effort: 'xhigh' } } }]])
   expect(harnesses).toEqual(['claude-code'])
+  plugin.close()
+})
+
+test("a mod's running list reaches every project unless it names one, and a list names the project and device it asks for, as cmod sessions list does", async () => {
+  const plugin = await heldByStub({ [`${sessionsInterface}.sessions`]: () => [] })
+
+  await plugin.sessions.list({ running: true })
+  await plugin.sessions.list({ running: true, project: '/srv/other' })
+  await plugin.sessions.list({ running: true, everyProject: false })
+
+  expect(plugin.asked.filter(({ method }) => method === `${sessionsInterface}.sessions`).map(({ params }) => params)).toEqual([[{ project: '/work/app', running: true, everyProject: true }], [{ project: '/srv/other', running: true }], [{ project: '/work/app', running: true, everyProject: false }]])
   plugin.close()
 })
 

@@ -521,9 +521,11 @@ export type ListOptions = {
   readonly everyProject?: boolean
   readonly metadata?: Metadata
   readonly parent?: SessionId
+  readonly project?: string
+  readonly device?: string
 }
 
-export type SearchOptions = ListOptions & { readonly before?: Pick<Message, 'session' | 'id'> }
+export type SearchOptions = Omit<ListOptions, 'project' | 'device'> & { readonly before?: Pick<Message, 'session' | 'id'> }
 
 export type Sessions = {
   readonly current: CurrentSession

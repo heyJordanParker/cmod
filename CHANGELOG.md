@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `sessions.list({ project, device })` takes the folder and the device `cmod sessions list --project` and `--device` take.
+
+### Fixed
+
+- `sessions.list({ running: true })` lists the running sessions of every project unless it names a `project`, as `cmod sessions list --running` does, where it listed only the current folder's and answered 0 from another folder.
+
 ## [27.3.0] - 2026-12-19
 
 ### Fixed

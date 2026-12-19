@@ -1511,7 +1511,9 @@ export function serveConversations({
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device', 'parent']) }, timeoutOf(request))
+      const asked = fields(request, ['since', 'everyProject', 'running', 'metadata', 'device', 'parent', 'project'])
+      const isEveryProject = asked['everyProject'] === undefined && asked['running'] === true && asked['project'] === undefined
+      const { sessions: found, skipped } = await listAll({ project: project(), ...asked, ...(isEveryProject ? { everyProject: true } : {}) }, timeoutOf(request))
       const listed = found.map(asHeld)
       return request['isReported'] === true ? { sessions: listed, skipped } : listed
     },

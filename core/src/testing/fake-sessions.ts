@@ -179,7 +179,8 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   const lastOf = <Item>(items: readonly Item[], last: unknown): Item[] => (typeof last === 'number' ? items.slice(-last) : [...items])
 
   const isInScope = (session: Kept, request: Readonly<Record<string, unknown>>) =>
-    (request['everyProject'] === true || session.data.project === project()) &&
+    (request['everyProject'] === true || (request['everyProject'] === undefined && request['running'] === true && request['project'] === undefined) || session.data.project === (typeof request['project'] === 'string' ? request['project'] : project())) &&
+    (request['device'] === undefined || session.data.device?.name === request['device'] || session.data.device?.id === request['device']) &&
     session.data.lastAt >= (typeof request['since'] === 'string' ? request['since'] : '') &&
     (request['running'] !== true || session.data.isRunning) &&
     (request['parent'] === undefined || session.data.parent === request['parent']) &&
