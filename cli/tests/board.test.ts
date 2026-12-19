@@ -278,7 +278,7 @@ test("a post that mentions an agent's old session form lands in the inbox of the
   expect((await board.inboxItems(forked, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['mention']) }])
 })
 
-test.failing("a device reads an agent record another device keeps, so its actors for that agent's old session forms read as the agent", async () => {
+test("a device reads an agent record another device keeps, so its actors for that agent's old session forms read as the agent", async () => {
   const { mac, devbox } = await linkedDevices({}, undefined, { ...asAgent, agentRecords: () => [[worker, agent, 1]] })
   await mac.board.post(lead, 'dev', 'the mac knows the agent')
 

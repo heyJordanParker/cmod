@@ -58,11 +58,14 @@ export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon }: 
       throw error
     },
   })
+  const learned = new Map<string, string>()
   return {
     engine,
     inbox,
     scheduler,
+    agentOf: (session: string) => learned.get(session),
     take(page: StoredPage): readonly BoardEvent[] {
+      for (const [session, agent] of page.agents ?? []) learned.set(session, agent)
       for (const [actor, author] of Object.entries(page.authors)) authors.set(actor, author)
       for (const [key, entries] of Object.entries(page.entries)) engine.take(key, entries)
       for (const [actor, lines] of Object.entries(page.readers)) inbox.take(actor, lines)

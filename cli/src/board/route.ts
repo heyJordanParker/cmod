@@ -99,7 +99,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
   const authorOf = authorsOf(sessions.titleOf, sessions.handleOf)
-  const canon = canonicalActorOf(sessions.knownAgentOf)
+  const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session) ?? [...copies.values()].flatMap((copy) => copy.board?.agentOf(session) ?? [])[0])
   const waiters = new Set<() => void>()
   const sessionsOpened = new Map<string, Promise<void>>()
   const openSession = (session: string): Promise<void> => {
@@ -249,6 +249,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
 
   const inboxKey = 'inbox/'
   const schedulesKey = 'schedules/'
+  const agentsKey = 'agents/'
   const storedAfter = (after: unknown): StoredPage => {
     const start = parseCursor(typeof after === 'string' ? after : undefined)
     const under = (prefix: string) => Object.fromEntries(Object.entries(start).flatMap(([key, count]) => (key.startsWith(prefix) ? [[key.slice(prefix.length), count]] : [])))
@@ -256,7 +257,10 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const board = engine.stored(start)
     const readers = inbox.stored(under(inboxKey))
     const schedules = scheduler.stored(under(schedulesKey))
-    return { entries: board.entries, readers: readers.lines, schedules: schedules.lines, authors: authorsIn(board.entries, authorOf), cursor: cursorText({ ...board.cursor, ...prefixed(inboxKey, readers.counts), ...prefixed(schedulesKey, schedules.counts) }) }
+    const sinceMs = start[agentsKey] ?? 0
+    const agents = sessions.agentRecords?.(sinceMs) ?? []
+    const agentsMs = agents.reduce((newest, [, , at]) => Math.max(newest, at), sinceMs)
+    return { entries: board.entries, readers: readers.lines, schedules: schedules.lines, authors: authorsIn(board.entries, authorOf), ...(agents.length === 0 ? {} : { agents }), cursor: cursorText({ ...board.cursor, ...prefixed(inboxKey, readers.counts), ...prefixed(schedulesKey, schedules.counts), ...(agentsMs === 0 ? {} : { [agentsKey]: agentsMs }) }) }
   }
 
   const notHeldId = (id: string): never => {
