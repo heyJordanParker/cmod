@@ -152,7 +152,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
 
   const colorOf = ({ data: { id, color } }: Kept): SessionColor => ({ session: id, ...(color === undefined ? {} : { color }) })
 
-  const metadataOf = ({ data: { id, harness, parent, isHeadless, metadata } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), isHeadless, metadata })
+  const metadataOf = ({ data: { id, harness, parent, forkedFrom, isHeadless, metadata } }: Kept): ToldMetadata => ({ session: id, harness, ...(parent === undefined ? {} : { parent }), ...(forkedFrom === undefined ? {} : { forkedFrom }), isHeadless, metadata })
 
   const place = (): Place => {
     const { session, context, contextOpenedAt, turn, tasks, taskTurns, openCalls } = currentSession().conversation.state
@@ -180,6 +180,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     (request['everyProject'] === true || session.data.project === project()) &&
     session.data.lastAt >= (typeof request['since'] === 'string' ? request['since'] : '') &&
     (request['running'] !== true || session.data.isRunning) &&
+    (request['parent'] === undefined || session.data.parent === request['parent']) &&
     holdsMetadata(session.data.metadata, isObject(request['metadata']) ? (request['metadata'] as Metadata) : {})
 
   const methods: Readonly<Record<string, (request: Readonly<Record<string, unknown>>, caller: string) => unknown>> = {
@@ -214,7 +215,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
         return { agent: parent.data.agent as string }
       }
       const joined = request['asAgent'] === true ? agentOfParent() : {}
-      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}), ...joined })
+      const started = keep({ id: SessionId.parse(typeof request['id'] === 'string' ? request['id'] : `started-${(ids += 1)}`), title, project: cwd, cwd, model: typeof request['model'] === 'string' ? request['model'] : '', metadata: isObject(request['metadata']) ? (request['metadata'] as Metadata) : {}, startedAt: at, lastAt: at, isRunning: true, ...(typeof request['agentType'] === 'string' ? { agentType: request['agentType'] } : {}), ...(isObject(request['fork']) ? { forkedFrom: SessionId.parse(request['fork']['source']) } : {}), ...(request['asAgent'] === true ? { parent: SessionId.parse(String(request['parent'])) } : {}), ...joined })
       return started.data
     },
     [conversationMethods.search](request) {

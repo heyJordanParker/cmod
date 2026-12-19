@@ -1523,7 +1523,7 @@ export function serveConversations({
 
   const methods: Readonly<Record<string, (request: Request, caller: string | undefined) => Promise<unknown>>> = {
     async [conversationMethods.sessions](request) {
-      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device']) }, timeoutOf(request))
+      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ['since', 'everyProject', 'running', 'metadata', 'device', 'parent']) }, timeoutOf(request))
       const listed = found.map(asHeld)
       return request['isReported'] === true ? { sessions: listed, skipped } : listed
     },

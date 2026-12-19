@@ -1403,7 +1403,7 @@ test("a session started asAgent joins its parent's agent with no owner: the agen
   serve.close()
 })
 
-test("a session started asAgent names no parent, so no client shows it as the parent's subagent, and its instance names the session it joined", async () => {
+test("a session started asAgent names its parent, so every client nests it under the session that started it, and its instance names the session it joined", async () => {
   const launched: SessionStart[] = []
   const computer: Computer = { ...noSessions, session: (session) => sessionNamed(session, true), start: async (start) => (launched.push(start), { id: SessionId.parse('branch'), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-16T18:00:00.000Z' }) }
   const { serve, fetch } = servedComputer({}, {}, { computer })
@@ -1412,8 +1412,8 @@ test("a session started asAgent names no parent, so no client shows it as the pa
 
   const started = await app.request<SessionData>(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
 
-  expect(launched.map((each) => each.parent)).toEqual([undefined])
-  expect(started.parent).toBeUndefined()
+  expect(launched.map((each) => each.parent)).toEqual([SessionId.parse('parent')])
+  expect(started.parent).toBe(SessionId.parse('parent'))
   expect((await app.request<SessionData>(methodName(sessionsInterface, 'session'), ['branch'])).instance).toBe(SessionId.parse('parent'))
   await app.close()
   serve.close()

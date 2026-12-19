@@ -1640,6 +1640,22 @@ test("a session a mod starts asAgent with this session as its parent is no backg
   expect(listed?.process?.jobs).toEqual([])
 })
 
+test("a session list that names a parent reaches cmod serve with the parent, so it answers that session's children and not every row", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  const scopes: unknown[] = []
+  fake.fakes.serve.sessions = (scope) => (scopes.push(scope), [])
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+  scopes.length = 0
+
+  await served.answer({ to: 'cmod', method: conversationMethods.sessions, input: { parent: 'test-session', running: true }, caller: 'demo' })
+
+  expect(scopes).toEqual([{ project: '/work/app', running: true, parent: 'test-session' }])
+})
+
 test('a clone starts through cmod serve as a fork of this session with the agent type it asks for and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()

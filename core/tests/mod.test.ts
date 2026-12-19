@@ -1352,6 +1352,18 @@ test("sessions.start with asAgent starts a session on the current session's agen
   await expect(sessions.start({ asAgent: true, title: 'Alone' })).rejects.toThrow('cmod/Sessions.start takes asAgent: true only with the parent whose agent the session joins.')
 })
 
+test("a session sessions.start starts asAgent names its parent and agent, sessions.list({ parent }) returns it, and the current session reads its own parent, agent, and forkedFrom", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }), { sessions: [{ id: 'main' }, { id: 'test-session', parent: 'main', forkedFrom: 'main', agent: 'ag_abcdefghijkl' }] })
+  await tested.start()
+
+  const branch = await sessions.start({ parent: SessionId.parse('main'), fork: { source: SessionId.parse('main') }, asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' })
+  const children = await sessions.list({ parent: SessionId.parse('main') })
+
+  expect([branch.parent, branch.forkedFrom]).toEqual([SessionId.parse('main'), SessionId.parse('main')])
+  expect(children.map((each) => each.id).toSorted()).toEqual([branch.id, sessions.current.id].toSorted())
+  expect([sessions.current.parent, sessions.current.forkedFrom, sessions.current.agent]).toEqual([SessionId.parse('main'), SessionId.parse('main'), 'ag_abcdefghijkl'])
+})
+
 test("a send to another running session reaches cmod and resolves its receipt, as: Session names the current session as its sender, and a Prompt to the current one asks Claude for a turn", async () => {
   const receipts: unknown[] = []
   let failure = ''
