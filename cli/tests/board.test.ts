@@ -288,6 +288,14 @@ test("a device reads an agent record another device keeps, so its actors for tha
   expect(written.by.actor).toBe(`person+${agent}`)
 })
 
+test("a post that mentions an agent's old session form wakes the agent, not the old session", async () => {
+  const { board, wakes } = await boardOn({ sessions: asAgent })
+
+  await board.post(lead, 'dev', `please look @[person+${worker}]`)
+
+  expect(wakes.map((wake) => wake.session)).toEqual([agent])
+})
+
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
   const { board } = await boardOn()
   const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])
