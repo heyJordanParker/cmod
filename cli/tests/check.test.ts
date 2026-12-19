@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
-import { captured, cmod, cmodOnPath, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
+import { captured, cmod, cmodOnPath, cmodWith, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -53,10 +53,10 @@ test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, 
   expect(env).toMatch(/^CLAUDE_CONFIG_DIR=.*cmod-claude-/m)
 })
 
-test.failing('cmod check keeps the cmod types Claude Code links beside a fresh clone once the scratch cmod plugin it loaded is gone', async () => {
+test('cmod check keeps the cmod types Claude Code links beside a fresh clone once the scratch cmod plugin it loaded is gone', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
-  const writeTypes = 'mkdir -p "$4/.claude-plugin/types/cmod" && ln -s "$2/types/index.d.ts" "$4/.claude-plugin/types/cmod/index.d.ts" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
+  const writeTypes = 'mkdir -p "$4/.claude-plugin/types/cmod" && ln -s "$(cd "$2" && pwd -P)/types/index.d.ts" "$4/.claude-plugin/types/cmod/index.d.ts" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
   await writeFiles(home, {
     'bin/claude': claudeAnswering(cmodPluginListed, writeTypes),
     '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
@@ -68,7 +68,10 @@ test.failing('cmod check keeps the cmod types Claude Code links beside a fresh c
     'tsconfig.json': '{}\n',
   })
 
-  await cmod(home, 'check', root)
+  await mkdir(join(home, 'tmp'), { recursive: true })
+  await symlink(join(home, 'tmp'), join(home, 'linked-tmp'))
+
+  await cmodWith(home, { TMPDIR: join(home, 'linked-tmp') }, 'check', root)
 
   expect(await readFile(join(root, '.claude-plugin/types/cmod/index.d.ts'), 'utf8')).toBe(await readFile(join(import.meta.dir, '..', '..', 'types', 'index.d.ts'), 'utf8'))
 })

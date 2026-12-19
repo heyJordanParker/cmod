@@ -1,6 +1,6 @@
 import { cmodTypes } from './cmod-types.js'
 import { existsSync, readlinkSync } from 'node:fs'
-import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
+import { copyFile, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { isObject, withMetadataEntry, type JsonValue, type Metadata } from '@cmodjs/core/src/records.js'
@@ -286,10 +286,24 @@ export async function addClaudeApi(plugin: Plugin): Promise<void> {
     const timeout = setTimeout(() => claude.kill(), claudeApiMs)
     await claude.exited
     clearTimeout(timeout)
+    await copyLinkedFiles(folder, scratch)
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
   if (!existsSync(types)) throw new Error(`Claude Code wrote no .claude-plugin/types/ when cmod loaded ${plugin.name} with claude --plugin-dir. Run cmod link, start claude once, then run cmod check again.`)
+}
+
+async function copyLinkedFiles(folder: string, from: string): Promise<void> {
+  if (!existsSync(folder)) return
+  const source = await realpath(from)
+  for (const entry of await readdir(folder, { recursive: true })) {
+    const path = join(folder, entry)
+    if (!(await lstat(path)).isSymbolicLink() || !existsSync(path)) continue
+    const target = await realpath(path)
+    if (!target.startsWith(`${source}/`)) continue
+    await rm(path)
+    await copyFile(target, path)
+  }
 }
 
 export async function changePlugin(action: 'install' | 'uninstall' | 'update' | 'enable' | 'disable', id: string): Promise<void> {
