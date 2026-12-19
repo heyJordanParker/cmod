@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod check` reads the options and hotkeys of a mod that registers through a package that bundles its own copy of `@cmodjs/core`, such as `@cmodjs/claude-code`, because every copy of core records the registered mod in one place.
+
+## [27.9.1] - 2026-12-19
+
+### Changed
+
+- `cmod link` installs the release the mod's repository publishes for every other session when Claude Code holds no copy of the mod, and when the mod publishes none it keeps the checkout on for every session and says so, so a link never leaves a session without the mod.
+
+### Fixed
+
+- `cmod link` of a checkout an older cmod installed for every session installs the checkout for its folder first and uninstalls the old copy after, and the cmod plugin runs a mod's uninstall step only once Claude Code lists the mod in no scope, so moving a link no longer deletes what the mod's install step set up.
+
 ## [27.9.0] - 2026-12-19
 
 ### Changed

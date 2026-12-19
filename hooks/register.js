@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.9.0";
+var coreVersion = "27.9.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -12489,7 +12489,7 @@ function claudeCodeSession() {
 var runtime;
 var bound2;
 var permissionCheck;
-var registered;
+var registeredKey = Symbol.for("cmodjs.core.registeredMod");
 var handlerOf = (event) => runtime[harnessEventOf(event)];
 function claudeCodeOf($, isInteractive) {
   const session = {
@@ -12614,7 +12614,7 @@ function registerCmodPlugin(addHook, definition, options, drawing = {}) {
 }
 function registerHooks(addHook, definition, options, serve) {
   permissionCheck = undefined;
-  registered = definition;
+  globalThis[registeredKey] = definition;
   bound2 = claudeCodeSession();
   runtime = createModRuntime(bound2.session, definition, bound2.ui, { options, permissionRoutes: () => permissionCheck, ...serve === undefined ? {} : { serve } });
   addHook("session.start", startMod);
@@ -13125,7 +13125,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13564,7 +13564,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13595,7 +13595,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13785,7 +13785,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14134,7 +14134,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14663,8 +14663,10 @@ var cmodPlugin = defineMod({
       const enabledPlugins = (await settings.user.read())["enabledPlugins"];
       const current = [...new Set(Object.keys(enabledPlugins ?? {}).map(nameOf3))];
       const previous = mod.state.global.installedPlugins;
-      const removed = (previous ?? []).filter((name) => !current.includes(name));
-      const installed = [...current, ...removed];
+      const listed = new Set(Object.keys(pluginsFile === undefined ? {} : JSON.parse(await fs.read(pluginsFile).catch(ifMissing("{}"))).plugins ?? {}).map(nameOf3));
+      const gone = (previous ?? []).filter((name) => !current.includes(name));
+      const removed = gone.filter((name) => !listed.has(name));
+      const installed = [...current, ...gone];
       if (previous === null || previous.length !== installed.length || !installed.every((name) => previous.includes(name)))
         mod.state.global.installedPlugins = installed;
       for (const name of removed) {
@@ -14792,7 +14794,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-K7X01k/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-mevWPk/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

@@ -574,8 +574,10 @@ export const cmodPlugin = defineMod({
       const enabledPlugins = (await settings.user.read())['enabledPlugins'] as Record<string, unknown> | undefined
       const current = [...new Set(Object.keys(enabledPlugins ?? {}).map(nameOf))]
       const previous = mod.state.global.installedPlugins
-      const removed = (previous ?? []).filter((name) => !current.includes(name))
-      const installed = [...current, ...removed]
+      const listed = new Set(Object.keys(pluginsFile === undefined ? {} : ((JSON.parse(await fs.read(pluginsFile).catch(ifMissing('{}'))) as { readonly plugins?: Readonly<Record<string, unknown>> }).plugins ?? {})).map(nameOf))
+      const gone = (previous ?? []).filter((name) => !current.includes(name))
+      const removed = gone.filter((name) => !listed.has(name))
+      const installed = [...current, ...gone]
       if (previous === null || previous.length !== installed.length || !installed.every((name) => previous.includes(name))) mod.state.global.installedPlugins = installed
       for (const name of removed) {
         if (triedRemovals.has(name)) continue
