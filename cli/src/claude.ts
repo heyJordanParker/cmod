@@ -1,3 +1,4 @@
+import { cmodTypes } from './cmod-types.js'
 import { existsSync, readlinkSync } from 'node:fs'
 import { mkdtemp, readdir, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -277,7 +278,8 @@ export async function addClaudeApi(plugin: Plugin): Promise<void> {
   const scratch = await mkdtemp(join(tmpdir(), 'cmod-claude-'))
   try {
     const cmodPlugin = join(scratch, 'cmod')
-    await writeAtomically(join(cmodPlugin, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'cmod', version: cmodVersion })}\n`)
+    await writeAtomically(join(cmodPlugin, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: 'cmod', version: cmodVersion, types: './types/index.d.ts' })}\n`)
+    await writeAtomically(join(cmodPlugin, 'types', 'index.d.ts'), cmodTypes)
     const pluginDirs = plugin.name === 'cmod' ? [plugin.root] : [cmodPlugin, plugin.root]
     const env = { ...process.env, CLAUDE_CONFIG_DIR: join(scratch, 'config'), CLAUDE_CODE_PLUGIN_DIR_WATCH: '1', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', ANTHROPIC_API_KEY: undefined, ANTHROPIC_AUTH_TOKEN: undefined, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' }
     const claude = spawn([claudeCode(), ...pluginDirArguments(pluginDirs), '-p', 'ok'], { cwd: plugin.root, env, stdout: 'ignore', stderr: 'ignore' })
