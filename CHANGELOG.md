@@ -8,6 +8,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board post, claim, and inbox belong to an agent, not to the Claude Code session that wrote them: an agent's fork or resume under a new session id keeps its inbox and reads as the same author, whose handle stays the 8 characters of its founding session. A mention of an old `@[person+<session id>]` reaches the agent's inbox, and old log lines keep their session ids on disk.
+
 - `cmod board tasks claim`, `complete`, `renew`, and `release` find a claim by a task's old id as well as its th_ id, where 23.6.0 answered that a live claim was over when the old id was typed.
 - An automatic plugin reload waits while the session's prompt holds typed text, so a half-typed prompt is never wiped.
 
