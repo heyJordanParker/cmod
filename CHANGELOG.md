@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A post or a mention no longer makes the poster or the mentioned reader follow the thread, so only a reader's own follow brings every later post, and a mention shows that one reply, for a person and a session alike.
 
+### Fixed
+
+- `cmod sessions restart` of a session in a terminal Herdr started leaves one pane, the new session's, where the old terminal's empty shell stayed beside it.
+
 ## [27.4.0] - 2026-12-19
 
 ### Added
