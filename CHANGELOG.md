@@ -4,12 +4,21 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-## [27.0.1] - 2026-12-19
+## [27.1.0] - 2026-12-19
+
+### Added
+
+- `cmod board tasks block <id> <reason> --message <post id>` records the post a block points at, and `board.tasks.block(id, reason, { message })` takes it too. Without it the block points at the blocker's latest post in the thread. The inbox item of a task blocked on `jordan` carries it as `message`, so the browser app highlights the post that needs him.
 
 ### Fixed
 
 - A task wake mail handed to its parent is never rewritten: a task that answered afterwards, or answered again, used to join the handed mail and change its text, so the text the parent read no longer matched, the mail never read as delivered, and its parent listed background work for hours. It now gets a wake of its own, and `cmod serve` marks the four wake mails already stuck that way delivered.
 - Mail to an ended session whose files are on this computer resumes it through `cmod serve`, and reaches another program on this computer that also lists it only when the files are not here. Mail to the project manager's branch went to anyhost, which refused it, and bounced after 10 minutes with `No session took it`.
+
+## [27.0.1] - 2026-12-19
+
+### Fixed
+
 - A session shows background work only while one of its jobs runs or a `waitUntil` hold is pending. A session that only started tasks, or whose task wake mail was never delivered, read as working, so Herdr showed "Tasks running" with nothing running.
 - cmod serve's log line for each open says whether the session ran or slept, and who asked.
 
@@ -22,7 +31,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `cmod board tasks block <id> <reason> --message <post id>` records the post a block points at, and `board.tasks.block(id, reason, { message })` takes it too. Without it the block points at the blocker's latest post in the thread. The inbox item of a task blocked on `jordan` carries it as `message`, so the browser app highlights the post that needs him.
 - The serve log line for an open of a session says whether the session ran or slept, so a reader can tell an open that woke a sleeping session from one of a running session.
 - cmod serve logs, each minute, how long it took to answer each method, with the count and the longest answer, so a slow answer is named in `cmod.log` instead of guessed from call counts.
 
