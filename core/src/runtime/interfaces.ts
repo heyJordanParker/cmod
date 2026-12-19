@@ -697,6 +697,7 @@ export type SessionComputer = {
   cancelWake(child: SessionId, reason: string): Promise<boolean>
   tasks(scope: TaskScope): Promise<readonly KeptTask[]>
   pauseTask(child: SessionId, pausedWith: SessionId | null): Promise<void>
+  forgetParent(child: SessionId): Promise<void>
   keepSession(session: SessionId, at: string): Promise<void>
   moveSession(session: SessionId, change: SessionChange): Promise<void>
   endSession(session: SessionId, end: SessionEnd): Promise<void>
@@ -1154,7 +1155,7 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
-    if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
+    if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -1187,10 +1188,19 @@ export function routeSessions({
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
     const changes = updateOf(input)
     const chosen = chosenOf(changes)
-    const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    const { pinned, resting, repositoryUrl, parent, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
+    }
+    if (parent === null) {
+      const [task] = await computer.tasks({ child: session })
+      if (task !== undefined) {
+        const isCancelled = await computer.cancelWake(session, `Cancelled: ${session} has no parent now.`)
+        await computer.forgetParent(session)
+        changed({ session: task.parent, part: 'tasks' })
+        if (isCancelled) changed({ session: task.parent, part: 'mail' })
+      }
     }
     if (repositoryUrl === null) await computer.forgetRepository(session, toldUrls.get(session)?.split('\u0000')[0])
     else if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)

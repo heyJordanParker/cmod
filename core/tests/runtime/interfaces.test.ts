@@ -57,6 +57,7 @@ const noSessions: Computer = {
   repository: async () => null,
   keepRepository: () => Promise.reject(new Error('no session')),
   forgetRepository: () => Promise.reject(new Error('no session')),
+  forgetParent: () => Promise.reject(new Error('no session')),
   start: () => Promise.reject(new Error('no session')),
   ended: async () => ({ isRunning: false }),
   agentType: async () => null,

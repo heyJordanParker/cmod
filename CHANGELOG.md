@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod sessions update <id> --parent ''` and `sessions.update({ parent: null })` clear a session's parent, so it leaves its starter's tasks and mails the starter no more.
+
 ## [27.6.0] - 2026-12-19
 
 ### Added

@@ -728,7 +728,7 @@ export const mailTag = 'cmod-message'
 
 export const mailLinePattern = /^Message \d+(?:(?: from |: ).+)?$/m
 
-export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly metadata?: JsonValue | null; readonly pinned?: boolean; readonly resting?: boolean; readonly repositoryUrl?: string | null }
+export type SessionUpdate = { readonly title?: string; readonly color?: string; readonly model?: string; readonly effort?: string; readonly agentType?: string; readonly metadata?: JsonValue | null; readonly pinned?: boolean; readonly resting?: boolean; readonly repositoryUrl?: string | null; readonly parent?: null }
 
 export type ChosenSettings = Pick<SessionUpdate, 'title' | 'model' | 'effort' | 'agentType'>
 
@@ -742,16 +742,17 @@ const textSettings = [...chosenSettings, ...Object.keys(settingCommands)]
 
 export function updateOf(input: unknown): SessionUpdate {
   if (!isObject(input)) throw new Error('update takes { title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl }.')
-  const named = [...textSettings, 'metadata', 'pinned', 'resting', 'repositoryUrl']
+  const named = [...textSettings, 'metadata', 'pinned', 'resting', 'repositoryUrl', 'parent']
   const unknown = Object.keys(input).filter((key) => !named.includes(key))
-  if (unknown.length > 0) throw new Error(`update takes title, color, model, effort, agentType, metadata, pinned, resting, and repositoryUrl, not ${unknown.join(', ')}.`)
+  if (unknown.length > 0) throw new Error(`update takes title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl, and parent, not ${unknown.join(', ')}.`)
+  if (input['parent'] !== undefined && input['parent'] !== null) throw new Error('update takes parent as null, to clear it: a session cannot get a new parent.')
   for (const mark of ['pinned', 'resting']) if (input[mark] !== undefined && typeof input[mark] !== 'boolean') throw new Error(`update takes ${mark} as true or false.`)
   if (input['repositoryUrl'] !== undefined && input['repositoryUrl'] !== null && (typeof input['repositoryUrl'] !== 'string' || input['repositoryUrl'].trim() === '')) throw new Error('update takes repositoryUrl as text, or null to clear a key the folder no longer names.')
   for (const key of textSettings) {
     const value = input[key]
     if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) throw new Error(`update takes ${key} as text.`)
   }
-  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, model, effort, agentType, metadata, pinned, resting, or repositoryUrl.')
+  if (Object.values(input).every((value) => value === undefined)) throw new Error('update needs a change: title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl, or parent.')
   return input
 }
 

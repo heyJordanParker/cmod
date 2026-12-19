@@ -59,7 +59,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
-       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--pinned <true|false>] [--resting <true|false>] [--repository-url <url>|'']
+       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--pinned <true|false>] [--resting <true|false>] [--repository-url <url>|''] [--parent '']
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
@@ -673,8 +673,10 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const marks = { ...(markOf('pinned') === undefined ? {} : { pinned: markOf('pinned') }), ...(markOf('resting') === undefined ? {} : { resting: markOf('resting') }) }
     const repositoryUrl = typeof values['repository-url'] === 'string' ? values['repository-url'] || null : undefined
     if (repositoryUrl !== undefined) updateOf({ repositoryUrl })
-    if (Object.keys(settings).length === 0 && name === undefined && Object.keys(marks).length === 0 && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --agent-type, --color, --metadata, --pinned, --resting, or --repository-url.')
-    const told = Object.keys(settings).length > 0 || Object.keys(marks).length > 0 || repositoryUrl !== undefined ? await act(session, 'update', { ...settings, ...marks, ...(repositoryUrl === undefined ? {} : { repositoryUrl }) }) : undefined
+    if (values['parent'] !== undefined && values['parent'] !== '') throw new Error("cmod sessions update takes --parent '' only, to clear a session's parent.")
+    const parent = values['parent'] === '' ? { parent: null } : {}
+    if (Object.keys(settings).length === 0 && name === undefined && Object.keys(marks).length === 0 && repositoryUrl === undefined && values['parent'] === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --agent-type, --color, --metadata, --pinned, --resting, or --repository-url.')
+    const told = Object.keys(settings).length > 0 || Object.keys(marks).length > 0 || repositoryUrl !== undefined || values['parent'] !== undefined ? await act(session, 'update', { ...settings, ...marks, ...parent, ...(repositoryUrl === undefined ? {} : { repositoryUrl }) }) : undefined
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)
       withMetadataEntry({}, name, value)

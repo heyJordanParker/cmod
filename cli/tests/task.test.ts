@@ -159,6 +159,19 @@ esac
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
 
+test("cmod sessions update --parent '' clears the parent of a session, so the session leaves the tasks of its starter and stays a session of its own", async () => {
+  const home = await forkedHome()
+  await cmodWith(home, withoutHerdrCore(home), 'task', 'start', '--title', 'Upgrade', '--json', 'Upgrade every dependency.')
+  const tasks = async () => JSON.parse((await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'sessions', 'read', 'tasks', '--json')).stdout) as { readonly id: string }[]
+  const before = (await tasks()).map((task) => task.id)
+
+  const cleared = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'update', sessionId, '--parent', '')
+
+  expect([cleared.exitCode, cleared.stderr]).toEqual([0, ''])
+  expect(before).toEqual([sessionId])
+  expect(await tasks()).toEqual([])
+})
+
 test('cmod sessions start outside Claude Code with no prompt and no title starts an empty Claude Code that names itself from its first prompt, and --parent makes that session its parent', async () => {
   const home = await backgroundHome()
   const parent = '2b3c4d5e-0000-4000-8000-000000000002'
