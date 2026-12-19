@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.6.0] - 2026-12-19
+
 ### Added
 
 - `cmod board inbox mark --all` and `board.inbox.markAll()` read every unread item of the reader at once, on every computer, as Slack's mark all as read does.
