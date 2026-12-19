@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.0] - 2026-12-20
+
 ### Added
 
 - cmod serve's 60 s statusChange line splits the wait from the cmod plugin's send to the handler into how long the plugin's batch waited behind another post, how long its timer hop took, and how long Claude Code's fetch took, from the `lag` each `$/status` carries.
