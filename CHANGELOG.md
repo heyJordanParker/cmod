@@ -4,9 +4,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Changed
-
-- A plugin reload or a restart no longer submits the prompt "Carry on with the work from before it", so `/reload-plugins` or `/restart` after a finished turn starts no turn, and a session that reloads itself mid-turn continues as Claude Code continues it. The compaction prompt is unchanged.
+## [25.2.3] - 2026-12-19
 
 ### Fixed
 
