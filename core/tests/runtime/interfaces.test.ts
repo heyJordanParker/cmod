@@ -1910,7 +1910,7 @@ test('cmod serve notes each open of a session with the session that asked, so a 
 
   await app.request(methodName(sessionsInterface, 'open'), ['sleeper', null, { caller: 'planner' }])
 
-  expect(noted).toEqual(['open of session sleeper, asked by session planner'])
+  expect(noted).toEqual(['open of session sleeper, which sleeps, asked by session planner'])
   await app.close()
   serve.close()
 })

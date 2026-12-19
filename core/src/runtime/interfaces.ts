@@ -1336,7 +1336,7 @@ export function routeSessions({
   }
 
   const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
-    note(`open of session ${session}, asked by ${isAsked ? askedBy(context) : 'cmod serve restoring it'}`)
+    note(`open of session ${session}, which ${(await computer.session(session, registeredSession, toldAt()))?.isRunning === true ? 'runs' : 'sleeps'}, asked by ${isAsked ? askedBy(context) : 'cmod serve restoring it'}`)
     const row = (await computer.keptSessions(session))[0]
     const prompt = await continuationOf(row, isAsked)
     if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
