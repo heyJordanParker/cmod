@@ -98,10 +98,15 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
     const queuedFirst = queued.shift()
     if (queuedFirst !== undefined) return { spec: queuedFirst }
     const key = Promise.withResolvers<Wake>()
-    const heard = (chunk: Buffer | string) => key.resolve({ isKey: true, keys: String(chunk) })
+    const heard = (chunk: Buffer | string) => {
+      for (const typed of String(chunk)) {
+        if (typed === 'q' || typed === '\x03') return stop()
+        if (typed === '\r' || typed === '\n') return key.resolve({ isKey: true, keys: '' })
+      }
+    }
     wakeUp = () => key.resolve({ spec: queued.shift() as Spec })
     if (process.stdin.isTTY) process.stdin.setRawMode(true)
-    process.stdin.once('data', heard)
+    process.stdin.on('data', heard)
     process.stdin.resume()
     try {
       return await key.promise

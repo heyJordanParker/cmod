@@ -169,12 +169,12 @@ async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, pare
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
   const argv = await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args])
   const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
-  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal, session) }
   const woken = await wakeSupervisor(session, { argv, cwd: spec.cwd, env: {} })
   if (woken !== undefined) {
     await labelTerminal(woken, { [sessionLabel]: session })
     return { native: intent.native, terminal: woken }
   }
+  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal, session) }
   return { native: intent.native, terminal: await runInTerminal([...cmodArgv(), 'sessions', 'run', session, '--', ...argv], spec.cwd, parentTerminal, session) }
 }
 

@@ -10,6 +10,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A branch wakes in the `cmod sessions run --waiting` pane that waits for it, where it opened a plain terminal beside the pane.
+- A released `cmod sessions run` pane draws the card `cmod sessions attach` draws, `enter: open · q: detach`, opens on enter only, and exits on q, where it said `Press any key to open it.` and opened on any key.
 - A `cmod` command that ends a listener, such as `cmod sessions wait`, exits at once, where 27.12.2 held it 2 s and sometimes printed `Missed a change a sessions provider told: The connection is closed.`, which failed three sessions tests on the release runner. The 2 s unlisten grace now belongs to the cmod plugin, and a request on a closed client fails as a lost connection that reports nothing.
 - A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.
 

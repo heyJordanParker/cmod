@@ -396,6 +396,28 @@ test("cmod serve runs a woken session as the child of cmod sessions run, so the 
   expect(args.indexOf('--resume')).toBeGreaterThan(supervisor)
 })
 
+test("cmod serve wakes a branch in the cmod sessions run pane that waits for it, and starts no terminal of its own", async () => {
+  const { home, act, mailChanges, stop } = await servedHome()
+  const database = new Database(join(home, '.local/share/cmod/mail.sqlite'))
+  database.query("insert into agents (id, createdAt) values ('ag_branchagent1', '2026-11-19T10:00:00.000Z')").run()
+  database.query("insert into agent_sessions (session, agent, at, isBranch) values ('ended', 'ag_branchagent1', '2026-11-19T10:00:00.000Z', 1)").run()
+  database.close()
+  const socket = join(home, '.local/share/cmod/supervisors/ended.sock')
+  await mkdir(dirname(socket), { recursive: true })
+  const woke: string[] = []
+  const listener = Bun.listen({ unix: socket, socket: { data: (answering, data) => (woke.push(String(data)), void answering.write('{"terminal":"t9"}\n')) } })
+  const nextMailChange = await mailChanges('ended')
+
+  await act('send', 'ended', { type: 'prompt', text: 'Run it again' })
+  await nextMailChange()
+  await nextMailChange()
+  stop()
+  listener.stop(true)
+
+  expect(woke.map((text) => (JSON.parse(text) as { argv: string[] }).argv.includes('--resume'))).toEqual([true])
+  expect(existsSync(join(home, 'hc-args'))).toBe(false)
+})
+
 test.concurrent("cmod serve answers at once an open that its session's own supervisor makes, because only that supervisor starts the process the open would wait for", async () => {
   const home = await temporaryHome()
   await writeFiles(home, {
