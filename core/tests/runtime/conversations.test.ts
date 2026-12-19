@@ -1680,6 +1680,28 @@ test('a lookup of one session asks cmod serve for that id and lists no session, 
   expect(lists).toBe(0)
 })
 
+test("a lookup of a session this computer holds asks cmod serve once, for that session, and asks for no providers list, because each ask is a round trip a busy Claude Code answers in seconds", async () => {
+  const worker = { id: SessionId.parse('worker'), title: 'Worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
+  const serve = fakeServe(() => ({ session: (id) => (id === 'worker' ? worker : undefined) }), { device: async () => testDevice })
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  const bodies: string[] = []
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return serve.fetch(url, init)
+  }
+  fake.fakes.process.spawn = () => printed('[]')
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  await router.dispatch('classic.SessionStart', { session_id: 'mine', source: 'startup' } as never, async () => ({}))
+  await fake.settle()
+  bodies.length = 0
+
+  await served.answer({ to: 'cmod', method: conversationMethods.session, input: { session: 'worker' }, caller: 'demo' })
+
+  expect(bodies.filter((body) => body.includes(providerActs.providers))).toEqual([])
+})
+
 test("every new session records at its first start whether it runs headless, from Claude Code's isInteractive alone, whatever the apps show it", async () => {
   const startedRow = async (isInteractive: boolean) => {
     const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
