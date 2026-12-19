@@ -14,6 +14,7 @@ const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
+  | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
   | { readonly type: 'item.read'; readonly thread: string; readonly through: string; readonly at: string }
   | { readonly type: 'item.unread'; readonly thread: string; readonly unread: readonly string[]; readonly at: string }
@@ -45,13 +46,16 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
     reader.order += 1
-    const item = 'thread' in entry && entry.type !== 'thread.followed' ? reader.items.get(entry.thread) : undefined
+    const item = 'thread' in entry && entry.type !== 'thread.followed' && entry.type !== 'thread.unfollowed' ? reader.items.get(entry.thread) : undefined
     switch (entry.type) {
       case 'channel.followed':
         reader.channels.set(entry.channel, entry.at)
         return
       case 'thread.followed':
         if (!reader.threads.has(entry.thread)) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
+        return
+      case 'thread.unfollowed':
+        reader.threads.delete(entry.thread)
         return
       case 'item.arrived': {
         const found = item ?? { thread: entry.thread, reasons: [], unread: [], task: null, snoozed: null, at: entry.at, order: reader.order, version: reader.order }
@@ -303,6 +307,13 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const { item } = itemOf(reader, id)
       const at = iso()
       await append(reader, [...(reader.threads.has(item.thread) ? [] : [{ type: 'thread.followed' as const, thread: item.thread, by: 'asked' as const, at }]), { type: 'item.done', thread: item.thread, at }])
+      return { ok: true }
+    },
+
+    async unfollow(actor: string, id: string): Promise<{ ok: true }> {
+      const reader = readerOf(actor)
+      const found = located(id) ?? refuse('message_not_found', 404, `message not found: #${id}`)
+      if (reader.threads.has(found.root.id)) await append(reader, [{ type: 'thread.unfollowed', thread: found.root.id, at: iso() }])
       return { ok: true }
     },
 

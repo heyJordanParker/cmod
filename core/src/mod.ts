@@ -341,6 +341,7 @@ export type Imports = {
       snooze(id: string, until: string | null): Promise<BoardInboxItem>
       done(id: string): Promise<{ ok: true }>
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
+      unfollow(id: string): Promise<{ ok: true }>
     }
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
     onEvent: ProviderOn<BoardEvent>
@@ -453,6 +454,7 @@ export const board: Imports['board'] = {
     snooze: (id, until) => bound().board.inbox.snooze(id, until),
     done: (id) => bound().board.inbox.done(id),
     follow: (target) => bound().board.inbox.follow(target),
+    unfollow: (id) => bound().board.inbox.unfollow(id),
   },
   poll: (query) => bound().board.poll(query),
   onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],

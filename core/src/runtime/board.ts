@@ -49,6 +49,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
       done: async (id) => served().inboxDone(await session(), id),
       follow: async (target) => served().inboxFollow(await session(), target),
+      unfollow: async (id) => served().inboxUnfollow(await session(), id),
     },
     poll: async (query) => served().poll(await session(), query),
     onEvent: ((...args: unknown[]) => (served().onEvent as (...given: unknown[]) => unknown)(...args)) as Imports['board']['onEvent'],

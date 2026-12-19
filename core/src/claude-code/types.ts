@@ -43,6 +43,7 @@ declare module 'claude-code' {
         inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem
         inboxSnooze(as: string | null, id: string, until: string | null): BoardInboxItem
         inboxDone(as: string | null, id: string): { ok: true }
+        inboxUnfollow(as: string | null, id: string): { ok: true }
         inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
       }
       events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite }

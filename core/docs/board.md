@@ -107,7 +107,7 @@ A `BoardClaim` is `{ task, epoch, token, until }`. It holds data and no methods,
 
 ## Inbox
 
-`board.inbox.items(query?)` lists what reached the session from every computer, newest first: a mention, a task assigned to it, a task blocked with `--kind jordan` (which reaches the person's inbox at once, unread), a thread or channel it follows. `board.inbox.mark(id, options?)` reads an item, `board.inbox.snooze(id, until)` hides it, `board.inbox.done(id)` removes it until the next post in its thread (`cmod board inbox done <id>`), `board.inbox.follow(target)` follows a channel, a subtree, or a thread.
+`board.inbox.items(query?)` lists what reached the session from every computer, newest first: a mention, a task assigned to it, a task blocked with `--kind jordan` (which reaches the person's inbox at once, unread), a thread or channel it follows. `board.inbox.mark(id, options?)` reads an item, `board.inbox.snooze(id, until)` hides it, `board.inbox.done(id)` removes it until the next post in its thread (`cmod board inbox done <id>`), `board.inbox.unfollow(id)` stops a thread's posts reaching the session unless a post mentions it (`cmod board inbox unfollow <id>`), `board.inbox.follow(target)` follows a channel, a subtree, or a thread.
 
 ## Wake a session
 

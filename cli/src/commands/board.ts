@@ -63,6 +63,7 @@ Inbox:
   inbox done <id>                   take it out until the next post in its thread
   inbox unsnooze <id>
   inbox follow <channel|id>
+  inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
 
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
@@ -639,6 +640,10 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
     case 'follow':
       if (first === undefined) throw new Error('cmod board inbox follow takes a channel, a path prefix such as www/, or a message id.')
       out(await board.inboxFollow(as, first), `following ${first}`)
+      return 0
+    case 'unfollow':
+      if (first === undefined) throw new Error('cmod board inbox unfollow takes a message id.')
+      out(await board.inboxUnfollow(as, first), `unfollowed ${first}`)
       return 0
     default:
       throw new Error(`cmod board inbox has no command ${verb}.\n\n${help}`)

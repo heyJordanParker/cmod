@@ -71,6 +71,7 @@ type Board = {
   inboxItems(as: string | null, query?: unknown): Promise<BoardInboxPage>
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
+  inboxUnfollow(as: string | null, id: string): Promise<unknown>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -622,6 +623,24 @@ test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<i
 
   expect([first.text, second.text]).toEqual([`@[person+${worker}] please look`, `then @[person+${worker}] again`])
   expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 2 }])
+})
+
+test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const root = await board.post(worker, 'dev', 'I am the worker')
+  const unread = async () => (await board.inboxItems(worker, { unread: true })).items.map((each) => each['unread'])
+  await board.reply(lead, root.id, 'first')
+  await board.inboxMark(worker, root.id)
+
+  await board.inboxUnfollow(worker, root.id)
+  await board.reply(lead, root.id, 'second')
+  const whileUnfollowed = await unread()
+  await board.reply(lead, root.id, '@11111111 third')
+
+  expect(whileUnfollowed).toEqual([])
+  expect(await unread()).toEqual([1])
+  await expect(board.inboxUnfollow(worker, 'missing-thread')).rejects.toMatchObject({ data: { code: 'message_not_found' } })
 })
 
 test('a mention puts the thread in the mentioned session inbox until it reads it', async () => {
