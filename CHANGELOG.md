@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod sessions move` carries the Board claims of the session's agent to the copy, which takes each over on the new device and renews or releases it there, as the claim proof stayed on the first device.
+
 ## [24.2.0] - 2026-12-19
 
 ### Added

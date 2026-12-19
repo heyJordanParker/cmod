@@ -18,7 +18,9 @@ import type { ProcessStatus, SendReceipt, SessionProcess, Usage, WaitCondition }
 import { isObject, updateOf, withMetadataEntry } from '@cmodjs/core/src/records.js'
 import { deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 import { hearServe } from '@cmodjs/core/src/runtime/bun.js'
-import { harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
+import type { InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import { dropClaim } from '../board/claims.js'
+import { boardInterface, harnessInterface, listeningOf, mailTtlMs, methodName, sessionsInterface, type Mail, type SessionsChange } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { agentIdPattern, SessionId, SubagentId } from '@cmodjs/core/src/ids.js'
@@ -695,7 +697,10 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (reached === undefined) throw new Error(`No device holds session ${session}. cmod sessions list names each session's device.`)
     if (reached.agent === undefined) throw new Error(`Session ${session} has no agent, so cmod cannot carry its threads, claims, and inbox to ${device}.`)
     if (reached.device !== undefined && (reached.device.name === device || reached.device.id === device)) throw new Error(`Session ${session} already runs on ${device}.`)
-    const moved = (await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ title: reached.title, prompt: `This session moved from ${reached.device?.name ?? 'another device'}. Continue where the conversation above stopped.`, isBackground: true, device, ...(typeof values['cwd'] === 'string' ? { cwd: values['cwd'] } : {}), agent: reached.agent, fork: { source: session } }))
+    const { tasks: claimed } = await (script.serve(boardInterface) as InterfaceProvider<typeof boardInterface>).tasksList(session, { state: 'claimed' })
+    const claims = claimed.filter((each) => isObject(each.task) && isObject(each.task['claim']) && each.task['claim']['actor'] === `person+${reached.agent}`).map((each) => each.id)
+    const moved = (await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ title: reached.title, claims, prompt: `This session moved from ${reached.device?.name ?? 'another device'}. Continue where the conversation above stopped.`, isBackground: true, device, ...(typeof values['cwd'] === 'string' ? { cwd: values['cwd'] } : {}), agent: reached.agent, fork: { source: session } }))
+    await Promise.all(claims.map((claimed) => dropClaim(claimed, session)))
     await act(session, 'end', null)
     print({ session: moved.id, from: session, device }, () => `Moved session ${session} to ${device} as ${moved.id}, and ended the original.\n`)
     return 0

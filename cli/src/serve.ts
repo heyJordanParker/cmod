@@ -22,6 +22,7 @@ import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
 import { deviceKeyOf } from './board/ids.js'
 import { boardPeerOf, otherBoardsOf } from './board/peers.js'
+import { keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
@@ -597,7 +598,12 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       stop: stopped,
       start: async (task) => {
         if (task.id !== undefined && (runs(task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
-        return startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
+        const started = await startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
+        for (const claimed of task.claims ?? []) {
+          const claim = await (board.implementation['tasksClaim'] as (as: string, target: string) => Promise<BoardClaim | null>)(started.id, claimed)
+          if (claim !== null) await keepClaim(claim, started.id)
+        }
+        return started
       },
       open: async (session, context, registeredSession, prompt) => {
         if (rolls.has(session)) await releasePending()
