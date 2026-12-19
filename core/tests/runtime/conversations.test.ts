@@ -183,7 +183,7 @@ test('the cmod plugin aborts the engine turn that is running', async () => {
   expect(tested.calls.filter((call) => call.call === 'turn.abort').map((call) => call.args[0])).toEqual([{ turnId: 'turn-7' }])
 })
 
-test('a session asked to compact compacts once its turn ends, keeping what it was asked to keep, and then prompts Claude to carry on', async () => {
+test('a session asked to compact compacts once its turn ends, keeping what it was asked to keep, and submits no prompt', async () => {
   const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
   const compact = () => claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'compact', input: { keep: 'the parser plan' } }, caller: 'cmod' } as never)
@@ -198,7 +198,6 @@ test('a session asked to compact compacts once its turn ends, keeping what it wa
 
   expect(ran()).toEqual([
     ['command.run', { command: 'compact', args: 'the parser plan' }],
-    ['prompt.submit', { text: 'The conversation was compacted. Carry on with the work from before the compaction.' }],
   ])
 })
 
