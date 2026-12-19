@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.9.1] - 2026-12-19
+
 ### Changed
 
 - `cmod link` installs the release the mod's repository publishes for every other session when Claude Code holds no copy of the mod, and when the mod publishes none it keeps the checkout on for every session and says so, so a link never leaves a session without the mod.
