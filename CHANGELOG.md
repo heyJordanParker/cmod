@@ -4,14 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Added
-
-- The `answer times` line in the `cmod serve` log names each before listener it forwards, as `$/before <interface>.<event>` with its count, total and longest ms, so the slow ones show.
-
 ## [27.1.0] - 2026-12-19
 
 ### Added
 
+- The `answer times` line in the `cmod serve` log names each before listener it forwards, as `$/before <interface>.<event>` with its count, total and longest ms, so the slow ones show.
 - `cmod board tasks block <id> <reason> --message <post id>` records the post a block points at, and `board.tasks.block(id, reason, { message })` takes it too. Without it the block points at the blocker's latest post in the thread. The inbox item of a task blocked on `jordan` carries it as `message`, so the browser app highlights the post that needs him.
 
 ### Fixed
