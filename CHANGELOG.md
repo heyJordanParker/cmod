@@ -23,6 +23,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod rules sync --plugin`, which the cmod plugin runs at each session start, reads the installed copy of the cmod plugin from Claude Code's `installed_plugins.json` and `settings.json`, where it started `claude plugin list --json`: 1.41 s on a loaded Mac became 0.04 s, and no session start launches Claude Code.
 - `cmod sessions restart` restarts a running session whose cmod plugin cannot reach `cmod serve`, as `docker restart` does a hung container: it ends the process and opens the session again, where it refused with `no cmod plugin in it reaches cmod serve`.
 - A helper process that starts after its parent ended ends at its first parent check, because `cmod` hands each child its pid in `CMOD_PARENT_PID`, so a test run or a stopped program leaves no fake Claude Code helper running with the init process as its parent.
 - A session started `asAgent` runs in a herdr-core terminal with no parent, though its record names its parent, so Herdr pulls it into no tab.

@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, deleteTemporaryHomes, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
-import { claudeAnswering } from './fake-programs.js'
 import { excludeRules } from '../src/settings.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -37,21 +36,22 @@ test('cmod rules with no verb, which a released cmod plugin runs, links and prin
   expect([other.exitCode, other.stderr.split('\n')[0]]).toEqual([1, 'cmod rules: cmod rules takes sync.'])
 })
 
-test("the cmod plugin's rules link to the copy Claude Code installed, whichever session's older copy asks, so sessions on different versions never flip the link", async () => {
+test("the cmod plugin's rules link to the copy Claude Code installed, whichever session's older copy asks, read from installed_plugins.json, and no Claude Code starts", async () => {
   const home = await temporaryHome()
   const [installed, older] = [join(home, 'plugins/cmod/8.9.2'), join(home, 'plugins/cmod/8.7.0')]
   await writeFiles(home, {
-    'bin/claude': claudeAnswering([{ id: 'cmod@cmod', version: '8.9.2', scope: 'user', enabled: true, installPath: installed }]),
+    'bin/claude': '#!/bin/sh\necho "$@" >> "$HOME/claude-ran"\nexit 1\n',
+    '.claude/plugins/installed_plugins.json': JSON.stringify({ version: 2, plugins: { 'cmod@cmod': [{ scope: 'user', installPath: installed, version: '8.9.2' }] } }),
+    '.claude/settings.json': JSON.stringify({ enabledPlugins: { 'cmod@cmod': true } }),
     'plugins/cmod/8.9.2/rules/sessions.md': 'Reach sessions through cmod sessions.\n',
     'plugins/cmod/8.7.0/rules/sessions.md': 'Reach sessions through the session tools.\n',
   })
 
-  const fromOlder = await cmod(home, 'rules', 'sync', '--plugin', older)
-  const fromInstalled = await cmod(home, 'rules', 'sync', '--plugin', installed, '--json')
+  const synced = await cmod(home, 'rules', 'sync', '--plugin', older)
 
-  expect(fromOlder.exitCode).toBe(0)
+  expect([synced.exitCode, synced.stderr]).toEqual([0, ''])
   expect(await readlink(join(home, '.claude/rules/cmod'))).toBe(join(installed, 'rules'))
-  expect(JSON.parse(fromInstalled.stdout)).toMatchObject({ placed: [], removed: [] })
+  expect(existsSync(join(home, 'claude-ran'))).toBe(false)
 })
 
 test("cmod rules sync links a mod's rules into Claude Code's rules folder and prints them", async () => {

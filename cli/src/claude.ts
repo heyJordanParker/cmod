@@ -10,7 +10,7 @@ import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
-import { linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
+import { configRoot, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
@@ -59,6 +59,19 @@ function readlinkOf(path: string): string | undefined {
 
 export async function listPlugins(): Promise<InstalledPlugin[]> {
   return (await readPluginList()).installed
+}
+
+export async function installedCopyFromFiles(name: string): Promise<string | undefined> {
+  const checkout = (await linkedPlugins()).find((plugin) => nameOf(plugin.id) === name)
+  if (checkout !== undefined) return checkout.folder
+  const installed = await readJson(join(configRoot(), 'plugins', 'installed_plugins.json'))
+  const settings = await readJson(join(configRoot(), 'settings.json'))
+  const plugins = isObject(installed) && isObject(installed['plugins']) ? installed['plugins'] : {}
+  const enabled = isObject(settings) && isObject(settings['enabledPlugins']) ? settings['enabledPlugins'] : {}
+  const copies = Object.entries(plugins)
+    .filter(([id]) => nameOf(id) === name)
+    .flatMap(([id, entries]) => (Array.isArray(entries) ? entries.filter(isObject).flatMap((entry) => (typeof entry['installPath'] === 'string' ? [{ id, installPath: entry['installPath'] }] : [])) : []))
+  return (copies.find((copy) => enabled[copy.id] === true) ?? copies[0])?.installPath
 }
 
 export async function readPluginList(): Promise<{ installed: InstalledPlugin[]; builtIn: BuiltInPlugin[] }> {
