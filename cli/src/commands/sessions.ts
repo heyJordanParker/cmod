@@ -229,7 +229,10 @@ does, so a terminal app's claude command opens a session cmod releases when it
 idles and opens again on a key. --plugin-dir <folder>, repeatable, loads each
 plugin folder in place of its installed copy for that session only, builds its
 program into development/<session>/programs in the cmod store, and runs each
-program job's copy for that session alone, with nothing installed.
+program job's copy for that session alone, with nothing installed. When the
+last running session that loaded a folder ends, cmod serve tears down the
+mod's record, data, and services that the session's setup made, unless the
+mod is installed or linked.
 --disable-plugins turns off every installed plugin but cmod and the
 --plugin-dir folders for that session only, as code --disable-extensions does.
 Arguments after -- go to the harness's program, as docker run passes them to

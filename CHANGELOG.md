@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- cmod serve tears down a mod that only a `--plugin-dir` session set up, with its record, data, and services, once the last running session that loaded its folder ends, so `cmod list` and Settings no longer show it as removed. A mod installed or linked stays.
 - A press in a mod's view posts to the Board as the person for as long as its handler runs, also after the handler called another mod or the cmod plugin, where it posted as the session before.
 
 ## [27.12.1] - 2026-12-20

@@ -33,6 +33,7 @@ import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { workLine } from './worklog.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
+import { tearDownEndedDevelopmentMods } from './development-mods.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
@@ -1111,6 +1112,12 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return data === undefined ? undefined : processOf(data)
   }
   const unreached = watchUnreached(unreachedGraceMs)
+  const sweepDevelopmentMods = () =>
+    void refreshRunning()
+      .then(() => tearDownEndedDevelopmentMods(runs))
+      .catch((error: unknown) => report('could not tear down a mod only a --plugin-dir session set up', error))
+  const developmentMods = setInterval(sweepDevelopmentMods, developmentSweepMs)
+  sweepDevelopmentMods()
   const releasing = setInterval(() => {
     for (const session of unreached(Date.now(), [...new Set(runningSessions())], (each) => routing.registeredSession(each) !== undefined)) report(`sees session ${session} run with no cmod plugin reaching it for ${unreachedGraceMs / 60_000} minutes, so it takes no mail and no Board wake until /reload-plugins runs in it`, new Error('Its cmod plugin stopped polling cmod serve and did not connect again.'), 'warning')
     releaseIdle({
@@ -1172,6 +1179,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       isClosed = true
       updating.abort()
       clearInterval(releasing)
+      clearInterval(developmentMods)
       stopHearingIndex()
       stopPrograms()
       for (const observer of observers) observer.close()
@@ -1266,6 +1274,7 @@ const indexQuietMs = 2_000
 const indexLatestMs = 5_000
 
 const indexSweepMs = 300_000
+const developmentSweepMs = 60_000
 
 function indexTranscripts({ index, report }: { readonly index: HistoryIndex; readonly report: (error: unknown) => void }): { mark(session: SessionId, paths?: readonly string[]): void; sweep(): void; close(): void } {
   const changed = new Map<SessionId, Set<string> | undefined>()
