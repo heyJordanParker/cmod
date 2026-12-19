@@ -51,6 +51,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     isAlive: () => false,
     chosen: () => [],
     isBranch: () => false,
+    isInTerminal: () => false,
     policy: async () => releasePolicyOf(options),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
@@ -97,6 +98,15 @@ test("releaseIdle keeps the launch of a process that still runs while Claude Cod
   await releaseIdle({ ...watch, entries: () => [], isAlive: (pid) => pid === 7 })
 
   expect(forgotten).toEqual([])
+})
+
+test.failing('releaseIdle releases a session that runs in a herdr-core terminal by the default policy, though cmod did not open it and no policy was written for it, and keeps one outside every terminal', async () => {
+  const { watch, stopped } = watching({}, [])
+  const inTerminal = { ...entryOf(person), pid: 8 }
+  const outside = { ...entryOf(owned), pid: 9 }
+
+  expect(await releaseIdle({ ...watch, entries: () => [inTerminal, outside], isInTerminal: (entry) => entry.pid === 8 })).toEqual([person])
+  expect(stopped).toEqual([person])
 })
 
 test('a session cmod did not open sleeps by the release policy set for it, and one with no policy of its own keeps running', async () => {

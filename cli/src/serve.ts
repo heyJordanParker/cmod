@@ -382,6 +382,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       agentOf: (session) => routing.agentOf(SessionId.parse(session)),
       knownAgentOf: (session) => (SessionId.is(session) ? mail.computer.knownAgentOf(session) : undefined),
       handleOf: (agent) => mail.computer.foundingSession(agent)?.slice(0, 8),
+      agentRecords: (sinceMs) => mail.computer.agentRecordsSince(sinceMs),
       actingAs: (session) => (SessionId.is(session) ? routing.agentOf(session) : session),
       runs: async (given) => {
         const session = instanceOf(given)
@@ -1031,6 +1032,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       isAlive,
       chosen: () => mail.chosenReleases(),
       isBranch: (session) => mail.computer.isBranch(session),
+      isInTerminal: (entry) => owners.runners.has(entry.pid),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
           cmodCopy = undefined
@@ -1100,6 +1102,7 @@ export type ReleaseWatch = {
   isAlive(pid: number): boolean
   chosen(): readonly SessionId[]
   isBranch(session: SessionId): boolean
+  isInTerminal(entry: Running): boolean
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
@@ -1429,7 +1432,7 @@ function resumedOn(found: IndexedSession, startedAs: string | undefined): { read
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined }; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; agentTypeOf(session: SessionId): string | undefined; keepAgentType(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, agentType: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; agentTypeOf(session: SessionId): string | undefined; keepAgentType(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, agentType: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1509,6 +1512,11 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
     })()
   const isBranch = (session: SessionId): boolean => db.query<{ isBranch: number }, [string]>('select isBranch from agent_sessions where session = ?').get(session)?.isBranch === 1
   const knownAgentOf = (session: SessionId): string | undefined => db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)?.agent
+  const agentRecordsSince = (sinceMs: number): readonly (readonly [string, string, number])[] =>
+    db
+      .query<{ session: string; agent: string; at: string }, [string]>('select session, agent, at from agent_sessions where at >= ? order by at asc, rowid asc limit 5000')
+      .all(new Date(sinceMs).toISOString())
+      .map((row) => [row.session, row.agent, Date.parse(row.at)] as const)
   const foundingSession = (agent: string): SessionId | undefined => {
     const found = db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at asc, rowid asc limit 1').get(agent)
     return found === null ? undefined : SessionId.parse(found.session)
@@ -1576,6 +1584,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       agentSessions,
       knownAgentOf,
       foundingSession,
+      agentRecordsSince,
       queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
       keepTask: async (task) =>
