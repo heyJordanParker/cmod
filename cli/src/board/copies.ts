@@ -7,7 +7,7 @@ import { createScheduler, runInShell, type Stored } from './schedules.js'
 import { cursorText, eventView, messageView, type Author } from './views.js'
 import type { BoardEvent, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 
-export type StoredPage = { readonly entries: Readonly<Record<string, readonly BoardEntry[]>>; readonly readers: Readonly<Record<string, readonly ReaderEntry[]>>; readonly schedules: Readonly<Record<string, readonly Stored[]>>; readonly authors: Readonly<Record<string, Author>>; readonly cursor: string }
+export type StoredPage = { readonly entries: Readonly<Record<string, readonly BoardEntry[]>>; readonly readers: Readonly<Record<string, readonly ReaderEntry[]>>; readonly schedules: Readonly<Record<string, readonly Stored[]>>; readonly authors: Readonly<Record<string, Author>>; readonly agents?: readonly (readonly [session: string, agent: string, atMs: number])[]; readonly cursor: string }
 
 export function authorsIn(entries: Readonly<Record<string, readonly BoardEntry[]>>, authorOf: (actor: string) => Author): Record<string, Author> {
   const actors = Object.values(entries).flatMap((each) => each.flatMap((entry) => ('by' in entry.payload ? [entry.payload.by.actor] : [])))

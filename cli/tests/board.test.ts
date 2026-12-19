@@ -116,7 +116,7 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
 
 const devboxDevice = '0a1b2c3d4e5f40718293a4b5c6d7e8f9'
 
-async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}, devboxStore?: string) {
+async function linkedDevices(holds: { readonly mac?: (session: string) => boolean; readonly devbox?: (session: string) => boolean } = {}, devboxStore?: string, macSessions: Partial<BoardSessions> = {}) {
   const clock = fakeClock()
   const reached: { devbox: boolean | 'silent' | 'refused' } = { devbox: true }
   const calls = { devbox: 0 }
@@ -147,7 +147,7 @@ async function linkedDevices(holds: { readonly mac?: (session: string) => boolea
     told.mac.push(event)
     for (const each of toldWaits.filter((wait) => wait.text === event.message?.text)) each.resolve()
   }
-  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: tellMac })
+  boards.mac = await boardOn({ clock, sessions: { holds: async (session) => holds.mac?.(session) ?? true, ...macSessions }, peers: async () => [peerOf('devbox', '0a1b2c3d')], changed: () => boards.devbox?.served.heard('6649fe37'), told: tellMac })
   boards.devbox = await boardOn({ clock, device: devboxDevice, ...(devboxStore === undefined ? {} : { store: devboxStore }), sessions: { holds: async (session) => holds.devbox?.(session) ?? true }, peers: async () => [peerOf('mac', '6649fe37')], changed: () => boards.mac?.served.heard('0a1b2c3d'), told: (event) => told.devbox.push(event) })
   boards.mac.served.heard('0a1b2c3d')
   boards.devbox.served.heard('6649fe37')
@@ -276,6 +276,16 @@ test("a post that mentions an agent's old session form lands in the inbox of the
   const root = await board.post(lead, 'dev', `review this @[person+${worker}]`)
 
   expect((await board.inboxItems(forked, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['mention']) }])
+})
+
+test.failing("a device reads an agent record another device keeps, so its actors for that agent's old session forms read as the agent", async () => {
+  const { mac, devbox } = await linkedDevices({}, undefined, { ...asAgent, agentRecords: () => [[worker, agent, 1]] })
+  await mac.board.post(lead, 'dev', 'the mac knows the agent')
+
+  await devbox.board.threads(null, { channel: 'dev' })
+  const written = await devbox.board.post(worker, 'dev', 'the devbox writes as the session')
+
+  expect(written.by.actor).toBe(`person+${agent}`)
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {

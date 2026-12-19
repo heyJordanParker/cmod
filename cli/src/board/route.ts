@@ -29,6 +29,7 @@ export type BoardSessions = {
   readonly agentOf?: (session: string) => string
   readonly knownAgentOf?: (session: string) => string | undefined
   readonly handleOf?: (agent: string) => string | undefined
+  readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
 }
