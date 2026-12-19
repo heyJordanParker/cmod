@@ -630,7 +630,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
               ...(prompt === undefined ? {} : { prompt }),
             }, pidSettled),
           )
-                    if (!runs(session)) {
+          if (!runs(session)) {
             const launched = liveLaunch(session)
             if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
             await recorded(session)
