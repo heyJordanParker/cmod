@@ -42,7 +42,7 @@ export async function run(argv: string[]): Promise<number> {
 
   let exitCode = 0
   const updated: string[] = []
-  for (const { id, name: pluginName, isLinked, installPath } of plugins) {
+  for (const { id, name: pluginName, isLinked, installPath, scope, projectPath } of plugins) {
     if (isLinked) {
       progress.skip(`${id} is linked from ${installPath}, so saving its files updates it.`)
       continue
@@ -50,7 +50,7 @@ export async function run(argv: string[]): Promise<number> {
     progress.step(`Updating ${id}`)
     try {
       const lock = existsSync(storePath()) ? await takeLock(modLock(pluginName)) : undefined
-      await changePlugin('update', id).finally(() => lock?.[Symbol.asyncDispose]())
+      await changePlugin('update', id, scope === 'local' && projectPath !== undefined ? { folder: projectPath } : undefined).finally(() => lock?.[Symbol.asyncDispose]())
       progress.succeed(`Updated ${id} through Claude Code`)
       updated.push(id)
     } catch (error) {

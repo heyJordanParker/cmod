@@ -152,6 +152,18 @@ test('link keeps the checkout on for every session and says so when the mod publ
   expect(linked.stdout).toContain('demo publishes no release for other sessions to run, so every Claude Code session loads it from ~/Developer/demo.')
 })
 
+test('cmod update updates a copy a checkout turned on for its own folder in that folder, so the sessions working there leave the build they linked', async () => {
+  const home = await temporaryHome()
+  const app = join(home, 'app')
+  const copy = (scope: string, version: string, projectPath?: string) => ({ id: 'demo@Developer-linked', version, scope, ...(projectPath === undefined ? {} : { projectPath }), enabled: true, installPath: join(home, 'cache', version) })
+  await writeFiles(home, { 'app/.keep': '', 'bin/claude': claudeAnswering([copy('user', '1.0.0'), copy('local', '1.0.0', app)], 'exit 1', [copy('user', '1.1.0'), copy('local', '1.1.0', app)]) })
+
+  const result = await cmod(home, 'update', 'demo')
+
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  expect((await readFile(join(home, 'claude-calls'), 'utf8')).split('\n').filter((line) => line.startsWith('plugin update'))).toEqual(['plugin update demo@Developer-linked --json', 'plugin update demo@Developer-linked --scope local --json'])
+})
+
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {
   const home = await temporaryHome()
   const checkout = join(home, 'Developer/demo')

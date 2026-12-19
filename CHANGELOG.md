@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod update` updates a copy of a plugin a checkout turned on for its own folder in that folder, so the sessions working in a linked checkout leave the build they linked instead of staying on it for good.
+
 ## [27.10.0] - 2026-12-19
 
 ### Added
