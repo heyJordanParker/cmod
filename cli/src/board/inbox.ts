@@ -15,6 +15,8 @@ export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
   | { readonly type: 'channel.level'; readonly channel: string; readonly level: 'all' | 'mentions' | 'mute'; readonly at: string }
   | { readonly type: 'inbox.paused'; readonly until: string | null; readonly at: string }
+  | { readonly type: 'catchup.shown'; readonly thread: string; readonly at: string }
+  | { readonly type: 'catchup.ended'; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
@@ -32,6 +34,7 @@ type Reader = {
   readonly channels: Map<string, string>
   readonly muted: Map<string, string>
   pause: { readonly until: string; readonly from: number } | null
+  catchUp: { current: string | null; seen: string[] }
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
   order: number
@@ -46,7 +49,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, threads: new Map(), items: new Map(), order: 0 })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, catchUp: { current: null, seen: [] }, threads: new Map(), items: new Map(), order: 0 })
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
@@ -62,6 +65,12 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         else reader.channels.delete(entry.channel)
         if (entry.level === 'mute') reader.muted.set(entry.channel, entry.at)
         else reader.muted.delete(entry.channel)
+        return
+      case 'catchup.shown':
+        reader.catchUp = { current: entry.thread, seen: [...reader.catchUp.seen, entry.thread] }
+        return
+      case 'catchup.ended':
+        reader.catchUp = { current: null, seen: [] }
         return
       case 'inbox.paused':
         reader.pause = entry.until === null ? null : { until: entry.until, from: reader.pause?.from ?? reader.lines.length }
@@ -329,6 +338,21 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const at = iso()
       await append(reader, unread.map((item) => ({ type: 'item.read' as const, thread: item.thread, through: item.thread, at })))
       return { marked: unread.length }
+    },
+
+    async catchUp(actor: string, options: { readonly keep?: boolean } = {}): Promise<{ readonly item: BoardInboxItem | null; readonly left: number }> {
+      const reader = readerOf(actor)
+      const { current, seen } = reader.catchUp
+      const shown = current === null ? undefined : reader.items.get(current)
+      if (shown !== undefined && options.keep !== true && isUnread(shown)) await append(reader, [{ type: 'item.read', thread: shown.thread, through: shown.thread, at: iso() }])
+      const waiting = [...reader.items.values()].filter((item) => item.snoozed === null && isUnread(item) && !seen.includes(item.thread) && located(item.thread) !== undefined).sort((left, right) => left.order - right.order)
+      const [next] = waiting
+      if (next === undefined) {
+        if (current !== null) await append(reader, [{ type: 'catchup.ended', at: iso() }])
+        return { item: null, left: 0 }
+      }
+      await append(reader, [{ type: 'catchup.shown', thread: next.thread, at: iso() }])
+      return { item: itemView(reader, next) as BoardInboxItem, left: waiting.length - 1 }
     },
 
     async pause(actor: string, until: string): Promise<{ readonly until: string }> {

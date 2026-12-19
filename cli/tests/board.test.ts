@@ -77,6 +77,7 @@ type Board = {
   inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
   inboxLevel(as: string | null, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }>
   inboxPause(as: string | null, until: string | null): Promise<{ readonly until: string | null }>
+  inboxCatchUp(as: string | null, options?: { readonly keep?: boolean }): Promise<{ readonly item: Record<string, unknown> | null; readonly left: number }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -749,6 +750,26 @@ test('pause holds every wake of the reader until it ends, items keep collecting,
   await board.inboxPause(worker, null)
   await clock.advance(3_700_000)
   expect(wakes).toHaveLength(3)
+})
+
+test('catch up shows the unread threads one at a time, oldest first, marks each read when the reader moves on, keeps one unread when told, and ends with none', async () => {
+  const { board } = await boardOn()
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+  const third = await board.post(lead, 'dev', `@[person+${worker}] third`)
+
+  const one = await board.inboxCatchUp(worker)
+  const two = await board.inboxCatchUp(worker, { keep: true })
+  const three = await board.inboxCatchUp(worker)
+  const end = await board.inboxCatchUp(worker)
+  const unread = (await board.inboxItems(worker, { unread: true })).items.map((each) => each['thread'])
+
+  expect([one.item?.['thread'], one.left]).toEqual([first.id, 2])
+  expect([two.item?.['thread'], two.left]).toEqual([second.id, 1])
+  expect([three.item?.['thread'], three.left]).toEqual([third.id, 0])
+  expect(end).toEqual({ item: null, left: 0 })
+  expect(unread).toEqual([first.id])
+  expect((await board.inboxCatchUp(worker)).item?.['thread']).toBe(first.id)
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {

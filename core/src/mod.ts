@@ -341,6 +341,7 @@ export type Imports = {
       items(query?: BoardInboxQuery): Promise<BoardInboxPage>
       mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
       markAll(): Promise<{ marked: number }>
+      catchUp(options?: { keep?: boolean }): Promise<{ item: BoardInboxItem | null; left: number }>
       pause(until: string | null): Promise<{ until: string | null }>
       level(channel: string, level: 'all' | 'mentions' | 'mute'): Promise<{ channel: string; level: string }>
       snooze(id: string, until: string | null): Promise<BoardInboxItem>
@@ -457,6 +458,7 @@ export const board: Imports['board'] = {
     items: (query) => bound().board.inbox.items(query),
     mark: (id, options) => bound().board.inbox.mark(id, options),
     markAll: () => bound().board.inbox.markAll(),
+    catchUp: (options) => bound().board.inbox.catchUp(options),
     pause: (until) => bound().board.inbox.pause(until),
     level: (channel, level) => bound().board.inbox.level(channel, level),
     snooze: (id, until) => bound().board.inbox.snooze(id, until),

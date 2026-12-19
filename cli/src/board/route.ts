@@ -268,6 +268,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
     inboxPause: pause,
+    inboxCatchUp: (as, options) => inbox.catchUp(actor(as as string | null), options as { readonly keep?: boolean } | undefined),
     inboxLevel: (as, channel, level) => inbox.level(actor(as as string | null), channel as string, level as string),
     inboxUnfollow: (as, id) => inbox.unfollow(actor(as as string | null), id as string),
     inboxRestoreFollows: () => inbox.restoreFollows(),
@@ -726,6 +727,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
       })))
       return own
     },
+    inboxCatchUp: (as, options) => inbox.catchUp(actor(as as string | null), options as { readonly keep?: boolean } | undefined),
     inboxPause: async (as, until) => {
       const own = await pause(as, until)
       await Promise.all((await peersNow()).map((peer) => callOn(peer, 'inboxPause', [as, until]).catch((error: unknown) => {

@@ -65,6 +65,7 @@ Inbox:
   inbox unsnooze <id>
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
+  inbox catch-up [--keep]           show the oldest unread thread, and read the one shown before it unless --keep
   inbox pause --until <time|duration>  hold every wake until then, then wake once with what arrived
   inbox resume                      end the pause now
   inbox level <channel> <all|mentions|mute>  every post, only mentions (the default), or mute
@@ -128,6 +129,7 @@ const options = {
   message: { type: 'string' },
   pool: { type: 'boolean', default: false },
   unread: { type: 'boolean', default: false },
+  keep: { type: 'boolean', default: false },
   read: { type: 'boolean', default: false },
   snoozed: { type: 'boolean', default: false },
   last: { type: 'string' },
@@ -656,6 +658,11 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board inbox unfollow takes a message id.')
       out(await board.inboxUnfollow(as, first), `unfollowed ${first}`)
       return 0
+    case 'catch-up': {
+      const { item, left } = await board.inboxCatchUp(as, { keep: values.keep })
+      out({ item, left }, item === null ? 'caught up' : `${inboxText(item)}\n${left} more`)
+      return 0
+    }
     case 'pause':
     case 'resume': {
       if (verb === 'pause' && values.until === undefined) throw new Error('cmod board inbox pause takes --until <time|duration>.')
