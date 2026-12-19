@@ -265,8 +265,8 @@ or the session with --json, and exits 0. A timeout, or an end it did not wait
 for, prints why and exits 1. With --notify, wait returns at once and cmod serve keeps
 a one-time subscription that mails the session it runs in, as a note from the waited
 session, when the condition is reached, until cmod serve restarts. compact compacts
-the conversation once its turn ends, keeping what --keep names, and then
-prompts Claude to carry on. reload-plugins, reload-skills, and restart run
+the conversation once its turn ends, keeping what --keep names.
+reload-plugins, reload-skills, and restart run
 Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
 once while no turn runs, or once its running turn ends, and say which.
 Claude Code restarts a session only for a /restart typed at its prompt, so
@@ -751,7 +751,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (command === 'compact') {
     const session = await named('compact')
     await act(session, 'compact', values['keep'] === undefined ? {} : { keep: values['keep'] })
-    process.stdout.write(`Session ${session} compacts once its turn ends, and then carries on.\n`)
+    process.stdout.write(`Session ${session} compacts once its turn ends.\n`)
     return 0
   }
   const devCommand = devCommands.get(command)

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A compaction no longer submits the prompt "Carry on with the work from before the compaction", so `cmod sessions compact` starts no turn. cmod starts a turn only for a person or a message.
+
 ## [25.2.3] - 2026-12-19
 
 ### Changed

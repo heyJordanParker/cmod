@@ -70,7 +70,6 @@ const questionTool = 'AskUserQuestion'
 
 const permissionPrompt = 'permission prompt'
 
-const carryOn = 'The conversation was compacted. Carry on with the work from before the compaction.'
 
 const devCommands = { reloadPlugins: 'reload-plugins', reloadSkills: 'reload-skills', restart: 'restart' } as const
 const renameCommand = 'rename'
@@ -441,7 +440,6 @@ export function serveConversations({
       await claude.command.run({ command: 'compact', ...(asked.keep === undefined ? {} : { args: asked.keep }) })
       const refusal = refusedBy()
       if (refusal !== undefined) throw new Error(refusal)
-      await claude.prompt.submit({ text: carryOn })
     } catch (error) {
       report('compact', 'Could not compact the conversation', error)
     }
