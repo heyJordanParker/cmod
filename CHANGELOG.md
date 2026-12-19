@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.0.1] - 2026-12-19
+
+### Fixed
+
+- A session shows background work only while one of its jobs runs or a `waitUntil` hold is pending. A session that only started tasks, or whose task wake mail was never delivered, read as working, so Herdr showed "Tasks running" with nothing running.
+- cmod serve's log line for each open says whether the session ran or slept, and who asked.
+
 ## [27.0.0] - 2026-12-19
 
 ### Fixed
