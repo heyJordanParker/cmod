@@ -536,8 +536,8 @@ test("a claim made with its task lasts its lease while the session that made it 
 })
 
 test("a session claims again a task its own agent holds, and the claim of the agent's earlier session is fenced out, as a Kubernetes Lease holder's identity takes its lease over", async () => {
-  const copy = 'c4c4c4c4-0000-4000-8000-000000000000'
-  const { board } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === copy ? 'ag_workerworker' : session) } })
+  const copy = forked
+  const { board } = await boardOn({ sessions: asAgent })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
   const held = (await board.tasksClaim(worker, task.id)) as BoardClaim
 

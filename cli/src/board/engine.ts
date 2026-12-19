@@ -334,7 +334,7 @@ export function createLocalBoard(options: BoardOptions) {
   const claimEntries = (task: Message & { task: Task }, acting: Acting, lease: number, token: string): { readonly entries: Written[]; readonly until: string; readonly epoch: number } => {
     const until = new Date(now() + Math.min(lease, leaseRange[1]) * 1000).toISOString()
     const epoch = task.task.epoch + 1
-    const expired: Written[] = lapsed(task.task) ? [{ type: 'task.expired', payload: { id: task.id, thread: task.id, epoch: task.task.epoch } }] : []
+    const expired: Written[] = task.task.state === 'claimed' ? [{ type: 'task.expired', payload: { id: task.id, thread: task.id, epoch: task.task.epoch } }] : []
     return { entries: [...expired, { type: 'task.claimed', payload: { id: task.id, thread: task.id, epoch, until, token: hashOf(token), by: acting.by } }], until, epoch }
   }
 
@@ -841,7 +841,7 @@ export function createLocalBoard(options: BoardOptions) {
         if (current.state === 'blocked') return refuse('task_blocked', 409, `#${task.id} is held for a person: ${current.blocked?.reason ?? ''}`)
         if (finished(current.state)) return refuse('task_finished', 409, `#${task.id} is ${current.state}`)
         if (current.for !== null && !assignedTo(current, acting.by)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
-        if (current.state === 'claimed' && !lapsed(current)) return refuse('task_claimed', 409, `#${task.id} is claimed by ${claimantOf(current)} until ${current.claim?.until ?? ''}`)
+        if (current.state === 'claimed' && !lapsed(current) && current.claim?.actor !== acting.by.actor) return refuse('task_claimed', 409, `#${task.id} is claimed by ${claimantOf(current)} until ${current.claim?.until ?? ''}`)
         const token = options?.token ?? randomBytes(16).toString('base64url')
         const made = claimEntries(task, acting, lease, token)
         await write(place, made.entries)
