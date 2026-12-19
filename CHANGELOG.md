@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.4] - 2026-12-20
+
 ### Added
 
 - The `calls in the last 60 s` line of `cmod serve` names the part a `cmod/Sessions.read` call reads, as `session 2abd0536 cmod/Sessions.read tasks`.
