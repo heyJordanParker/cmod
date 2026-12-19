@@ -9,7 +9,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - A task wake mail handed to its parent is never rewritten: a task that answered afterwards, or answered again, used to join the handed mail and change its text, so the text the parent read no longer matched, the mail never read as delivered, and its parent listed background work for hours. It now gets a wake of its own, and `cmod serve` marks the four wake mails already stuck that way delivered.
-- Mail to an ended session that a program on this computer lists but refuses to send to resumes the session through `cmod serve`, where it waited out its 10 minutes and bounced with `No session took it`.
+- Mail to an ended session whose files are on this computer resumes it through `cmod serve`, and reaches another program on this computer that also lists it only when the files are not here. Mail to the project manager's branch went to anyhost, which refused it, and bounced after 10 minutes with `No session took it`.
 - A session shows background work only while one of its jobs runs or a `waitUntil` hold is pending. A session that only started tasks, or whose task wake mail was never delivered, read as working, so Herdr showed "Tasks running" with nothing running.
 - cmod serve's log line for each open says whether the session ran or slept, and who asked.
 

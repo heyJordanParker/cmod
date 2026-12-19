@@ -1762,7 +1762,7 @@ export function routeSessions({
     return undefined
   }
 
-  type Unheld = { readonly to: 'wait' } | { readonly to: 'provider'; readonly provider: ProviderIdentity; readonly ended?: SessionData } | { readonly to: 'wake'; readonly ended: SessionData }
+  type Unheld = { readonly to: 'wait' } | { readonly to: 'provider'; readonly provider: ProviderIdentity } | { readonly to: 'wake'; readonly ended: SessionData }
 
   const unansweredLookups = new Set<string>()
 
@@ -1778,9 +1778,9 @@ export function routeSessions({
       unansweredLookups.add(session)
       return { to: 'wait' }
     }
+    if (found !== undefined) return { to: 'wake', ended: found }
     const owner = await ownerHere(session)
-    if (owner !== undefined) return { to: 'provider', provider: owner, ...(found === undefined || found.isHeadless === true ? {} : { ended: found }) }
-    return found === undefined ? { to: 'wait' } : { to: 'wake', ended: found }
+    return owner === undefined ? { to: 'wait' } : { to: 'provider', provider: owner }
   }
 
   const answers = new Map<SessionId, { readonly at: string; readonly text: string }>()
@@ -1981,14 +1981,7 @@ export function routeSessions({
         let isHanded = false
         try {
           if (route.to === 'wake') await computer.unheld(session, 'send', sent, context, registeredSession)
-          else if (route.to === 'provider') {
-            const ended = route.ended
-            await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider }).catch(async (error: unknown) => {
-              if (ended === undefined) throw error
-              report(new Error(`${route.provider.mod} refused the mail of session ${session}, which ended here, so cmod resumes it: ${messageOf(error)}`))
-              await computer.unheld(session, 'send', sent, context, registeredSession)
-            })
-          }
+          else if (route.to === 'provider') await providers.call({ interface: sessionsInterface, method: 'send', args: [session, sent, context], ...route.provider })
           else {
             const sender = senderOf(mail)
             if (!sentWithAsk.delete(mail.id)) {

@@ -4265,14 +4265,15 @@ test("an update of a session that runs on this computer takes its model before t
   serve.close()
 })
 
-test("mail to an ended session a program on this computer lists but refuses to send to resumes the session here, so the mail neither waits out its ttl nor fails", async () => {
+test("mail to an ended session whose files are on this computer resumes it here, and never reaches another program on this computer that also lists it", async () => {
   const resumed: unknown[] = []
+  const sentThere: unknown[] = []
   const watched = watchedMail()
   const { serve, connect, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'moved' ? sessionNamed('moved', false) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
   const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
   program.served.provide('cmod/Sessions', {
     session: async (id: string) => sessionNamed(id, false),
-    send: async () => Promise.reject(new Error('moved runs outside herdr-core, so it leaves it where the person runs it.')),
+    send: async (...args: unknown[]) => void sentThere.push(args),
   })
   await program.client.request('$/providers', { interface: 'cmod/Sessions' })
   const { send } = appOn(fetch)
@@ -4280,7 +4281,7 @@ test("mail to an ended session a program on this computer lists but refuses to s
   await send('moved', { type: 'prompt', text: 'Run it again', from: planner })
   await watched.deliveredTimes(1)
 
-  expect(resumed).toEqual([['moved', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]])
+  expect({ resumed, sentThere }).toEqual({ resumed: [['moved', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]], sentThere: [] })
   expect((await computer.mail(SessionId.parse('moved'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   await program.client.close()
   serve.close()
