@@ -2429,7 +2429,8 @@ export function routeSessions({
     onCall: (connection, method, params) => {
       const last = Array.isArray(params) ? params.at(-1) : undefined
       const asking = isObject(last) && typeof last['asking'] === 'string' ? ` (${last['asking']})` : ''
-      const key = `${callingOf(connection)} ${method}${asking}`
+      const part = method === `${sessionsInterface}.read` && Array.isArray(params) && typeof params[1] === 'string' ? ` ${params[1]}` : ''
+      const key = `${callingOf(connection)} ${method}${part}${asking}`
       calls.set(key, (calls.get(key) ?? 0) + 1)
     },
     hears: (listening, payload) => !isObject(payload) || !namedOnlyParts.includes(payload['part']) || wantsPart(listening, payload['part'] as SessionsChange['part']),

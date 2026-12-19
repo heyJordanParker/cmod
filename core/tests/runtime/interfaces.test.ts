@@ -4710,12 +4710,14 @@ test("cmod serve counts each call by its caller and method, the browser app's ow
   const browser = { name: 'browser app', request: () => Promise.reject(new Error('The test asks nothing.')), notify: () => undefined }
   await serve.interfaces.handler(browser)('cmod/Sessions.sessions', [{}], new AbortController().signal)
   await expect(client.client.request('cmod/Sessions.session', ['s1', { asking: 'anyhost' }])).rejects.toThrow('No session s1 on this computer.')
+  await client.client.request('cmod/Sessions.read', ['s1', 'tasks', {}])
 
   const counted = serve.callWork()
 
   expect(counted.find(({ key }) => key === 'client cmod/Sessions.sessions')?.count).toBe(2)
   expect(counted.find(({ key }) => key === 'browser app cmod/Sessions.sessions')?.count).toBe(1)
   expect(counted.find(({ key }) => key === 'client cmod/Sessions.session (anyhost)')?.count).toBe(1)
+  expect(counted.find(({ key }) => key === 'client cmod/Sessions.read tasks')?.count).toBe(1)
   expect(serve.callWork()).toEqual([])
   await client.client.close()
   serve.close()
