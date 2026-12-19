@@ -293,8 +293,9 @@ attach is the program a pane runs for a session's whole life, as tmux attach and
 docker attach are. While the session's process runs in a herdr-core terminal,
 it runs hc attach on that terminal, and a session on another device on that
 device's machine, which hc machine ls names. Detach with ctrl+\\, and attach then
-exits 0 while the process keeps running. Once the process ends, as cmod release
-ends it, attach draws the session's title, Released or its process status, and
+exits 0 while the process keeps running. A session with no process when attach
+starts opens at once and attaches, with no key pressed. Once the process ends
+while attach runs, as cmod release ends it, attach draws the session's title, Released or its process status, and
 its last reply, and enter opens the session again and attaches to its new
 terminal, as does a send or another app's open. q exits 0.
 

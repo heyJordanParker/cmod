@@ -127,6 +127,26 @@ test('after the process ends, attach draws the session title and last reply, and
   expect(await readFile(join(home, 'hc-args'), 'utf8')).toContain('--resume\nowned')
 })
 
+test('attach on a session with no process opens it and attaches to its new terminal with no key pressed, as a click on a sleeping session does', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'work/.keep': '',
+    [transcriptPath(home)]: `${transcriptOf(home)}\n`,
+    'hc-run-effect': `printf '%s' '${recordOf(home, 'owned', process.ppid)}' > "$HOME/.claude/sessions/777.json"; cp "$HOME/hc-terminals-t9.json" "$HOME/hc-terminals.json"`,
+    'hc-terminals-t9.json': terminalsOf('t9', process.ppid),
+  })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  await startCmod(home, 'serve').waitForOutput('unix:')
+
+  const attaching = await cmodWith(home, outside, 'sessions', 'attach', 'owned')
+
+  expect([attaching.exitCode, attaching.stderr]).toEqual([0, ''])
+  expect(attaching.stdout).not.toContain('enter: open')
+  expect(await attached(home)).toEqual(['t9'])
+  expect(await readFile(join(home, 'hc-args'), 'utf8')).toContain('--resume\nowned')
+  await rm(join(home, '.claude/sessions/777.json'), { force: true })
+})
+
 test('a process another client opens while attach draws the session is attached in the same run', async () => {
   const home = await releasedInTerminal()
   const attaching = startCmodTyping(home, outside, 'sessions', 'attach', 'owned')

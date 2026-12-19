@@ -105,6 +105,8 @@ export async function attach(sessions: Sessions, id: SessionId): Promise<number>
 
 async function attached(sessions: Sessions, id: SessionId): Promise<number> {
   let endedProcess: string | undefined
+  const first = await sessions.get(id)
+  if (first.process === undefined) await first.open()
   for (;;) {
     const session = await sessions.get(id)
     const target = await terminalTarget(session, endedProcess)

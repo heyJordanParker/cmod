@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
+- `cmod sessions attach` of a session with no process opens it and attaches at once, with no Enter, so a click on a sleeping session in Herdr resumes it.
 - A post or a mention no longer makes the poster or the mentioned reader follow the thread, so only a reader's own follow brings every later post, and a mention shows that one reply, for a person and a session alike.
 
 ### Fixed
