@@ -110,7 +110,8 @@ export async function run(argv: string[]): Promise<number> {
     if (seen.has(name)) continue
     seen.add(name)
     const copy = installed.find((each) => each.name === name)
-    pending.push(...dependedOn(copy === undefined ? undefined : await readJson(`${copy.installPath}/.claude-plugin/plugin.json`).catch(() => undefined)))
+    const manifest = copy === undefined ? undefined : `${copy.installPath}/.claude-plugin/plugin.json`
+    pending.push(...dependedOn(manifest !== undefined && existsSync(manifest) ? await readJson(manifest) : undefined))
     if (name === cmodPluginEntry.name) continue
     const dependency = copy === undefined ? undefined : await readPlugin(copy.installPath)
     const repo = dependency?.repository === undefined ? undefined : githubRepositoryOf(dependency.repository)
