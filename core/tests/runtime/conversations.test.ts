@@ -239,7 +239,7 @@ test('a session asked to reload its skills while idle runs /reload-skills at onc
   expect(ran()).toEqual([['command.run', { command: 'reload-skills' }]])
 })
 
-test("a session asked to restart during its turn types /restart into its own terminal once the turn ends, as Claude Code restarts only for a typed /restart, and the cmod plugin that starts after it prompts Claude to carry on, once", async () => {
+test("a session asked to restart during its turn types /restart into its own terminal once the turn ends, as Claude Code restarts only for a typed /restart", async () => {
   const kept = new Map<string, unknown>()
   const pressed: string[][] = []
   const serve = fakeServe(() => ({}), { device: async () => testDevice, terminals: { screen: async () => '', press: async (session, keys) => void pressed.push([session, keys]), show: async () => undefined } })
@@ -260,7 +260,7 @@ test("a session asked to restart during its turn types /restart into its own ter
   const again = await connected(serve, 'test-session', { configure: sharedStore })
   await settled(after, again)
 
-  expect(prompted(after.fake)).toEqual([{ text: 'cmod ran /restart. Carry on with the work from before it.' }])
+  expect(prompted(after.fake)).toEqual([])
   expect(prompted(again.fake)).toEqual([])
 })
 
@@ -319,7 +319,7 @@ test("a session asked to restart with a draft in its box types /restart into an 
   expect({ box: (await after.fake.claude.prompt.read()).text, prompted: after.fake.calls.filter((call) => call.call === 'prompt.submit') }).toEqual({ box: 'half typed draft about the parser', prompted: [] })
 })
 
-test("a restart no terminal can type fails into the Log and leaves no carry-on, because Claude Code restarts a session only for a typed /restart", async () => {
+test("a restart no terminal can type fails into the Log, because Claude Code restarts a session only for a typed /restart", async () => {
   const kept = new Map<string, unknown>()
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const plugin = await connected(serve, 'test-session', { configure: (fake) => void Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) }) })
@@ -333,7 +333,7 @@ test("a restart no terminal can type fails into the Log and leaves no carry-on, 
   expect([...kept.keys()]).toEqual([])
 })
 
-test("a session asked to reload its plugins during its turn carries on once the reload returns, when the reload left the cmod plugin running because its code did not change", async () => {
+test("a session asked to reload its plugins during its turn reloads once, and submits no prompt, when the reload left the cmod plugin running because its code did not change", async () => {
   const kept = new Map<string, unknown>()
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   Object.assign(fake.claude.store, { get: async (key: string) => kept.get(key), set: async (key: string, value: unknown) => void kept.set(key, value), delete: async (key: string) => void kept.delete(key) })
@@ -352,7 +352,6 @@ test("a session asked to reload its plugins during its turn carries on once the 
 
   expect(fake.calls.filter((call) => call.call === 'command.run' || call.call === 'prompt.submit').map((call) => [call.call, call.args[0]])).toEqual([
     ['command.run', { command: 'reload-plugins' }],
-    ['prompt.submit', { text: 'cmod ran /reload-plugins. Carry on with the work from before it.' }],
   ])
   expect([...kept.keys()]).toEqual([])
 })
