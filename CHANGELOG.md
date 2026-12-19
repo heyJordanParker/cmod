@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A `cmod program` holder told to stop gives its tells to `cmod serve` 2 s in all, so a service restart of `cmod serve` no longer hangs while a mod's program runs under it, where the holder waited up to 30 s on a serve that answered nothing. A closed `connectServe` client now cancels its connect.
+
 ## [24.3.1] - 2026-12-19
 
 ### Fixed

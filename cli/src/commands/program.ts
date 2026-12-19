@@ -138,6 +138,8 @@ with no service changes nothing.`
 
 const checkMs = 5000
 
+const tellEndMs = 2000
+
 const tailscaleCheckMs = 60_000
 
 const failedRunMs = 10_000
@@ -208,8 +210,10 @@ export async function run(argv: string[]): Promise<number> {
   }
   const isNoWait = values['no-wait'] || values.service
   const isServeItself = socket === serveSocketPath(storeFolder(process.env))
-  const tells = isServeItself ? () => Promise.resolve() : tellPrograms
   const ending = new AbortController()
+  const tellsEnd = new AbortController()
+  ending.signal.addEventListener('abort', () => setTimeout(() => tellsEnd.abort(), tellEndMs).unref(), { once: true })
+  const tells = isServeItself ? () => Promise.resolve() : (change: ProgramsChange) => tellPrograms(change, tellsEnd.signal)
   let wake = () => undefined as void
   const end = () => {
     ending.abort()
@@ -388,8 +392,8 @@ async function forget(file: string, change: ProgramsChange, tell: (change: Progr
   await tell(change)
 }
 
-async function tellPrograms({ mod, program }: ProgramsChange): Promise<void> {
-  await tellServe(methodName(programsInterface, 'changed'), [mod, program]).catch((error: unknown) => void process.stderr.write(`cmod program: cmod serve did not hear that ${program}'s instance file changed: ${messageOf(error)}\n`))
+async function tellPrograms({ mod, program }: ProgramsChange, signal: AbortSignal): Promise<void> {
+  await tellServe(methodName(programsInterface, 'changed'), [mod, program], signal).catch((error: unknown) => void process.stderr.write(`cmod program: cmod serve did not hear that ${program}'s instance file changed: ${messageOf(error)}\n`))
 }
 
 function followInstance(file: string, hinted: readonly string[], changed: () => void): Observer {
