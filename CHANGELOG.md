@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.2.0] - 2026-12-19
+
 ### Added
 
 - `board.thread` and `cmod board read <id> --json` give `labelChanges`, each label change of the thread with its value, actor, and time, as Linear's issue history does, so a rule counts how often a thread's `due` moved.
