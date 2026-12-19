@@ -5915,8 +5915,8 @@ test("a move of a session starts its copy on the named device with the agent's c
   const { started, start } = forkedStarts()
   const dropped: (readonly string[])[] = []
   const ended: string[] = []
-  const origin = { ...sessionNamed('origin', false), agent: 'ag_abcdefghijkl', device: { id: DeviceId.parse('mac-id'), name: 'mac' } }
-  const devices = linkedDevices({ ...noSessions, start, adoptAgent: () => undefined }, { ...noSessions, session: (id: string) => (id === 'origin' ? origin : undefined), read: (id: string, part: string) => (id === 'origin' && part === 'messages' ? forkedMessages : []), claimsOf: async () => ['task-1'], dropClaims: async (claims: readonly string[]) => void dropped.push(claims), endSession: async (session: string) => void ended.push(session), unheld: async () => ({ ends: 'now' }), ended: async () => ({ isRunning: false }) })
+  const origin = { ...sessionNamed('origin', false), device: { id: DeviceId.parse('mac-id'), name: 'mac' } }
+  const devices = linkedDevices({ ...noSessions, start, adoptAgent: () => undefined }, { ...noSessions, session: (id: string) => (id === 'origin' ? origin : undefined), read: (id: string, part: string) => (id === 'origin' && part === 'messages' ? forkedMessages : []), agentOf: () => 'ag_abcdefghijkl', claimsOf: async () => ['task-1'], dropClaims: async (claims: readonly string[]) => void dropped.push(claims), endSession: async (session: string) => void ended.push(session), unheld: async () => ({ ends: 'now' }), ended: async () => ({ isRunning: false }) })
   devices.connect(devices.mac, 'boat')
   await devices.linked()
   const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
