@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { claudeCode } from '../src/claude.js'
 import type { HarnessChange } from '@cmodjs/core/src/session/session.js'
 import { NativeId, SessionId } from '@cmodjs/core/src/ids.js'
-import { agentType, exportSession, followClaudeCode, importSession, launch, type Roots } from '../src/harness/claude-code.js'
+import { agentType, exportSession, followClaudeCode, importSession, launch, type Roots } from './claude-code/adapter.js'
 import * as fake from '../src/harness/fake.js'
 import { cmodBinary } from './cmod-binary.js'
 import { deleteTemporaryHomes, environment, fakeSession, goneProcessId, spawned, spawningTestLimitMs, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
@@ -221,10 +221,10 @@ test('a launch that asks for no setting puts none in CMOD_TASK, and one that ask
   expect([told({ kind: 'start', native: session, cwd: '/work/shop', parent: SessionId.parse('b0b0b0b0-0000-4000-8000-000000000000') }), told({ kind: 'start', native: session, cwd: '/work/shop', color: 'blue', effort: 'high' })]).toEqual([undefined, { effort: 'high' }])
 })
 
-test('a background launch resumes through cmod harness claude-code detach, which prints the id Claude Code picked', () => {
+test('a background launch resumes through cmod-claude-code detach, which prints the id Claude Code picked', () => {
   const spec = launch({ kind: 'resume', native: session, cwd: '/work/shop', prompt: 'Go on', isBackground: true })
 
-  expect([spec.isDetached, spec.args.filter((arg, at) => arg !== '--settings' && spec.args[at - 1] !== '--settings').slice(-7)]).toEqual([true, ['harness', 'claude-code', 'detach', '--', '--resume', session, '--', 'Go on'].slice(-7)])
+  expect([spec.isDetached, spec.args.filter((arg, at) => arg !== '--settings' && spec.args[at - 1] !== '--settings').slice(-6)]).toEqual([true, ['detach', '--', '--resume', session, '--', 'Go on']])
 })
 
 test('a launch passes the arguments after -- to Claude Code, and --disable-plugins turns off every installed plugin but cmod and the folders it loads, for that session only', async () => {

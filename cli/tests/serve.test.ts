@@ -8,7 +8,7 @@ import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
 import { fakePrograms } from './fake-programs.js'
-import { cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
+import { claudeCodeProgram, cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
 const clients: RpcClient[] = []
@@ -216,10 +216,10 @@ test.concurrent('a cmod serve that stops after a newer one took serve.sock leave
   expect(JSON.parse(readFileSync(join(store, 'serve.json'), 'utf8'))).toEqual({ url: 'ws://127.0.0.1:1/ui', token: 'newer' })
 })
 
-test.concurrent('cmod harness claude-code exits when cmod serve, its parent, dies before the adapter ever connects, so no adapter outlives its cmod serve', async () => {
+test.concurrent('cmod harness fake exits when cmod serve, its parent, dies before the adapter ever connects, so no adapter outlives its cmod serve', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'bin/cmod': cmodExecutable })
-  const parent = spawned(['sh', '-c', 'CMOD_MOD=cmod CMOD_PROGRAM=harness-claude-code cmod harness claude-code & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'pipe' })
+  const parent = spawned(['sh', '-c', 'CMOD_MOD=cmod CMOD_PROGRAM=harness-fake cmod harness fake & wait'], { cwd: home, env: environment(home), stdout: 'pipe', stderr: 'pipe' })
   const errors = parent.stderr.getReader()
   const decoder = new TextDecoder()
   let printed = ''
@@ -805,14 +805,14 @@ await new Promise(() => undefined)
     while (JSON.stringify(await providing()) !== JSON.stringify(expected)) await providersChange()
   }
   const modHarness = spawned([process.execPath, join(home, 'mod-harness.ts')], { cwd: home, env: { ...environment(home), CMOD_MOD: 'claude-code-host', CMOD_PROGRAM: 'harness' } })
-  await providedBy(['claude-code-host harness', 'cmod harness-claude-code'])
+  await providedBy(['claude-code-host harness', 'cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
 
   const listed = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'list', '--running', '--json')
   const endedThroughMod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'before')
   modHarness.kill()
   await modHarness.exited
   const endedThroughCmod = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'end', 'after')
-  await providedBy(['cmod harness-claude-code', 'cmod harness-fake'])
+  await providedBy(['cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
   serving.child.kill()
 
   expect((JSON.parse(listed.stdout) as readonly { readonly id: string }[]).map(({ id }) => id).filter((id) => id === 'before' || id === 'after').sort()).toEqual(['after', 'before'])
@@ -850,7 +850,7 @@ await new Promise(() => undefined)
   const changes = serveChanges(home)
   const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
   const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string; readonly program: string }[]).map(({ mod, program }) => `${mod} ${program}`).sort()
-  const expected = ['cmod harness-claude-code', 'cmod-fake cmod-fake']
+  const expected = ['cmod-claude-code cmod-claude-code', 'cmod-fake cmod-fake']
   while (JSON.stringify(await providing()) !== JSON.stringify(expected)) await providersChange()
   const served = await providing()
   serving.child.kill()
@@ -888,7 +888,7 @@ await new Promise(() => undefined)
   serving.child.kill()
 
   expect([ended.exitCode, ended.stderr]).toEqual([0, ''])
-  expect(provided).toEqual(['broken-host harness', 'cmod harness-claude-code', 'cmod harness-fake'])
+  expect(provided).toEqual(['broken-host harness', 'cmod harness-fake', 'cmod-claude-code cmod-claude-code'])
   expect([await worker.exited, worker.signalCode]).toEqual([143, 'SIGTERM'])
 })
 
@@ -1127,7 +1127,7 @@ const instanceOf = (home: string) => join(storeOf(home), 'instances/cmod/cmod.js
 const copyOf = (home: string) => (existsSync(instanceOf(home)) ? (JSON.parse(readFileSync(instanceOf(home), 'utf8')) as { pid: number }).pid : undefined)
 
 async function serviceServing(home: string, programs: Record<string, string> = {}): Promise<number> {
-  const executables = { cmod: cmodExecutable, ...programs }
+  const executables = { cmod: cmodExecutable, 'cmod-claude-code': claudeCodeProgram, ...programs }
   await writeFiles(home, Object.fromEntries(Object.entries(executables).map(([name, text]) => [`.local/share/cmod/programs/${name}`, text])))
   for (const name of Object.keys(executables)) await chmod(join(storeOf(home), 'programs', name), 0o755)
   expect((await cmod(home, 'program', 'cmod', '--service', '--socket', join(storeOf(home), 'serve.sock'), '--', 'cmod', 'serve')).stdout).toBe('held\n')

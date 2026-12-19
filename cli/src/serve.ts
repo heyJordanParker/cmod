@@ -54,7 +54,7 @@ const olderPluginPollMs = 8000
 
 const endWaitMs = 10_000
 
-export function serveSessions({ index, adapters, report: reportOpen }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
+export function serveSessions({ index, adapters, harnesses, report: reportOpen }: { readonly index: HistoryIndex; readonly adapters: readonly Adapter[]; readonly harnesses: readonly string[]; readonly report: (doing: string, error: unknown, level?: LogLevel) => void }): SessionServer {
   let isClosed = false
   const report = (doing: string, error: unknown, level?: LogLevel) => (isClosed ? undefined : reportOpen(doing, error, level))
   const visitsPath = join(storeFolder(process.env), 'visited.json')
@@ -774,17 +774,21 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       const heardNext = harnessesHeard.promise
       const { providers, names } = await harnessProviders()
       const left = until - Date.now()
-      if (!areAdaptersStarted || left <= 0 || adapters.every((adapter) => names.has(adapterHarness(adapter.program)))) return providers.map(harnessOf)
+      if (!areAdaptersStarted || left <= 0 || served().every((name) => names.has(name))) return providers.map(harnessOf)
       await Promise.race([heardNext, new Promise<void>((resolve) => setTimeout(resolve, left).unref())])
     }
   }
   let areAdaptersStarted = false
+  const modProgramOf = (name: string): string | undefined => [join(programsFolder(), `cmod-${name}`)].find((path) => existsSync(path)) ?? Bun.which(`cmod-${name}`) ?? undefined
+  const served = () => harnesses.filter((name) => adapters.some((adapter) => adapterHarness(adapter.program) === name) || modProgramOf(name) !== undefined)
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
+    for (const name of harnesses) {
+      const mod = `cmod-${name}`
+      const program = modProgramOf(name)
+      if (program !== undefined && !supervised.has(mod)) supervised.set(mod, keepRunning({ program: mod, argv: [...cmodArgv(), 'program', mod, '--', program, 'serve'] }, (error) => report(`restarts the ${mod} program`, error)))
+    }
     for (const adapter of adapters) {
-      const mod = `cmod-${adapterHarness(adapter.program)}`
-      const modProgram = join(programsFolder(), mod)
-      if (existsSync(modProgram) && !supervised.has(mod)) supervised.set(mod, keepRunning({ program: mod, argv: [...cmodArgv(), 'program', mod, '--', modProgram, 'serve'] }, (error) => report(`restarts the ${mod} program`, error)))
       const running = supervised.get(adapter.program)
       if (replaced.has(adapterHarness(adapter.program))) {
         running?.close()
@@ -915,14 +919,14 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()
         await refreshRunning()
-        if (local.length >= adapters.length) {
+        if (local.length >= served().length) {
           isBaseline = false
           started()
         }
         indexing.sweep()
       })
       .catch((error: unknown) => report('missed the sessions a harness started or ended', error)))
-  if (adapters.length === 0) {
+  if (served().length === 0) {
     started()
     indexing.sweep()
   }

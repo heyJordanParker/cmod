@@ -34,13 +34,21 @@ export async function deleteTemporaryHomes(): Promise<void> {
   if (left.length > 0) throw new Error(`These processes still ran in a test home after their tests ended, so cmod's tests killed them:\n${left.join('\n')}`)
 }
 
+const exitGraceMs = 3000
+
 async function stopLeftIn(made: readonly string[]): Promise<string[]> {
   if (made.length === 0) return []
-  const { stdout } = await capture(['ps', '-axo', 'pid=,command='])
-  const left = stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => made.some((home) => line.includes(home)))
+  const running = async () =>
+    (await capture(['ps', '-axo', 'pid=,command='])).stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => made.some((home) => line.includes(home)))
+  const until = Date.now() + exitGraceMs
+  let left = await running()
+  while (left.length > 0 && Date.now() < until) {
+    await Bun.sleep(100)
+    left = await running()
+  }
   for (const line of left) {
     try {
       process.kill(Number(line.split(' ')[0]), 'SIGKILL')
@@ -94,11 +102,13 @@ async function removeTemporary(folder: string): Promise<void> {
 }
 
 
+export const claudeCodeProgram = `#!/bin/sh\nexec "${process.execPath}" "${join(import.meta.dir, 'claude-code', 'main.ts')}" "$@"\n`
+
 export async function temporaryHome(): Promise<string> {
   const home = await mkdtemp(join(temporaryRoot, 'cmod-test-'))
   homes.push(home)
   await mkdir(join(home, 'tmp'))
-  await writeFiles(home, Object.fromEntries(Object.entries(fakePrograms).map(([name, text]) => [`bin/${name}`, text])))
+  await writeFiles(home, Object.fromEntries(Object.entries({ ...fakePrograms, 'cmod-claude-code': claudeCodeProgram }).map(([name, text]) => [`bin/${name}`, text])))
   return home
 }
 

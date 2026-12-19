@@ -82,7 +82,7 @@ A provider answers each session it lists with `device: { id, name }`, the comput
 
 ### Harnesses
 
-A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), as each language has one Language Server Protocol server: `cmod serve` runs `cmod harness claude-code` for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
+A harness is the program a session runs in, such as Claude Code or Codex. Each harness on a computer has one `cmod/Harness` provider ([dependencies.md](dependencies.md#interfaces-several-mods-answer-one-name)), as each language has one Language Server Protocol server: `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, and a mod's program provides it for any other harness. `cmod serve` starts every session through it, a `sessions.start`, a fork, and the wake of an ended session for its mail alike, and indexes and lists a harness's sessions from the `Change` it tells.
 
 ```ts
 type Harness = {

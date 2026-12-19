@@ -451,7 +451,7 @@ test.concurrent("cmod serve stops the background session whose cmod plugin asks 
   const { home, plugins: [stopping, other], servePid, stop } = await servedSessions({ [background]: {}, worker: {} })
   const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
-    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\necho "stopped $2"\n',
+    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nholder=$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$holder" | tr -d \' \')" "$@" > "$HOME/stopped"\necho "stopped $2"\n',
     '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '515854d9' }),
     '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
   })
@@ -475,7 +475,7 @@ test.concurrent("cmod sessions end stops a session no cmod plugin holds yet, a b
   const { home, servePid, stop } = await servedSessions({})
   const worker = spawned(['sleep', '60'])
   await writeFiles(home, {
-    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
+    'bin/claude': '#!/bin/sh\n[ "$1" = stop ] || exit 1\nholder=$(/bin/ps -o ppid= -p "$PPID" | tr -d \' \')\nprintf \'%s\\n\' "$(/bin/ps -o ppid= -p "$holder" | tr -d \' \')" "$@" > "$HOME/stopped"\nrm "$HOME/.claude/sessions/1.json"\necho "stopped $2"\n',
     '.claude/sessions/1.json': JSON.stringify({ pid: process.pid, sessionId: background, cwd: home, procStart: await procStartOf(process.pid), kind: 'bg', jobId: '515854d9' }),
     '.claude/sessions/2.json': JSON.stringify({ pid: worker.pid, sessionId: 'worker', cwd: home, procStart: await procStartOf(worker.pid), kind: 'interactive' }),
   })

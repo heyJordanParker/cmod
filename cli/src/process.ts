@@ -1,5 +1,11 @@
 import { closeSync, constants, openSync, writeSync } from 'node:fs'
+import { SessionId } from '@cmodjs/core/src/ids.js'
 import { parseEvent, type RunnerEvent } from '@cmodjs/core/src/records.js'
+
+export function currentSession(env: Readonly<Record<string, string | undefined>>): SessionId | undefined {
+  const id = env['CLAUDE_CODE_SESSION_ID']
+  return id === undefined || id === '' ? undefined : SessionId.parse(id)
+}
 
 type Line = { stream: 'stdout' | 'stderr'; text: string }
 

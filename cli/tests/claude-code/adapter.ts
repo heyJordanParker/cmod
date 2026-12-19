@@ -10,24 +10,19 @@ import { NativeId, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { claudeCodeProcess, type ClaudeCodeStatus } from '@cmodjs/core/src/runtime/claude-code-process.js'
 import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
-import { backgroundAgents, claudeCode, pluginDirArguments } from '../claude.js'
-import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from '../history.js'
-import { exportFormat, exportVersion } from '../launch.js'
-import { observe, quietAfterMs, quietScanMs } from '../observer.js'
-import { ifMissing, readText, writeAtomically } from '../files.js'
-import { capture, cmodArgv, isAlive, sessionEnvironment } from '../process.js'
-import { configRoot } from '../settings.js'
+import { backgroundAgents, claudeCode, pluginDirArguments } from '../../src/claude.js'
+import { count, folderOf, indexPaths, leadingJson, openHistory, projectsFolder, readContexts, readGoal, readMessages, readState, readTasks, readTurns, readUsage, refreshSession, sessionTranscripts, taskOf, text, transcriptPaths, transcriptText } from '../../src/history.js'
+import { exportFormat, exportVersion } from '../../src/launch.js'
+import { observe, quietAfterMs, quietScanMs } from '../../src/observer.js'
+import { ifMissing, readText, writeAtomically } from '../../src/files.js'
+import { capture, isAlive, sessionEnvironment } from '../../src/process.js'
+import { configRoot } from '../../src/settings.js'
 import { relocate, type Roots as Relocated } from './relocate.js'
 import { followTranscript, moveSummarized } from './summarized.js'
 
 export const capabilities: HarnessCapabilities = { harness: claudeCodeHarness, canFork: true, canResume: true }
 
 const sdkEntrypoint = 'sdk-cli'
-
-export function currentSession(env: Readonly<Record<string, string | undefined>>): SessionId | undefined {
-  const id = env['CLAUDE_CODE_SESSION_ID']
-  return id === undefined || id === '' ? undefined : SessionId.parse(id)
-}
 
 export function runningFolder(): string {
   return join(configRoot(), 'sessions')
@@ -181,7 +176,7 @@ export function launch(intent: LaunchIntent, now: Date = new Date()): LaunchSpec
     ...(intent.args ?? []),
     ...(intent.prompt === undefined ? [] : ['--', intent.prompt]),
   ]
-  if (intent.isBackground === true) return { program: cmodArgv()[0] as string, args: [...cmodArgv().slice(1), 'harness', claudeCodeHarness, 'detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
+  if (intent.isBackground === true) return { program: 'cmod-claude-code', args: ['detach', '--', ...(intent.kind === 'resume' ? ['--resume', intent.native] : []), ...owned], env: {}, cwd: intent.cwd, isDetached: true }
   return { program: claudeCode(), args: [intent.kind === 'start' ? '--session-id' : '--resume', intent.native, ...owned], env: {}, cwd: intent.cwd }
 }
 

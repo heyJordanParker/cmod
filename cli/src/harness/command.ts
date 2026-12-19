@@ -1,37 +1,32 @@
 import { provide } from '@cmodjs/core/src/mod.js'
-import { claudeCodeHarness, type JsonValue } from '@cmodjs/core/src/records.js'
+import { type JsonValue } from '@cmodjs/core/src/records.js'
 import { connect } from '@cmodjs/core/src/rpc.js'
 import { cancellable, harnessInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import type { HarnessCapabilities, HarnessChange, HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { NativeId } from '@cmodjs/core/src/ids.js'
 import { whenParentEnds } from '../process.js'
-import { agentType, capabilities, detach, exportSession, followClaudeCode, fork, importIndexed, launch, list, openFromLastCompaction, readExports, stop, trustFolder } from './claude-code.js'
 import * as fake from './fake.js'
 
 export const summary = "Run a harness adapter, which provides cmod/Harness for cmod serve."
 
-export const help = `Usage: cmod harness claude-code
-       cmod harness claude-code detach -- <claude arguments>
-       cmod harness fake
+export const help = `Usage: cmod harness fake
        cmod harness fake run <session>
 
 cmod serve starts one adapter for each name in CMOD_HARNESSES, a comma-separated
 list that is claude-code by default, at its own start and again 1 second after
-it exits, as dockerd starts each runtime it was given with --add-runtime. An
-adapter connects to cmod serve as the cmod program harness-<name>, provides
-cmod/Harness for its harness, and tells a Change for each session whose record
-or transcript changed. It exits once cmod serve, its parent, exits.
-
-claude-code runs Claude Code. detach runs claude --bg with the arguments, and
-prints the id of the session Claude Code started as its last line, for a launch
-with isBackground.
+it exits, as dockerd starts each runtime it was given with --add-runtime. A
+harness other than fake has no adapter in cmod: cmod serve starts the installed
+mod's program cmod-<name> serve instead, such as cmod-claude-code. An adapter
+connects to cmod serve as the cmod program harness-<name>, provides cmod/Harness
+for its harness, and tells a Change for each session whose record or transcript
+changed. It exits once cmod serve, its parent, exits.
 
 fake is the harness cmod's own tests script: it keeps each session as
 harness-fake/<session>.json in the cmod store, and run <session> writes that
 file for its own process and deletes it on SIGTERM.`
 
-type Adapter = {
+export type Adapter = {
   readonly capabilities: () => HarnessCapabilities
   readonly launch: (intent: LaunchIntent) => Promise<LaunchSpec>
   readonly fork: (source: string, options?: { readonly at?: string }) => Promise<string> | Promise<never>
@@ -45,23 +40,6 @@ type Adapter = {
 }
 
 const adapters: Readonly<Record<string, Adapter>> = {
-  [claudeCodeHarness]: {
-    capabilities: () => capabilities,
-    launch: async (intent) => {
-      const spec = launch(intent)
-      await trustFolder(spec.cwd)
-      if (intent.kind === 'resume') await openFromLastCompaction(NativeId.parse(intent.native), intent.cwd)
-      return spec
-    },
-    fork: (source, options) => fork(NativeId.parse(source), options ?? {}),
-    stop: (native) => stop(NativeId.parse(native)),
-    list,
-    exportSession: (native, to, signal) => exportSession(NativeId.parse(native), to, undefined, signal),
-    importSession: importIndexed,
-    readExports: (exports, part, options) => readExports(exports, part, options ?? {}),
-    follow: followClaudeCode,
-    agentType,
-  },
   [fake.fakeHarness]: {
     capabilities: () => fake.capabilities,
     launch: async (intent) => fake.launch(intent),
@@ -80,16 +58,16 @@ export async function run(argv: string[]): Promise<number> {
   const [name, verb, ...rest] = argv
   const adapter = name === undefined ? undefined : adapters[name]
   if (name === undefined || adapter === undefined) throw new Error(`cmod harness runs ${Object.keys(adapters).join(' or ')}, not ${name ?? 'nothing'}.\n\n${help}`)
-  if (name === claudeCodeHarness && verb === 'detach') {
-    process.stdout.write(`${await detach(rest[0] === '--' ? rest.slice(1) : rest, process.cwd())}\n`)
-    return 0
-  }
   if (name === fake.fakeHarness && verb === 'run') {
     const [native] = rest
     if (native === undefined || rest.length > 1) throw new Error(`cmod harness ${name} run takes one session id.\n\n${help}`)
     return fake.runFake(NativeId.parse(native))
   }
-  if (verb !== undefined) throw new Error(`cmod harness ${name} takes ${name === claudeCodeHarness ? 'detach' : 'run'} or nothing, not ${verb}.\n\n${help}`)
+  if (verb !== undefined) throw new Error(`cmod harness ${name} takes run or nothing, not ${verb}.\n\n${help}`)
+  return provideHarness(name, adapter)
+}
+
+export async function provideHarness(name: string, adapter: Adapter): Promise<never> {
   const report = (error: unknown) => void process.stderr.write(`cmod harness ${name}: ${messageOf(error)}\n`)
   whenParentEnds(() => process.exit(0))
   await connect()
@@ -112,6 +90,5 @@ export async function run(argv: string[]): Promise<number> {
       return found === null ? null : { ...found }
     },
   })
-  await new Promise(() => undefined)
-  return 0
+  return new Promise<never>(() => undefined)
 }

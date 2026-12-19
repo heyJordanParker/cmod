@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { connect, type Socket } from 'node:net'
 import { listenMethod, storeInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { claudeCodeHarness, countedLog, isObject, dataFolder, isLogMidWrite, logEntriesOf, logFolder, parseLog, parsePreferences, parseServeApps, parseTailnetRecord, preferencesPath, serveAppsPath, serveSocketPath, storeFolder, tailnetPath, type LogLevel, type ServeApps } from '@cmodjs/core/src/records.js'
+import { fakeHarness } from '../harness/fake.js'
 import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isActivatedFor } from '../activation.js'
@@ -191,7 +192,7 @@ export async function serve(): Promise<number> {
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
   const index = openIndex()
-  const sessions = serveSessions({ index, adapters: harnesses.map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), report })
+  const sessions = serveSessions({ index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report })
   const loop = { lateMs: 0, at: performance.now() }
   const loopTick = setInterval(() => {
     const at = performance.now()
