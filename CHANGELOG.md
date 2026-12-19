@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.2.2] - 2026-12-19
+
 ### Fixed
 
 - `cmod check` in a fresh clone writes the cmod plugin's types as a file, where 24.2.1 left a link into a folder it deleted, so `tsc` found no `cmod` types.
