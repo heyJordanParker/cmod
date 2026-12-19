@@ -20,10 +20,12 @@ let bound: ClaudeCodeSession
 
 let permissionCheck: PermissionRoutes | undefined
 
-let registered: ModDefinition<object> | undefined
+const registeredKey = Symbol.for('cmodjs.core.registeredMod')
+
+type RegisteredHolder = { [registeredKey]?: ModDefinition<object> }
 
 export function registeredMod(): ModDefinition<object> | undefined {
-  return registered
+  return (globalThis as RegisteredHolder)[registeredKey]
 }
 
 type PassOn<N extends RoutedEvent> = { readonly event: N; readonly signal: AbortSignal; (e: never): Promise<EventResult<N>> }
@@ -175,7 +177,7 @@ export function registerCmodPlugin<State extends object, Declared extends Option
 
 function registerHooks<State extends object, Declared extends Options>(addHook: On, definition: ModDefinition<State, string, Declared>, options: PluginOptions, serve?: ServeCmodPlugin): void {
   permissionCheck = undefined
-  registered = definition
+  ;(globalThis as RegisteredHolder)[registeredKey] = definition
   bound = claudeCodeSession()
   runtime = createModRuntime(bound.session, definition, bound.ui, { options, permissionRoutes: () => permissionCheck, ...(serve === undefined ? {} : { serve }) })
   addHook('session.start', startMod)

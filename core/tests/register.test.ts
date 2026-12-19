@@ -844,3 +844,13 @@ test("a Linux computer whose /etc/machine-id is missing or empty reads D-Bus's /
   expect((await readDeviceOn(linuxWith({ '/etc/machine-id': '', '/var/lib/dbus/machine-id': id })))[0]).toEqual(host)
   await expect(readDeviceOn(linuxWith({ '/etc/machine-id': '\n' }))).rejects.toThrow('cmod could not read this computer: neither /etc/machine-id nor /var/lib/dbus/machine-id holds a machine id.')
 })
+
+test('a mod registered through one copy of core is the registered mod of every other copy, so cmod check reads the hotkeys of a mod that registers through a package that bundles its own core', async () => {
+  const copy: string = '../src/claude-code/register.js?another-copy-of-core'
+  const other = (await import(copy)) as typeof import('../src/claude-code/register.js')
+  const hotkeys: Hotkeys = { toggle: { title: 'Toggle', default: 'shift+tab' } }
+
+  registerMod(fakeOn().on, defineMod({ name: 'wrapped', hotkeys, setup: () => undefined }), {})
+
+  expect(other.registeredMod()?.hotkeys).toEqual(hotkeys)
+})
