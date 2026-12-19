@@ -49,9 +49,9 @@ esac
 
 const outside = { CLAUDE_CODE_SESSION_ID: '' }
 
-async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels }: { readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>> }) {
+async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels, exitRow }: { readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>>; readonly exitRow?: Readonly<Record<string, unknown>> }) {
   const home = await temporaryHome()
-  const [current, next] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
+  const [current, next] = [exitRow === undefined ? spawned(['sleep', '60']) : spawned(['/bin/sh', '-c', `trap 'printf "%s\\n" '"'"'${row(home, exitRow).trimEnd()}'"'"' >> '"'"'${transcriptOf(home)}'"'"'; exit 0' TERM; while :; do sleep 1; done`]), spawned(['sleep', '60'])]
   await writeFiles(home, {
     'work/.keep': '',
     'bin/hc': await hcResuming(home, next.pid, labels === undefined ? undefined : { pid: current.pid, labels }),
@@ -133,15 +133,15 @@ test.concurrent("a session resumes as the agent its record names last, whichever
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'cto'])
 })
 
-test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, in a new terminal that carries every label of the old one", async () => {
-  const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'cmod.session': 'worker', 'herdr.tab': 'main' } })
+test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, though Claude Code writes its old agent as it exits, in a new terminal that carries every label of the old one", async () => {
+  const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'cmod.session': 'worker', 'herdr.tab': 'main' }, exitRow: { type: 'agent-setting', agentSetting: 'engineer' } })
 
   const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
   const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'worker')
   const args = await resumed()
 
   expect([updated.exitCode, restarted.exitCode, restarted.stderr]).toEqual([0, 0, ''])
-  expect(current.signalCode).toBe('SIGTERM')
+  expect(await current.exited).toBe(0)
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=worker', 'herdr.tab=main'])
 })

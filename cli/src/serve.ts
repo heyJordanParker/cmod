@@ -288,7 +288,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return started
   }
 
+  const recordedAgentOf = async (session: SessionId) => {
+    await index.indexSessions([session])
+    return index.getSession({ session, project: '', held: [], harnessRunning: runningSessions() })
+  }
+
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
+    const recordedAgent = (await recordedAgentOf(session))?.agentType
     await mail.computer.endSession(session, end)
     await refreshRunning()
     const copies = runningOfSession(session)
@@ -301,6 +307,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     }
     if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
     await refreshRunning()
+    if (recordedAgent !== undefined) {
+      const after = await recordedAgentOf(session)
+      if (after !== undefined && after.agentType !== recordedAgent) {
+        await appendFile(after.transcriptPath, `${JSON.stringify({ type: 'agent-setting', agentSetting: recordedAgent, sessionId: session })}\n`)
+        await index.indexSessions([session])
+      }
+    }
     if (end.message !== undefined) {
       const written = [...new Set(terminals)].flatMap((terminal) => (terminal === undefined ? [] : [writeToTerminal(terminal, `\r\n${end.message}\r\n`)]))
       messageShown.set(session, written.includes(true))
