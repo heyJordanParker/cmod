@@ -15,6 +15,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `reloadPlugins`, `reloadSkills`, and `restart` on a session that sleeps no longer refuse, and no longer wake it: they answer `{ runs: 'atWake' }`, because the session loads the current plugins and skills when it wakes.
 
+### Fixed
+
+- `cmod watch` runs `claude plugin validate` only after a change to a file Claude Code loads (`.claude-plugin/`, `hooks/`, `skills/`, `commands/`, `agents/`, `rules/`, `monitors/`, `output-styles/`, `.mcp.json`, `.lsp.json`), after a retry, or while the mod has a failure, so a change to its source launches no Claude Code.
+- `cmod rules sync --plugin`, which the cmod plugin runs at each session start, reads the installed copy of the cmod plugin from Claude Code's `installed_plugins.json` and `settings.json`, where it started `claude plugin list --json`: 1.41 s on a loaded Mac became 0.04 s, and no session start launches Claude Code.
+- `cmod sessions restart` restarts a running session whose cmod plugin cannot reach `cmod serve`, as `docker restart` does a hung container: it ends the process and opens the session again, where it refused with `no cmod plugin in it reaches cmod serve`.
+- A helper process that starts after its parent ended ends at its first parent check, because `cmod` hands each child its pid in `CMOD_PARENT_PID`, so a test run or a stopped program leaves no fake Claude Code helper running with the init process as its parent.
+
 ## [26.1.0] - 2026-12-19
 
 ### Added
@@ -23,9 +30,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
-- `cmod rules sync --plugin`, which the cmod plugin runs at each session start, reads the installed copy of the cmod plugin from Claude Code's `installed_plugins.json` and `settings.json`, where it started `claude plugin list --json`: 1.41 s on a loaded Mac became 0.04 s, and no session start launches Claude Code.
-- `cmod sessions restart` restarts a running session whose cmod plugin cannot reach `cmod serve`, as `docker restart` does a hung container: it ends the process and opens the session again, where it refused with `no cmod plugin in it reaches cmod serve`.
-- A helper process that starts after its parent ended ends at its first parent check, because `cmod` hands each child its pid in `CMOD_PARENT_PID`, so a test run or a stopped program leaves no fake Claude Code helper running with the init process as its parent.
 - A session started `asAgent` runs in a herdr-core terminal with no parent, though its record names its parent, so Herdr pulls it into no tab.
 - A session another session started `asAgent` names that session as its `parent`, so every client nests it under the session that started it, and `sessions.list({ parent })` reaches `cmod serve` through the cmod plugin, which dropped it, so a list of a session's children answers its branches, running and ended.
 - The test kit answers `parent` for a session started `asAgent`, `forkedFrom` for `sessions.current`, and `sessions.list({ parent })`.

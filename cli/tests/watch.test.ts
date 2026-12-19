@@ -64,6 +64,25 @@ test.concurrent("cmod watch names a linked mod Claude Code refuses to load in bu
   watching.child.kill()
 })
 
+test.concurrent("cmod watch starts no Claude Code for a change to a file Claude Code does not load, and starts one to validate a change to one it loads", async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'Developer/demo-checkout')
+  await writeFiles(root, { ...demoHooks, 'src/other.ts': 'export const other = 1\n' })
+  await writeLinked(home, root)
+  await writeFiles(home, { 'bin/claude': '#!/bin/sh\necho "$@" >> "$HOME/claude-ran"\nexit 0\n' })
+  const pluginsChanged = await storeChanges(home, 'plugins')
+  const watching = await watchingFolders(home, root)
+
+  await writeFiles(root, { 'src/other.ts': 'export const other = 2\n' })
+  await pluginsChanged()
+  const afterSource = existsSync(join(home, 'claude-ran'))
+  await writeFiles(root, { 'hooks/register.js': 'export function register() { return }\n' })
+  await pluginsChanged()
+  watching.child.kill()
+
+  expect([afterSource, readFileSync(join(home, 'claude-ran'), 'utf8').trim()]).toEqual([false, `plugin validate ${root}`])
+})
+
 const programBuild = `touch ".$(printf '%016x' $$)-00000000.bun-build"; echo built >> "$HOME/builds"; mkdir -p dist && if grep -q broken message; then echo "error: expected ;" >&2; exit 1; fi; for machine in $CMOD_MACHINES; do printf '#!/bin/sh\\necho %s\\n' "$(cat message)" > dist/hello-$machine; done`
 
 async function linkedProgramMod(home: string): Promise<string> {

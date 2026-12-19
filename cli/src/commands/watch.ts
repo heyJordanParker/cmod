@@ -114,6 +114,8 @@ async function writeFailures(failures: ReadonlyMap<string, string>): Promise<voi
 
 export type LinkedChanges = { changed(folder: string, files: ReadonlyMap<string, FileChange>): void; retry(folder: string): void; settled(): Promise<void>; close(): void }
 
+const claudeLoads = /^(\.claude-plugin|hooks|skills|commands|agents|rules|monitors|output-styles)\/|^\.(mcp|lsp)\.json$/
+
 export function linkedChanges(
   failures: Map<string, string>,
   written: { failures(failures: ReadonlyMap<string, string>): Promise<void>; changed(linked: { readonly mod: string; readonly at: number }): Promise<void> },
@@ -150,7 +152,7 @@ export function linkedChanges(
       attempts.set(folder, attempt)
       if (program !== undefined && (retried !== undefined || (await buildReadsAny(program, sources.map(([file]) => join(plugin.root, file)))))) programsDue.add(folder)
       await bundledHooks(folder)
-      const refusal = await refusalOf(folder)
+      const refusal = retried !== undefined || failures.has(name) || sources.some(([file]) => claudeLoads.test(file)) ? await refusalOf(folder) : undefined
       if (refusal !== undefined) throw new Error(`Claude Code refuses to load ${name}: ${refusal}`)
       if (program !== undefined && programsDue.has(folder)) {
         await installProgram(program, plugin.version, progress)
