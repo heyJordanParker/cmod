@@ -46,6 +46,7 @@ declare module 'claude-code' {
         inboxUnfollow(as: string | null, id: string): { ok: true }
         inboxFollow(as: string | null, target: string | { channel?: string; id?: string }): Record<string, JsonValue>
         inboxRestoreFollows(as: string | null): { restored: number }
+        inboxMarkAll(as: string | null): { marked: number }
       }
       events: { Change: BoardChange; Event: BoardEvent; Post: BoardWrite }
     }

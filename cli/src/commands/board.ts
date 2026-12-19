@@ -58,7 +58,8 @@ Tasks:
 
 Inbox:
   inbox                             what reached you, newest first [--unread|--read|--snoozed] [--label k[=v|w]|!k|k!=v]... [--before <page>] [--limit n]
-  inbox mark <id> [--unread]
+  inbox mark <id> [--unread]        read an item, or put it back as unread from that post
+  inbox mark --all                  read every unread item at once
   inbox snooze <id> --until <time|duration>
   inbox done <id>                   take it out until the next post in its thread
   inbox unsnooze <id>
@@ -625,7 +626,12 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       return 0
     }
     case 'mark':
-      if (first === undefined) throw new Error('cmod board inbox mark takes a message id.')
+      if (values.all) {
+        const { marked } = await board.inboxMarkAll(as)
+        out({ marked }, `read ${marked} items`)
+        return 0
+      }
+      if (first === undefined) throw new Error('cmod board inbox mark takes a message id, or --all.')
       out(await board.inboxMark(as, first, { unread: values.unread }), `${values.unread ? 'unread' : 'read'} #${first}`)
       return 0
     case 'snooze':

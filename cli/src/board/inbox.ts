@@ -305,6 +305,14 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       return itemView(reader, item) as BoardInboxItem
     },
 
+    async markAll(actor: string): Promise<{ readonly marked: number }> {
+      const reader = readerOf(actor)
+      const unread = [...reader.items.values()].filter((item) => isUnread(item) && located(item.thread) !== undefined)
+      const at = iso()
+      await append(reader, unread.map((item) => ({ type: 'item.read' as const, thread: item.thread, through: item.thread, at })))
+      return { marked: unread.length }
+    },
+
     async snooze(actor: string, id: string, until: string | null): Promise<BoardInboxItem> {
       const reader = readerOf(actor)
       if (until !== null && !(Date.parse(until) > now())) return refuse('invalid_request', 400, 'until: a snooze ends later than now')

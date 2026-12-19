@@ -340,6 +340,7 @@ export type Imports = {
     readonly inbox: {
       items(query?: BoardInboxQuery): Promise<BoardInboxPage>
       mark(id: string, options?: { unread?: boolean }): Promise<BoardInboxItem>
+      markAll(): Promise<{ marked: number }>
       snooze(id: string, until: string | null): Promise<BoardInboxItem>
       done(id: string): Promise<{ ok: true }>
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
@@ -453,6 +454,7 @@ export const board: Imports['board'] = {
   inbox: {
     items: (query) => bound().board.inbox.items(query),
     mark: (id, options) => bound().board.inbox.mark(id, options),
+    markAll: () => bound().board.inbox.markAll(),
     snooze: (id, until) => bound().board.inbox.snooze(id, until),
     done: (id) => bound().board.inbox.done(id),
     follow: (target) => bound().board.inbox.follow(target),

@@ -74,6 +74,7 @@ type Board = {
   inboxUnfollow(as: string | null, id: string): Promise<unknown>
   inboxFollow(as: string | null, target: string | { readonly channel?: string; readonly id?: string }): Promise<unknown>
   inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
+  inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -678,6 +679,24 @@ test('the first start of a Board removes every follow a post or a mention made, 
   ])
   expect(restored).toEqual({ restored: 2 })
   expect(afterRestore).toEqual([true, true, true])
+})
+
+test('mark all reads every unread item of the reader at once, tasks included, and the unread count falls to 0', async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix it', for: worker })
+  const before = await board.inboxItems(worker, { unread: true })
+
+  const marked = await board.inboxMarkAll(worker)
+  const after = await board.inboxItems(worker, { unread: true })
+  const all = await board.inboxItems(worker, {})
+
+  expect(before.items.map((each) => each['thread']).toSorted()).toEqual([first.id, second.id, task.id].toSorted())
+  expect(marked).toEqual({ marked: 3 })
+  expect(after).toMatchObject({ items: [], unread: 0 })
+  expect(all.items).toHaveLength(3)
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {

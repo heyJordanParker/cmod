@@ -244,6 +244,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxMark: (as, id, given) => inbox.mark(actor(as as string | null), id as string, given as { readonly unread?: boolean }),
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
+    inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
     inboxUnfollow: (as, id) => inbox.unfollow(actor(as as string | null), id as string),
     inboxRestoreFollows: () => inbox.restoreFollows(),
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
@@ -694,6 +695,21 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxDone: (as, id) => onHolder(id as string, 'inboxDone', [as, id]),
     inboxUnfollow: (as, id) => onHolder(id as string, 'inboxUnfollow', [as, id]),
     inboxRestoreFollows: () => inbox.restoreFollows(),
+    inboxMarkAll: async (as) => {
+      const own = await inbox.markAll(actor(as as string | null))
+      const others = await Promise.all(
+        (await peersNow()).map((peer) =>
+          callOn(peer, 'inboxMarkAll', [as]).then(
+            (answered) => (answered as { readonly marked: number }).marked,
+            (error: unknown) => {
+              if (!isUnanswered(error)) report(new Error(`${peer.name} marks nothing read for ${String(as)}`, { cause: error }))
+              return 0
+            },
+          ),
+        ),
+      )
+      return { marked: own.marked + others.reduce((sum, each) => sum + each, 0) }
+    },
     inboxFollow: async (as, target) => {
       const id = typeof target === 'string' ? (isId(target) ? target : undefined) : (target as { readonly id?: string }).id
       if (id !== undefined) return onHolder(id, 'inboxFollow', [as, target])
