@@ -7,6 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `cmod check` reads the options and hotkeys of a mod that registers through a package that bundles its own copy of `@cmodjs/core`, such as `@cmodjs/claude-code`, because every copy of core records the registered mod in one place.
+- `cmod sessions attach` of a sleeping session on another device, such as devbox, resumes it and attaches to its terminal, because it finds the herdr-core machine by the device's host name and waits for that device's copy to show the new process.
 
 ## [27.9.1] - 2026-12-19
 

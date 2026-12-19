@@ -197,12 +197,19 @@ export async function terminalIsLive(target: string): Promise<boolean> {
   return isObject(found) && found['state'] === 'live'
 }
 
-export async function herdrMachines(): Promise<readonly string[]> {
+export type HerdrMachine = { readonly name: string; readonly host: string }
+
+export async function herdrMachines(): Promise<readonly HerdrMachine[]> {
   const hc = installed('hc')
   if (hc === undefined) return []
   const { exitCode, stdout } = await capture([hc, 'machine', 'ls', '--json'])
   const listed: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
-  return isObject(listed) && Array.isArray(listed['machines']) ? listed['machines'].flatMap((machine: unknown) => (isObject(machine) && typeof machine['name'] === 'string' ? [machine['name']] : [])) : []
+  return isObject(listed) && Array.isArray(listed['machines']) ? listed['machines'].flatMap((machine: unknown) => (isObject(machine) && typeof machine['name'] === 'string' ? [{ name: machine['name'], host: typeof machine['host'] === 'string' ? machine['host'] : machine['name'] }] : [])) : []
+}
+
+export function machineOfDevice(machines: readonly HerdrMachine[], device: string): string | undefined {
+  const wanted = device.toLowerCase()
+  return (machines.find((machine) => machine.name.toLowerCase() === wanted) ?? machines.find((machine) => machine.host.toLowerCase() === wanted))?.name
 }
 
 async function herdrApp(...args: string[]): Promise<string> {

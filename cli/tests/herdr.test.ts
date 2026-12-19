@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pidOfTerminal, stopTerminal, terminalOfPid, terminalsOfPids } from '../src/herdr.js'
+import { machineOfDevice, pidOfTerminal, stopTerminal, terminalOfPid, terminalsOfPids } from '../src/herdr.js'
 import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -134,4 +134,12 @@ test("a session's terminal is the pane of the cmod sessions run supervisor that 
     process.env['PATH'] = path
     claude.kill()
   }
+})
+
+test('a device is the herdr-core machine whose name or host it carries, so devbox is the machine for the device dev-nbg-1', () => {
+  const machines = [{ name: 'devbox', host: 'dev-nbg-1' }, { name: 'mac-studio', host: 'jordans-mac-studio' }]
+  expect(machineOfDevice(machines, 'dev-nbg-1')).toBe('devbox')
+  expect(machineOfDevice(machines, 'mac-studio')).toBe('mac-studio')
+  expect(machineOfDevice(machines, 'Jordans-Mac-Studio')).toBe('mac-studio')
+  expect(machineOfDevice(machines, 'elsewhere')).toBeUndefined()
 })

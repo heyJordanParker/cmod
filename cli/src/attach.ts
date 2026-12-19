@@ -4,7 +4,7 @@ import { Reply } from '@cmodjs/core/src/session/context/turn/message/reply.js'
 import { readDevice } from '@cmodjs/core/src/runtime/device.js'
 import { storeFolder } from '@cmodjs/core/src/records.js'
 import { readFile } from 'node:fs/promises'
-import { attachTerminal, herdrMachines, labelTerminal, terminalIsLive } from './herdr.js'
+import { attachTerminal, herdrMachines, labelTerminal, machineOfDevice, terminalIsLive } from './herdr.js'
 import { capture } from './process.js'
 
 const clearScreen = '\x1b[2J\x1b[H'
@@ -17,9 +17,9 @@ async function terminalTarget(session: Session, endedProcess: string | undefined
   const { terminal } = running.runner
   const here = await readDevice({ process: { run: (command) => capture([...command]) }, fs: { read: (path) => readFile(path, 'utf8') } }, storeFolder(process.env))
   if (session.device === undefined || session.device.id === here.id) return terminal
-  const machines = await herdrMachines()
-  if (!machines.includes(session.device.name)) throw new Error(`session ${session.id} runs on ${session.device.name}, and herdr-core names no machine ${session.device.name}. hc machine add names one.`)
-  return `${session.device.name}/${terminal}`
+  const machine = machineOfDevice(await herdrMachines(), session.device.name)
+  if (machine === undefined) throw new Error(`session ${session.id} runs on ${session.device.name}, and herdr-core names no machine ${session.device.name}. hc machine add names one.`)
+  return `${machine}/${terminal}`
 }
 
 export async function lastReplyOf(session: Session): Promise<string | undefined> {
@@ -103,12 +103,28 @@ export async function attach(sessions: Sessions, id: SessionId): Promise<number>
   }
 }
 
+const processWaitMs = 10_000
+
+export async function sessionWithProcess(sessions: Sessions, id: SessionId): Promise<Session> {
+  const until = Date.now() + processWaitMs
+  for (;;) {
+    const session = await sessions.get(id)
+    if (session.process !== undefined || Date.now() > until) return session
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
 async function attached(sessions: Sessions, id: SessionId): Promise<number> {
   let endedProcess: string | undefined
   const first = await sessions.get(id)
-  if (first.process === undefined) await first.open()
+  let opened = false
+  if (first.process === undefined) {
+    await first.open()
+    opened = true
+  }
   for (;;) {
-    const session = await sessions.get(id)
+    const session = opened ? await sessionWithProcess(sessions, id) : await sessions.get(id)
+    opened = false
     const target = await terminalTarget(session, endedProcess)
     if (target === undefined) {
       if ((await follow(sessions, session, endedProcess)) === 'quit') return 0

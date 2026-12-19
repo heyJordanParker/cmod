@@ -1,6 +1,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Sessions } from '@cmodjs/core/src/mod.js'
+import { sessionWithProcess } from '../src/attach.js'
 import { cmod, cmodWith, deleteTemporaryHomes, fakeHarness, fakeSession, spawningTestLimitMs, startCmod, startCmodTyping, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -159,4 +161,11 @@ test('a process another client opens while attach draws the session is attached 
   expect(finished.exitCode).toBe(0)
   expect(await attached(home)).toEqual(['t7', 't9'])
   await rm(join(home, '.claude/sessions/777.json'), { force: true })
+})
+
+test('after a session opens on another device, attach waits for that device\'s copy to show its process before it draws the follow screen', async () => {
+  let reads = 0
+  const sessions = { get: async () => ({ id: 'owned', process: ++reads < 4 ? undefined : { id: 'p1' } }) } as unknown as Sessions
+  expect((await sessionWithProcess(sessions, 'owned' as never)).process?.id).toBe('p1' as never)
+  expect(reads).toBe(4)
 })
