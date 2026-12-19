@@ -21,7 +21,7 @@ const recordOf = async (home: string, pid: number, status: string) => JSON.strin
 
 const hcResuming = async (home: string, next: number, terminal?: { readonly pid: number; readonly labels: Readonly<Record<string, string>> }) => `#!/bin/sh
 case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":${terminal === undefined ? '[]' : `[{"address":"t1","pid":${terminal.pid},"labels":${JSON.stringify(terminal.labels)}}]`}}}' ;;
+  connect) read -r line; case "$line" in *terminal.kill*) printf '%s\\n' "$line" >> "$HOME/hc-kill" ;; esac; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":${terminal === undefined ? '[]' : `[{"address":"t1","pid":${terminal.pid},"labels":${JSON.stringify(terminal.labels)}},{"address":"t9","pid":${next},"labels":{}}]`}}}' ;;
   label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
   run)
     printf '%s\\n' "$@" >> "$HOME/hc-args"
@@ -144,6 +144,7 @@ test.concurrent("a restart of a session the person opened in a herdr-core termin
   expect(await current.exited).toBe(0)
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
   expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=worker', 'herdr.tab=main'])
+  expect(readFileSync(join(home, 'hc-kill'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line).params)).toEqual([{ terminal: 't1' }])
 })
 
 test.concurrent("a session's list answers the agent type, model, and effort its record holds as soon as an update writes them, before its process restarts", async () => {
