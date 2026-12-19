@@ -100,12 +100,12 @@ test("releaseIdle keeps the launch of a process that still runs while Claude Cod
   expect(forgotten).toEqual([])
 })
 
-test.failing('releaseIdle releases a session that runs in a herdr-core terminal by the default policy, though cmod did not open it and no policy was written for it, and keeps one outside every terminal', async () => {
+test('releaseIdle releases a session that runs in a herdr-core terminal by the default policy, though cmod did not open it and no policy was written for it, and keeps one outside every terminal', async () => {
   const { watch, stopped } = watching({}, [])
   const inTerminal = { ...entryOf(person), pid: 8 }
   const outside = { ...entryOf(owned), pid: 9 }
 
-  expect(await releaseIdle({ ...watch, entries: () => [inTerminal, outside], isInTerminal: (entry) => entry.pid === 8 })).toEqual([person])
+  expect(await releaseIdle({ ...watch, now: () => readyAt + 120_000, entries: () => [inTerminal, outside], isInTerminal: (entry) => entry.pid === 8 })).toEqual([person])
   expect(stopped).toEqual([person])
 })
 

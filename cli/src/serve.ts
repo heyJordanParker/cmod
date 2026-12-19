@@ -1135,7 +1135,8 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   const launches = watch.launches()
   const entries = watch.entries()
   const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid)
-  const chosen = watch.chosen().filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
+  const inTerminals = entries.filter((entry) => !entry.isHosted && watch.isInTerminal(entry)).map((entry) => entry.session)
+  const chosen = [...new Set([...watch.chosen(), ...inTerminals])].filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
   if (launches.length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
   const now = watch.now()
