@@ -11,7 +11,7 @@ import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isActivatedFor } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
-import { labelRunners, removeHerdrMod } from '../herdr.js'
+import { removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
@@ -191,7 +191,6 @@ export async function serve(): Promise<number> {
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
-  void labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
   const index = openIndex()
   const sessions = serveSessions({ index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report })
   const loop = { lateMs: 0, at: performance.now() }
@@ -210,8 +209,6 @@ export async function serve(): Promise<number> {
     if (files.looks > 0) process.stderr.write(workLine(new Date(), `files watch in the last ${workLogMs / 1000} s: ${files.looks} looks, ${files.lists} of them listed every root, ${files.files} files each look`))
     const callers = sessions.callWork()
     if (callers.length > 0) process.stderr.write(workLine(new Date(), `calls in the last ${workLogMs / 1000} s: ${callers.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}; by method: ${byMethod(callers)}`))
-    const timed = sessions.methodWork()
-    if (timed.length > 0) process.stderr.write(workLine(new Date(), `answer times in the last ${workLogMs / 1000} s: ${timed.slice(0, keptCallers).map(({ method, count, ms, maxMs }) => `${method} ${count}× ${Math.round(ms)} ms, longest ${Math.round(maxMs)} ms`).join(', ')}`))
     const carried = sessions.carryWork()
     if (carried.length > 0) process.stderr.write(workLine(new Date(), `messages to other devices in the last ${workLogMs / 1000} s: ${carried.reduce((sum, { count }) => sum + count, 0)}, ${carried.slice(0, keptCallers).map(({ key, count }) => `${key} ${count}×`).join(', ')}`))
   }, workLogMs)

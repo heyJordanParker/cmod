@@ -180,6 +180,7 @@ esac
 `
 
 const herdrCore = `#!/bin/sh
+echo "$*" >> "$HOME/hc-calls"
 case "$1" in
   connect) read -r line; case "$line" in *'"terminal.kill"'*) if [ -e "$HOME/hc-kill-answer" ]; then sh "$HOME/hc-kill-answer" "$line"; exit 0; fi ;; esac; if [ -e "$HOME/hc-terminals.json" ]; then cat "$HOME/hc-terminals.json"; else echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}'; fi ;;
   run) printf '%s\\n' "$@" >> "$HOME/hc-args"; if [ -e "$HOME/hc-run-effect" ]; then sh "$HOME/hc-run-effect" "$@"; fi; echo '{"address":"t9","agent":"claude-code","state":"live","turn":0}' ;;

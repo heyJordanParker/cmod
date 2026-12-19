@@ -47,7 +47,6 @@ export const conversationMethods = {
   subscribeSession: 'cmod:subscribeSession',
   watchBefore: 'cmod:watchBefore',
   invalidateOffers: 'cmod:invalidateOffers',
-  hold: 'cmod:hold',
   act: 'cmod:act',
   changed: 'cmod:changed',
   before: 'cmod:before',
@@ -761,13 +760,6 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
     caption: (toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined) => claude.ui.notice(toolCall.callId, text),
     async invalidateOffers(options: { readonly breakPromptCache?: boolean } = {}) {
       await call(conversationMethods.invalidateOffers, { breakPromptCache: options.breakPromptCache === true })
-    },
-    waitUntil(promise: Promise<unknown>) {
-      const id = globalThis.crypto.randomUUID()
-      const hold = (isHeld: boolean) => call(conversationMethods.hold, { id, isHeld }).catch((error: unknown) => report(`session:hold`, isHeld ? 'Cannot hold its session awake' : 'Cannot let its session go', error))
-      const holding = hold(true)
-      const letGo = () => holding.then(() => hold(false))
-      promise.then(letGo, letGo)
     },
   })
   const failedBefore = (session: SessionId, event: BeforeEvent, change: SessionChange, error: Error) => {

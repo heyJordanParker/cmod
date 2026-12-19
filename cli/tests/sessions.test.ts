@@ -112,8 +112,8 @@ test.concurrent('cmod sessions send, stop, end, compact, and delete reach the cm
     { exitCode: 0, stdout: 'Stopped the turn of session worker.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session worker ends once its turn ends.\n', stderr: '' },
     { exitCode: 0, stdout: 'Session stalled ended.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Session worker compacts once its turn ends.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Session planner compacts once its turn ends.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session worker compacts once its turn ends, and then carries on.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session planner compacts once its turn ends, and then carries on.\n', stderr: '' },
     { exitCode: 1, stdout: '', stderr: 'cmod sessions: session worker runs, so it stays. End it first.\n' },
     { exitCode: 0, stdout: 'Deleted session old.\n', stderr: '' },
   ])
@@ -159,8 +159,8 @@ test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach 
 
   expect([skills, plugins, restarted]).toEqual([
     { exitCode: 0, stdout: 'Session idle runs /reload-skills now.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Session working runs /reload-plugins once its turn ends.\n', stderr: '' },
-    { exitCode: 0, stdout: 'Session working runs /restart once its turn ends.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session working runs /reload-plugins once its turn ends, and then carries on.\n', stderr: '' },
+    { exitCode: 0, stdout: 'Session working runs /restart once its turn ends, and then carries on.\n', stderr: '' },
   ])
   expect(acted).toEqual([
     ['idle', 'reloadSkills', null],

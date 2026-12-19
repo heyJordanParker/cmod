@@ -10,7 +10,7 @@ import type { TaskData } from '@cmodjs/core/src/session/conversation.js'
 import type { HarnessRunning, LaunchIntent, LaunchSpec } from '@cmodjs/core/src/session/session.js'
 import { HarnessId, NativeId, nativeOf, SessionId, sessionOfNative } from '@cmodjs/core/src/ids.js'
 import { readJson, writeAtomically } from './files.js'
-import { hasHerdrCore, labelTerminal, runInTerminal, sessionLabel, terminalOfPid } from './herdr.js'
+import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
@@ -100,7 +100,7 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
   const options = Object.fromEntries(Object.entries(fields).filter(([field]) => !(intentFields as readonly string[]).includes(field)))
   const forked = start.fork === undefined ? undefined : NativeId.parse(await harness.fork(nativeOf(harnessId, start.fork.source).id, { ...(start.fork.at === undefined ? {} : { at: start.fork.at }), ...(start.id === undefined ? {} : { native: nativeOf(harnessId, start.id).id }) }))
   const forkedFrom = start.fork?.source ?? start.forkedFrom
-  const parentTerminal = start.parent === undefined || start.isBranch === true ? undefined : await terminalOfPid(await pidOf(start.parent))
+  const parentTerminal = start.parent === undefined ? undefined : await terminalOfPid(await pidOf(start.parent))
   const native = forked ?? nativeOf(harnessId, start.id ?? SessionId.parse(randomUUID())).id
   if (start.pluginDirs !== undefined) await prepareDevelopment(sessionOfNative({ harness: harnessId, id: native }), start.pluginDirs)
   const intent: LaunchIntent = {
@@ -168,14 +168,11 @@ async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, pare
   if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
   const argv = await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args])
+  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal) }
   const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
-  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal, session) }
   const woken = await wakeSupervisor(session, { argv, cwd: spec.cwd, env: {} })
-  if (woken !== undefined) {
-    await labelTerminal(woken, { [sessionLabel]: session })
-    return { native: intent.native, terminal: woken }
-  }
-  return { native: intent.native, terminal: await runInTerminal([...cmodArgv(), 'sessions', 'run', session, '--', ...argv], spec.cwd, parentTerminal, session) }
+  if (woken !== undefined) return { native: intent.native, terminal: woken }
+  return { native: intent.native, terminal: await runInTerminal([...cmodArgv(), 'sessions', 'run', session, '--', ...argv], spec.cwd, parentTerminal) }
 }
 
 export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {

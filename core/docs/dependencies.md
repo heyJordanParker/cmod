@@ -139,11 +139,11 @@ provide<Name extends InterfaceName>(name: Name, methods: InterfaceMethods<Name>)
 type Provided<Name> = Subscription & {
   readonly ready: Promise<void>
   tell<Event>(event: Event, payload: EventsOf<Name>[Event]): void
-  ask<Event>(event: Event, payload: EventsOf<Name>[Event], options?: { first?: boolean }): Promise<unknown[]>
+  ask<Event>(event: Event, payload: EventsOf<Name>[Event]): Promise<unknown[]>
 }
 ```
 
-`ask` asks the listeners one at a time and resolves with each answer in the order it asked, leaving out a listener that answered nothing. It stops at the first answer that holds `refuse`, and with `{ first: true }` at the first answer of any kind, as Tapable's `AsyncSeriesBailHook` does, so a caller that reads one answer asks one listener, not every session's. No listener after it is asked. Each listener runs within its own `timeoutMs`, 10 seconds when it gives none, and a listener that throws, passes its `timeoutMs`, or cannot be reached counts as its `onFailure` says: `'pass'`, the default, leaves its answer out, and `'refuse'` answers `{ refuse: '<its error>' }`. A provider reads the answers as its interface defines them:
+`ask` asks the listeners one at a time and resolves with each answer in the order it asked, leaving out a listener that answered nothing. It stops at the first answer that holds `refuse`, so no listener after it is asked. Each listener runs within its own `timeoutMs`, 10 seconds when it gives none, and a listener that throws, passes its `timeoutMs`, or cannot be reached counts as its `onFailure` says: `'pass'`, the default, leaves its answer out, and `'refuse'` answers `{ refuse: '<its error>' }`. A provider reads the answers as its interface defines them:
 
 ```ts
 const rules = provide('demo/Rules', {})
@@ -190,7 +190,7 @@ type Connection = {
   call(name: string, method: string, params: readonly unknown[]): Promise<unknown>
   listen(name: string, event: string, listener: (payload: unknown, signal: AbortSignal) => unknown, options?: ConnectionListen): Subscription
   tell(name: string, event: string, payload: unknown): void
-  ask(name: string, event: string, payload: unknown, options?: { first?: boolean }): Promise<unknown[]>
+  ask(name: string, event: string, payload: unknown): Promise<unknown[]>
   close(): Promise<void>
   readonly views: ComputerViews
 }

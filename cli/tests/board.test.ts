@@ -407,11 +407,12 @@ test("a post in a thread labeled wake=<session> wakes that session, except its o
   expect(JSON.parse((wakes[1] as Wake).text.replace(/^<board-event>|<\/board-event>$/g, ''))).toMatchObject({ type: 'message.posted', message: { text: 'thanks', re: root.id } })
 })
 
-test("a running session hears each post in a thread it posted in, with no wake label, and an ended one is resumed only when mentioned", async () => {
+test("a running session hears each post in a thread it follows, with no wake label, and an ended one is resumed only when mentioned", async () => {
   let isWorkerRunning = true
   const { board, wakes } = await boardOn({ sessions: { runs: async (session) => session === worker && isWorkerRunning } })
   const root = await board.post(lead, 'work', { text: 'review the fix' })
   await board.reply(worker, root.id, 'version 1 is up')
+  await board.inboxFollow(worker, root.id)
   await board.reply(lead, root.id, 'verdict: accepted')
   isWorkerRunning = false
   await board.reply(lead, root.id, 'one more note')
@@ -458,6 +459,7 @@ test("a post by an agent's branch that mentions or follows no wake label wakes n
   const branch = 'c3c3c3c3-0000-4000-8000-000000000000'
   const { board, wakes } = await boardOn({ sessions: { runs: async () => true, agentOf: (session) => (session === worker || session === branch ? 'ag_workerworker' : session) } })
   const root = await board.post(worker, 'work', 'review the fix')
+  await board.inboxFollow(worker, root.id)
   await board.reply(branch, root.id, `@[person+${worker}] looked at it in a branch`)
   await board.reply(lead, root.id, 'thanks')
 
@@ -619,13 +621,34 @@ test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<i
   const second = await board.reply(lead, root.id, `then @${worker} again`)
 
   expect([first.text, second.text]).toEqual([`@[person+${worker}] please look`, `then @[person+${worker}] again`])
-  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 2 }])
+  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 2 }])
+})
+
+test('a mention shows that reply and follows nothing, a post follows nothing, and only the reader own follow brings every later post, for any session as for a person', async () => {
+  const { board } = await boardOn()
+  await board.post(lead, 'dev', 'warm-up')
+  const root = await board.post(lead, 'dev', 'a thread of the lead')
+  const unread = async (as: string) => (await board.inboxItems(as, { unread: true })).items.map((each) => [each['reasons'], each['unread']])
+
+  await board.reply(lead, root.id, `@[person+${worker}] look at this`)
+  const mentioned = await unread(worker)
+  await board.inboxMark(worker, root.id)
+  await board.reply(worker, root.id, 'on it')
+  await board.reply(lead, root.id, 'later one')
+  const afterPosting = [await unread(worker), await unread(lead)]
+  await board.inboxFollow(worker, root.id)
+  await board.reply(lead, root.id, 'another one')
+
+  expect(mentioned).toEqual([[['mention'], 1]])
+  expect(afterPosting).toEqual([[], []])
+  expect(await unread(worker)).toEqual([[['mention', 'thread'], 1]])
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {
   const { board } = await boardOn()
   await board.post(lead, 'dev', 'warm-up')
   const root = await board.post(worker, 'dev', 'I am the worker')
+  await board.inboxFollow(worker, root.id)
   const unread = async () => (await board.inboxItems(worker, { unread: true })).items.map((each) => each['unread'])
   await board.reply(lead, root.id, 'first')
   await board.inboxMark(worker, root.id)
@@ -671,7 +694,7 @@ test('a mention puts the thread in the mentioned session inbox until it reads it
   const unread = await board.inboxItems(worker, { unread: true })
   await board.inboxMark(worker, root.id)
 
-  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention', 'thread'], unread: 1 }])
+  expect(unread.items).toMatchObject([{ thread: root.id, reasons: ['mention'], unread: 1 }])
   expect((await board.inboxItems(worker, { unread: true })).items).toEqual([])
 })
 

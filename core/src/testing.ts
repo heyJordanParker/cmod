@@ -78,7 +78,7 @@ export type ShownPart = {
   focusedKey(): Promise<string | undefined>
 }
 
-export type Shown = ShownByClaude & { readonly toasts: readonly ShownToast[]; readonly sent: FakeSessions['sent']; readonly ended: FakeSessions['ended']; readonly held: FakeSessions['held']; readonly pane: ShownPart; readonly view: ShownPart; readonly page: ShownPart }
+export type Shown = ShownByClaude & { readonly toasts: readonly ShownToast[]; readonly sent: FakeSessions['sent']; readonly ended: FakeSessions['ended']; readonly pane: ShownPart; readonly view: ShownPart; readonly page: ShownPart }
 
 export type FakeProvider = {
   readonly [Name in InterfaceName]: { readonly name: Name; readonly mod: string; readonly program?: string; readonly device?: { readonly id: string; readonly name: string }; readonly isStarted?: false; readonly methods: Partial<InterfaceMethods<Name>> }
@@ -437,7 +437,7 @@ export function testMod<State extends object, Declared extends Options = Options
       },
       remove: () => void modeling(reached().then((each) => (each.remove(), given[index]?.program === undefined ? inSessionChanged(index, each) : each))),
       tell: (event, payload) => void modeling(reached().then((each) => each.tell(event, payload))),
-      ask: (event, payload, options) => modeling(reached().then((each) => each.ask(event, payload, options))),
+      ask: (event, payload) => modeling(reached().then((each) => each.ask(event, payload))),
       get ready() {
         return modeling(reached().then((each) => each.ready))
       },
@@ -1032,7 +1032,6 @@ export function testMod<State extends object, Declared extends Options = Options
       },
       sent: conversations.sent,
   ended: conversations.ended,
-      held: conversations.held,
       pane: shownPart('pane'),
       view: shownPart('view'),
       page: shownPart('page'),
