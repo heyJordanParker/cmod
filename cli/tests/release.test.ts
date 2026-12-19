@@ -51,7 +51,6 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     isAlive: () => false,
     chosen: () => [],
     isBranch: () => false,
-    isInTerminal: () => false,
     policy: async () => releasePolicyOf(options),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
@@ -101,12 +100,12 @@ test("releaseIdle keeps the launch of a process that still runs while Claude Cod
   expect(forgotten).toEqual([])
 })
 
-test.failing('releaseIdle keeps a session that runs in a herdr-core terminal running past two minutes idle when no policy names it, as before 23.7.0', async () => {
+test('releaseIdle keeps a session that runs in a herdr-core terminal running past two minutes idle when no policy names it, as before 23.7.0', async () => {
   const { watch, stopped } = watching({}, [])
   const inTerminal = { ...entryOf(person), pid: 8 }
   const outside = { ...entryOf(owned), pid: 9 }
 
-  expect(await releaseIdle({ ...watch, now: () => readyAt + 120_000, entries: () => [inTerminal, outside], isInTerminal: (entry) => entry.pid === 8 })).toEqual([])
+  expect(await releaseIdle({ ...watch, now: () => readyAt + 120_000, entries: () => [inTerminal, outside] })).toEqual([])
   expect(stopped).toEqual([])
 })
 

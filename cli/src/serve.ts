@@ -1032,7 +1032,6 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       isAlive,
       chosen: () => mail.chosenReleases(),
       isBranch: (session) => mail.computer.isBranch(session),
-      isInTerminal: (entry) => owners.runners.has(entry.pid),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
           cmodCopy = undefined
@@ -1111,7 +1110,6 @@ export type ReleaseWatch = {
   isAlive(pid: number): boolean
   chosen(): readonly SessionId[]
   isBranch(session: SessionId): boolean
-  isInTerminal(entry: Running): boolean
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
@@ -1145,8 +1143,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   const launches = watch.launches()
   const entries = watch.entries()
   const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid)
-  const inTerminals = entries.filter((entry) => !entry.isHosted && watch.isInTerminal(entry)).map((entry) => entry.session)
-  const chosen = [...new Set([...watch.chosen(), ...inTerminals])].filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
+  const chosen = watch.chosen().filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
   if (launches.length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
   const now = watch.now()
