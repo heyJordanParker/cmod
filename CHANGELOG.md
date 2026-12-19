@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.3.0] - 2026-12-19
+
+### Fixed
+
+- `cmod sessions restart`, Herdr's Restart button and `session.restart()` restart a running session from its record: the agent type, model and effort an update set apply, the conversation goes on, and the session comes back in a terminal carrying every label of the one it ran in, so it stays in its Herdr tab. A session the person opened with plain `claude` restarts the same way. Typing `/restart` is gone, and a session that runs in no herdr-core terminal fails with a message that says so.
+- A session's agent type has one source, its record, so a resume never runs as the agent it launched with before an update.
+- `cmod sessions list` and `read` show the model and effort an update chose at once.
+
 ## [27.2.0] - 2026-12-19
 
 ### Fixed

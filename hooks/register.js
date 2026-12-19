@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.2.0";
+var coreVersion = "27.3.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5584,6 +5584,7 @@ var sessionActs = {
   register: "$/registerSession",
   initialize: "$/initialize",
   stop: "$/stop",
+  restart: "$/restart",
   act: "$/act",
   changed: "$/changed",
   status: "$/status",
@@ -5594,7 +5595,6 @@ var sessionActs = {
   message: "$/message",
   took: "$/took"
 };
-var terminalInterface = "cmod/Terminal";
 var providersInterface = "cmod/Providers";
 var storeInterface = "cmod/Store";
 var programsInterface = "cmod/Programs";
@@ -11075,7 +11075,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       await claude.prompt.fill({ text: "", mode: "replace" });
     }
     try {
-      await typeInTerminal("/restart\r");
+      await local.client.request(sessionActs.restart, { session });
     } catch (error) {
       if (text !== "")
         await Promise.all([claude.prompt.fill({ text, mode: "replace" }), claude.store.delete(draftKey())]);
@@ -11102,19 +11102,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     settingsAfterTurn.clear();
     for (const [command, args] of asked)
       await claude.command.run({ command, args }).catch((error) => report(command, `Could not run /${command}`, error));
-  };
-  const typeInTerminal = async (keys) => {
-    const terminals = (await local.client.request(providerActs.providers, { interface: terminalInterface })).map((identity) => providerPeer(local.client, identity));
-    const refused = [];
-    for (const terminal of terminals) {
-      try {
-        await terminal.request(`${terminalInterface}.press`, [session, keys]);
-        return;
-      } catch (error) {
-        refused.push(messageOf(error));
-      }
-    }
-    throw new Error(`Claude Code restarts a session only when its terminal types /restart, and ${terminals.length === 0 ? `no program on this computer provides ${terminalInterface}` : `no terminal runs session ${session}: ${refused.join(" ")}`}.`);
   };
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn];
@@ -13129,7 +13116,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13568,7 +13555,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13599,7 +13586,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13789,7 +13776,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14138,7 +14125,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14798,7 +14785,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-5TkFkm/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
