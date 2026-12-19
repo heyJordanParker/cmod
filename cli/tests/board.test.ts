@@ -535,6 +535,20 @@ test("a claim made with its task lasts its lease while the session that made it 
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
 })
 
+test("a session claims again a task its own agent holds, and the claim of the agent's earlier session is fenced out, as a Kubernetes Lease holder's identity takes its lease over", async () => {
+  const copy = 'c4c4c4c4-0000-4000-8000-000000000000'
+  const { board } = await boardOn({ sessions: { agentOf: (session) => (session === worker || session === copy ? 'ag_workerworker' : session) } })
+  const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
+  const held = (await board.tasksClaim(worker, task.id)) as BoardClaim
+
+  const taken = (await board.tasksClaim(copy, task.id)) as BoardClaim
+
+  expect(taken.epoch).toBe(held.epoch + 1)
+  await expect(board.tasksClaim(lead, task.id)).rejects.toThrow(`#${task.id} is claimed by`)
+  await expect(board.tasksComplete(worker, task.id, { epoch: held.epoch, token: held.token }, 'done')).rejects.toThrow()
+  expect(await board.tasksComplete(copy, task.id, { epoch: taken.epoch, token: taken.token }, 'done')).toMatchObject({ id: task.id })
+})
+
 test("tasksReopen puts a completed, failed, or canceled task back to ready and unclaimed, posts its reason in the thread, and lists it again", async () => {
   const { board } = await boardOn()
   const done = (await board.tasksCreate(lead, 'work', 'fix it')).task
