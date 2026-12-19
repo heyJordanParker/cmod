@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.3.1] - 2026-12-19
+
 ### Fixed
 
 - cmod serve answers at once an open that a session's own supervisor makes, so a pane that cmod 23.7.0 or 23.7.1 started stops showing `started no Claude Code process within 30 seconds` on its next wake: those supervisors await their own open before they start Claude Code, and serve now returns a `starting` process to that caller and waits for none.
