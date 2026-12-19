@@ -88,3 +88,23 @@ test('a pane started waiting runs nothing first, and runs the spec serve sends',
   await expect(stopped).rejects.toThrow('done')
   expect(ran).toEqual(['woken'])
 })
+
+test.failing("a pane draws its card once Claude Code exits, before it waits for a key", async () => {
+  const events: string[] = []
+  const stopped = supervise(specOf('first'), {
+    run: async () => {
+      events.push('run')
+      return 0
+    },
+    nextWake: async () => {
+      events.push('wait')
+      throw new Error('done')
+    },
+    reopen: async () => undefined,
+    report: () => undefined,
+    exited: async () => void events.push('card'),
+  })
+
+  await expect(stopped).rejects.toThrow('done')
+  expect(events).toEqual(['run', 'card', 'wait'])
+})

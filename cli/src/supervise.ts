@@ -15,6 +15,7 @@ export type Supervision = {
   readonly nextWake: () => Promise<Wake>
   readonly reopen: () => Promise<void>
   readonly report: (error: unknown) => void
+  readonly exited?: () => Promise<void>
 }
 
 export async function supervise(first: Spec | undefined, supervision: Supervision): Promise<void> {
