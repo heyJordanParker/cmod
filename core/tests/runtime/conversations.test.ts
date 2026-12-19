@@ -3159,6 +3159,36 @@ test("a session lists its process as running, ready, and waiting from its cmod p
   expect([ready, running, waiting]).toEqual(['ready', 'running', 'waiting'])
 })
 
+test("a $/status carries how long the plugin's last post waited, hopped, and fetched, from the Claude Code fetch it made", async () => {
+  const { fake, router } = await servedWithProcess({})
+  const bodies: string[] = []
+  let isSlow = false
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    if (isSlow && init?.method === 'POST' && String(init.body).includes('"$/status"')) {
+      isSlow = false
+      await new Promise<void>((done) => setTimeout(done, 80))
+    }
+    return fake.serve.fetch(url, init)
+  }
+  const lags = async () => {
+    await fake.settle()
+    const messages = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly lag?: { readonly fetchMs: number } } }[]
+    return messages.filter((message) => message.method === '$/status').map((message) => message.params?.lag?.fetchMs)
+  }
+
+  const job = { id: 'b1', type: 'shell', status: 'running', description: 'dev server', command: 'bun dev' }
+  await fake.settle()
+  isSlow = true
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'One.', background_tasks: [job] } as never, async () => ({}))
+  await new Promise<void>((done) => setTimeout(done, 150))
+  await fake.settle()
+  await router.dispatch('classic.Stop', { stop_hook_active: false, last_assistant_message: 'Two.', background_tasks: [] } as never, async () => ({}))
+
+  const fetched = (await lags()).filter((ms): ms is number => ms !== undefined)
+  expect(fetched.at(-1)).toBeGreaterThanOrEqual(70)
+})
+
 test('a Stop with a background shell lists it as a job, and its task-notification removes it', async () => {
   const { fake, router, listed } = await servedWithProcess({})
   const bodies: string[] = []

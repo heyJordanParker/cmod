@@ -757,7 +757,7 @@ export type SessionRouting = {
   resolvedSession(id: SessionId): SessionId
   actingAs(session: SessionId): SessionId
   agentOf(id: SessionId): string
-  changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number; readonly maxHandleMs: number; readonly maxQueueMs: number; readonly maxBuildMs: number; readonly maxTransitMs: number } }
+  changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number; readonly maxHandleMs: number; readonly maxQueueMs: number; readonly maxBuildMs: number; readonly maxTransitMs: number; readonly maxPluginQueueMs: number; readonly maxPluginHopMs: number; readonly maxPluginFetchMs: number } }
   callWork(): readonly { readonly key: string; readonly count: number }[]
   methodWork(): readonly MethodWork[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
@@ -891,7 +891,7 @@ export function routeSessions({
   const latestStatus = new Map<string, { readonly count: number; readonly status: SessionStatusData }>()
   const replaying = new WeakMap<object, Promise<unknown>>()
   const building = { calls: 0, ms: 0 }
-  const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0 }
+  const statusWork = { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0, maxPluginQueueMs: 0, maxPluginHopMs: 0, maxPluginFetchMs: 0 }
   const statusHeardAt = new Map<string, number>()
   const emitChange = (change: SequencedChange) => {
     const count = Sequence.countOf(change.sequence)
@@ -2501,10 +2501,16 @@ export function routeSessions({
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)
         const heardAt = now()
-        const { session, sentAt, repositoryUrl, repositoryRoot, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly sentAt?: unknown; readonly repositoryUrl?: unknown; readonly repositoryRoot?: unknown }
+        const { session, sentAt, lag, repositoryUrl, repositoryRoot, ...wire } = (isObject(params) ? params : {}) as ToldWire & { readonly session?: unknown; readonly sentAt?: unknown; readonly lag?: unknown; readonly repositoryUrl?: unknown; readonly repositoryRoot?: unknown }
         const heard = toldOf(wire)
         if (registration === undefined || registration.session !== session) return { result: null }
         if (typeof sentAt === 'number') statusWork.maxTransitMs = Math.max(statusWork.maxTransitMs, heardAt - sentAt)
+        if (isObject(lag)) {
+          for (const [key, field] of [['waitedMs', 'maxPluginQueueMs'], ['hopMs', 'maxPluginHopMs'], ['fetchMs', 'maxPluginFetchMs']] as const) {
+            const ms = lag[key]
+            if (typeof ms === 'number') statusWork[field] = Math.max(statusWork[field], ms)
+          }
+        }
         const root = typeof repositoryRoot === 'string' ? repositoryRoot : undefined
         if (typeof repositoryUrl === 'string' && toldUrls.get(registration.session) !== `${repositoryUrl}\u0000${root ?? ''}`) {
           toldUrls.set(registration.session, `${repositoryUrl}\u0000${root ?? ''}`)
@@ -2675,7 +2681,7 @@ export function routeSessions({
       const work = { ...building, status: { ...statusWork } }
       building.calls = 0
       building.ms = 0
-      Object.assign(statusWork, { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0 })
+      Object.assign(statusWork, { calls: 0, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0, maxPluginQueueMs: 0, maxPluginHopMs: 0, maxPluginFetchMs: 0 })
       return work
     },
     close: () => {

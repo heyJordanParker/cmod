@@ -4928,7 +4928,7 @@ test("cmod serve counts the status Changes it emitted, with the time each waited
   await caller.client.close()
   computer.serve.close()
 
-  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0 })
+  expect(work.status).toEqual({ calls: 1, waitMs: 0, maxWaitMs: 0, buildMs: 0, maxHandleMs: 0, maxQueueMs: 0, maxBuildMs: 0, maxTransitMs: 0, maxPluginQueueMs: 0, maxPluginHopMs: 0, maxPluginFetchMs: 0 })
 })
 
 test("a status Change reaches a listener while the session's earlier title Change still builds its payload", async () => {
@@ -5055,6 +5055,47 @@ test("cmod serve counts the longest time from a $/status the cmod plugin sent to
 
   expect(work.status.maxTransitMs).toBeGreaterThanOrEqual(750)
   expect(work.status.calls).toBe(1)
+})
+
+test("cmod serve counts the longest time the cmod plugin's batch waited behind another post, its timer hop, and its fetch, from the lag a $/status carries", async () => {
+  const computer = servedComputer()
+  const plugin = connectRpc({ call: addressCall(computer.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  computer.serve.changeWork()
+
+  await plugin.request('$/status', { session: 's1', status: 'busy', lag: { waitedMs: 640, hopMs: 410, fetchMs: 1200 } })
+  await plugin.request('$/status', { session: 's1', status: 'idle', lag: { waitedMs: 5, hopMs: 3, fetchMs: 7 } })
+  const work = computer.serve.changeWork()
+  await plugin.close()
+  computer.serve.close()
+
+  expect([work.status.maxPluginQueueMs, work.status.maxPluginHopMs, work.status.maxPluginFetchMs]).toEqual([640, 410, 1200])
+})
+
+test('a client tells how long a batch waited behind the post in flight and how long each post took', async () => {
+  const computer = servedComputer()
+  const posts: { readonly waitedMs: number; readonly postMs: number }[] = []
+  let isSlow = false
+  const call = addressCall(async (url, init) => {
+    if (isSlow && init.method === 'POST') {
+      isSlow = false
+      await new Promise<void>((done) => setTimeout(done, 80))
+    }
+    return computer.fetch(url, init)
+  }, 'unix:/store/serve.sock')
+  const plugin = connectRpc({ call, handle: async () => null, clock: retriesAtOnce, onPosted: (post) => posts.push(post) })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  posts.length = 0
+  isSlow = true
+
+  plugin.notify('$/status', { session: 's1', status: 'busy' })
+  await new Promise<void>((done) => setTimeout(done, 5))
+  plugin.notify('$/status', { session: 's1', status: 'idle' })
+  await new Promise<void>((done) => setTimeout(done, 150))
+  await plugin.close()
+  computer.serve.close()
+
+  expect(posts.map(({ waitedMs, postMs }) => [waitedMs < 20, postMs >= 70])).toEqual([[true, true], [false, false]])
 })
 
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {

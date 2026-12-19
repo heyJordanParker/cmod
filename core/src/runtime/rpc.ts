@@ -446,6 +446,7 @@ export function connectRpc({
   onConnect,
   onError,
   onLost,
+  onPosted,
   clock,
   fetchClock = wallClock,
   retryMs = 1000,
@@ -459,6 +460,7 @@ export function connectRpc({
   readonly onConnect?: (client: RpcClient) => unknown
   readonly onError?: (error: unknown) => void
   readonly onLost?: () => void
+  readonly onPosted?: (post: { readonly waitedMs: number; readonly postMs: number }) => void
   readonly clock: RpcClock
   readonly fetchClock?: RpcClock
   readonly retryMs?: number
@@ -470,6 +472,7 @@ export function connectRpc({
   let connecting: Promise<Link> | undefined
   let isClosed = false
   let queued: RpcMessage[] = []
+  let queuedAt: number[] = []
   let flushing: Promise<void> | undefined
 
   const answered: HttpCall = (path, init) =>
@@ -489,8 +492,12 @@ export function connectRpc({
       await Promise.resolve()
       while (queued.length > 0 && current === link) {
         const batch = queued
+        const oldest = queuedAt[0] ?? performance.now()
         queued = []
+        queuedAt = []
+        const postedAt = performance.now()
         const answer = await answered(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch) })
+        onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt })
         if (answer.status !== 204) {
           if (answer.status === goneStatus) for (const id of asked(batch)) link.undelivered.add(id)
           lose(link, new RpcUnreached(`cmod serve answered ${answer.status}: ${answer.text}`))
@@ -508,6 +515,7 @@ export function connectRpc({
     current = undefined
     for (const id of asked(queued)) link.undelivered.add(id)
     queued = []
+    queuedAt = []
     link.peer.close(reason)
     void call(`${rpcPath}/${link.id}`, { method: 'DELETE' }).catch(() => undefined)
     reconnect()
@@ -563,6 +571,7 @@ export function connectRpc({
           send: (message) => {
             link.lastAsked = asked([message])[0] ?? link.lastAsked
             queued.push(message)
+            queuedAt.push(performance.now())
             flush(link)
           },
           handle,

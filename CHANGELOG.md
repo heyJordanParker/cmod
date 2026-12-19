@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- cmod serve's 60 s statusChange line splits the wait from the cmod plugin's send to the handler into how long the plugin's batch waited behind another post, how long its timer hop took, and how long Claude Code's fetch took, from the `lag` each `$/status` carries.
+
 ### Fixed
 
 - A branch that wakes as a new process records the `forkedFrom` and `parent` cmod serve holds in its metadata row when the row has none, so a mod built on an older `@cmodjs/core`, such as totalrecall, reads them from `sessions.get(sessions.current.id)` and keeps the branch's cache key.

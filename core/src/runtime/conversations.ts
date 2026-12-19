@@ -305,7 +305,9 @@ export function serveConversations({
     const open = [...openCalls.values()].at(-1)
     const openCall = open === undefined ? undefined : { tool: open.name, summary: callSummary(open.input) }
     const jobs = jobsNow()
-    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly sentAt: number; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
+    const lag = { ...posts }
+    Object.assign(posts, { waitedMs: 0, hopMs: 0, fetchMs: 0 })
+    local.client.notify(sessionActs.status, { session, sentAt: new Date().getTime(), lag, status: waitingFor !== undefined ? 'waiting' : isWorking ? 'busy' : 'idle', hasBackgroundWork: jobs.length > 0, jobs,...(waitingFor === undefined ? {} : { waitingFor }), ...(contextPercent === undefined ? {} : { contextPercent }), ...(endedTurn === undefined ? {} : { lastTurn: endedTurn }), ...(openCall === undefined ? {} : { openCall }), ...(permissionMode === undefined ? {} : { permissionMode }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }), ...(repositoryRoot === undefined ? {} : { repositoryRoot }) } satisfies ToldWire & { readonly session: string; readonly sentAt: number; readonly lag: typeof lag; readonly repositoryUrl?: string; readonly repositoryRoot?: string })
   }
   let repositoryUrl: string | undefined
   let repositoryRoot: string | undefined
@@ -507,7 +509,21 @@ export function serveConversations({
 
   const ended = (id: string) => new Error(`session ${id} has ended`)
 
-  const call = (address: string) => addressCall((url, init) => new Promise((resolve, reject) => void claude.clock.after(0, () => void claude.http.fetch(url, init).then(resolve, reject))), address)
+  const posts = { waitedMs: 0, hopMs: 0, fetchMs: 0 }
+  const call = (address: string) =>
+    addressCall((url, init) => {
+      const askedAt = performance.now()
+      return new Promise((resolve, reject) =>
+        void claude.clock.after(0, () => {
+          const startedAt = performance.now()
+          if (init.method === 'POST') posts.hopMs = Math.max(posts.hopMs, startedAt - askedAt)
+          void claude.http.fetch(url, init).then(
+            (answer) => (init.method === 'POST' && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)),
+            reject,
+          )
+        }),
+      )
+    }, address)
 
   const held = interfaceListeners({ report: (error) => report('listen', 'Missed a change a sessions provider told', error) })
 
@@ -653,6 +669,7 @@ export function serveConversations({
       call: call(`unix:${serveSocketPath(store)}`),
       pollWaitMs: longestPollMs,
       handle,
+      onPosted: ({ waitedMs }) => void (posts.waitedMs = Math.max(posts.waitedMs, waitedMs)),
       onConnect: async (client) => {
         isUnreached = false
         if (initialize !== undefined) client.notify(sessionActs.initialize, initialize)
