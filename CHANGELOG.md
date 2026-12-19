@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.4.0] - 2026-12-19
+
 ### Added
 
 - `sessions.list({ project, device })` takes the folder and the device `cmod sessions list --project` and `--device` take.
