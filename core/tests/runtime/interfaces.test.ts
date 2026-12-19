@@ -3532,6 +3532,27 @@ test("a session cmod started on a prompt, or handed a prompt by mail, reads runn
   serve.close()
 })
 
+test("a mail branch whose cmod plugin reloaded before its turn end told ready reads ready once its record shows the turn ended, so the release can end it", async () => {
+  const watched = watchedMail()
+  let record: Record<string, unknown> = { ...sessionNamed('branch', true), process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z', status: 'running' } }
+  const { serve, fetch } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'branch' ? record : undefined), start: async () => ({ id: SessionId.parse('branch'), title: 'Answer', openedBy: '', openedAt: '2026-11-20T10:00:00.000Z', isBackground: true }) } as never,
+  })
+  const { app } = appOn(fetch)
+  const status = async () => (await app.request<{ readonly process: { readonly status: string } }>(methodName(sessionsInterface, 'session'), ['branch'])).process.status
+  const branch = heldBy(fetch, 'branch')
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ id: 'branch', parent: 'parent', asAgent: true, title: 'Answer', prompt: 'Answer it.', cwd: '/work/app' }])
+  await branch.holdAsking()
+  await branch.plugin.request('$/status', { session: 'branch', status: 'busy' })
+  await branch.plugin.close()
+  record = { ...record, lastTurn: { reason: 'answered', at: new Date().toISOString(), reply: 'Done.' }, process: { pid: 1, startedAt: '2026-11-20T10:00:00.000Z', status: 'ready' } }
+
+  expect(await status()).toBe('ready')
+  await app.close()
+  serve.close()
+})
+
 test('a session whose cmod plugin does not ask mail, such as an older one, gets its mail delivered with no askMail', async () => {
   const watched = watchedMail()
   const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

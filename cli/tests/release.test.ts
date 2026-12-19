@@ -56,6 +56,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     shownAt: () => undefined,
     touchedAt: () => undefined,
     hasDraft: async () => false,
+    queuedSessions: async () => [],
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
   }
   return { watch, stopped, forgotten, ends, advance: (ms: number) => void (now += ms) }
@@ -81,6 +82,25 @@ test('releaseIdle ends a mail branch the moment its turn is over, and leaves a s
   const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned), launchOf(person, { pid: 7 })])
 
   expect(await releaseIdle({ ...watch, isBranch: (session) => session === owned })).toEqual([owned])
+  expect(stopped).toEqual([owned])
+})
+
+test('releaseIdle keeps a mail branch whose own mail waits at its turn end, and releases it once the mail is delivered', async () => {
+  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
+  const branch = { ...watch, isBranch: (session: SessionId) => session === owned }
+
+  expect(await releaseIdle({ ...branch, queuedSessions: async () => [owned] })).toEqual([])
+  expect(await releaseIdle({ ...branch, queuedSessions: async () => [person] })).toEqual([owned])
+  expect(stopped).toEqual([owned])
+})
+
+test("releaseIdle keeps a mail branch while a job of its own runs, and releases it once the job's child no longer runs, as a job that never ran holds nothing", async () => {
+  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
+  const branch = { ...watch, isBranch: (session: SessionId) => session === owned }
+  const holding = (hasBackgroundWork: boolean) => async (session: SessionId) => ({ ...dataOf(session), process: { ...dataOf(session).process!, hasBackgroundWork } }) as SessionData
+
+  expect(await releaseIdle({ ...branch, read: holding(true) })).toEqual([])
+  expect(await releaseIdle({ ...branch, read: holding(false) })).toEqual([owned])
   expect(stopped).toEqual([owned])
 })
 

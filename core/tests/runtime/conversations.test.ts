@@ -1624,6 +1624,24 @@ test('the cmod plugin asks the before listeners of its session, starts a backgro
   ])
 })
 
+test("a session a mod starts asAgent with this session as its parent is no background job of this session, so a branch that never ran holds neither this session's release nor its jobs", async () => {
+  const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+  const router = createRouter()
+  fake.fakes.fs = fakeFiles({})
+  fake.fakes.process.spawn = () => printed('[]')
+  startsOnServe(fake, 'branch-1')
+  fake.fakes.serve.sessions = () => [{ id: SessionId.parse('test-session'), title: '', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, process: { pid: 5, startedAt: processStartedAt } }]
+  const served = serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+  const call = async (method: string, input: unknown) => ((await served.answer({ to: 'cmod', method, input, caller: 'demo' })) as { readonly value: unknown }).value
+  await router.dispatch('classic.SessionStart', { session_id: 'test-session', source: 'startup' } as never, async () => ({}))
+
+  await call(conversationMethods.start, { parent: 'test-session', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' })
+  const listed = ((await call(conversationMethods.sessions, {})) as readonly SessionData[]).find((row) => row.id === 'test-session')
+
+  expect(listed?.process?.hasBackgroundWork).toBe(false)
+  expect(listed?.process?.jobs).toEqual([])
+})
+
 test('a clone starts through cmod serve as a fork of this session with the agent type it asks for and none of the owner a listener picks, and a fork spawns a subagent of the fork agent type', async () => {
   const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
   const router = createRouter()

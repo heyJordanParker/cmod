@@ -1080,6 +1080,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       read: (session) => routing.read(session),
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
+      queuedSessions: () => mail.computer.queuedSessions(),
       hasDraft: async (session) => {
         try {
           const held = await routing.call(session, 'draft', null)
@@ -1153,6 +1154,7 @@ export type ReleaseWatch = {
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
   hasDraft(session: SessionId): Promise<boolean>
+  queuedSessions(): Promise<readonly SessionId[]>
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
 }
 
@@ -1192,7 +1194,9 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     else if (launch.pid !== undefined && !watch.isAlive(launch.pid)) watch.forget(launch)
   }
   const idle: SessionId[] = []
+  const waiting = watched.some(({ session }) => watch.isBranch(session)) ? new Set(await watch.queuedSessions()) : new Set<SessionId>()
   for (const { session, openedAt } of watched) {
+    if (waiting.has(session) && watch.isBranch(session)) continue
     const data = await watch.read(session)
     const process = data === undefined ? undefined : processOf(data)
     if (process === undefined) continue
