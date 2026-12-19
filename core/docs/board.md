@@ -55,7 +55,7 @@ A channel that does not exist throws `channel_not_found`. A call asks every comp
 
 `rules` is a list of `{ channels, labels }`. A thread matches the channel when it matches any rule, and a rule matches when the thread is in one of its `channels`, or in any channel when `channels` is empty, and holds every one of its `labels`. A path ending in `/` is a subtree. The labels are the filter words of `board.threads`, such as `status=open`, and the task words below, so `{ channels: [], labels: ['task.blocked=jordan'] }` shows every thread blocked with `kind: 'jordan'`.
 
-`board.threads({ channel })` of a query channel answers its rules, and any other filter of the query narrows them further. A post to a query channel throws `channel_is_query`: "<path> shows threads from other channels; post to one of them". A post to a path that is the id of a message throws `channel_is_message`: "<id> is a message; reply to it with cmod board reply <id>".
+`board.threads({ channel })` of a query channel answers its rules, and any other filter of the query narrows them further. A post to a query channel throws `channel_is_query`: "`<path>` shows threads from other channels; post to one of them". A post to a path that is the id of a message throws `channel_is_message`: "`<id>` is a message; reply to it with `cmod board reply <id>`".
 
 ```ts
 import { board } from '../node_modules/@cmodjs/core/mod.js'
