@@ -63,6 +63,7 @@ export const sessionActs = {
   register: '$/registerSession',
   initialize: '$/initialize',
   stop: '$/stop',
+  restart: '$/restart',
   act: '$/act',
   changed: '$/changed',
   status: '$/status',
@@ -661,6 +662,7 @@ export type SessionComputer = {
   visit(session: SessionId, at: string, registeredSession: RegisteredSessionOf): Promise<void>
   remove(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   stop(session: SessionId, end: SessionEnd): Promise<boolean>
+  restart(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<void>
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
@@ -2457,6 +2459,12 @@ export function routeSessions({
         if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.stop} stops the session it names, and it named none.`)
         const message = endMessageOf(params) ?? (await computer.keptSessions(named))[0]?.end?.message
         return { result: { isStopped: await computer.stop(named, endOf('end', isObject(params) && typeof params['by'] === 'string' ? params['by'] : undefined, message)) } }
+      }
+      if (method === sessionActs.restart) {
+        const named = isObject(params) && SessionId.is(params['session']) ? params['session'] : registrations.get(connection)?.session
+        if (named === undefined) throw new RpcError(rpcCodes.notHeld, `${sessionActs.restart} restarts the session it names, and it named none.`)
+        await computer.restart(named, {}, registeredSession)
+        return { result: null }
       }
       if (method === sessionActs.status) {
         const registration = registrations.get(connection)

@@ -19,9 +19,10 @@ const personChose = (home: string, command: string, args: string) => row(home, {
 
 const recordOf = async (home: string, pid: number, status: string) => JSON.stringify({ pid, sessionId: 'worker', cwd: work(home), procStart: await procStartOf(pid), kind: 'interactive', entrypoint: 'cli', status, startedAt: Date.now() - 5_000, statusUpdatedAt: Date.now() })
 
-const hcResuming = async (home: string, next: number) => `#!/bin/sh
+const hcResuming = async (home: string, next: number, terminal?: { readonly pid: number; readonly labels: Readonly<Record<string, string>> }) => `#!/bin/sh
 case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":${terminal === undefined ? '[]' : `[{"address":"t1","pid":${terminal.pid},"labels":${JSON.stringify(terminal.labels)}}]`}}}' ;;
+  label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
   run)
     printf '%s\\n' "$@" >> "$HOME/hc-args"
     printf '%s' '${await recordOf(home, next, 'idle')}' > "$HOME/.claude/sessions/2.json"
@@ -48,12 +49,12 @@ esac
 
 const outside = { CLAUDE_CODE_SESSION_ID: '' }
 
-async function worker(status: 'idle' | 'busy' | 'ended', { isOwned }: { readonly isOwned: boolean }) {
+async function worker(status: 'idle' | 'busy' | 'ended', { isOwned, labels }: { readonly isOwned: boolean; readonly labels?: Readonly<Record<string, string>> }) {
   const home = await temporaryHome()
   const [current, next] = [spawned(['sleep', '60']), spawned(['sleep', '60'])]
   await writeFiles(home, {
     'work/.keep': '',
-    'bin/hc': await hcResuming(home, next.pid),
+    'bin/hc': await hcResuming(home, next.pid, labels === undefined ? undefined : { pid: current.pid, labels }),
     'bin/claude': daemonless,
     ...(isOwned ? { '.local/share/cmod/processes.json': JSON.stringify({ worker: { openedAt: new Date(Date.now() - 10_000).toISOString() } }) } : {}),
     ...(status === 'ended' ? {} : { '.claude/sessions/1.json': await recordOf(home, current.pid, status) }),
@@ -118,6 +119,40 @@ test.concurrent("an update of an ended session's agent type writes it, and the n
 
   expect(updated).toEqual({ exitCode: 0, stdout: 'Updated session worker.\n', stderr: '' })
   expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+})
+
+test.concurrent("a session resumes as the agent its record names last, whichever agent an update or its launch named before", async () => {
+  const { home, resumed } = await worker('ended', { isOwned: false })
+
+  await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  await appendFile(transcriptOf(home), row(home, { type: 'agent-setting', agentSetting: 'cto' }))
+  await cmod(home, 'sessions', 'index')
+  await cmodWith(home, outside, 'sessions', 'send', 'worker', 'Go on')
+  const args = await resumed()
+
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'cto'])
+})
+
+test.concurrent("a restart of a session the person opened in a herdr-core terminal ends it and resumes it as the agent an update named, in a new terminal that carries every label of the old one", async () => {
+  const { home, current, resumed } = await worker('idle', { isOwned: false, labels: { 'cmod.session': 'worker', 'herdr.tab': 'main' } })
+
+  const updated = await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis')
+  const restarted = await cmodWith(home, outside, 'sessions', 'restart', 'worker')
+  const args = await resumed()
+
+  expect([updated.exitCode, restarted.exitCode, restarted.stderr]).toEqual([0, 0, ''])
+  expect(current.signalCode).toBe('SIGTERM')
+  expect(args.slice(0, 4)).toEqual(['--resume', 'worker', '--agent', 'jarvis'])
+  expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=worker', 'herdr.tab=main'])
+})
+
+test.concurrent("a session's list answers the agent type, model, and effort its record holds as soon as an update writes them, before its process restarts", async () => {
+  const { home } = await worker('idle', { isOwned: false })
+
+  await cmod(home, 'sessions', 'update', 'worker', '--agent-type', 'jarvis', '--model', 'sonnet', '--effort', 'medium')
+  const listed = JSON.parse((await cmod(home, 'sessions', 'list', '--json', '--every-project')).stdout) as readonly Record<string, unknown>[]
+
+  expect(listed.map(({ id, agentType, model, effort }) => ({ id, agentType, model, effort }))).toEqual([{ id: 'worker', agentType: 'jarvis', model: 'sonnet', effort: 'medium' }])
 })
 
 test.concurrent('an update of a session cmod opened in the middle of a turn reopens it with the new model once the turn ends, though the turn wrote rows on the old model after the update', async () => {

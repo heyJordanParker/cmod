@@ -415,7 +415,7 @@ esac
   expect(woken(home)).toEqual({ placed: ['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', 'cmod.session=ended', '--cwd', project(home), '--'], claude: ['--resume', 'ended', '--model', 'claude-opus-5-5', '--', '<cmod-message id="1">', 'Run it again', '</cmod-message>'] })
 })
 
-test.concurrent('cmod serve restarts a running session no cmod plugin reaches, as docker restart does: it ends the process and opens the session again', async () => {
+test.concurrent('cmod serve restarts a running session no cmod plugin reaches, as docker restart does: it ends the process and opens the session again in a terminal that carries every label of the old one', async () => {
   const home = await temporaryHome()
   const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
   await writeFiles(home, {
@@ -424,7 +424,8 @@ test.concurrent('cmod serve restarts a running session no cmod plugin reaches, a
     [`${projectFolder(home)}/stuck.jsonl`]: transcript('stuck', project(home)),
     'bin/hc': `#!/bin/sh
 case "$1" in
-  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t1","pid":${stuck.pid},"labels":{"cmod.session":"stuck","herdr.tab":"main","tab.order":"3"}}]}}' ;;
+  label) printf '%s\\n' "$@" >> "$HOME/hc-label" ;;
   run) printf '%s\\n' "$@" >> "$HOME/hc-args"; printf '{"pid":${process.pid},"sessionId":"stuck","cwd":"/work","kind":"interactive","status":"idle","startedAt":${Date.now()}}' > "$HOME/.claude/sessions/4.json"; echo '{"address":"t9","state":"live"}' ;;
   *) exit 2 ;;
 esac
@@ -438,6 +439,32 @@ esac
 
   expect([restarted, exitCode === 0 ? 'ended' : 'killed']).toEqual([{ runs: 'now' }, 'killed'])
   expect(woken(home).claude.slice(0, 2)).toEqual(['--resume', 'stuck'])
+  expect(readFileSync(join(home, 'hc-label'), 'utf8').trimEnd().split('\n')).toEqual(['label', 't9', 'cmod.session=stuck', 'herdr.tab=main', 'tab.order=3'])
+})
+
+test.concurrent('cmod serve restarts no running session that runs in no herdr-core terminal, and leaves it running with the reason', async () => {
+  const home = await temporaryHome()
+  const stuck = Bun.spawn(['/bin/sh', '-c', 'exec sleep 300'], { stdout: 'ignore', stderr: 'ignore' })
+  await writeFiles(home, {
+    '.claude/sessions/3.json': JSON.stringify({ pid: stuck.pid, sessionId: 'stuck', cwd: project(home), procStart: await procStartOf(stuck.pid), kind: 'interactive', status: 'idle' }),
+    'work/app/.keep': '',
+    [`${projectFolder(home)}/stuck.jsonl`]: transcript('stuck', project(home)),
+    'bin/hc': `#!/bin/sh
+case "$1" in
+  connect) read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"terminals":[]}}' ;;
+  run) printf '%s\\n' "$@" >> "$HOME/hc-args"; echo '{"address":"t9","state":"live"}' ;;
+  *) exit 2 ;;
+esac
+`,
+  })
+  const { act, stop } = await servedHome({}, home)
+
+  const refused = await act('restart', 'stuck').then(() => 'restarted', (error: unknown) => (error as Error).message)
+  const isRunning = stuck.exitCode === null
+  stuck.kill()
+  stop()
+
+  expect({ refused, isRunning, opened: existsSync(join(home, 'hc-args')) }).toEqual({ refused: 'No session stuck runs in a herdr-core terminal on this computer.', isRunning: true, opened: false })
 })
 
 test.concurrent('cmod serve starts no copy of a session Claude Code still runs, even while no record or cmod plugin says it runs, and keeps the message queued here, so no other device answers for the session', async () => {
@@ -1375,24 +1402,6 @@ test.concurrent("a task's owner gets no ended notice while a message wakes the t
   stop()
 
   expect(owners.filter((each) => each.text.includes('[ended]'))).toEqual([])
-})
-
-test.concurrent('a session started with --agent-type jarvis resumes as jarvis, though its transcript holds agent-setting rows of cto', async () => {
-  const { home, folder, client, act, mailChanges, stop } = await servedHome()
-  const started = await client.request<{ readonly id: string }>('cmod/Sessions.start', [{ title: 'Jarvis', cwd: project(home), agentType: 'jarvis' }])
-  await writeFiles(home, { [`${folder}/${started.id}.jsonl`]: `${transcript(started.id, project(home))}${JSON.stringify({ type: 'agent-setting', agentSetting: 'cto', sessionId: started.id })}\n` })
-  await act('end', started.id)
-  const nextMailChange = await mailChanges(started.id)
-
-  await act('send', started.id, { type: 'prompt', text: 'Carry on.' })
-  await nextMailChange()
-  await nextMailChange()
-  stop()
-  const resumed = readFileSync(join(home, 'hc-args'), 'utf8').split('\nrun\n').at(-1) ?? ''
-
-  expect(resumed).toContain(`--resume\n${started.id}`)
-  expect(resumed).toContain('--agent\njarvis\n')
-  expect(resumed).not.toContain('cto')
 })
 
 test('a launch whose terminal exits before Claude Code records a process frees its session at once, and the next message starts one process again', async () => {

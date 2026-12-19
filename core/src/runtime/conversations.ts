@@ -22,7 +22,7 @@ import type { ToldWire } from './claude-code-process.js'
 import { beforeDeadline, callDeadline, deviceWaitMs, listenerMs, longestMs } from './deadline.js'
 import { cmodPluginName, isInstalling, isNoMethod, isNotInstalled, whileInstalling } from './dependencies.js'
 import { MissingMachineId } from './device.js'
-import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, terminalInterface, uiInterface, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
+import { findSession, interfaceListeners, mailLineOf, interfaceMethods, providerActs, providerPeer, serveProviders, sessionActs, sessionsInterface, uiInterface, type SessionSubscribed, type Implementation, type Provided, type KeptListen, type ProvidedHeard, type ProviderIdentity, type SessionsChange, type RegisteredSession, type SessionEnded, storeInterface, methodName, listeningOf, type StoreChange, type StorePart } from './interfaces.js'
 import { sessionKeyOf } from './state.js'
 import { addressCall, connectRpc, isConnectionGone, longestPollMs, RpcError, rpcCodes, type RpcClient } from './rpc.js'
 import type { RoutedHook, Router } from './router.js'
@@ -453,7 +453,7 @@ export function serveConversations({
       await claude.prompt.fill({ text: '', mode: 'replace' })
     }
     try {
-      await typeInTerminal('/restart\r')
+      await local.client.request(sessionActs.restart, { session })
     } catch (error) {
       if (text !== '') await Promise.all([claude.prompt.fill({ text, mode: 'replace' }), claude.store.delete(draftKey())])
       throw error
@@ -474,19 +474,6 @@ export function serveConversations({
     const asked = [...settingsAfterTurn]
     settingsAfterTurn.clear()
     for (const [command, args] of asked) await claude.command.run({ command, args }).catch((error: unknown) => report(command, `Could not run /${command}`, error))
-  }
-  const typeInTerminal = async (keys: string) => {
-    const terminals = (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: terminalInterface })).map((identity) => providerPeer(local.client, identity))
-    const refused: string[] = []
-    for (const terminal of terminals) {
-      try {
-        await terminal.request(`${terminalInterface}.press`, [session, keys])
-        return
-      } catch (error) {
-        refused.push(messageOf(error))
-      }
-    }
-    throw new Error(`Claude Code restarts a session only when its terminal types /restart, and ${terminals.length === 0 ? `no program on this computer provides ${terminalInterface}` : `no terminal runs session ${session}: ${refused.join(' ')}`}.`)
   }
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn]

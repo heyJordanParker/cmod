@@ -118,6 +118,11 @@ async function coreTerminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap
   }))
 }
 
+export async function labelsOfPid(pid: number): Promise<Readonly<Record<string, string>> | undefined> {
+  const found = (await coreTerminalsOfPids([pid])).get(pid)
+  return found === undefined ? undefined : (found.labels ?? {})
+}
+
 export async function terminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {
   return new Map([...(await coreTerminalsOfPids(pids))].map(([pid, terminal]) => [pid, terminal.address]))
 }

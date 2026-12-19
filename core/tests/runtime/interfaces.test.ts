@@ -49,6 +49,7 @@ const noSessions: Computer = {
   visit: async () => undefined,
   remove: async () => undefined,
   stop: async () => false,
+  restart: (session) => Promise.reject(new Error(`No session ${session} on this computer.`)),
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
   keepMarks: () => Promise.reject(new Error('no session')),
@@ -3992,6 +3993,21 @@ test('a send to a session whose cmod plugin answers its act only once the runnin
   expect((await watched.mailbox.mail(SessionId.parse('worker'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   expect(reported).toEqual([])
   await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
+test("a restart request from a session's plugin restarts that session in cmod serve, whichever session it names, and a restart no program can do fails the request with its reason", async () => {
+  const restarted: string[] = []
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, restart: async (session) => (restarted.push(session), session === 'stuck' ? Promise.reject(new Error('No session stuck runs in a herdr-core terminal on this computer.')) : undefined) } })
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold()
+
+  const answered = await worker.plugin.request('$/restart', {})
+  const named = await worker.plugin.request('$/restart', { session: 'other' })
+  const refused = await worker.plugin.request('$/restart', { session: 'stuck' }).catch((error: unknown) => error as RpcError)
+
+  expect({ answered, named, restarted, refusal: (refused as RpcError).message }).toEqual({ answered: null, named: null, restarted: ['worker', 'other', 'stuck'], refusal: 'No session stuck runs in a herdr-core terminal on this computer.' })
   await worker.plugin.close()
   serve.close()
 })
