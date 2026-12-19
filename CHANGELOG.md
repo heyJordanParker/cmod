@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.
+
 ## [27.12.2] - 2026-12-20
 
 ### Fixed

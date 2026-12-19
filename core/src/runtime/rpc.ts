@@ -447,6 +447,7 @@ export function connectRpc({
   onError,
   onLost,
   onPosted,
+  beacons = [],
   clock,
   fetchClock = wallClock,
   retryMs = 1000,
@@ -461,6 +462,7 @@ export function connectRpc({
   readonly onError?: (error: unknown) => void
   readonly onLost?: () => void
   readonly onPosted?: (post: { readonly waitedMs: number; readonly postMs: number }) => void
+  readonly beacons?: readonly string[]
   readonly clock: RpcClock
   readonly fetchClock?: RpcClock
   readonly retryMs?: number
@@ -471,9 +473,8 @@ export function connectRpc({
   let current: Link | undefined
   let connecting: Promise<Link> | undefined
   let isClosed = false
-  let queued: RpcMessage[] = []
-  let queuedAt: number[] = []
-  let flushing: Promise<void> | undefined
+  type Lane = { queued: RpcMessage[]; queuedAt: number[]; flushing: Promise<void> | undefined }
+  const lanes = { posts: { queued: [], queuedAt: [], flushing: undefined } as Lane, beacons: { queued: [], queuedAt: [], flushing: undefined } as Lane }
 
   const answered: HttpCall = (path, init) =>
     new Promise((resolve) => {
@@ -487,14 +488,14 @@ export function connectRpc({
 
   const asked = (messages: readonly RpcMessage[]) => messages.flatMap((message) => ('method' in message && 'id' in message ? [message.id] : []))
 
-  const flush = (link: Link) => {
-    flushing ??= (async () => {
+  const flush = (link: Link, lane: Lane) => {
+    lane.flushing ??= (async () => {
       await Promise.resolve()
-      while (queued.length > 0 && current === link) {
-        const batch = queued
-        const oldest = queuedAt[0] ?? performance.now()
-        queued = []
-        queuedAt = []
+      while (lane.queued.length > 0 && current === link) {
+        const batch = lane.queued
+        const oldest = lane.queuedAt[0] ?? performance.now()
+        lane.queued = []
+        lane.queuedAt = []
         const postedAt = performance.now()
         const answer = await answered(`${rpcPath}/${link.id}`, { method: 'POST', body: JSON.stringify(batch) })
         onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt })
@@ -505,17 +506,19 @@ export function connectRpc({
         }
       }
     })().finally(() => {
-      flushing = undefined
-      if (queued.length > 0 && current === link) flush(link)
+      lane.flushing = undefined
+      if (lane.queued.length > 0 && current === link) flush(link, lane)
     })
   }
 
   const lose = (link: Link, reason: Error) => {
     if (current !== link) return
     current = undefined
-    for (const id of asked(queued)) link.undelivered.add(id)
-    queued = []
-    queuedAt = []
+    for (const lane of Object.values(lanes)) {
+      for (const id of asked(lane.queued)) link.undelivered.add(id)
+      lane.queued = []
+      lane.queuedAt = []
+    }
     link.peer.close(reason)
     void call(`${rpcPath}/${link.id}`, { method: 'DELETE' }).catch(() => undefined)
     reconnect()
@@ -570,9 +573,10 @@ export function connectRpc({
         peer: createPeer({
           send: (message) => {
             link.lastAsked = asked([message])[0] ?? link.lastAsked
-            queued.push(message)
-            queuedAt.push(performance.now())
-            flush(link)
+            const lane = 'method' in message && beacons.includes(message.method) ? lanes.beacons : lanes.posts
+            lane.queued.push(message)
+            lane.queuedAt.push(performance.now())
+            flush(link, lane)
           },
           handle,
         }),

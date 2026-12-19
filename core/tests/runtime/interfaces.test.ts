@@ -5166,6 +5166,39 @@ test('a client tells how long a batch waited behind the post in flight and how l
   expect(posts.map(({ waitedMs, postMs }) => [waitedMs < 20, postMs >= 70])).toEqual([[true, true], [false, false]])
 })
 
+test('a status a client sends while a slow post is in flight posts at once on its own, and a later status never overtakes an earlier one', async () => {
+  const computer = servedComputer()
+  const posts: { readonly waitedMs: number; readonly postMs: number }[] = []
+  const sent: string[] = []
+  let isSlow = false
+  const call = addressCall(async (url, init) => {
+    if (init.method === 'POST') sent.push(String(init.body))
+    if (isSlow && init.method === 'POST') {
+      isSlow = false
+      await new Promise<void>((done) => setTimeout(done, 80))
+    }
+    return computer.fetch(url, init)
+  }, 'unix:/store/serve.sock')
+  const plugin = connectRpc({ call, handle: async () => null, clock: retriesAtOnce, beacons: ['$/status'], onPosted: (post) => posts.push(post) })
+  await plugin.request('$/registerSession', { session: 's1', project: '/work/app', cwd: '/work/app' })
+  posts.length = 0
+  sent.length = 0
+  isSlow = true
+
+  plugin.notify('$/initialize', { session: 's1' })
+  await new Promise<void>((done) => setTimeout(done, 5))
+  plugin.notify('$/status', { session: 's1', status: 'busy' })
+  plugin.notify('$/status', { session: 's1', status: 'idle' })
+  await new Promise<void>((done) => setTimeout(done, 20))
+  const beforeSlowPostEnds = sent.map((body) => (JSON.parse(body) as { method: string; params: { status?: string } }[]).map((message) => message.params.status ?? message.method))
+  await new Promise<void>((done) => setTimeout(done, 150))
+  await plugin.close()
+  computer.serve.close()
+
+  expect(beforeSlowPostEnds).toEqual([['$/initialize'], ['busy', 'idle']])
+  expect(posts.every(({ waitedMs }) => waitedMs < 20)).toBe(true)
+})
+
 test('a program that listens with a matcher naming status hears each status Change with its status payload', async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running' } as const
   const computer = servedComputer({}, {}, { computer: { ...noSessions, status: () => ({ process }) } })
