@@ -43,7 +43,7 @@ Channels:
   channels delete <path>            a posted channel's messages become tombstones, a saved view's threads stay where they are
 
 Tasks:
-  tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <profile>] [--after <page>] [--limit n]
+  tasks [<channel>]                 open tasks, oldest first [--state s] [--label k[=v|w]|!k|k!=v]... [--for <session|agent>: assigned to it or claimed by it] [--after <page>] [--limit n]
   tasks create <channel|id> [<text>] [--label k=v]... [--needs <id>]... [--for <profile>] [--attach <path>]... [--claim [--lease 15m]]
   tasks claim <id>                  or --ready <channel> [--label k[=v|w]|!k|k!=v]... [--from <owner>]... [--wait 10m]; [--lease 15m]
   tasks renew <id> [--lease 15m]

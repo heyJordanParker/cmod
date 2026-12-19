@@ -834,12 +834,13 @@ export function createLocalBoard(options: BoardOptions) {
       const labels = labelFiltersOf(given['label'])
       const channel = typeof given['channel'] === 'string' ? given['channel'] : undefined
       const owner = typeof given['owner'] === 'string' ? given['owner'] : undefined
-      const forGiven = typeof given['for'] === 'string' ? actorIdOf(given['for']) : undefined
+      const forGiven = typeof given['for'] === 'string' ? (options.canon ?? ((actor: string) => actor))(actorIdOf(given['for']) as string) : undefined
+      const canonical = options.canon ?? ((actor: string) => actor)
       const need = typeof given['needs'] === 'string' ? given['needs'] : undefined
       const bound = typeof given['cursor'] === 'string' ? parsePage(given['cursor']) : undefined
       const inState = (task: Task) => (state === 'open' ? !finished(task.state) : state === 'all' ? true : state === 'ready' ? stateNow(task) === 'ready' : state === 'claimed' ? task.state === 'claimed' && !lapsed(task) : task.state === state)
       const rows = tasksOf()
-        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || message.task.for === forGiven) && (need === undefined || message.task.needs.includes(need)))
+        .filter(({ message }) => inState(message.task) && (channel === undefined || inChannel(message.channel, channel)) && (owner === undefined || message.task.owner === owner) && (forGiven === undefined || (message.task.for !== null && canonical(message.task.for) === forGiven) || (message.task.state === 'claimed' && !lapsed(message.task) && message.task.claim !== null && canonical(message.task.claim.actor) === forGiven)) && (need === undefined || message.task.needs.includes(need)))
         .filter(({ message }) => matches(message, message, labels.length === 0 ? {} : { label: labels }, filterCaller, authorOf))
         .map(({ place, message }) => {
           const { replies } = threadOf(place.log, message)

@@ -303,6 +303,18 @@ test("a post that mentions an agent's old session form wakes the agent, not the 
   expect(wakes.map((wake) => wake.session)).toEqual([agent])
 })
 
+test("tasks --for finds the tasks assigned to an agent and the claims it holds, by the id of any of its sessions or by the agent's own id", async () => {
+  const { board } = await boardOn({ sessions: asAgent })
+  const assigned = await board.tasksCreate(lead, 'work', { text: 'assigned to the agent', for: agent })
+  const claimed = await board.tasksCreate(lead, 'work', 'claimed by the agent')
+  await board.tasksClaim(worker, claimed.task.id)
+  await board.tasksCreate(lead, 'work', { text: 'for the lead', for: lead })
+  const idsFor = async (named: string, state?: string) => (await board.tasksList(null, { for: named, ...(state === undefined ? {} : { state }) })).tasks.map((each) => each.id)
+
+  expect([(await idsFor(worker)).toSorted(), (await idsFor(forked)).toSorted(), (await idsFor(agent)).toSorted()]).toEqual(Array.from({ length: 3 }, () => [assigned.task.id, claimed.task.id].toSorted()))
+  expect(await idsFor(worker, 'claimed')).toEqual([claimed.task.id])
+})
+
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
   const { board } = await boardOn()
   const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])
