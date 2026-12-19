@@ -10,8 +10,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Removed
 
-- **BREAKING:** cmod ships no Claude Code adapter. `cmod harness claude-code` and `cmod harness claude-code detach` are gone, and `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, so a computer without the cmod-claude-code mod lists, starts, and ends no Claude Code session. Run `cmod install cmod-claude-code` there first.
-- **BREAKING:** the cmod plugin no longer draws replies. Its styling of `<mark>`, `<kbd>`, callouts, code blocks, tables, attachments, message badges, and the agent widget is gone, and cmod-claude-code draws all of it, so a session without that mod shows replies as Claude Code draws them.
+- **BREAKING:** cmod ships no Claude Code adapter. `cmod harness claude-code` and `cmod harness claude-code detach` are gone, and `cmod serve` starts the installed `cmod-claude-code` program for Claude Code, which cmod now lists in its plugin dependencies, so Claude Code installs it with cmod and the release marketplace lists it.
+- **BREAKING:** the cmod plugin no longer draws replies. Its styling of `<mark>`, `<kbd>`, callouts, code blocks, tables, attachments, message badges, and the agent widget is gone, and cmod-claude-code, which cmod installs with itself, draws all of it.
 
 ## [24.3.1] - 2026-12-19
 
