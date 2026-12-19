@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.5.0] - 2026-12-19
+
 ### Changed
 
 - `cmod sessions attach` of a session with no process opens it and attaches at once, with no Enter, so a click on a sleeping session in Herdr resumes it.
