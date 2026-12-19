@@ -38,7 +38,7 @@ export type SessionData = {
   readonly device?: Pick<Device, 'id' | 'name'> | undefined
   readonly effort?: string
   readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'jobs' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
-  readonly release?: Partial<ReleasePolicy>
+  readonly release?: ReleasePolicy
   readonly pinned?: boolean
   readonly resting?: boolean
   readonly waitingFor?: Session['waitingFor']

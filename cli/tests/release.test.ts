@@ -49,7 +49,6 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     forget: (launch) => void forgotten.push(launch.session),
     entries: () => [owned, person].map(entryOf),
     isAlive: () => false,
-    chosen: () => [],
     isBranch: () => false,
     policy: async () => releasePolicyOf({ releaseIdleAfter: '2m', ...options }),
     read: async (session) => dataOf(session),
@@ -77,11 +76,10 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
-test('releaseIdle ends a mail branch the moment its turn is over, though a consumer wrote a day-long release policy for it, and leaves a session of that policy running', async () => {
-  const { watch, stopped } = watching({}, [launchOf(owned), launchOf(person, { pid: 7 })])
-  const day = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+test('releaseIdle ends a mail branch the moment its turn is over, and leaves a session that is no branch running', async () => {
+  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned), launchOf(person, { pid: 7 })])
 
-  expect(await releaseIdle({ ...watch, isBranch: (session) => session === owned, read: async (session) => ({ ...dataOf(session), release: day }) })).toEqual([owned])
+  expect(await releaseIdle({ ...watch, isBranch: (session) => session === owned })).toEqual([owned])
   expect(stopped).toEqual([owned])
 })
 
@@ -132,18 +130,6 @@ test('releaseIdle keeps a session whose prompt box holds typed text running, and
   expect(stopped).toEqual([])
   isTyping = false
   expect(await releaseIdle(typing)).toEqual([owned])
-})
-
-test('a session cmod did not open sleeps by the release policy set for it', async () => {
-  const { watch, stopped, advance } = watching({}, [])
-  const chosen = { ...watch, entries: () => [entryOf(person)], chosen: () => [person], read: async (session: SessionId) => ({ ...dataOf(session), release: releasePolicyOf({ releaseIdleAfter: '5m' }) }) }
-
-  advance(299_000)
-  expect(await releaseIdle(chosen)).toEqual([])
-  advance(1_000)
-  expect(await releaseIdle(chosen)).toEqual([person])
-
-  expect(stopped).toEqual([person])
 })
 
 test('cmod options set cmod releaseIdleAfter never keeps an idle owned process, and the policy cmod serve reads is the one cmod options get prints', async () => {
@@ -472,28 +458,6 @@ test('cmod sessions update --pinned and --resting keep the marks across a serve 
   expect([before, kept, await marksOf()]).toEqual([[false, false], [true, true], [false, false]])
 })
 
-test('cmod sessions update --release keeps a policy in cmod serve across its restart and writes nothing into the transcript, list shows it merged over the global one, and null drops it', async () => {
-  const home = await temporaryHome()
-  await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
-  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
-  const first = startCmod(home, 'serve')
-  await first.waitForOutput('unix:')
-  const releaseOf = async () => (JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as { release: unknown }[])[0]?.release
-
-  const updated = await cmod(home, 'sessions', 'update', 'ended', '--release', '{"idleAfterMs":"never"}')
-  first.child.kill()
-  await first.done
-  await startCmod(home, 'serve').waitForOutput('unix:')
-  const kept = await releaseOf()
-  const transcript = await readFile(join(home, transcriptPath(home)), 'utf8')
-  await cmod(home, 'sessions', 'update', 'ended', '--release', 'null')
-
-  expect(updated.exitCode).toBe(0)
-  expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
-  expect(transcript).toBe(endedTranscript(home))
-  expect(await releaseOf()).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
-})
-
 test("a session whose process runs but whose cmod plugin has reached no cmod serve for 5 minutes is told once, and again only after its plugin came back and was lost again", () => {
   const unreached = watchUnreached(unreachedGraceMs)
   const reached = new Set<SessionId>()
@@ -509,25 +473,6 @@ test("a session whose process runs but whose cmod plugin has reached no cmod ser
   expect(told).toEqual([[], [], [owned], []])
   expect(back).toEqual([])
   expect(lostAgain).toEqual([[], [owned]])
-})
-
-test('a session cmod opened is released by its idle policy once its own turns stop, though mail keeps arriving for it', async () => {
-  const home = await temporaryHome()
-  const before = new Date(Date.now() - 3_600_000).toISOString()
-  await fakeSession(home, 'owned', { status: 'ready', startedAt: before })
-  await writeFiles(home, { 'work/.keep': '', '.local/share/cmod/processes.json': JSON.stringify({ owned: { openedAt: before } }) })
-  await startCmodWith(home, fakeHarness, 'serve').waitForOutput('unix:')
-  await cmod(home, 'sessions', 'list', '--running', '--json')
-  await cmod(home, 'sessions', 'update', 'owned', '--release', '{"idleAfterMs":1000}')
-  const endings = await serveChanges(home).listen('cmod/Sessions', { session: 'owned', part: 'running' })
-  const released = endings().then(() => true)
-  const sendEvent = () => cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'send', 'owned', '<board-event>{"type":"message.posted"}</board-event>', '--note').then(() => false)
-
-  let sent = 0
-  while (!(await Promise.race([released, sendEvent()]))) sent += 1
-
-  expect(sent).toBeGreaterThan(1)
-  expect(existsSync(ownedFile(home))).toBe(false)
 })
 
 test('releaseIdle releases a process cmod launched once /branch or /clear gave it another session id, because cmod owns the process, not the id', async () => {

@@ -10,7 +10,7 @@ import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Person } from '../session/context/turn/message/sender.js'
 import type { SubagentStatus } from '../session/subagent.js'
-import { waitConditions, type EndReason, type ListOptions, type ProcessStatus, type ReleasePolicy, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStart, type WaitCondition } from '../session/session.js'
+import { waitConditions, type EndReason, type ListOptions, type ProcessStatus, type SendReceipt, type SessionEnd, type SessionPart, type SessionProcess, type SessionStart, type WaitCondition } from '../session/session.js'
 import { matches, receivedMatcher, sentMatcher, type SentMatcher } from '../utils/matcher.js'
 import type { Subscription } from '../utils/subscription.js'
 import { callSummary, listed, messageOf, replyPreview } from '../utils/text.js'
@@ -662,7 +662,6 @@ export type SessionComputer = {
   open(session: SessionId, context: SessionContext, registeredSession: RegisteredSessionOf, prompt?: string): Promise<SessionProcess>
   start(task: SessionStart): Promise<TaskData>
   release(session: SessionId, end: SessionEnd): Promise<void>
-  keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null, registeredSession: RegisteredSessionOf): Promise<void>
   keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): Promise<void>
   choose(session: SessionId, chosen: ChosenSettings, context: SessionContext, registeredSession: RegisteredSessionOf): Promise<{ readonly note: string } | null>
   repository(folder: string): Promise<(Pick<SessionData, 'repository' | 'repositoryUrl' | 'root'> & { readonly isGuarded?: true }) | null>
@@ -1146,7 +1145,7 @@ export function routeSessions({
       return null
     }
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
-    if (action === 'update' && isObject(input) && ['release', 'pinned', 'resting', 'repositoryUrl', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
+    if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -1179,17 +1178,13 @@ export function routeSessions({
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
     const changes = updateOf(input)
     const chosen = chosenOf(changes)
-    const { release, pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
-    if ((release !== undefined || pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
+    const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
-      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${release !== undefined ? 'release policy' : pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
+      if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
     }
     if (repositoryUrl === null) await computer.forgetRepository(session, toldUrls.get(session)?.split('\u0000')[0])
     else if (repositoryUrl !== undefined) await computer.keepRepository(session, repositoryUrl, true)
-    if (release !== undefined) {
-      await computer.keepRelease(session, release ?? null, registeredSession)
-      changed({ session, part: 'release' })
-    }
     if (pinned !== undefined || resting !== undefined) {
       await computer.keepMarks(session, { ...(pinned === undefined ? {} : { pinned }), ...(resting === undefined ? {} : { resting }) })
       changed({ session, part: 'release' })

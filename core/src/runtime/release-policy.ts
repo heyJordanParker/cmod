@@ -17,10 +17,6 @@ export function releasePolicyOf(options: Readonly<Record<string, unknown>>): Rel
   }
 }
 
-export function withRelease(global: ReleasePolicy, override: Partial<ReleasePolicy> | undefined): ReleasePolicy {
-  return { ...global, ...override }
-}
-
 export function mayRelease(process: Pick<SessionProcess, 'status' | 'statusSince' | 'hasBackgroundWork' | 'startedAt'>, policy: ReleasePolicy, now: number, { shownAt, touchedAt, isPinned, isResting }: ReleaseActivity): boolean {
   if (isPinned === true || policy.idleAfterMs === 'never' || process.status !== 'ready') return false
   const readySince = Date.parse(process.statusSince ?? process.startedAt)

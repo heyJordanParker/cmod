@@ -242,17 +242,11 @@ test("a session's process reads the id, runner, and ownership its provider sends
   expect([session.process?.id, session.process?.runner, session.process?.isOwned]).toEqual([ProcessId.of(7, processStart), { kind: 'terminal', terminal: 't9' }, true])
 })
 
-test("a session's release policy is the global policy with its own override applied, and update({ release: null }) drops the override", async () => {
-  const session = await listedSession({ release: { idleAfterMs: 'never' } })
-  const global = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 }
+test("a session's release policy is the policy cmod serve read for it, and the default when serve sent none", async () => {
+  const given = { idleAfterMs: 'never' as const, holdWhileShownMs: false as const, maxBackgroundHoldMs: 1_000, restingAfterMs: 2_000 }
 
-  expect(session.releasePolicy).toEqual({ ...global, idleAfterMs: 'never' })
-
-  await session.update({ release: { holdWhileShownMs: false } })
-  expect((await sessions.get(session.id)).releasePolicy).toEqual({ ...global, idleAfterMs: 'never', holdWhileShownMs: false })
-
-  await session.update({ release: null })
-  expect((await sessions.get(session.id)).releasePolicy).toEqual(global)
+  expect((await listedSession({ release: given })).releasePolicy).toEqual(given)
+  expect((await listedSession({})).releasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
 })
 
 test('open() resumes an ended session and answers its owned process, and release() ends it', async () => {
@@ -265,10 +259,10 @@ test('open() resumes an ended session and answers its owned process, and release
   expect((await sessions.get(session.id)).isRunning).toBe(false)
 })
 
-test('update refuses a release that is no policy', async () => {
+test('update refuses a mark that is no boolean', async () => {
   const session = await listedSession({})
 
-  await expect(session.update({ release: { idleAfterMs: -1 } })).rejects.toThrow('release.idleAfterMs takes milliseconds')
+  await expect(session.update({ pinned: 'yes' as never })).rejects.toThrow('update takes pinned as true or false')
 })
 
 test("a session started with effort high reads its effort, and one nobody launched reads none", async () => {

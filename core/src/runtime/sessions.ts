@@ -17,7 +17,7 @@ import { beforeAnswerKeys, foldAnswers, foldBefore, methodOf, takenAnswer, type 
 import { claudeCodeHarness, updateOf, withMetadataEntry, type SessionMetadata, type SessionUpdate } from '../records.js'
 import type { ModSession } from '../harness.js'
 import { processOf } from './claude-code-process.js'
-import { defaultReleasePolicy, withRelease } from './release-policy.js'
+import { defaultReleasePolicy } from './release-policy.js'
 import type { SessionEndRequest, SessionProcess, WaitOptions } from '../session/session.js'
 import { cmodPluginName, whileCmodInstalls } from './dependencies.js'
 import { messageOf } from '../utils/text.js'
@@ -485,7 +485,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
         ...Object.fromEntries(Object.keys(sessionFields).map((key) => [key, field(() => read()[key as keyof SessionData])])),
         native: field(() => nativeOf(read().harness, read().id)),
         process: field(() => processOf(read())),
-        releasePolicy: field(() => withRelease(defaultReleasePolicy, read().release)),
+        releasePolicy: field(() => read().release ?? defaultReleasePolicy),
       },
     ) as Record<string, unknown>
     const session = Object.assign(data, {
@@ -517,7 +517,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
           throw new Error(`${name}: ${messageOf(error)}`)
         }
         const told = await act<ToldMetadata | null>(id(), 'update', changes, owned)
-        if (changes.release !== undefined) listed(await call<SessionData>(conversationMethods.session, { session: id() }))
+        if (changes.pinned !== undefined || changes.resting !== undefined) listed(await call<SessionData>(conversationMethods.session, { session: id() }))
         if (told === null) return
         if (told.session === current.id) redescribe(told)
         else relist(told)

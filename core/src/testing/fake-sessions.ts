@@ -8,7 +8,7 @@ import { Notice } from '../session/context/turn/message/notice.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
 import { Reply } from '../session/context/turn/message/reply.js'
 import { Mod, Person, Schedule, type Sender } from '../session/context/turn/message/sender.js'
-import { Send, Session, type Mail, type ReleasePolicy, type SessionProcess } from '../session/session.js'
+import { Send, Session, type Mail, type SessionProcess } from '../session/session.js'
 import { Subagent, SubagentStart } from '../session/subagent.js'
 import { Skill } from '../session/context/turn/message/skill.js'
 import { ToolCall } from '../session/context/turn/message/tool-call.js'
@@ -284,10 +284,10 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       if (action === 'usage') return { model: task === undefined ? session.data.model : (taskOf(session, task).model ?? session.data.model), contextWindow: {} }
       if (action === 'surfaces') return isLive ? ['terminal'] : []
       if (action === 'update') {
-        const { metadata, release, pinned, resting, ...settings } = updateOf(input)
+        const { metadata, pinned, resting, ...settings } = updateOf(input)
         const running = runningSettings.filter((setting) => settings[setting] !== undefined)
         if (!session.data.isRunning && running.length > 0) throw new Error(`${session.data.id} is not running, so its ${running.join(' and ')} changes when it runs again. Resume it, then update it.`)
-        session.data = { ...(release === undefined ? session.data : withOverride(session.data, release)), ...(pinned === undefined ? {} : { pinned }), ...(resting === undefined ? {} : { resting }), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(settings.model === undefined ? {} : { model: settings.model }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
+        session.data = { ...session.data, ...(pinned === undefined ? {} : { pinned }), ...(resting === undefined ? {} : { resting }), ...(settings.title === undefined ? {} : { title: settings.title }), ...(settings.color === undefined ? {} : { color: settings.color }), ...(settings.model === undefined ? {} : { model: settings.model }), ...(metadata === undefined ? {} : { metadata: withMetadataEntry(session.data.metadata, caller, metadata) }) }
         if (settings.title !== undefined) changed(session.data.id, 'title')
         if (metadata !== undefined) changed(session.data.id, 'metadata')
         return metadata === undefined ? null : metadataOf(session)
@@ -433,11 +433,6 @@ function rowOf(draft: MessageDraft, id: string, at: string, cwd: string): Row {
   if (draft.type === InstructionFile) return { ...base, type: 'attachment', name: 'nested_memory', content: text(draft.text), path: draft.path }
   if (draft.type === AttachedFile) return { ...base, type: 'attachment', name: attachmentNameOf(draft.attachmentType), content: text(draft.text), path: draft.path }
   return { ...base, type: 'system', name: 'informational', content: text(draft.text) }
-}
-
-function withOverride(data: SessionData, release: Partial<ReleasePolicy> | null): SessionData {
-  const { release: held, ...rest } = data
-  return release === null ? rest : { ...rest, release: { ...held, ...release } }
 }
 
 function wordsOf(text: string): string[] {

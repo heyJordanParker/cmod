@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '../../src/runtime/release-policy.js'
+import { defaultReleasePolicy, mayRelease, releasePolicyOf } from '../../src/runtime/release-policy.js'
 import type { ReleasePolicy, SessionProcess } from '../../src/session/session.js'
 
 const policy: ReleasePolicy = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 4 * 3_600_000, restingAfterMs: 300_000 }
@@ -45,10 +45,6 @@ test('releasePolicyOf reads the three cmod plugin options as durations, with nev
   expect(() => releasePolicyOf({ releaseIdleAfter: 'soon' })).toThrow('"soon" is no duration')
 })
 
-test("a session's override replaces only the fields it names in the global policy", () => {
-  expect(withRelease(defaultReleasePolicy, { idleAfterMs: 'never' })).toEqual({ ...defaultReleasePolicy, idleAfterMs: 'never' })
-  expect(withRelease(defaultReleasePolicy, undefined)).toEqual(defaultReleasePolicy)
-})
 
 test('defaultReleasePolicy releases a session only after a day idle, so a session the person left for hours keeps its process', () => {
   expect(defaultReleasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })

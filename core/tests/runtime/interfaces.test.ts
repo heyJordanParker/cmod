@@ -51,7 +51,6 @@ const noSessions: Computer = {
   stop: async () => false,
   open: () => Promise.reject(new Error('no session')),
   release: () => Promise.reject(new Error('no session')),
-  keepRelease: () => Promise.reject(new Error('no session')),
   keepMarks: () => Promise.reject(new Error('no session')),
   choose: () => Promise.reject(new Error('no session')),
   repository: async () => null,
@@ -3612,19 +3611,19 @@ test('an action on a session that started moments ago waits for its cmod plugin 
   serve.close()
 })
 
-test("cmod serve keeps a session's release policy itself, and hands the session's cmod plugin only the color or metadata of the same update", async () => {
+test("cmod serve keeps a session's marks itself, and hands the session's cmod plugin only the color or metadata of the same update", async () => {
   const kept: unknown[] = []
-  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepRelease: async (session, release) => void kept.push([session, release]) } })
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepMarks: async (session, marks) => void kept.push([session, marks]) } })
   const worker = heldBy(fetch, 'worker')
   const { app } = appOn(fetch)
   await worker.hold(true)
   const update = (changes: object) => app.request('cmod/Sessions.update', ['worker', changes, { caller: 'anyhost' }])
 
-  const released = await update({ release: { idleAfterMs: 'never' } })
-  await update({ color: 'blue', release: null })
+  const marked = await update({ pinned: true })
+  await update({ color: 'blue', resting: false })
 
-  expect(released).toBeNull()
-  expect(kept).toEqual([['worker', { idleAfterMs: 'never' }], ['worker', null]])
+  expect(marked).toBeNull()
+  expect(kept).toEqual([['worker', { pinned: true }], ['worker', { resting: false }]])
   expect(worker.acted).toEqual([['update', { color: 'blue' }]])
   await app.close()
   await worker.plugin.close()
@@ -3653,7 +3652,7 @@ test("cmod serve writes a held session's title, model, and effort itself and ans
 
 test("cmod serve answers a folder's repository from its computer, and keeps a session's repositoryUrl itself, so its cmod plugin hears only the rest of the update", async () => {
   const kept: unknown[] = []
-  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, repository: async (folder) => (folder === '/work/dent' ? { repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' } : null), keepRepository: async (session, url) => void kept.push([session, url]), keepRelease: async () => undefined } })
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, repository: async (folder) => (folder === '/work/dent' ? { repository: 'github.com/alice/dent', repositoryUrl: 'git@github.com:Alice/Dent.git' } : null), keepRepository: async (session, url) => void kept.push([session, url]) } })
   const worker = heldBy(fetch, 'worker')
   const { app } = appOn(fetch)
   await worker.hold(true)
@@ -3670,10 +3669,10 @@ test("cmod serve answers a folder's repository from its computer, and keeps a se
   serve.close()
 })
 
-test('a listener that names release hears the new release policy in data after an update, with no get, and a listener that names no part hears nothing of it', async () => {
-  let release: SessionData['release'] = undefined
+test('a listener that names release hears the new marks in data after an update, with no get, and a listener that names no part hears nothing of it', async () => {
+  let pinned: boolean | undefined
   const worker = { id: SessionId.parse('worker'), title: 'worker', project: '/work/app', cwd: '/work/app', model: 'claude-opus-5-5', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true }
-  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? { ...worker, ...(release === undefined ? {} : { release }) } : undefined), keepRelease: async (_session, kept) => void (release = kept ?? undefined) } })
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, session: (id) => (id === 'worker' ? { ...worker, ...(pinned === undefined ? {} : { pinned }) } : undefined), keepMarks: async (_session, marks) => void (pinned = marks.pinned) } })
   const held = heldBy(fetch, 'worker')
   await held.hold(true)
   const every = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
@@ -3682,10 +3681,10 @@ test('a listener that names release hears the new release policy in data after a
   await releases.listen()
   const { app } = appOn(fetch)
 
-  await app.request('cmod/Sessions.update', ['worker', { release: { idleAfterMs: 'never' } }, { caller: 'anyhost' }])
+  await app.request('cmod/Sessions.update', ['worker', { pinned: true }, { caller: 'anyhost' }])
   await releases.heardAll(1)
 
-  expect(releases.heard).toEqual([{ session: 'worker', part: 'release', sequence: expect.any(String), data: expect.objectContaining({ id: 'worker', release: { idleAfterMs: 'never' } }) }])
+  expect(releases.heard).toEqual([{ session: 'worker', part: 'release', sequence: expect.any(String), data: expect.objectContaining({ id: 'worker', pinned: true }) }])
   expect(every.heard.filter((change) => (change as { part?: string }).part === 'release')).toEqual([])
   expect(reported).toEqual([])
   for (const each of [every, releases]) await each.client.close()

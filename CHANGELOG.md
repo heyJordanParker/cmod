@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Removed
+
+- BREAKING: `cmod sessions update --release`, `session.update({ release })`, and the per-session release policy `cmod serve` kept for it are gone, because one policy now covers every session: the `releaseIdleAfter`, `releaseHoldWhileShown`, `releaseMaxBackgroundHold`, and `releaseRestingAfter` options of the cmod plugin, with `pinned` and `resting` marks per session. A policy kept before this version is dropped. `cmod sessions update --pinned` and `--resting` replace it.
+
 ### Fixed
 
 - A release or an idle end stops only a session's Claude Code process and never kills the herdr-core terminal a pane shows, so Herdr keeps the pane and its last screen.
