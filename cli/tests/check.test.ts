@@ -53,6 +53,26 @@ test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, 
   expect(env).toMatch(/^CLAUDE_CONFIG_DIR=.*cmod-claude-/m)
 })
 
+test.failing('cmod check keeps the cmod types Claude Code links beside a fresh clone once the scratch cmod plugin it loaded is gone', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'demo')
+  const writeTypes = 'mkdir -p "$4/.claude-plugin/types/cmod" && ln -s "$2/types/index.d.ts" "$4/.claude-plugin/types/cmod/index.d.ts" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
+  await writeFiles(home, {
+    'bin/claude': claudeAnswering(cmodPluginListed, writeTypes),
+    '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
+    '.local/share/cmod/tools/tsc/7.0.2/node_modules/.bin/tsc': 'process.exit(0)\n',
+  })
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }),
+    'package.json': JSON.stringify({ name: 'demo' }),
+    'tsconfig.json': '{}\n',
+  })
+
+  await cmod(home, 'check', root)
+
+  expect(await readFile(join(root, '.claude-plugin/types/cmod/index.d.ts'), 'utf8')).toBe(await readFile(join(import.meta.dir, '..', '..', 'types', 'index.d.ts'), 'utf8'))
+})
+
 test('cmod check has Claude Code write .claude-plugin/types/ again when a link in it leads into a home cmod try deleted', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
