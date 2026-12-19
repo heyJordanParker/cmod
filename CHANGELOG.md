@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- cmod serve labels every live runner terminal that runs a session with `cmod.session=<session id>` once when it starts, so a terminal started before the label existed is found by its label with no wake.
+
 ## [26.1.0] - 2026-12-19
 
 ### Added

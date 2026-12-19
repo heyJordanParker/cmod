@@ -41,7 +41,7 @@ export function keyNamesOf(typed: string): string[] {
   return keys
 }
 
-type CoreTerminal = { readonly address: string; readonly argv?: readonly string[]; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null; readonly parent?: string | null }
+type CoreTerminal = { readonly address: string; readonly argv?: readonly string[]; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null; readonly parent?: string | null; readonly labels?: Readonly<Record<string, string>> }
 
 function installed(program: string): string | undefined {
   return Bun.which(program, { PATH: `${process.env['PATH'] ?? ''}:${join(home(), '.local', 'bin')}` }) ?? undefined
@@ -169,6 +169,16 @@ export async function labelTerminal(terminal: string, labels: Readonly<Record<st
   if (hc === undefined) return
   const { exitCode, stderr } = await capture([hc, 'label', terminal, ...Object.entries(labels).map(([key, value]) => `${key}=${value}`)])
   if (exitCode !== 0) throw new Error(`hc label ${terminal} exited ${exitCode}: ${stderr.trim()}`)
+}
+
+export async function labelRunners(): Promise<void> {
+  if (installed('hc') === undefined) return
+  const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
+  for (const terminal of terminals) {
+    const at = terminal.argv?.indexOf('sessions') ?? -1
+    const session = isSupervised(terminal) ? terminal.argv?.[at + 2] : undefined
+    if (session !== undefined && session !== '--' && terminal.labels?.[sessionLabel] === undefined) await labelTerminal(terminal.address, { [sessionLabel]: session })
+  }
 }
 
 export async function terminalIsLive(target: string): Promise<boolean> {

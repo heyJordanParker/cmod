@@ -11,7 +11,7 @@ import { longestPollMs, rpcPath } from '@cmodjs/core/src/runtime/rpc.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { isActivatedFor } from '../activation.js'
 import { ifMissing, readJson, readText, writeAtomically } from '../files.js'
-import { removeHerdrMod } from '../herdr.js'
+import { labelRunners, removeHerdrMod } from '../herdr.js'
 import { openIndex } from '../history.js'
 import { cmodArgv, whenParentEnds } from '../process.js'
 import { answered, answeredOlderPlugin, newServeToken, serveApps, serveSessions } from '../serve.js'
@@ -191,6 +191,7 @@ export async function serve(): Promise<number> {
   await keepReadMarks(store)
   await setAsideUnreadableLogs(store, report)
   await removeHerdrMod().catch((error: unknown) => report('removed no Herdr mod', error))
+  await labelRunners().catch((error: unknown) => report('labeled no runner terminal', error))
   const index = openIndex()
   const sessions = serveSessions({ index, adapters: harnesses.filter((name) => name === fakeHarness).map((name) => ({ program: `harness-${name}`, argv: [...cmodArgv(), 'harness', name] })), harnesses, report })
   const loop = { lateMs: 0, at: performance.now() }

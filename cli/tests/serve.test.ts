@@ -320,6 +320,23 @@ test.concurrent('cmod serve answers the cmod/SessionStore and cmod/Session names
   expect(listener).toBe('cmod/Session tells only Change, because a mod hears only the session it runs in.')
 })
 
+test.concurrent('cmod serve labels each supervised runner terminal with its session once at its start, and leaves a labeled one and a plain one alone', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const terminals = [
+    { address: 't1', argv: ['/cmod', 'sessions', 'run', 'older', '--', 'claude'], pid: 11, labels: {} },
+    { address: 't2', argv: ['/cmod', 'sessions', 'run', 'newer', '--', 'claude'], pid: 12, labels: { 'cmod.session': 'newer' } },
+    { address: 't3', argv: ['/bin/zsh', '-l'], pid: 13, labels: {} },
+  ]
+  await writeFiles(home, { 'hc-terminals.json': `${JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals } })}\n` })
+  const serving = startCmod(home, 'serve')
+  await serving.waitForOutput('unix:')
+  const labels = join(home, 'hc-labels')
+  await Promise.race([until(() => existsSync(labels)), Bun.sleep(10000)])
+  serving.child.kill()
+
+  expect(existsSync(labels) ? readFileSync(labels, 'utf8') : '').toBe('t1 cmod.session=older\n')
+})
+
 test.concurrent('cmod serve wakes an ended session on a message in a herdr-core terminal under its own session id, keeps a visit in visited.json, and deletes an ended session whole', async () => {
   const { home, folder, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
@@ -549,7 +566,7 @@ esac
   stop()
 
   expect(screen).toBe('the screen')
-  expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').map((line) => (JSON.parse(line) as { readonly params: unknown }).params)).toEqual([{ terminal: 't4' }, { terminal: 't4', keys: ['1', 'enter'] }])
+  expect(readFileSync(join(home, 'hc-calls'), 'utf8').trimEnd().split('\n').filter((line) => line.startsWith('{')).map((line) => (JSON.parse(line) as { readonly params: unknown }).params)).toEqual([{ terminal: 't4' }, { terminal: 't4', keys: ['1', 'enter'] }])
   expect([(ended as RpcError).message, (ended as RpcError).code]).toEqual(['No session ended runs in a herdr-core terminal on this computer.', rpcCodes.notHeld])
 })
 
