@@ -257,7 +257,7 @@ test('cmod sessions release stops every copy of a session Claude Code runs in tw
   expect(copies.map((copy) => copy.signalCode)).toEqual(['SIGTERM', 'SIGTERM'])
 })
 
-test("cmod sessions release stops a session whose herdr-core terminal removes itself as its program ends, and a release that fails leaves the next one working", async () => {
+test("cmod sessions release stops the process of a session that runs in a herdr-core terminal with SIGTERM and never kills the terminal", async () => {
   const home = await temporaryHome()
   const [removed, stuck, plain] = [spawned(['sleep', '60']), spawned(['sleep', '60']), spawned(['sleep', '60'])]
   const sessions = { removed, stuck, plain }
@@ -275,11 +275,10 @@ test("cmod sessions release stops a session whose herdr-core terminal removes it
   const releasedRemoved = await cmod(home, 'sessions', 'release', 'removed')
   const releasedStuck = await cmod(home, 'sessions', 'release', 'stuck')
   const releasedPlain = await cmod(home, 'sessions', 'release', 'plain')
-  await Promise.all([removed.exited, plain.exited])
+  await Promise.all([removed.exited, stuck.exited, plain.exited])
 
-  expect([releasedRemoved.exitCode, releasedStuck.exitCode, releasedPlain.exitCode]).toEqual([0, 1, 0])
-  expect(releasedStuck.stderr).toBe("cmod sessions: herdr-core's terminal.kill: t2 is busy\n")
-  expect([removed.signalCode, plain.signalCode]).toEqual(['SIGTERM', 'SIGTERM'])
+  expect([releasedRemoved.exitCode, releasedStuck.exitCode, releasedPlain.exitCode]).toEqual([0, 0, 0])
+  expect([removed.signalCode, stuck.signalCode, plain.signalCode]).toEqual(['SIGTERM', 'SIGTERM', 'SIGTERM'])
 })
 
 test('cmod sessions wait --condition ended returns as soon as a release stopped the process, though no file Claude Code keeps changed', async () => {
