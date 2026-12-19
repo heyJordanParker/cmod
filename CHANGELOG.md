@@ -6,6 +6,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [25.2.3] - 2026-12-19
 
+### Changed
+
+- A plugin reload or a restart no longer submits the prompt "Carry on with the work from before it", so `/reload-plugins` or `/restart` after a finished turn starts no turn, and a session that reloads itself mid-turn continues as Claude Code continues it. The compaction prompt is unchanged.
+
 ### Fixed
 
 - cmod publish lists what the cmod plugin depends on in a mod's marketplace, such as cmod-claude-code, because Claude Code looks for cmod's dependencies there. Without it, cmod and every mod of that marketplace failed to load after cmod 25.0.0. Publish the mod again to fix its marketplace.
