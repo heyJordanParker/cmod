@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.3.0] - 2026-12-19
+
 ## [27.2.0] - 2026-12-19
 
 ### Fixed
