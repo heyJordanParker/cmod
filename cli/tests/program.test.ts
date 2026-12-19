@@ -92,7 +92,7 @@ test.concurrent("SIGTERM to the owner stops its copy, and the waiter starts the 
   await second.done
 })
 
-test.failing('SIGTERM to a holder whose cmod serve holds its socket but answers nothing ends the holder within seconds, not after the 30 s connect limit', async () => {
+test('SIGTERM to a holder whose cmod serve holds its socket but answers nothing ends the holder within seconds, not after the 30 s connect limit', async () => {
   const home = await serverHome()
   await mkdir(join(home, '.local/share/cmod'), { recursive: true })
   const unanswering = createServer(() => undefined).listen(join(home, '.local/share/cmod/serve.sock'))
