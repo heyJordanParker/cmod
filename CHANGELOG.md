@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.7.0] - 2026-12-19
+
 ### Added
 
 - `cmod sessions run <session> -- <program>` runs a session's Claude Code as the child of its pane's own program, so the herdr-core terminal a pane shows is the one Claude Code runs in. When Claude Code exits on a release, the terminal keeps its last screen, and a keystroke or a wake from `cmod serve` runs `claude --resume` again in the same terminal. A session an `asAgent` start made runs plain, with no pane.
