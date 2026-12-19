@@ -818,6 +818,37 @@ test('identical session lists asked while one is being read share that read, and
   }
 })
 
+test('identical session reads asked while one is being read share that read, and a read asked after it answered reads again', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  const asked = { session: s1, project, held: [], harnessRunning: [] }
+  const readCalls = () => index.work().find(({ method }) => method === 'getSession')?.calls ?? 0
+  try {
+    await index.indexSessions([s1])
+    index.work()
+
+    const answers = await Promise.all([index.getSession(asked), index.getSession(asked), index.getSession(asked)])
+    const shared = readCalls()
+    const later = await index.getSession(asked)
+
+    expect([shared, readCalls()]).toEqual([1, 1])
+    expect(answers[0]).toBeDefined()
+    expect(answers[1]).toEqual(answers[0])
+    expect(answers[2]).toEqual(answers[0])
+    expect(later).toEqual(answers[0])
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test("a session whose last answer is Claude Code's own synthetic message keeps the model that last answered, so a resume starts on that model", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')

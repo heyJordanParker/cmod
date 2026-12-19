@@ -290,17 +290,20 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   const fresh = (request: { readonly session: SessionId; readonly project: string }) => ({ session: request.session, project: request.project })
   const readList = read('listSessions', reads)
   const readSearch = read('searchMessages', scans, (...[, scope]) => (scope.record?.session === undefined ? undefined : { session: scope.record.session, project: scope.project }))
-  const lists = new Map<string, ReturnType<Asked<IndexReads>['listSessions']>>()
-  const listSessions: Asked<IndexReads>['listSessions'] = (given) => {
-    const args = [scoped(given)] as const
-    const key = JSON.stringify(args)
-    const reading = lists.get(key)
-    if (reading !== undefined) return reading
-    const listed = readList(...args).finally(() => lists.delete(key))
-    lists.set(key, listed)
-    return listed
+  const sharing = <Args extends readonly unknown[], Answer>(ask: (...args: Args) => Promise<Answer>) => {
+    const asking = new Map<string, Promise<Answer>>()
+    return (...args: Args): Promise<Answer> => {
+      const key = JSON.stringify(args)
+      const asked = asking.get(key)
+      if (asked !== undefined) return asked
+      const answering = ask(...args).finally(() => asking.delete(key))
+      asking.set(key, answering)
+      return answering
+    }
   }
-  const readGetSession = read('getSession', reads)
+  const readListSessions = sharing(readList)
+  const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
+  const readGetSession = sharing(read('getSession', reads))
   return {
     async indexSessions(sessions, files) {
       if (sessions !== undefined) return indexed(sessions, files)
@@ -316,12 +319,12 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     },
     listSessions,
     findSession: readGetSession,
-    async getSession(request) {
+    getSession: sharing(async (request) => {
       const found = await readGetSession(request)
       if (found !== undefined || !hasTranscript(request.session, request.project)) return found
       await indexed([request.session])
       return readGetSession(request)
-    },
+    }),
     searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),
