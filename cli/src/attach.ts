@@ -22,7 +22,7 @@ async function terminalTarget(session: Session, endedProcess: string | undefined
   return `${session.device.name}/${terminal}`
 }
 
-async function lastReplyOf(session: Session): Promise<string | undefined> {
+export async function lastReplyOf(session: Session): Promise<string | undefined> {
   const [turn] = await session.turns({ last: 1 })
   const messages = turn === undefined ? [] : await turn.messages()
   return messages.flatMap((message) => (message.type === Reply ? [message.text] : [])).at(-1)

@@ -28,7 +28,7 @@ import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
 import { removeDevelopment } from '../program.js'
 import { currentSession } from '../harness/claude-code.js'
 import { runningOf, type Running } from '../running.js'
-import { attach } from '../attach.js'
+import { attach, lastReplyOf } from '../attach.js'
 import { runPane } from '../supervise.js'
 import { whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
@@ -61,6 +61,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions release <session>
        cmod sessions attach <session>
        cmod sessions run <session> -- <program> [<argument>...]
+       cmod sessions run <session> --waiting
        cmod sessions current [--json]
        cmod sessions harnesses [--json]
        cmod sessions call-tool <session> <tool> <json>
@@ -374,13 +375,21 @@ const options = {
   held: { type: 'string' },
   notify: { type: 'boolean' },
   timeout: { type: 'string' },
+  waiting: { type: 'boolean' },
 } as const
 
-async function runPaneOf(rest: readonly string[], passed: readonly string[] | undefined, project: string): Promise<number> {
+async function runPaneOf(rest: readonly string[], passed: readonly string[] | undefined, isWaiting: boolean, project: string): Promise<number> {
   const [session, ...extra] = rest
-  if (session === undefined || extra.length > 0 || passed === undefined || passed.length === 0) throw new Error('cmod sessions run <session> -- <program> [<argument>...] runs the program as a pane, which keeps its screen when the program exits and runs the session again on a keystroke.')
+  if (session === undefined || extra.length > 0 || (isWaiting ? passed !== undefined : passed === undefined || passed.length === 0)) throw new Error('cmod sessions run <session> -- <program> [<argument>...], or cmod sessions run <session> --waiting, runs a pane, which keeps its screen when the program exits and runs the session again on a keystroke.')
   const id = SessionId.parse(session)
-  await runPane(session, { argv: passed, cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined))
+  if (isWaiting) {
+    const found = await withScript('sessions', project, async (script) => {
+      const each = await script.sessions.get(id)
+      return `${each.title === '' ? each.id : each.title}\nReleased\n${(await lastReplyOf(each)) ?? ''}\n\nPress any key to open it.\n`
+    })
+    process.stdout.write(found)
+  }
+  await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined))
   return 0
 }
 
@@ -399,7 +408,7 @@ export async function run(given: string[]): Promise<number> {
   const print = (value: unknown, lines: () => string) => process.stdout.write(values.json ? `${JSON.stringify(value)}\n` : lines())
   if (values.transcripts !== undefined) return readTranscripts(command, rest, values, project, print)
   if (values.exports !== undefined && command !== 'read') throw new Error('cmod sessions takes --exports only with read <part> <session>.')
-  if (command === 'run') return runPaneOf(rest, passed, project)
+  if (command === 'run') return runPaneOf(rest, passed, values.waiting === true, project)
   if (command === 'follow' && (rest.length > 0 || values['running'] === true)) return withScript('sessions', project, (script) => followHere(script, rest, values, project))
   if (command === 'follow' || command === 'index' || (command === 'read' && rest[0] === 'state' && values.exports === undefined)) return readHere(command, rest, project, print)
   return withScript('sessions', project, (script) => onServe(script, command, rest, values, fields, print, passed))

@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { storeFolder } from '@cmodjs/core/src/records.js'
+import { cmodArgv } from './process.js'
 
 export type Spec = { readonly argv: readonly string[]; readonly cwd: string; readonly env: Readonly<Record<string, string>> }
 
@@ -14,8 +16,8 @@ export type Supervision = {
   readonly report: (error: unknown) => void
 }
 
-export async function supervise(first: Spec, supervision: Supervision): Promise<void> {
-  let spec = first
+export async function supervise(first: Spec | undefined, supervision: Supervision): Promise<void> {
+  let spec = first ?? (await woken(supervision))
   for (;;) {
     await supervision.run(spec)
     spec = await woken(supervision)
@@ -35,8 +37,10 @@ async function woken(supervision: Supervision): Promise<Spec> {
 
 const wakeAnswerMs = 3000
 
-export function resumeReport(report: { readonly argv: readonly string[]; readonly cwd: string; readonly pid: number; readonly time: number; readonly token: string }): string {
-  return report.cwd === '' ? 'x' : ''
+export function resumeReport({ argv, cwd, pid, time, token }: { readonly argv: readonly string[]; readonly cwd: string; readonly pid: number; readonly time: number; readonly token: string }): string {
+  const encoded = (text: string) => Buffer.from(text).toString('base64')
+  const body = `pid=${pid}:time=${time}:argv=${argv.map(encoded).join(',')}:cwd=${encoded(cwd)}`
+  return `\x1b]7577;${body}:mac=${createHash('sha256').update(`${body}:${token}`).digest('hex')}\x1b\\`
 }
 
 export const supervisorSocket = (session: string): string => join(storeFolder(process.env), 'supervisors', `${session}.sock`)
@@ -58,7 +62,7 @@ export async function wakeSupervisor(session: string, spec: Spec): Promise<strin
   return answer === undefined || answer === '' ? undefined : (JSON.parse(answer) as { readonly terminal: string }).terminal
 }
 
-export async function runPane(session: string, first: Spec, reopen: () => Promise<void>): Promise<void> {
+export async function runPane(session: string, first: Spec | undefined, reopen: () => Promise<void>): Promise<void> {
   const path = supervisorSocket(session)
   await mkdir(dirname(path), { recursive: true })
   await rm(path, { force: true })
@@ -74,6 +78,8 @@ export async function runPane(session: string, first: Spec, reopen: () => Promis
       },
     },
   })
+  const token = process.env['OSC7577_TOKEN']
+  if (token !== undefined) process.stdout.write(resumeReport({ argv: [...cmodArgv(), 'sessions', 'run', session, '--waiting'], cwd: process.cwd(), pid: process.pid, time: Math.floor(Date.now() / 1000), token }))
   let child: ReturnType<typeof Bun.spawn> | undefined
   const stop = () => {
     child?.kill()

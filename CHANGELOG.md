@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod sessions run <session> --waiting` starts a pane in the released state: it draws the session's title and last reply and waits for a keystroke or a wake from `cmod serve`. A pane declares that command to herdr-core over OSC 7577, so a kept pane comes back waiting, not as a shell, after herdr-core loses its terminals.
+
 ## [23.7.2] - 2026-12-19
 
 ### Fixed

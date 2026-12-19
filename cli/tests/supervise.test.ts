@@ -49,8 +49,24 @@ test('a pane runs the spec serve sends while the keystroke that asked for it wai
   expect([outcome, ran, opened]).toEqual(['done', ['first', 'again'], 1])
 })
 
-test.failing("a pane declares its resume command to herdr-core in the OSC 7577 report herdr-core's own tests authenticate", () => {
+test("a pane declares its resume command to herdr-core in the OSC 7577 report herdr-core's own tests authenticate", () => {
   const report = resumeReport({ argv: ['lazygit'], cwd: '/home/user/src/project', pid: 74877, time: 1795543200, token: 'dummy-token-replace-me' })
 
   expect(report).toBe('\x1b]7577;pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1\x1b\\')
+})
+
+test('a pane started waiting runs nothing first, and runs the spec serve sends', async () => {
+  const ran: string[] = []
+  const stopped = supervise(undefined, {
+    run: async (spec) => {
+      ran.push(spec.argv[1] ?? '')
+      throw new Error('done')
+    },
+    nextWake: async () => ({ spec: specOf('woken') }),
+    reopen: async () => undefined,
+    report: () => undefined,
+  })
+
+  await expect(stopped).rejects.toThrow('done')
+  expect(ran).toEqual(['woken'])
 })
