@@ -257,6 +257,8 @@ const unfaked: Omit<SessionComputer, keyof Mailbox> = {
   start: () => Promise.reject(new Error('This fake computer starts no session.')),
   ended: async () => ({ isRunning: false }),
   agentType: async () => null,
+  claimsOf: async () => [],
+  dropClaims: async () => undefined,
 }
 
 const deviceLink: ProviderIdentity = { mod: 'testMod', program: 'devices' }
@@ -393,6 +395,8 @@ export function fakeServe(
       keptSessions: (...args) => answer('keptSessions')(...args),
       keepClaim: (...args) => answer('keepClaim')(...args),
       claims: (...args) => answer('claims')(...args),
+      claimsOf: (...args) => answer('claimsOf')(...args),
+      dropClaims: (...args) => answer('dropClaims')(...args),
       agentOf: (...args) => answer('agentOf')(...args),
       joinAgent: (...args) => answer('joinAgent')(...args),
       agentSessions: (...args) => answer('agentSessions')(...args),

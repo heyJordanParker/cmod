@@ -35,6 +35,8 @@ type Rules = { readonly mod: string; beforeCheck(listener: (check: { readonly to
 type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const noSessions: Computer = {
+  claimsOf: async () => [],
+  dropClaims: async () => undefined,
   starter: async () => undefined,
   adoptAgent: () => undefined,
   sessions: () => [],
@@ -5909,6 +5911,26 @@ test("a move of a session starts its copy on another device as the same agent, s
   await app.close()
   await devices.close()
 })
+test("a move of a session starts its copy on the named device with the agent's claims, drops this computer's claims, and ends the original", async () => {
+  const { started, start } = forkedStarts()
+  const dropped: (readonly string[])[] = []
+  const ended: string[] = []
+  const origin = { ...sessionNamed('origin', false), agent: 'ag_abcdefghijkl', device: { id: DeviceId.parse('mac-id'), name: 'mac' } }
+  const devices = linkedDevices({ ...noSessions, start, adoptAgent: () => undefined }, { ...noSessions, session: (id: string) => (id === 'origin' ? origin : undefined), read: (id: string, part: string) => (id === 'origin' && part === 'messages' ? forkedMessages : []), claimsOf: async () => ['task-1'], dropClaims: async (claims: readonly string[]) => void dropped.push(claims), endSession: async (session: string) => void ended.push(session), unheld: async () => ({ ends: 'now' }), ended: async () => ({ isRunning: false }) })
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  const moved = await app.request<{ readonly session: string }>(methodName(sessionsInterface, 'move'), ['origin', { device: 'devbox' }])
+
+  expect(moved.session).toBe('devbox-fork')
+  expect(started.map((task) => (task as { readonly claims?: unknown }).claims)).toEqual([['task-1']])
+  expect(dropped).toEqual([['task-1']])
+  expect(ended).toEqual(['origin'])
+  await app.close()
+  await devices.close()
+})
+
 test("a fork whose source no device holds, but a third provider answers for, starts with that provider's messages up to the message it names", async () => {
   const { started, start } = forkedStarts()
   const devices = linkedDevices({ ...noSessions, start })

@@ -22,7 +22,7 @@ import type { Subscription } from '@cmodjs/core/src/utils/subscription.js'
 import type { BoardClaim } from '@cmodjs/core/src/mod.js'
 import { deviceKeyOf } from './board/ids.js'
 import { boardPeerOf, otherBoardsOf } from './board/peers.js'
-import { keepClaim } from './board/claims.js'
+import { dropClaim, keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
@@ -688,6 +688,11 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         return started
       },
       open,
+      claimsOf: async (session, agent) => {
+        const { tasks } = await (board.implementation['tasksList'] as (as: string, query: Readonly<Record<string, unknown>>) => Promise<{ readonly tasks: readonly { readonly id: string; readonly task?: unknown }[] }>)(session, { state: 'claimed' })
+        return tasks.filter((each) => isObject(each.task) && isObject(each.task['claim']) && each.task['claim']['actor'] === `person+${agent}`).map((each) => each.id)
+      },
+      dropClaims: async (claims) => void (await Promise.all(claims.map((claimed) => dropClaim(claimed)))),
       release: async (session, end) => {
         if (!runningOfSession(session).some(ownedBy)) throw new Error(`Session ${session} runs in a process cmod did not open, so cmod does not release it. cmod sessions end ${session} ends it.`)
         pendingRelease.set(session, end)

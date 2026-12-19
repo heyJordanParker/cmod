@@ -704,6 +704,8 @@ export type SessionComputer = {
   keptSessions(session?: SessionId): Promise<readonly KeptSession[]>
   keepClaim(kept: KeptClaim): Promise<void>
   claims(): Promise<readonly KeptClaim[]>
+  claimsOf(session: SessionId, agent: string): Promise<readonly string[]>
+  dropClaims(claims: readonly string[]): Promise<void>
 }
 
 export type KeptClaim = { readonly session: SessionId; readonly task: string; readonly claim?: BoardClaim | undefined; readonly leaseMs: number }
@@ -762,7 +764,7 @@ export type SessionRouting = {
   close(): void
 }
 
-export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks'] as const
+export const sessionActions = ['send', 'abort', 'end', 'fork', 'startTask', 'callTool', 'usage', 'surfaces', 'visit', 'delete', 'compact', 'startBackgroundTask', 'reloadPlugins', 'reloadSkills', 'restart', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'move'] as const
 
 export const showLeaseMs = 16_000
 
@@ -1154,6 +1156,7 @@ export function routeSessions({
       await endTasks(unstopped)
       return null
     }
+    if (action === 'move') return move(session, input)
     if (action === 'send' && context['task'] === undefined) return send(session, input, context)
     if (action === 'update' && isObject(input) && ['pinned', 'resting', 'repositoryUrl', 'parent', ...chosenSettings].some((key) => input[key] !== undefined)) return update(session, input, context)
     if (action === 'open' || action === 'release') {
@@ -1183,6 +1186,21 @@ export function routeSessions({
     const ending = await computer.ended(session, askedAt)
     if (ending.isRunning === false) for (const [connection, registration] of registrations) if (registration.session === session) forget(connection)
     return { ...answered, ...(unreached.length === 0 ? {} : { unreached }), ...ending }
+  }
+
+  const move = async (session: SessionId, input: unknown): Promise<{ readonly session: string; readonly from: string; readonly device: string }> => {
+    const target = isObject(input) ? input['device'] : undefined
+    if (typeof target !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.move takes device, the name of the device the session moves to.`)
+    const cwd = isObject(input) ? input['cwd'] : undefined
+    const reached = await computer.session(session, registeredSession, toldAt())
+    if (reached === undefined) throw new RpcError(rpcCodes.notHeld, `No device holds session ${session}. cmod sessions list names each session's device.`)
+    if (reached.agent === undefined) throw new Error(`Session ${session} has no agent, so cmod cannot carry its threads, claims, and inbox to ${target}.`)
+    if (reached.device !== undefined && (reached.device.name === target || reached.device.id === target)) throw new Error(`Session ${session} already runs on ${target}.`)
+    const claims = await computer.claimsOf(session, reached.agent)
+    const moved = await begin({ title: reached.title, claims, prompt: `This session moved from ${reached.device?.name ?? 'another device'}. Continue where the conversation above stopped.`, isBackground: true, device: target, ...(typeof cwd === 'string' ? { cwd } : {}), agent: reached.agent, fork: { source: session } })
+    await computer.dropClaims(claims)
+    await call(session, 'end', null)
+    return { session: moved.id, from: session, device: target }
   }
 
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {

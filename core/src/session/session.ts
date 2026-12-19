@@ -320,6 +320,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
   readonly releasePolicy: ReleasePolicy
   open(): Promise<SessionProcess>
   release(): Promise<void>
+  move(options: { readonly device: string; readonly cwd?: string }): Promise<{ readonly session: SessionId }>
   subscribe(options?: { readonly after?: Sequence }): AsyncIterable<SessionEvent>
   context(): Promise<Context>
   contexts(): Promise<Context[]>
@@ -348,7 +349,7 @@ export type Session = SessionCore & { readonly native: HarnessRef }
 
 export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' | 'atWake' }
 
-export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
+export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'move' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 
 type ProcessEvent = { readonly on: string; readonly before?: string }
 

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `Session.move({ device, cwd })` and the `cmod/Sessions` act `move` start a copy of a session on another device and end the original, as `cmod sessions move` did inside the command, so a Client such as Herdr moves a session through the API. `cmod sessions move` calls it.
+
 ### Fixed
 
 - `cmod sessions update <session> --parent ''` clears the parent a running session lists with, not only its task row, because the session's cmod plugin writes a metadata row with no parent.

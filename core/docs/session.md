@@ -163,6 +163,7 @@ type SessionCore = {
   update(changes: { title?: string; color?: string; model?: string; effort?: string; agentType?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; parent?: null }): Promise<void>
   open(): Promise<SessionProcess>
   release(): Promise<void>
+  move(options: { device: string; cwd?: string }): Promise<{ session: SessionId }>
   subscribe(options?: { after?: Sequence }): AsyncIterable<SessionEvent>
   compact(options?: { keep?: string }): Promise<{ runs: 'now' | 'afterTurn' }>
   callTool(call: { name: string; input: Record<string, unknown> }): Promise<ToolResult>
@@ -217,6 +218,7 @@ type SessionCore = {
 A session's Claude Code process stays alive after its work ends and holds memory. `cmod serve` ends the process of a session it opened once the session has been idle long enough, and starts it again the moment someone opens or messages the session, as T3 Code's `ProviderSessionManager` releases the provider sessions it started. A process a person started in their own terminal is never ended by the policy: `process.isOwned` is false for it.
 
 - `open()` answers the session's live process. A session that ended resumes first, with its model and the `settings` it started with, and the new process is `isOwned`. It fails for a session no transcript of this computer names.
+- `move({ device, cwd })` starts a copy of the session on the device `device` names and ends the original, as `cmod sessions move` does. The copy is the same agent, so its Board threads, claims, inbox, and wakes follow it, and its first prompt carries the conversation as text. It runs in the session's folder unless `cwd` names a folder on that device. It answers the copy's `session` id, and fails for a session with no agent or one that already runs on that device.
 - `release()` ends the process of a session cmod opened the next time its `status` is `ready`, as soon as it is already, and records the `end` `release` when the process stops, or `idle` when the release policy stops it. A prompt sent to the session before then cancels it. It fails for a process `isOwned` says is not cmod's.
 - `releasePolicy` says when `cmod serve` releases the session by itself: `idleAfterMs` is how long the process stays `ready` with no open, send, or show before release, or `'never'`, `holdWhileShownMs` is how long after an app last showed the session its process stays, or `false` for no hold, `maxBackgroundHoldMs` is how long a `ready` process with `hasBackgroundWork` stays, and `restingAfterMs` is how long a resting session stays after it was last shown or ready. It never releases a `running` or `waiting` process, a pinned session, or a session whose prompt box holds text.
 - The policy is four options of the cmod plugin, the same for every session, which `/config` and `cmod options set cmod <option> <value>` set: `releaseIdleAfter` (`24h`, or `never`), `releaseHoldWhileShown` (`90s`, or `off`), `releaseMaxBackgroundHold` (`4h`), and `releaseRestingAfter` (`5m`). Each is a duration such as `30s`, `5m`, or `24h`. `cmod serve` reads them every 30 seconds.

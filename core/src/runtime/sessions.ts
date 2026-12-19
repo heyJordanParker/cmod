@@ -73,7 +73,7 @@ export function pickedColor(args: string): string | undefined {
   return resetColors.includes(picked) ? undefined : picked
 }
 
-const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'draft', 'hooks', 'askMail', 'askSend', 'tellMail'] as const
+const acts = ['send', 'startTask', 'fork', 'clone', 'startBackgroundTask', 'callTool', 'usage', 'surfaces', 'abort', 'end', 'visit', 'delete', 'compact', 'reloadPlugins', 'reloadSkills', 'restart', 'rename', 'forkSession', 'update', 'open', 'release', 'move', 'draft', 'hooks', 'askMail', 'askSend', 'tellMail'] as const
 
 export type Act = (typeof acts)[number]
 
@@ -580,6 +580,10 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       subscribe: (options: { readonly after?: Sequence } = {}) => subscribeTo(id(), options.after),
       async release() {
         await act(id(), 'release', null, owned)
+      },
+      async move(options: { readonly device: string; readonly cwd?: string }) {
+        const moved = await act<{ readonly session: string }>(id(), 'move', options, owned)
+        return { session: SessionId.parse(moved.session) }
       },
       async visit(at?: string) {
         await act(id(), 'visit', at ?? new Date().toISOString(), owned)
