@@ -751,6 +751,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         ({ harness }) => {
           harnessNames.set(key, String(harness))
           unnamed.delete(key)
+          announceHarnesses()
           void hearHarnesses()
         },
         (error: unknown) => {
@@ -768,6 +769,11 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return { providers: named.filter(({ provider, name }) => !(isOwnAdapter(provider) && replaced.has(name))).map(({ provider }) => provider), replaced, names: new Set(named.map(({ name }) => name)) }
   }
   let harnessesHeard = Promise.withResolvers<void>()
+  const announceHarnesses = () => {
+    const heardNow = harnessesHeard
+    harnessesHeard = Promise.withResolvers<void>()
+    heardNow.resolve()
+  }
   const localHarnesses = async (): Promise<Harness[]> => {
     const until = Date.now() + adapterWaitMs
     for (;;) {
@@ -916,9 +922,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       .then(async () => {
         const { providers: local, replaced: replacedHarnesses } = await harnessProviders()
         superviseAdapters(replacedHarnesses)
-        const heardNow = harnessesHeard
-        harnessesHeard = Promise.withResolvers<void>()
-        heardNow.resolve()
+        announceHarnesses()
         const replaced = heard
         heard = await Promise.all(local.map((provider) => routing.providers.hear(listeningOf(harnessInterface, 'on', 'Change', [], undefined), provider, harnessChanged)))
         for (const each of replaced) each.remove()

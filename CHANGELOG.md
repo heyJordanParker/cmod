@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod serve` prints its address in about 1 s when a mod's program provides a harness, where it waited 10 s for the harness's name, so a session record written right after the address no longer goes unheard.
 - A `cmod-claude-code` holder ends within 1 s of the `cmod serve` that started it dying, where it took 5 s, and `cmod serve` signals its programs first when it ends, so a slow or failed shutdown of the rest leaves no holder running.
 - A mod's `sessions.get` of a session on the same computer asks `cmod serve` once, where it asked for the providers list first and the session second, so it waits for one round trip through a busy Claude Code and no longer for two.
 - `cmod serve` no longer starts a program again after it closed, so a `cmod-claude-code` holder that exited just before serve ended is not left running with no parent to end it.

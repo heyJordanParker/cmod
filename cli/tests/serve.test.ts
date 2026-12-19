@@ -1380,3 +1380,14 @@ test('a program cmod serve keeps running does not start again once serve closed 
 
   expect(readFileSync(join(home, 'starts'), 'utf8')).toBe('started\n')
 })
+
+test('cmod serve prints its address within 5 seconds when a mod program provides its harness, not after the 10 second wait for a harness name', async () => {
+  const home = await temporaryHome()
+  const startedAt = Date.now()
+  const serving = startCmod(home, 'serve')
+  await serving.firstLine()
+  const tookMs = Date.now() - startedAt
+  serving.child.kill()
+
+  expect(tookMs).toBeLessThan(5000)
+})
