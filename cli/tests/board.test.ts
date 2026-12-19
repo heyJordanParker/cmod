@@ -255,6 +255,29 @@ test("a task's saved claim is found by its old id and by its th_ id, whichever i
   expect(claimFile(old, 'person+a')).toBe(claimFile(alias, 'person+a'))
 })
 
+const agent = 'ag_abcdefghijkl'
+const forked = '33333333-2222-4333-8444-555555555555'
+const ofAgent: Record<string, string> = { [worker]: agent, [forked]: agent }
+const asAgent = { agentOf: (session: string) => ofAgent[session] ?? session, knownAgentOf: (session: string) => ofAgent[session], actingAs: (session: string) => ofAgent[session] ?? session, handleOf: (id: string) => (id === agent ? worker.slice(0, 8) : undefined) }
+
+test.failing("a Board write by a session is by its agent, with the handle of the agent's founding session, and a fork of the session under a new id writes as the same actor", async () => {
+  const { board } = await boardOn({ sessions: asAgent })
+
+  const first = await board.post(worker, 'dev', 'from the founding session')
+  const second = await board.post(forked, 'dev', 'from its fork')
+
+  expect([first.by.actor, second.by.actor]).toEqual([`person+${agent}`, `person+${agent}`])
+  expect([first.author.handle, second.author.handle]).toEqual(['11111111', '11111111'])
+})
+
+test.failing("a post that mentions an agent's old session form lands in the inbox of the agent's fork", async () => {
+  const { board } = await boardOn({ sessions: asAgent })
+
+  const root = await board.post(lead, 'dev', `review this @[person+${worker}]`)
+
+  expect((await board.inboxItems(forked, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['mention']) }])
+})
+
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
   const { board } = await boardOn()
   const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 1, 2, 3])

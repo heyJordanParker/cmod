@@ -26,6 +26,8 @@ export type BoardSessions = {
   readonly holds: (session: string) => Promise<boolean | 'unknown'>
   readonly forbids: (session: string, last: string) => Promise<string | null>
   readonly agentOf?: (session: string) => string
+  readonly knownAgentOf?: (session: string) => string | undefined
+  readonly handleOf?: (agent: string) => string | undefined
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
 }
