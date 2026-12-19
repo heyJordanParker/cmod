@@ -56,6 +56,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
     touchedAt: () => undefined,
+    hasDraft: async () => false,
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
   }
   return { watch, stopped, forgotten, ends, advance: (ms: number) => void (now += ms) }
@@ -109,10 +110,10 @@ test('releaseIdle releases a session that runs in a herdr-core terminal by the d
   expect(stopped).toEqual([person])
 })
 
-test.failing('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
+test('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
   const { watch, stopped, advance } = watching({}, opened)
   let isTyping = true
-  const typing = { ...watch, hasDraft: async () => isTyping } as ReleaseWatch
+  const typing: ReleaseWatch = { ...watch, hasDraft: async () => isTyping }
   advance(120_000)
 
   expect(await releaseIdle(typing)).toEqual([])

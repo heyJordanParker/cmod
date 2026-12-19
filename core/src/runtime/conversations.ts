@@ -1293,6 +1293,7 @@ export function serveConversations({
     if (action === 'abort') return abortTurn(input, task)
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
+    if (action === 'draft') return { isHeld: (await claude.prompt.read()).text.trim() !== '' }
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
     if (action === 'update') return update(caller, input)
     if (action === 'end') {

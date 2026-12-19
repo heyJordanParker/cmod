@@ -1044,6 +1044,15 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       read: (session) => routing.read(session),
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
+      hasDraft: async (session) => {
+        try {
+          const held = await routing.call(session, 'draft', null)
+          return typeof held === 'object' && held !== null && 'isHeld' in held && held.isHeld === true
+        } catch (error) {
+          if (!(error instanceof RpcError && error.code === rpcCodes.notHeld) && !isConnectionGone(error)) report(`cannot read the prompt of session ${session}, so its idle release goes on`, error, 'warning')
+          return false
+        }
+      },
       stop: stopped,
     }).then(
       (released) => {
@@ -1107,6 +1116,7 @@ export type ReleaseWatch = {
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
+  hasDraft(session: SessionId): Promise<boolean>
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
 }
 
@@ -1154,6 +1164,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     const shownAt = watch.shownAt(session)
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
     if (!mayRelease(process, withRelease(policy, { ...data?.release, ...(watch.isBranch(session) ? { idleAfterMs: 0 } : {}) }), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
+    if (await watch.hasDraft(session)) continue
     await watch.stop(session, sessionEnd('idle', now))
     released.push(session)
   }

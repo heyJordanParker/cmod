@@ -251,6 +251,18 @@ test("a session asked to restart during its turn types /restart into its own ter
   expect(prompted(again.fake)).toEqual([])
 })
 
+test('a session asked for its draft says whether its prompt box holds text, so cmod serve never releases a session a person types in', async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const session = await connected(serve, 'test-session')
+  const draft = () => session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'draft', input: null }, caller: 'cmod' })
+
+  expect(await draft()).toEqual({ value: { isHeld: false } })
+  await session.fake.claude.prompt.fill({ text: 'half typed draft about the parser' })
+  expect(await draft()).toEqual({ value: { isHeld: true } })
+  await session.fake.claude.prompt.fill({ text: '  ', mode: 'replace' })
+  expect(await draft()).toEqual({ value: { isHeld: false } })
+})
+
 test("a session asked to restart with a draft in its box types /restart into an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {
   const kept = new Map<string, unknown>()
   const pressed: { readonly keys: string; readonly box: string }[] = []

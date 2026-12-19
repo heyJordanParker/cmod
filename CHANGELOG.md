@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A session whose prompt box holds typed text is no longer released as idle, so a person typing in a pane, over Moshi or Herdr, keeps their text and screen. cmod serve asks the session's cmod plugin before it ends an idle session, through the new `draft` session action, and the idle clock runs on once the box is empty.
+
 ### Added
 
 - `cmod sessions run <session> --waiting` starts a pane in the released state: it draws the session's title and last reply and waits for a keystroke or a wake from `cmod serve`. A pane declares that command to herdr-core over OSC 7577, so a kept pane comes back waiting, not as a shell, after herdr-core loses its terminals.
