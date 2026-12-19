@@ -1,15 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { canonicalId } from '../board/aliases.js'
-import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardClaim, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannelRule, BoardEvent, BoardInboxItem, BoardMessage, BoardUnreached, InterfaceProvider } from '@cmodjs/core/src/mod.js'
 import { isObject, storeFolder } from '@cmodjs/core/src/records.js'
 import { boardInterface } from '@cmodjs/core/src/runtime/interfaces.js'
 import { isId } from '../board/ids.js'
 import { retriedAfterDeadline } from '../board/retry.js'
 import { openBoard, readBoard } from '../board/route.js'
-import { ifMissing } from '../files.js'
+import { claimOf, dropClaim, heldClaim, keepClaim } from '../board/claims.js'
 import { startingHere } from '../lookup.js'
 import { withScript } from '../script.js'
 
@@ -255,30 +254,6 @@ const scheduleText = (schedule: Record<string, unknown>) => {
   const when = schedule['state'] === 'pending' ? `next ${String(schedule['next'])}` : String(schedule['state'])
   return `${String(schedule['id'])}  ${where} · ${repeat} · ${when} · ${String(schedule['sent'])} sent · ${what}`
 }
-
-const claimsFolder = () => join(storeFolder(process.env), 'board-claims')
-
-const claimFileOf = (task: string, as: string | null) => join(claimsFolder(), `${createHash('sha256').update(JSON.stringify([task, as])).digest('hex').slice(0, 32)}.json`)
-
-export const claimFile = (task: string, as: string | null) => claimFileOf(canonicalId(task), as)
-
-async function claimOf(task: string, as: string | null): Promise<{ readonly epoch: number; readonly token: string } | undefined> {
-  const text = (await readFile(claimFile(task, as), 'utf8').catch(ifMissing(undefined))) ?? (await readFile(claimFileOf(task, as), 'utf8').catch(ifMissing(undefined)))
-  if (text === undefined) return undefined
-  const { epoch, token } = JSON.parse(text) as { readonly epoch: number; readonly token: string }
-  return { epoch, token }
-}
-
-async function heldClaim(task: string, as: string | null): Promise<{ readonly epoch: number; readonly token: string }> {
-  return (await claimOf(task, as)) ?? Promise.reject(new Error(`You hold no claim on #${task} here: claim it with cmod board tasks claim ${task}.`))
-}
-
-async function keepClaim(claim: BoardClaim, as: string | null) {
-  await mkdir(claimsFolder(), { recursive: true, mode: 0o700 })
-  await writeFile(claimFile(claim.task.id, as), JSON.stringify({ epoch: claim.epoch, token: claim.token, until: claim.until }), { mode: 0o600 })
-}
-
-const dropClaim = (task: string, as: string | null) => Promise.all([rm(claimFile(task, as), { force: true }), rm(claimFileOf(task, as), { force: true })])
 
 function inputOf(text: string | undefined): Readonly<Record<string, unknown>> {
   if (text === undefined) return {}
