@@ -6,6 +6,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [26.0.0] - 2026-12-19
 
+### Added
+
+- A terminal cmod starts for a session carries the label `cmod.session=<session id>`, and cmod labels a terminal it wakes the same way, so a Herdr client finds the terminal of a session by its label, with no process id to match.
+
 ### Changed
 
 - A compaction no longer submits the prompt "Carry on with the work from before the compaction", so `cmod sessions compact` starts no turn. cmod starts a turn only for a person or a message.
