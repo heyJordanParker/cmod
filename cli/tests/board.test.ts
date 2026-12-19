@@ -472,7 +472,7 @@ test("a post by an agent's branch is authored by the agent's instance, as every 
   expect([reply.author.handle, reply.author.name]).toEqual([worker.slice(0, 8), 'Fix the login bug'])
 })
 
-test.failing("a Board read asks for an author's title once a half minute, however many times it reads and however many messages the author wrote", async () => {
+test("a Board read asks for an author's title once a half minute, however many times it reads and however many messages the author wrote", async () => {
   const asked: string[] = []
   const { board, clock } = await boardOn({ sessions: { titleOf: (session) => (asked.push(session), session === worker ? 'Fix the login bug' : undefined) } })
   const root = await board.post(worker, 'work', 'review the fix')

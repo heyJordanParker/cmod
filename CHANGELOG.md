@@ -20,6 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A session whose prompt box holds typed text is no longer released as idle, so a person typing in a pane, over Moshi or Herdr, keeps their text and screen. cmod serve asks the session's cmod plugin before it ends an idle session, through the new `draft` session action, and the idle clock runs on once the box is empty.
 - cmod's own two-minute idle release covers only a session cmod opened again, as before 23.7.0. A session that runs in a herdr-core terminal and that no release policy names keeps running, because a Herdr pane or a phone that shows it must not lose its Claude Code to a memory saving. anyhost writes the policy that sleeps such a session.
 - The keystrokes a person types into a released pane, which wake its session, are typed into the new Claude Code once it runs, where the pane dropped them before.
+- cmod serve asks for a Board author's title once every 30 seconds, where it read the session index and the agent tables for every author on every Board read, so a Board read no longer keeps cmod serve busy.
 - An idle session whose open cmod task has a child that ended on this device releases by its policy, though the task row names this device, where 23.7.2 spared every local task.
 
 ## [23.7.2] - 2026-12-19

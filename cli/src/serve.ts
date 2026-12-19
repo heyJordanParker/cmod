@@ -350,19 +350,26 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const touched = new Map<SessionId, number>()
   const forgetSession = (session: SessionId) => {
     titles.delete(session)
+    titleAnswered.delete(session)
     touched.delete(session)
   }
   const indexedSession = (session: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions() })
   const titleRead = new Set<string>()
-  const instanceOf = (given: string): string => (agentIdPattern.test(given) ? (mail.computer.agentSessions(given).find((each) => routing.registeredSession(each) !== undefined) ?? mail.computer.agentSessions(given)[0] ?? given) : given)
+  const titleAnswered = new Set<string>()
+  const instanceOf = (given: string): string => {
+    if (!agentIdPattern.test(given)) return given
+    const sessions = mail.computer.agentSessions(given)
+    return sessions.find((each) => routing.registeredSession(each) !== undefined) ?? sessions[0] ?? given
+  }
   const titleOf = (given: string) => {
     const session = instanceOf(given)
     if (!titleRead.has(session)) {
       titleRead.add(session)
       void indexedSession(session)
         .then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
-        .finally(() => titleRead.delete(session))
+        .finally(() => (titleRead.delete(session), titleAnswered.add(session)))
     }
+    if (!titleAnswered.has(session)) return undefined
     const named = newestRunning(session)?.title
     if (!titles.has(session) && named !== undefined && named !== '') titles.set(session, named)
     return titles.get(session)

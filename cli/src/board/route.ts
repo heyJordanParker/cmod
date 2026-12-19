@@ -66,20 +66,28 @@ const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inb
 
 const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.min(value * 1000, waitMaxMs) : 0)
 
-const authorsOf = (titleOf: (session: string) => string | undefined, handleOf?: (agent: string) => string | undefined) => {
+const authorFreshMs = 30_000
+
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number) => {
   const owner = userInfo().username
+  const known = new Map<string, { readonly author: Author; readonly at: number }>()
   return (actor: string): Author => {
     const session = sessionOfActor(actor)
     if (session === undefined) return { kind: 'person', handle: owner, name: owner, avatar: null }
+    const held = known.get(actor)
+    if (held !== undefined && now() - held.at < authorFreshMs) return held.author
     const handle = handleOf?.(session) ?? session.slice(0, 8)
-    return { kind: 'agent', handle, name: titleOf(session) ?? handle, avatar: null }
+    const title = titleOf(session)
+    const author: Author = { kind: 'agent', handle, name: title ?? handle, avatar: null }
+    if (title !== undefined) known.set(actor, { author, at: now() })
+    return author
   }
 }
 
 export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
 
 export async function readBoard(options: { readonly store: string; readonly device: string; readonly now?: () => number }): Promise<ReadBoard> {
-  const board = heldBoard({ store: options.store, device: options.device, now: options.now ?? Date.now, authorOf: authorsOf(() => undefined) })
+  const board = heldBoard({ store: options.store, device: options.device, now: options.now ?? Date.now, authorOf: authorsOf(() => undefined, undefined, options.now ?? Date.now) })
   await board.engine.open()
   await board.inbox.open()
   await board.scheduler.open()
@@ -98,7 +106,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf)
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf, now)
   const canon = canonicalActorOf((session) => sessions.knownAgentOf?.(session) ?? [...copies.values()].flatMap((copy) => copy.board?.agentOf(session) ?? [])[0])
   const waiters = new Set<() => void>()
   const sessionsOpened = new Map<string, Promise<void>>()
