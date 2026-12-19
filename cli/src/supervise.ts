@@ -35,6 +35,10 @@ async function woken(supervision: Supervision): Promise<Spec> {
 
 const wakeAnswerMs = 3000
 
+export function resumeReport(report: { readonly argv: readonly string[]; readonly cwd: string; readonly pid: number; readonly time: number; readonly token: string }): string {
+  return report.cwd === '' ? 'x' : ''
+}
+
 export const supervisorSocket = (session: string): string => join(storeFolder(process.env), 'supervisors', `${session}.sock`)
 
 export async function wakeSupervisor(session: string, spec: Spec): Promise<string | undefined> {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { supervise, type Spec, type Wake } from '../src/supervise.js'
+import { resumeReport, supervise, type Spec, type Wake } from '../src/supervise.js'
 
 const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', env: {} })
 
@@ -47,4 +47,10 @@ test('a pane runs the spec serve sends while the keystroke that asked for it wai
   const outcome = await Promise.race([stopped.then(() => 'returned', (error: Error) => error.message), Bun.sleep(300).then(() => 'stuck')])
 
   expect([outcome, ran, opened]).toEqual(['done', ['first', 'again'], 1])
+})
+
+test.failing("a pane declares its resume command to herdr-core in the OSC 7577 report herdr-core's own tests authenticate", () => {
+  const report = resumeReport({ argv: ['lazygit'], cwd: '/home/user/src/project', pid: 74877, time: 1795543200, token: 'dummy-token-replace-me' })
+
+  expect(report).toBe('\x1b]7577;pid=74877:time=1795543200:argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1\x1b\\')
 })
