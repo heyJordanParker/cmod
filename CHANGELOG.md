@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A Board post with an `@word` cmod cannot resolve, or a reader whose name cmod cannot look up, skips only that reader and reaches every other reader and every session it mentions, and a name that is no actor, such as `person+d7522ce2 copium`, never becomes a reader file.
 - `cmod update` hands its run to the cmod program it just downloaded, so one `cmod update cmod` moves every copy of the cmod plugin, the copies a checkout turned on for its own folder too, where it took two runs.
 
 ## [27.10.1] - 2026-12-19

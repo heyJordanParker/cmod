@@ -92,7 +92,7 @@ type Board = {
   deleteChannel(as: string | null, path: string): Promise<{ ok: true }>
 }
 
-async function boardOn(options: { readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]> } = {}) {
+async function boardOn(options: { readonly store?: string; readonly device?: string; readonly clock?: ReturnType<typeof fakeClock>; readonly sessions?: Partial<BoardSessions>; readonly run?: (command: string, folder: string) => Promise<{ exit: number; output: string }>; readonly peers?: () => Promise<readonly BoardPeer[]>; readonly changed?: () => void; readonly told?: (event: BoardEvent) => void; readonly ask?: (write: BoardWrite) => Promise<readonly unknown[]>; readonly report?: (error: unknown) => void } = {}) {
   const store = options.store ?? (await mkdtemp(join(tmpdir(), 'cmod-board-')))
   if (options.store === undefined) folders.push(store)
   const clock = options.clock ?? fakeClock()
@@ -102,9 +102,11 @@ async function boardOn(options: { readonly store?: string; readonly device?: str
     device: Promise.resolve(options.device ?? device),
     now: clock.now,
     after: clock.after,
-    report: (error) => {
-      throw error
-    },
+    report:
+      options.report ??
+      ((error) => {
+        throw error
+      }),
     sessions: {
       titleOf: (session) => ({ [worker]: 'Fix the login bug', [lead]: 'Lead' })[session],
       folderOf: async () => store,
@@ -704,6 +706,32 @@ test('an event the Board makes by itself, such as a task turning ready, names th
 
   expect(events.find((event) => event.type === 'task.ready')?.actor).toEqual({ id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null })
   expect(events.filter((event) => typeof (event.actor as unknown) !== 'object').map((event) => event.type)).toEqual([])
+})
+
+test('an at-word whose reader cmod cannot name reaches no one, and the post still reaches every session it mentions', async () => {
+  const reported: unknown[] = []
+  const { board } = await boardOn({ report: (error) => void reported.push(error), sessions: { titleOf: (session) => (session === 'broken' ? ((): never => { throw new Error('"broken" is no session') })() : session === worker ? 'Fix the login bug' : undefined) } })
+  await board.inboxFollow('broken', { channel: 'dev' })
+
+  const root = await board.post(lead, 'dev', `@ghost and @[person+${worker}] please look`)
+
+  expect((await board.inboxItems(worker, { unread: true })).items).toMatchObject([{ thread: root.id, reasons: expect.arrayContaining(['mention']) }])
+  expect(reported).toHaveLength(1)
+})
+
+test('a name that is no actor never becomes a reader, so a file of one in the inbox stays unread and untouched, and a mention of one writes none', async () => {
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  const file = join(store, 'inbox', 'person+d7522ce2 copium.jsonl')
+  await mkdir(join(store, 'inbox'), { recursive: true })
+  await writeFile(file, '{"type":"channel.level","channel":"dev","level":"all","at":"2026-12-17T10:26:09.555Z"}\n')
+  const { board } = await boardOn({ store })
+
+  await board.post(lead, 'dev', `@[person+Not.An+Actor] look, @[person+${worker}]`)
+
+  expect(await readFile(file, 'utf8')).toBe('{"type":"channel.level","channel":"dev","level":"all","at":"2026-12-17T10:26:09.555Z"}\n')
+  expect((await readdir(join(store, 'inbox'))).filter((name) => name.includes('Not'))).toEqual([])
+  expect((await board.inboxItems(worker, { unread: true })).items).toHaveLength(1)
 })
 
 test("a mention typed as @[person+person]+<id> or @<id> is stored as @[person+<id>] and reaches that session", async () => {

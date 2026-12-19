@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { BoardInboxItem, BoardInboxPage } from '@cmodjs/core/src/mod.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
-import { person } from './identity.js'
+import { isActor, person } from './identity.js'
 import { isChannelEntry, rootOf, threadOf, type BoardEntry, type Log, type Message, type ThreadEntry } from './record.js'
 import { inChannel, labelFiltersOf, matches, mentionsOf, messageView, refuse, type Author } from './views.js'
 
@@ -42,7 +42,7 @@ type Reader = {
 
 export type Inbox = ReturnType<typeof createInbox>
 
-export function createInbox({ store, now, logs, authorOf, canon = (actor) => actor, write = appendLines }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void> }) {
+export function createInbox({ store, now, logs, authorOf, canon = (actor) => actor, write = appendLines, report = (error: unknown) => { throw error } }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void>; readonly report?: (error: unknown) => void }) {
   const folder = join(store, 'inbox')
   const removedFollows = join(store, 'removed-follows.jsonl')
   const readers = new Map<string, Reader>()
@@ -176,7 +176,16 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const writer = canon(payload.by.actor)
       if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
-      const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
+      const handled = (named: string) =>
+        [...known].filter((actor) => {
+          try {
+            return authorOf(actor).handle.toLowerCase() === named
+          } catch (error) {
+            report(error)
+            return false
+          }
+        })
+      const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : handled(named))).filter(isActor))
       for (const actor of new Set([...readers.keys(), ...mentioned])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
@@ -238,6 +247,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
     async open(): Promise<void> {
       for (const file of await listLineFiles(folder)) {
+        if (!isActor(file.slice(0, -'.jsonl'.length))) continue
         const reader = readerOf(file.slice(0, -'.jsonl'.length))
         for (const entry of (await readLines(join(folder, file))) as ReaderEntry[]) fold(reader, entry)
       }

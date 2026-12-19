@@ -22,3 +22,7 @@ export function actorIdOf(named: string): string {
 export function sessionOfActor(actor: string): string | undefined {
   return actor.startsWith(`${person}+`) ? actor.slice(person.length + 1) : undefined
 }
+
+export function isActor(actor: string): boolean {
+  return actor === person || (actor.startsWith(`${person}+`) && namedShape.test(actor.slice(person.length + 1)))
+}
