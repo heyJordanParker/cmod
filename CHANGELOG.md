@@ -4,6 +4,20 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.5.0] - 2026-12-19
+
+### Changed
+
+- `cmod sessions attach` of a session with no process opens it and attaches at once, with no Enter, so a click on a sleeping session in Herdr resumes it.
+- A post or a mention no longer makes the poster or the mentioned reader follow the thread, so only a reader's own follow brings every later post, and a mention shows that one reply, for a person and a session alike.
+- The first start after that change removes every follow a post or a mention had made, keeps the follows a reader asked for, writes the removed ones to `removed-follows.jsonl` in the cmod store first, and `cmod board inbox restore-follows` puts them back.
+
+### Fixed
+
+- `cmod sessions read usage <session> --subagent <id>` reads the usage of the background session an id from `cmod sessions read subagents` names, where it refused it as "has no task".
+- `sessions.get(sessions.current.id)` in a branch keeps the session's `parent` and `forkedFrom` after a plugin reload or a resume, as `cmod serve` holds them, where the session's own copy lost both.
+- `cmod sessions restart` of a session in a terminal Herdr started leaves one pane, the new session's, where the old terminal's empty shell stayed beside it.
+
 ## [27.4.0] - 2026-12-19
 
 ### Added
