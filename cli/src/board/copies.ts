@@ -44,7 +44,7 @@ export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon }: 
   const authors = new Map<string, Author>()
   const authorOf = (actor: string) => authors.get(actor) ?? ownAuthorOf(actor)
   const engine = createLocalBoard({ store, device, now, after, authorOf, ...(canon === undefined ? {} : { canon }), onWrite: async () => undefined })
-  const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, write: async () => undefined })
+  const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, ...(canon === undefined ? {} : { canon }), write: async () => undefined })
   const scheduler = createScheduler({
     store,
     board: engine,

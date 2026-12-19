@@ -152,7 +152,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const closing = new AbortController()
   const opened = (async () => {
     engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, onWrite: heard })
-    inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
+    inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, canon })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     hasScheduler = true
     own = readsOf({ engine, inbox, scheduler })

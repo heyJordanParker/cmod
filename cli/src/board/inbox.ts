@@ -34,7 +34,7 @@ type Reader = {
 
 export type Inbox = ReturnType<typeof createInbox>
 
-export function createInbox({ store, now, logs, authorOf, write = appendLines }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void> }) {
+export function createInbox({ store, now, logs, authorOf, canon = (actor) => actor, write = appendLines }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void> }) {
   const folder = join(store, 'inbox')
   const readers = new Map<string, Reader>()
 
@@ -110,7 +110,8 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
     await write(fileOf(reader.actor), entries)
   }
 
-  const readerOf = (actor: string) => {
+  const readerOf = (named: string) => {
+    const actor = canon(named)
     const found = readers.get(actor)
     if (found !== undefined) return found
     const fresh = blank(actor)
@@ -135,15 +136,18 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
   const arrivalsFor = (log: Log, entry: BoardEntry): Map<string, ReaderEntry[]> => {
     const at = iso()
     const out = new Map<string, ReaderEntry[]>()
-    const add = (actor: string, each: ReaderEntry) => out.set(actor, [...(out.get(actor) ?? []), each])
+    const add = (named: string, each: ReaderEntry) => {
+      const actor = canon(named)
+      out.set(actor, [...(out.get(actor) ?? []), each])
+    }
     if (entry.type === 'message.posted') {
       const { payload } = entry
       const root = rootOf(log, payload.id) as Message
-      const writer = payload.by.actor
+      const writer = canon(payload.by.actor)
       if (!readerOf(writer).threads.has(root.id)) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
       if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
-      const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [named] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
+      const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
       for (const actor of new Set([...readers.keys(), ...mentioned])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
@@ -156,7 +160,7 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
     }
     if (entry.type === 'task.created' || entry.type === 'task.assigned') {
       const target = entry.payload.for
-      if (target !== null && target !== entry.payload.by.actor) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
+      if (target !== null && canon(target) !== canon(entry.payload.by.actor)) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
       return out
     }
     if (entry.type === 'task.blocked') {
@@ -168,7 +172,7 @@ export function createInbox({ store, now, logs, authorOf, write = appendLines }:
       if (root === undefined) return out
       for (const actor of new Set([...readers.keys(), ...(entry.payload.for === null ? [] : [entry.payload.for])])) {
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(entry.payload.for === actor ? (['task'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(entry.payload.for !== null && canon(entry.payload.for) === actor ? (['task'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length > 0) add(actor, { type: 'item.arrived', thread: root.id, message: null, reasons, task: 'ready', at })
       }
     }

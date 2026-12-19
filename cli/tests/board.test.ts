@@ -270,7 +270,7 @@ test("a Board write by a session is by its agent, with the handle of the agent's
   expect([first.author.handle, second.author.handle]).toEqual(['11111111', '11111111'])
 })
 
-test.failing("a post that mentions an agent's old session form lands in the inbox of the agent's fork", async () => {
+test("a post that mentions an agent's old session form lands in the inbox of the agent's fork", async () => {
   const { board } = await boardOn({ sessions: asAgent })
 
   const root = await board.post(lead, 'dev', `review this @[person+${worker}]`)
