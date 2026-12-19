@@ -5996,6 +5996,37 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   serve.close()
 })
 
+test('a task whose session was gone before its parent ended stays gone when the parent registers again, as fg continues only the jobs a stop paused', async () => {
+  const watched = watchedMail()
+  const opens = opening()
+  let isWorkerRunning = true
+  const { serve, fetch, computer, reported } = servedComputer({}, {}, {
+    computer: { ...noSessions, ...watched.mailbox, session: (id: string) => (id === 'planner' ? sessionNamed('planner', true) : id === 'worker' ? sessionNamed('worker', isWorkerRunning) : undefined), start: startsWorker, open: opens.open('mac') } as never
+  })
+  const planner = heldBy(fetch, 'planner')
+  await planner.hold(true)
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), startWork('Upgrade', 'planner'))
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+  await worker.plugin.request('$/status', { session: 'worker', status: 'idle', lastTurn: answer(answeredAt, 'Upgraded 12 packages.') })
+  isWorkerRunning = false
+  await worker.plugin.close()
+  await app.request(methodName(sessionsInterface, 'end'), ['planner'])
+  await planner.plugin.close()
+
+  const back = heldBy(fetch, 'planner')
+  await back.hold(true)
+  for (let turns = 0; turns < 100; turns += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  expect(opens.opened).toEqual([])
+  expect((await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status} ${task.pausedWith}`)).toEqual(['worker answered undefined'])
+  expect(reported).toEqual([])
+  await app.close()
+  await back.plugin.close()
+  serve.close()
+})
+
 test("a task whose session ends after its answer, while background work held the task open, wakes the parent with that answer, as a shell's wait reports a job's last state when it exits", async () => {
   const watched = watchedMail()
   let isWorkerRunning = true
