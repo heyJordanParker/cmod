@@ -26,6 +26,9 @@ settings.json you share between computers holds no path of this one. It
 installs the checkout from that marketplace through Claude Code, and turns off
 the installed copy of the mod, both with --scope local in the checkout's folder,
 so only that project loads the checkout, and runs the checkout's install step.
+When Claude Code holds no copy of the mod, it installs the release the mod's
+repository publishes for every other session, and when the mod publishes none
+it keeps the checkout on for every session and says so.
 Once a change builds, every session running the old build of that mod offers
 Reload, 35 seconds after the last change and between turns. cmod reloads no
 session by itself. To test a build in one session
@@ -50,11 +53,11 @@ export async function run(argv: string[]): Promise<number> {
   if (program !== undefined) await installProgram(program, plugin.version, progress)
 
   progress.step(`Linking ${tilde(plugin.root)}`)
-  const id = await linkPlugin(plugin)
+  const { id, isEverywhere } = await linkPlugin(plugin)
   progress.succeed(`Linked ${tilde(plugin.root)} as ${id}`)
   if (values.option !== undefined) await setOptions({ id, installPath: plugin.root }, values.option, progress)
 
   const code = await setupInTerminal(plugin, progress)
-  if (code === 0) progress.note(`Claude Code sessions that work in ${tilde(plugin.root)} load ${plugin.name} from it, and every other session keeps the installed release. Once a change you save builds, every session running the old build of ${plugin.name} offers Reload, and none reloads by itself. To test a build in one session with nothing installed, run cmod sessions start --plugin-dir ${tilde(plugin.root)}.`)
+  if (code === 0) progress.note(isEverywhere ? `${plugin.name} publishes no release for other sessions to run, so every Claude Code session loads it from ${tilde(plugin.root)}. Once a change you save builds, every session running the old build offers Reload, and none reloads by itself. Run cmod link again once ${plugin.name} publishes one, and it installs that release for them.` : `Claude Code sessions that work in ${tilde(plugin.root)} load ${plugin.name} from it, and every other session keeps the installed release. Once a change you save builds, every session running the old build of ${plugin.name} offers Reload, and none reloads by itself. To test a build in one session with nothing installed, run cmod sessions start --plugin-dir ${tilde(plugin.root)}.`)
   return code
 }

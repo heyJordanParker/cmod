@@ -118,7 +118,7 @@ export async function addMarketplace(source: string): Promise<void> {
   await excludeFromGit(source, ['.claude/settings.local.json'], true)
 }
 
-export async function linkPlugin(plugin: Plugin): Promise<string> {
+export async function linkPlugin(plugin: Plugin): Promise<{ readonly id: string; readonly isEverywhere: boolean }> {
   const parent = dirname(plugin.root)
   const file = linkedMarketplaceFile(parent)
   return changeLinks(async (links) => {
@@ -139,11 +139,26 @@ export async function linkPlugin(plugin: Plugin): Promise<string> {
       await changePlugin('uninstall', id, 'user')
       for (const turnedOff of links.turnedOff[plugin.name] ?? []) await changePlugin('enable', turnedOff)
     }
-    const published = (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id && each.enabled)
+    const copiesOf = async () => (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id)
+    let copies = await copiesOf()
+    if (copies.length === 0 && (await installPublishedRelease(plugin))) copies = await copiesOf()
+    const hasRelease = copies.length > 0
+    if (!hasRelease && everywhere.length === 0) await changePlugin('install', id, 'user')
+    const published = copies.filter((each) => each.enabled)
     for (const each of published) await changePlugin('disable', each.id, { folder: plugin.root })
     links.turnedOff[plugin.name] = [...new Set([...(links.turnedOff[plugin.name] ?? []), ...published.map((each) => each.id)])]
-    return id
+    return { id, isEverywhere: !hasRelease }
   })
+}
+
+async function installPublishedRelease(plugin: Plugin): Promise<boolean> {
+  const repository = githubOf(plugin.repository)
+  if (repository === undefined || (await capture(['git', 'ls-remote', '--exit-code', `https://github.com/${repository}.git`, 'refs/heads/release'])).exitCode !== 0) return false
+  await addMarketplace(repository)
+  const marketplace = (await listMarketplaces()).find((each) => each.repo === repository)
+  if (marketplace === undefined) throw new Error(`Claude Code added ${repository} but claude plugin marketplace list does not show it.`)
+  await changePlugin('install', `${plugin.name}@${marketplace.name}`)
+  return true
 }
 
 export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
@@ -221,6 +236,13 @@ export async function removeRelease(mod: string): Promise<void> {
   })
 }
 
+const githubPattern = /^(?:github:|(?:git\+)?https?:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/
+
+function githubOf(text: string | undefined): string | undefined {
+  const match = text === undefined ? null : githubPattern.exec(text)
+  return match === null ? undefined : `${match[1]}/${match[2]}`
+}
+
 async function releaseOf(mod: string): Promise<{ url: string; description: string }> {
   const copies = (await listPlugins()).filter((each) => each.name === mod)
   const copy = copies.find((each) => each.id !== `${mod}@${releasesMarketplace}`) ?? copies[0]
@@ -228,7 +250,7 @@ async function releaseOf(mod: string): Promise<{ url: string; description: strin
   const manifest = await readJson(join(copy.installPath, '.claude-plugin', 'plugin.json'))
   const repository = isObject(manifest) ? manifest['repository'] : undefined
   const text = isObject(repository) ? repository['url'] : repository
-  const match = typeof text === 'string' ? /^(?:github:|(?:git\+)?https?:\/\/github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])?([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(text) : null
+  const match = typeof text === 'string' ? githubPattern.exec(text) : null
   if (match === null) throw new Error(`${mod} names no GitHub repository in its .claude-plugin/plugin.json, so cmod cannot find its release tags. Add "repository": "https://github.com/<owner>/<repo>" to it, publish, then run cmod install ${mod}@<version> again.`)
   return { url: `https://github.com/${match[1]}/${match[2]}.git`, description: isObject(manifest) && typeof manifest['description'] === 'string' ? manifest['description'] : mod }
 }

@@ -104,6 +104,54 @@ test('linking a checkout an older cmod installed for every session installs the 
   expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin install demo@Developer-linked --scope local --json\nplugin uninstall demo@Developer-linked --scope user --json\nplugin enable demo@market --json\n')
 })
 
+async function publishedAt(home: string, repository: string): Promise<void> {
+  const bare = join(home, 'remote.git')
+  const work = join(home, 'work')
+  await writeFiles(work, { 'README.md': 'release\n' })
+  const git = (...args: string[]) => spawned(['git', '-C', work, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { stdout: 'ignore', stderr: 'ignore' }).exited
+  await spawned(['git', 'init', '-q', '--bare', bare]).exited
+  await git('init', '-q')
+  await git('add', '.')
+  await git('commit', '-q', '-m', 'release')
+  await git('push', '-q', bare, 'HEAD:refs/heads/release')
+  await writeFiles(home, { '.gitconfig': `[url "${bare}"]\n\tinsteadOf = https://github.com/${repository}.git\n` })
+}
+
+const unpublished = () => claudeAnswering(cmodPluginListed)
+
+const releasing = (home: string) =>
+  claudeAnswering(cmodPluginListed, 'exit 1', [...cmodPluginListed, { id: 'demo@demo', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'cache/demo/0.1.0') }])
+    .replace("grep -q '^plugin update '", "grep -q '^plugin install demo@demo '")
+    .replace('  "plugin "*) exit 1 ;;', '  "plugin install demo@demo --json"|"plugin disable demo@demo "*"--json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;')
+
+test('link installs the published release for every session when the mod has one and no copy is installed, and turns it off for the checkout alone', async () => {
+  const { home, checkout } = await linkedHome('{}\n')
+  await writeFiles(home, { 'Developer/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', repository: 'https://github.com/owner/demo' }), 'bin/claude': releasing(home) })
+  await publishedAt(home, 'owner/demo')
+
+  const linked = await cmod(home, 'link', checkout)
+
+  expect([linked.stderr, linked.exitCode]).toEqual(['', 0])
+  const calls = await readFile(join(home, 'claude-calls'), 'utf8')
+  expect(calls).toContain('plugin install demo@Developer-linked --scope local --json\n')
+  expect(calls).toContain('plugin marketplace add owner/demo\n')
+  expect(calls).toContain('plugin install demo@demo --json\n')
+  expect(calls).toContain('plugin install demo@demo --json\nplugin list --json\nplugin disable demo@demo --scope local --json\n')
+  expect(calls).not.toContain('plugin install demo@Developer-linked --scope user')
+  expect(linked.stdout).toContain('every other session keeps the installed release')
+})
+
+test('link keeps the checkout on for every session and says so when the mod publishes no release and no copy is installed', async () => {
+  const { home, checkout } = await linkedHome('{}\n')
+  await writeFiles(home, { 'Developer/demo/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0', repository: 'https://github.com/owner/demo' }), 'bin/claude': unpublished() })
+
+  const linked = await cmod(home, 'link', checkout)
+
+  expect(linked.exitCode).toBe(0)
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin install demo@Developer-linked --scope local --json\nplugin list --json\nplugin install demo@Developer-linked --scope user --json\n')
+  expect(linked.stdout).toContain('demo publishes no release for other sessions to run, so every Claude Code session loads it from ~/Developer/demo.')
+})
+
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {
   const home = await temporaryHome()
   const checkout = join(home, 'Developer/demo')
