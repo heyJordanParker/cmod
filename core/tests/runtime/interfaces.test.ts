@@ -104,6 +104,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     read: async (path: string) => instances[path],
   }
   const reported: string[] = []
+  const noted: string[] = []
   const waiting: { readonly count: number; readonly resolve: () => void }[] = []
   const report = (error: unknown) => {
     reported.push(String(error))
@@ -112,7 +113,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
   const reportedTimes = (count: number) => new Promise<void>((resolve) => (reported.length >= count ? resolve() : waiting.push({ count, resolve })))
   const fetch: HttpFetch = (url, init) => fetchOf((socketPath) => (socketPath === '/store/serve.sock' ? serve.routes : programs[socketPath ?? '']))(url, init)
   const clock = manualClock()
-  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
+  const serve = routeSessions({ computer, device: async () => device, now: clock.now, after: clock.after, report, note: (text) => void noted.push(text), programs: { store: '/store', files, fetch, clock: retriesAtOnce, hasExited }, ...(terminals === undefined ? {} : { terminals }), ...(board === undefined ? {} : { board }), ...(onProvidersChange === undefined ? {} : { onProvidersChange }) })
   const connect = (name: string, provider?: ProviderIdentity) => {
     const listeners = interfaceListeners({ report })
     let served: ServedProviders | undefined
@@ -147,7 +148,7 @@ function servedComputer(programs: Readonly<Record<string, RpcRoutes>> = {}, inst
     }
     return { client, listeners, served: answering, mod: join(name), join }
   }
-  return { serve, connect, reported, reportedTimes, fetch, clock, computer }
+  return { serve, connect, reported, noted, reportedTimes, fetch, clock, computer }
 }
 
 test("a mod's session code provides an interface, and providers names the mod and answers its methods", async () => {
@@ -1900,6 +1901,18 @@ test("opening an ended session starts it here, with the other device's link carr
 
   expect(started).toEqual(opened)
   await devices.close()
+})
+
+test('cmod serve notes each open of a session with the session that asked, so a person can read who woke a sleeping session', async () => {
+  const opens = opening()
+  const { serve, fetch, noted } = servedComputer({}, {}, { computer: { ...noSessions, session: (id: string) => (id === 'sleeper' ? sessionNamed('sleeper', false) : undefined), open: opens.open('mac') } })
+  const { app } = appOn(fetch)
+
+  await app.request(methodName(sessionsInterface, 'open'), ['sleeper', null, { caller: 'planner' }])
+
+  expect(noted).toEqual(['open of session sleeper, asked by session planner'])
+  await app.close()
+  serve.close()
 })
 
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {

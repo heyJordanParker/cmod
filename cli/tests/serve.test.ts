@@ -686,6 +686,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   const older = await act('send', 'older', { type: 'prompt', text: 'Go on' })
   const running = await act('delete', 'older').catch((error: unknown) => (error as Error).message)
   const ended = await act('abort', 'ended').catch((error: unknown) => (error as Error).message)
+  const asleep = [await act('reloadPlugins', 'ended'), await act('reloadSkills', 'ended'), await act('restart', 'ended')]
   const elsewhere = await act('visit', 'gone', '2026-11-19T11:00:00.000Z').catch((error: unknown) => (error as Error).message)
   stop()
 
@@ -693,6 +694,7 @@ test.concurrent('cmod serve refuses an action on a session no transcript names, 
   expect(older).toEqual({ id: 1, state: 'queued', isConnected: false, isHeld: false })
   expect(running).toBe('session older runs, so it stays. End it first.')
   expect(ended).toBe('session ended has ended, so it takes no abort. Message it to resume it.')
+  expect(asleep).toEqual([{ runs: 'atWake' }, { runs: 'atWake' }, { runs: 'atWake' }])
   expect(elsewhere).toBe('No session gone on this computer.')
 })
 

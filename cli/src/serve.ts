@@ -31,6 +31,7 @@ import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSess
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
+import { workLine } from './worklog.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
 import { hasExited, programsFolder, stopCopy } from './program.js'
 import { startTime } from './store.js'
@@ -453,6 +454,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     return sessionsData([...unindexed, ...listed], here, visits, records, told)
   }
   const routing = routeSessions({
+    note: (text) => process.stderr.write(workLine(new Date(), text)),
     cursors: {
       read: async () => {
         const saved = await readJson(eventsPath(storeFolder(process.env))).catch((error: unknown) => {
@@ -585,7 +587,11 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (action === 'usage') return readUsage({ session, project, ...taskOf(context) })
         if (action === 'surfaces') return []
         if (action === 'end') return null
-        if (action === 'send') return resume(session, project, input)
+        if (action === 'reloadPlugins' || action === 'reloadSkills' || action === 'restart') return { runs: 'atWake' }
+        if (action === 'send') {
+          process.stderr.write(workLine(new Date(), `resume of session ${session} for mail from ${typeof context['caller'] === 'string' ? `session ${context['caller']}` : 'no caller named'}`))
+          return resume(session, project, input)
+        }
         if (action === 'update') return update(session, project, input, context['caller'])
         throw new Error(`session ${session} has ended, so it takes no ${action}. Message it to resume it.`)
       },

@@ -757,8 +757,8 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   const devCommand = devCommands.get(command)
   if (devCommand !== undefined) {
     const session = await named(command)
-    const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' }
-    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : `Session ${session} runs /${command} once its turn ends.\n`)
+    const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' | 'atWake' }
+    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : runs === 'afterTurn' ? `Session ${session} runs /${command} once its turn ends.\n` : `Session ${session} is asleep and loads the current plugins and skills when it wakes, so /${command} runs nothing now.\n`)
     return 0
   }
   if (command === 'delete') {

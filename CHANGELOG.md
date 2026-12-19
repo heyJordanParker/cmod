@@ -6,7 +6,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- cmod serve writes a line to its log for each reload-plugins, reload-skills, restart, open, and resume of a session, naming the session that asked, so the log shows who woke a sleeping session.
 - cmod serve labels every live runner terminal that runs a session with `cmod.session=<session id>` once when it starts, so a terminal started before the label existed is found by its label with no wake.
+
+### Changed
+
+- `reloadPlugins`, `reloadSkills`, and `restart` on a session that sleeps no longer refuse, and no longer wake it: they answer `{ runs: 'atWake' }`, because the session loads the current plugins and skills when it wakes.
 
 ## [26.1.0] - 2026-12-19
 

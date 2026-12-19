@@ -346,7 +346,7 @@ type SessionCore = Pick<RecordPart, 'search'> & {
 
 export type Session = SessionCore & { readonly native: HarnessRef }
 
-export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' }
+export type CommandRunsAt = { readonly runs: 'now' | 'afterTurn' | 'atWake' }
 
 export type SubagentOwner = Omit<Session, 'callTool' | 'delete' | 'reloadPlugins' | 'reloadSkills' | 'restart' | 'subagent' | 'compact' | 'open' | 'release' | 'subscribe' | 'wait'> & OnMethods & BeforeMethods
 

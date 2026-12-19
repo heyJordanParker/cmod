@@ -723,6 +723,8 @@ export type TaskScope = { readonly parent: SessionId } | { readonly child: Sessi
 
 export const settledTasks: readonly TaskState[] = ['answered', 'failed', 'stopped', 'ended', 'lost']
 
+const loggedActions: readonly string[] = ['reloadPlugins', 'reloadSkills', 'restart']
+
 const closedTasks: readonly TaskState[] = ['stopped', 'ended']
 
 export const openTasks: readonly TaskState[] = ['running', 'waiting']
@@ -781,6 +783,7 @@ export function routeSessions({
   now,
   after,
   report,
+  note = () => undefined,
   aliases = [],
   programs,
   terminals,
@@ -795,6 +798,7 @@ export function routeSessions({
   readonly now: () => number
   readonly after: (ms: number, run: () => void) => unknown
   readonly report: (error: unknown) => void
+  readonly note?: (text: string) => void
   readonly aliases?: readonly string[]
   readonly programs?: ProgramReach
   readonly terminals?: SessionTerminals
@@ -1219,8 +1223,15 @@ export function routeSessions({
     return registrationOf(session)
   }
 
+  const askedBy = (context: SessionContext) => {
+    const caller = callerOf(context)
+    if (caller !== undefined) return `session ${caller}`
+    return typeof context['callerPid'] === 'number' ? `process ${context['callerPid']}` : 'no caller named'
+  }
+
   const acted = async (session: SessionId, action: string, input: unknown, context: SessionContext): Promise<unknown> => {
     const registration = registrationOf(session) ?? (action === 'startTask' ? undefined : await startingRegistration(session))
+    if (loggedActions.includes(action)) note(`${action} of session ${session}, which ${registration === undefined ? 'sleeps' : 'runs'}, asked by ${askedBy(context)}`)
     if (registration !== undefined) return registration.connection.request(sessionActs.act, { action, input, ...context })
     const runner = action === 'startTask' ? undefined : await runnerElsewhere(session)
     if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer takes no ${action} for it.`)
@@ -1324,6 +1335,7 @@ export function routeSessions({
   }
 
   const restoreSession = async (session: SessionId, context: SessionContext, isAsked: boolean): Promise<SessionProcess> => {
+    note(`open of session ${session}, asked by ${isAsked ? askedBy(context) : 'cmod serve restoring it'}`)
     const row = (await computer.keptSessions(session))[0]
     const prompt = await continuationOf(row, isAsked)
     if (row?.pausedWith !== undefined) await computer.moveSession(session, { pausedWith: null })
