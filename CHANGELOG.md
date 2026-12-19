@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod serve` starts the installed `cmod-<harness>` program of each harness itself, `cmod-claude-code serve` for Claude Code, so a computer where no session loaded the mod serves that harness through the mod's adapter, not cmod's own.
+
 ## [24.1.0] - 2026-12-19
 
 ### Fixed

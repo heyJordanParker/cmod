@@ -801,6 +801,44 @@ await new Promise(() => undefined)
   expect([await before.exited, await after.exited, before.signalCode, after.signalCode]).toEqual([143, 143, 'SIGTERM', 'SIGTERM'])
 })
 
+test.concurrent("cmod serve starts the installed cmod-<harness> program of a harness itself, so a computer with no session runs the mod's adapter in place of its own", async () => {
+  const home = await temporaryHome()
+  const core = join(import.meta.dir, '..', '..', 'core', 'src')
+  await writeFiles(home, {
+    'work/app/.keep': '',
+    'mod-harness.ts': `import { connect } from '${core}/rpc.ts'
+import { provide } from '${core}/mod.ts'
+import * as fake from '${join(import.meta.dir, '..', 'src', 'harness', 'fake.ts')}'
+await connect()
+provide('cmod/Harness', {
+  capabilities: () => fake.capabilities,
+  launch: async (intent) => fake.launch(intent),
+  fork: () => fake.fork(),
+  stop: (native) => fake.stop(native),
+  list: () => fake.list(),
+  exportSession: (native, to) => fake.exportSession(native, to),
+  importSession: (from) => fake.importSession(from),
+  readExports: (exports, part) => fake.readExports(exports, part),
+  agentType: async () => null,
+})
+await new Promise(() => undefined)
+`,
+    '.local/share/cmod/programs/cmod-fake': `#!/bin/sh\nexec "${process.execPath}" "${join(home, 'mod-harness.ts')}"\n`,
+  })
+  await chmod(join(home, '.local/share/cmod/programs/cmod-fake'), 0o755)
+  const serving = startCmodWith(home, fakeHarness, 'serve')
+  await serving.firstLine()
+  const changes = serveChanges(home)
+  const providersChange = await changes.listen('cmod/Providers', { interface: 'cmod/Harness' })
+  const providing = async () => ((await changes.request('$/providers', { interface: 'cmod/Harness' })) as readonly { readonly mod: string; readonly program: string }[]).map(({ mod, program }) => `${mod} ${program}`).sort()
+  const expected = ['cmod harness-claude-code', 'cmod-fake cmod-fake']
+  while (JSON.stringify(await providing()) !== JSON.stringify(expected)) await providersChange()
+  const served = await providing()
+  serving.child.kill()
+
+  expect(served).toEqual(expected)
+})
+
 test.concurrent("a program whose cmod/Harness provider fails to say which harness it runs leaves cmod's own adapters serving every harness", async () => {
   const home = await temporaryHome()
   const worker = spawned(['sleep', '60'])

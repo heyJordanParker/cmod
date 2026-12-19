@@ -31,7 +31,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
 import { installedPlugin, personOptions } from './commands/options.js'
 import { capture, cmodArgv, isAlive, parentPids, spawn, terminalOf, writeToTerminal } from './process.js'
-import { hasExited, stopCopy } from './program.js'
+import { hasExited, programsFolder, stopCopy } from './program.js'
 import { startTime } from './store.js'
 import { count, foldersIn, hasTranscript, readUsage, taskOf, text, type HistoryIndex, type IndexedSession, type RecordScope } from './history.js'
 import { cachedRepository, checkoutRootOf, isGuarded, lookupRepository, repositoryOf, type Repository } from './repository.js'
@@ -771,6 +771,9 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
     for (const adapter of adapters) {
+      const mod = `cmod-${adapterHarness(adapter.program)}`
+      const modProgram = join(programsFolder(), mod)
+      if (existsSync(modProgram) && !supervised.has(mod)) supervised.set(mod, keepRunning({ program: mod, argv: [...cmodArgv(), 'program', mod, '--', modProgram, 'serve'] }, (error) => report(`restarts the ${mod} program`, error)))
       const running = supervised.get(adapter.program)
       if (replaced.has(adapterHarness(adapter.program))) {
         running?.close()
