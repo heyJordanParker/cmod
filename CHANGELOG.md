@@ -4,6 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
+
+## [27.12.1] - 2026-12-20
+
+### Added
+
+- cmod serve's 60 s index work line splits each index call's time into its trip to the worker's start, its running time, and its trip back to the serve thread, so a wait counts where it sits.
+
+### Changed
+
+- cmod serve asks a session's cmod plugin about every mail queued for it in one `askMails` round trip, where it asked once per mail, and keeps the per-mail ask for a plugin that does not answer it.
+
+### Fixed
+
+- Linking a program no longer deletes the `cmod` launcher the program link points at, or any other file in the program's `bin` folder: it deletes only older version folders, and keeps the version it links, the one it replaced, the one running, and the two newest.
+
+
 ## [27.12.0] - 2026-12-20
 
 ### Added

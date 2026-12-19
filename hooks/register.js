@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.12.0";
+var coreVersion = "27.12.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4277,7 +4277,7 @@ function pickedColor(args) {
   const picked = args.trim().toLowerCase();
   return resetColors.includes(picked) ? undefined : picked;
 }
-var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askSend", "tellMail"];
+var acts = ["send", "startTask", "fork", "clone", "startBackgroundTask", "callTool", "usage", "surfaces", "abort", "end", "visit", "delete", "compact", "reloadPlugins", "reloadSkills", "restart", "rename", "forkSession", "update", "open", "release", "move", "draft", "hooks", "askMail", "askMails", "askSend", "tellMail"];
 var isAct = (action) => acts.includes(action);
 async function usageOf(claude) {
   const [model, usage] = await Promise.all([claude.session.model(), claude.session.usage()]);
@@ -12045,15 +12045,22 @@ ${target}`;
         landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)));
       return null;
     }
-    if (action === "askMail") {
-      const { mail, process, send } = input;
-      const answer = await askMail(mail, process);
-      if (send === undefined || answer !== null && Object.keys(answer).length > 0)
-        return answer;
-      if (!enteredMail.has(mail.id))
-        await perform(caller, "send", send, task);
-      enteredMail.add(mail.id);
-      return { sent: true };
+    if (action === "askMail" || action === "askMails") {
+      const answerAsk = async ({ mail, process, send }) => {
+        const answer = await askMail(mail, process);
+        if (send === undefined || answer !== null && Object.keys(answer).length > 0)
+          return answer;
+        if (!enteredMail.has(mail.id))
+          await perform(caller, "send", send, task);
+        enteredMail.add(mail.id);
+        return { sent: true };
+      };
+      if (action === "askMail")
+        return answerAsk(input);
+      const answers = [];
+      for (const ask of input.asks)
+        answers.push(await answerAsk(ask));
+      return answers;
     }
     if (action === "askSend")
       return askSend(input.mail);
@@ -13161,7 +13168,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13600,7 +13607,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13631,7 +13638,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13821,7 +13828,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14170,7 +14177,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14830,7 +14837,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-2LR8z7/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
