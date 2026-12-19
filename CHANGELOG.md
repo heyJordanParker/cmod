@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.7.2] - 2026-12-19
+
+### Fixed
+
+- A keystroke in the pane of a released session starts its Claude Code again in that pane, where 23.7.0 waited 30 s and started nothing.
+- A session whose open cmod task has a child that no longer runs lists no background work for it, so an idle parent releases by its policy instead of holding up to 4 hours on a task whose child died days ago.
+
 ## [23.7.1] - 2026-12-19
 
 ### Added
