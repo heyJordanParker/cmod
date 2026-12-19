@@ -148,7 +148,6 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const { payload } = entry
       const root = rootOf(log, payload.id) as Message
       const writer = canon(payload.by.actor)
-      if (!readerOf(writer).threads.has(root.id)) add(writer, { type: 'thread.followed', thread: root.id, by: 'posted', at })
       if (readerOf(writer).items.has(root.id)) add(writer, { type: 'item.read', thread: root.id, through: payload.id, at })
       const known = new Set([...readers.keys(), root.by.actor, ...threadOf(log, root).replies.map((reply) => reply.by.actor)])
       const mentioned = new Set([...mentionsOf(payload.text)].flatMap((named) => (named.startsWith(person) ? [canon(named)] : [...known].filter((actor) => authorOf(actor).handle.toLowerCase() === named))))
@@ -157,7 +156,6 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         const reader = readerOf(actor)
         const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length === 0) continue
-        if (mentioned.has(actor) && !follows(reader, root)) add(actor, { type: 'thread.followed', thread: root.id, by: 'mentioned', at })
         add(actor, { type: 'item.arrived', thread: root.id, message: payload.id, reasons, at })
       }
       return out
