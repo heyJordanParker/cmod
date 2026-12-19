@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A mod's `sessions.get` of a session on the same computer asks `cmod serve` once, where it asked for the providers list first and the session second, so it waits for one round trip through a busy Claude Code and no longer for two.
 - `cmod serve` no longer starts a program again after it closed, so a `cmod-claude-code` holder that exited just before serve ended is not left running with no parent to end it.
 
 ## [25.0.0] - 2026-12-19

@@ -741,8 +741,6 @@ export function serveConversations({
 
   const otherProviders = async (): Promise<OtherProvider[]> => (await local.client.request<ProviderIdentity[]>(providerActs.providers, { interface: sessionsInterface })).map((identity) => ({ identity, peer: providerPeer(local.client, identity) }))
 
-  const providers = async () => [local.client, ...(await otherProviders()).map((other) => other.peer)]
-
   async function* serveFirst(): AsyncGenerator<Pick<RpcClient, 'request'>> {
     yield local.client
     for (const other of await otherProviders()) yield other.peer
@@ -1524,7 +1522,7 @@ export function serveConversations({
   }
 
   const sessionNamed = async (id: string, asking?: string): Promise<SessionData> => {
-    for (const client of await providers()) {
+    for await (const client of serveFirst()) {
       const ask = sessionsAsk(client)
       const found = await findSession((method, args) => ask(method, asking === undefined ? args : [...args, { asking }]), id)
       if (found !== undefined) return asHeld(found)
