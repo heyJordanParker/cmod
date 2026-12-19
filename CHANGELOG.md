@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [26.1.0] - 2026-12-19
+
 ### Added
 
 - `sessions.current.waitUntil(promise)` keeps the session's process while the promise is pending, so a mod's own timer or work for its session holds it through the release policy, as `waitUntil` holds a Cloudflare Durable Object. The test kit lists each hold in `tested.shown.held`.
