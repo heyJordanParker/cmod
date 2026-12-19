@@ -1155,6 +1155,19 @@ test.concurrent("a Board post by a running session shows the session's current t
   expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Current title')
 })
 
+test.concurrent('a mention reaches the session it names when the inbox holds a reader whose id no session has', async () => {
+  const home = await servedFiles(await temporaryHome())
+  await writeFiles(home, { '.local/share/cmod/inbox/person+d7522ce2 copium.jsonl': '{"type":"item.arrived","thread":"th_old","message":null,"reasons":["task"],"task":"assigned","at":"2026-12-17T10:26:09.555Z"}\n' })
+  const { stop } = await servedHome({}, home)
+
+  const posted = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'older' }, 'board', 'post', 'dev', 'Nine builds are past due, @[person+ended], and a @mention beside it.', '--json')
+  const id = (JSON.parse(posted.stdout) as { readonly id: string }).id
+  const inbox = readFileSync(join(home, '.local/share/cmod/inbox/person+ended.jsonl'), 'utf8')
+  stop()
+
+  expect(inbox).toContain(`"message":"${id}","reasons":["mention"]`)
+})
+
 test.concurrent('mail to an ended headless session bounces to the Log as a warning naming the mail and wakes nothing, while mail to an ended session with a terminal still wakes it', async () => {
   const home = await servedFiles(await temporaryHome())
   const headless = transcript('headless', project(home))

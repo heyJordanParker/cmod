@@ -379,6 +379,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   }
   const titleOf = (given: string) => {
     const session = instanceOf(given)
+    if (!SessionId.is(session)) return undefined
     if (!titleRead.has(session)) {
       titleRead.add(session)
       void indexedSession(session)
