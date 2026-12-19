@@ -1,4 +1,4 @@
-import { hookTimes } from './hook-times.js'
+import { hookTimes, recordAsk } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
 import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
@@ -967,7 +967,7 @@ export function serveConversations({
 
   const askHere = async ({ mod, list }: Decider, event: BeforeEvent, change: SessionChange, cancel: AbortSignal | undefined, process: SessionData['process']) => {
     const input = { session, event, change, isInProject: true, ...(process === undefined ? {} : { process }) }
-    const asked = replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } }))
+    const asked = recordAsk(`before:${event} ${mod}`, () => performance.now(), () => replies.ask(mod, conversationMethods.before, waitsFor(list, event), cancel, (replyTo) => claude.cmod.call({ to: mod, method: conversationMethods.before, input: { ...input, replyTo } })))
     return asked.catch((error: unknown) => {
       if (!isNotInstalled(mod, error)) throw error
       forgetMod(mod)

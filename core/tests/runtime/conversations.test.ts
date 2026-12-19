@@ -122,6 +122,18 @@ test("the cmod plugin asks a mod in this session before a prompt enters, and the
   expect(asked).toMatchObject([{ to: 'demo', method: conversationMethods.before, input: { session: 'test-session', event: 'prompt', change: { type: 'message', message: { type: 'prompt', text: 'Deploy to prod' } } } }])
 })
 
+test("the cmod plugin counts each mod it asks before a prompt and the time the mod took to answer, which cmod sessions read hooks prints", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  tested.fakes.cmod.call = async () => ({})
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.watchBefore, input: { session: 'test-session', subscriptions: [{ event: 'prompt' }] }, caller: 'timed' } as never)
+
+  await claudeCodeOf(tested).fire('prompt.submit', { text: 'Deploy to prod', origin: { kind: 'composer' }, wait: false })
+  const hooks = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: [] } }, caller: 'cmod' } as never)
+
+  expect((hooks as { readonly value: { readonly cmod: Record<string, { readonly calls: number }> } }).value.cmod['before:prompt timed']?.calls).toBe(1)
+})
+
 const retriesInstallsAtOnce = (fakes: { clock: { after?: (ms: number, fire: () => void) => { cancel(): void } } }) => {
   fakes.clock.after = (ms, fire) => {
     if (ms === installRetryMs || ms === 0) void Promise.resolve().then(fire)

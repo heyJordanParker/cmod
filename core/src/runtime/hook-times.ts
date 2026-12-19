@@ -33,3 +33,7 @@ export async function recordHook<Result>(event: string, now: () => number, run: 
     time.ownMs += now() - started - chained
   }
 }
+
+export async function recordAsk<Result>(key: string, now: () => number, run: () => Promise<Result>): Promise<Result> {
+  return recordHook(key, now, () => run())
+}
