@@ -6,7 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Changed
 
-- A compaction no longer submits the prompt "Carry on with the work from before the compaction", so `cmod sessions compact` starts no turn. cmod starts a turn only for a person or a message.
+- cmod no longer depends on cmod-claude-code, so cmod stays free of any one harness or client. Install cmod-claude-code to run Claude Code sessions through cmod; it brings cmod with it. A marketplace that lists cmod no longer needs cmod-claude-code to load.
 
 ## [25.2.3] - 2026-12-19
 

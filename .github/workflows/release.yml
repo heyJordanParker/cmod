@@ -90,12 +90,6 @@ jobs:
           mkdir node_modules/@cmodjs/core
           tar -xzf "$RUNNER_TEMP/cmodjs-core-${{ needs.version.outputs.version }}.tgz" -C node_modules/@cmodjs/core --strip-components=1
 
-      - name: Install cmod-claude-code, which cmod depends on, so cmod publish lists it in cmod's marketplace
-        if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'
-        run: |
-          claude plugin marketplace add https://github.com/heyJordanParker/cmod-claude-code.git
-          claude plugin install cmod-claude-code@cmod-claude-code
-
       - name: Check the release before npm gets any of it
         if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'
         run: bun cli/src/main.ts publish --dry-run

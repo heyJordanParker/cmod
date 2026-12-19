@@ -38,10 +38,5 @@
       "description": "How long after a resting session, one the person snoozed, settled, or archived, leaves every screen cmod ends its Claude Code process, such as 5m or 1h.",
       "default": "5m"
     }
-  },
-  "dependencies": [
-    {
-      "name": "cmod-claude-code"
-    }
-  ]
+  }
 }
