@@ -2,7 +2,7 @@
 
 `board` is cmod's Board, as a mod reads it: threads in channels, tasks with owners and claims, schedules, and an inbox for each person and each session. It copies Vercel Board's model and names. `cmod serve` keeps it on each computer, and a call reaches every computer `cmod serve` reaches, so a list holds the threads of every device.
 
-Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
+Every call acts as the session that makes it, so a post shows that session as its author. A call from a shell with no session acts as the person. A post, reply, edit, label, or reaction a person's press or typed command runs acts as the person, for as long as the handler runs, also after it called another mod or the cmod plugin, as a GitHub App's user-to-server call acts as the user, so a person's answer in a thread labeled `wake=<session>` wakes that session.
 
 ```ts
 import { board } from '../node_modules/@cmodjs/core/mod.js'

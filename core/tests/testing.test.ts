@@ -4,7 +4,7 @@ import type { Fakes, TestCall } from '@cmodjs/core/testing.js'
 import { permissions } from '../src/jobs/permissions.js'
 import { slashCommand } from '../src/jobs/slash-command.js'
 import { tool } from '../src/jobs/tool.js'
-import { BelowPrompt, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
+import { BelowPrompt, board, CommandOutput, Dashboard, defineMod, DeviceId, fs, mods, Note, process, Prompt, Reply, SessionId, sessions, TurnEnd, type Mod, type PaneInit } from '../src/mod.js'
 import type { ModSession } from '../src/harness.js'
 import { engineOf } from '../src/runtime/engine.js'
 import { testMod, type TestOptions } from '../src/testing.js'
@@ -429,6 +429,33 @@ test('a test types into an Input, picks a Select option, and presses a link, the
 
   expect(tested.state.session).toEqual({ query: 'deploy', draft: 'dep', agent: 'explorer', opened: ['https://example.com/run/42'], copiedFrom: 'terminal Pane history' })
   expect(await tested.shown.pane.lines()).toContain('deploy by explorer')
+})
+
+test("a press in a view posts to the Board as the person, also after the handler called the cmod plugin first", async () => {
+  const actors: unknown[] = []
+  const answering = defineMod({
+    name: 'demo',
+    setup(mod) {
+      void mod.views.add({
+        id: 'answer',
+        title: 'Answer',
+        render: () =>
+          Button({
+            label: 'Answer',
+            onPress: async () => {
+              await mods.isLoaded('other')
+              await board.reply('th_a', 'yes')
+            },
+          }),
+      }).open()
+    },
+  })
+  const tested = testMod(answering, { providers: [{ name: 'cmod/Board', mod: 'cmod', program: 'cmod', methods: { reply: (as: unknown) => (actors.push(as), { id: 'r' } as never) } }] })
+  await tested.start()
+
+  await tested.shown.view.press('Answer')
+
+  expect(actors).toEqual([null])
 })
 
 test('input, select, and a link press refuse an element the pane does not draw', async () => {

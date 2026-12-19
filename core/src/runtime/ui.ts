@@ -299,6 +299,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
   let unheldRequests = 0
   let collected: PartsUpdate[] | undefined
   let collecting = 0
+  let pressing = 0
   let handOff: (() => void) | undefined
   let pressLeft: Promise<void> | undefined
   let queued: PartsUpdate[] | undefined
@@ -888,10 +889,13 @@ export function createUi<State extends object>({ name, claude, router, report, a
     if (known === undefined || run === undefined) throw new Error(`${name}: ${stalePress}`)
     if (caller !== cmodPluginName && known.id !== 'markdown') throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`)
     const pressed = async () => {
+      pressing += 1
       try {
         await run(...args)
       } catch (error) {
         report({ id: known.id, message: 'Its button failed', error, isCritical: true })
+      } finally {
+        pressing -= 1
       }
     }
     if (caller === cmodPluginName) return collect(pressed)
@@ -922,7 +926,7 @@ export function createUi<State extends object>({ name, claude, router, report, a
       }
       await pressLeft
     },
-    isPersonActing: () => askedDepth > 0 || collecting > 0,
+    isPersonActing: () => askedDepth > 0 || collecting > 0 || pressing > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests
       const answer = await asked(run)

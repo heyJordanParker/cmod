@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A press in a mod's view posts to the Board as the person for as long as its handler runs, also after the handler called another mod or the cmod plugin, where it posted as the session before.
 - A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
 
 ## [27.12.1] - 2026-12-20
