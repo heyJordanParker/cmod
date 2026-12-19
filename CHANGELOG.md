@@ -4,8 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.8.0] - 2026-12-19
+
+### Added
+
+- `cmod hotkeys list` and `cmod hotkeys reset` list a mod's hotkeys with their combos and put one back on its default, `cmod secrets list` lists the keys a mod keeps and never a value, and `cmod options unset` takes the person's value of an option off, so the mod reads its default again.
+- `cmod board delete <id>` and `board.delete(id)` turn one Board message into a tombstone, for its author or the person.
+- `cmod board move <id> <channel>` and `board.move(id, channel)` refile one Board thread whole in another channel, with its replies, labels, and task.
+
 ### Fixed
 
+- `cmod publish` rebases its release commit onto a main that moved while it released, and the release workflow publishes a package to npm only when `npm view` finds no such version, so a builder's push during a release no longer fails it.
 - `cmod board tasks --for <id>` and `board.tasks.list({ for })` take the id of any of an agent's sessions as well as the agent's id, and list the claims the agent holds with the tasks assigned to it, so an agent finds its own claims from the id it knows.
 
 ## [27.7.0] - 2026-12-19
