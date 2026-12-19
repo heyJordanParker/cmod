@@ -14,11 +14,10 @@ export type IndexWrites = typeof writes
 
 let history: History | undefined
 
-const answer = (answered: IndexAnswer) => postMessage(answered)
-
 self.onmessage = ({ data: { id, method, args } }: MessageEvent<IndexCall>) => {
   const startedAt = performance.now()
   const ran = () => performance.now() - startedAt
+  const answer = (answered: Omit<IndexAnswer, 'startedAt' | 'endedAt'>) => postMessage({ ...answered, startedAt: performance.timeOrigin + startedAt, endedAt: performance.timeOrigin + performance.now() } satisfies IndexAnswer)
   try {
     const isRead = Object.hasOwn(reads, method)
     if (!isRead && !Object.hasOwn(writes, method)) throw new Error(`The conversation index has no ${method}.`)

@@ -164,28 +164,28 @@ function build(db: Database, shards: string | undefined, device: string): void {
   if (hadTables) db.exec('vacuum')
 }
 
-export type IndexCall = { readonly id: number; readonly method: string; readonly args: readonly unknown[] }
+export type IndexCall = { readonly id: number; readonly method: string; readonly args: readonly unknown[]; readonly postedAt: number }
 
-export type IndexAnswer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly stale?: Stale; readonly ms: number }
+export type IndexAnswer = { readonly id: number; readonly value?: unknown; readonly error?: string; readonly stale?: Stale; readonly ms: number; readonly startedAt: number; readonly endedAt: number }
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
 export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
 
-export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number }
+export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
-function startIndexWorker(ran: (method: string, ms: number) => void): IndexWorker {
+function startIndexWorker(ran: (method: string, ms: number, toWorkerMs: number, backMs: number) => void): IndexWorker {
   const worker = new Worker(new URL('./history-worker.ts', import.meta.url).href, { env: SHARE_ENV })
-  type Waiting = { readonly method: string; resolve(value: unknown): void; reject(error: Error): void }
+  type Waiting = { readonly method: string; readonly postedAt: number; resolve(value: unknown): void; reject(error: Error): void }
   const waiting = new Map<number, Waiting>()
   let last = 0
   let failure: Error | undefined
-  worker.onmessage = ({ data: { id, value, error, stale, ms } }: MessageEvent<IndexAnswer>) => {
+  worker.onmessage = ({ data: { id, value, error, stale, ms, startedAt, endedAt } }: MessageEvent<IndexAnswer>) => {
     const asked = waiting.get(id)
     waiting.delete(id)
-    if (asked !== undefined) ran(asked.method, ms)
+    if (asked !== undefined) ran(asked.method, ms, Math.max(0, startedAt - asked.postedAt), Math.max(0, performance.timeOrigin + performance.now() - endedAt))
     if (stale !== undefined) asked?.reject(new StaleIndex(stale))
     else if (error === undefined) asked?.resolve(value)
     else asked?.reject(new Error(error))
@@ -199,8 +199,9 @@ function startIndexWorker(ran: (method: string, ms: number) => void): IndexWorke
     new Promise<unknown>((resolve, reject) => {
       if (failure !== undefined) return reject(failure)
       last += 1
-      waiting.set(last, { method, resolve, reject })
-      worker.postMessage({ id: last, method, args } satisfies IndexCall)
+      const postedAt = performance.timeOrigin + performance.now()
+      waiting.set(last, { method, postedAt, resolve, reject })
+      worker.postMessage({ id: last, method, args, postedAt } satisfies IndexCall)
     })
   const close = async () => {
     failure = new Error('The conversation index closed.')
@@ -229,9 +230,9 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     },
     close: () => worker.close(),
   })
-  const ran = (method: string, ms: number) => {
+  const ran = (method: string, ms: number, toWorkerMs: number, backMs: number) => {
     const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
-    work.set(method, { ...done, runMs: done.runMs + ms })
+    work.set(method, { ...done, runMs: done.runMs + ms, toWorkerMs: (done.toWorkerMs ?? 0) + toWorkerMs, backMs: (done.backMs ?? 0) + backMs })
   }
   const reads = counted(startIndexWorker(ran))
   const scans = counted(startIndexWorker(ran))
