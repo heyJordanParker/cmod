@@ -16,4 +16,5 @@ cli/dist/
 
 /.claude/*
 !/.claude/rules/
+!/.claude/agents/
 !/.claude/skills/
