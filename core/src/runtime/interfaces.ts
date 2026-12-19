@@ -2133,10 +2133,11 @@ export function routeSessions({
   const waitingParents = async (of?: SessionId): Promise<ReadonlySet<string>> => {
     const { open: kept, owed } = await (openTasks ?? readOpenTasks())
     const own = kept.filter((task) => of === undefined || task.parent === of)
-    const isHeld = (task: KeptTask) => task.device !== undefined || registrationOf(task.child) !== undefined
-    const unheld = own.filter((task) => !isHeld(task))
-    const unheldRuns = unheld.length === 0 ? [] : await Promise.all(unheld.map(async (task) => (await computer.status(task.child, toldAt())).process !== undefined))
-    const open = own.filter((task) => isHeld(task) || unheldRuns[unheld.indexOf(task)] === true)
+    const unregistered = own.filter((task) => registrationOf(task.child) === undefined)
+    const here = unregistered.length === 0 ? undefined : (await device()).id
+    const unheld = unregistered.filter((task) => task.device === undefined || task.device === here)
+    const unheldRuns = new Set(await Promise.all(unheld.map(async (task) => ((await computer.status(task.child, toldAt())).process === undefined ? undefined : task))))
+    const open = own.filter((task) => !unheld.includes(task) || unheldRuns.has(task))
     return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
   }
 

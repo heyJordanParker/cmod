@@ -4876,7 +4876,7 @@ test("cmod serve reads the open tasks once for 100 status Changes, and their par
   expect(computer.reported).toEqual([])
 })
 
-test.failing("cmod serve shows no background work for a parent whose open task's child no longer runs, as a finished process holds nothing", async () => {
+test("cmod serve shows no background work for a parent whose open task's child no longer runs, as a finished process holds nothing", async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'ready', jobs: [], hasBackgroundWork: false } as const
   const mail = memoryMail()
   await mail.keepTask({ child: SessionId.parse('child'), parent: SessionId.parse('s1'), title: 'Fix the parser', openedAt: '2026-12-01T07:00:00.000Z', device: DeviceId.parse('mac-id') })
@@ -5932,7 +5932,9 @@ test('a task paused while its turn runs still answers, its wake waits for the pa
   isWorkerRunning = false
   await worker.plugin.close()
 
-  const tasks = (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status} paused with ${task.pausedWith}`)
+  const tasksNow = async () => (await computer.tasks({ parent: SessionId.parse('planner') })).map((task) => `${task.child} ${task.status} paused with ${task.pausedWith}`)
+  for (let turns = 0; turns < 100 && (await tasksNow()).join() !== 'worker answered paused with planner'; turns += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  const tasks = await tasksNow()
   const back = heldBy(fetch, 'planner')
   await back.hold(true)
   await opens.times(1)
