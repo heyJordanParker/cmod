@@ -67,6 +67,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions visit <session> [--at <time>]
        cmod sessions stop <session>
        cmod sessions end <session> [--message <text>]
+       cmod sessions move <session> --device <name> [--json]
        cmod sessions wait [<session>] [--condition <status>[,<status>]...] [--held <duration>] [--timeout <duration>] [--notify] [--json]
        cmod sessions compact [<session>] [--keep <text>]
        cmod sessions reload-plugins [<session>]
@@ -204,6 +205,8 @@ this session, which hears when the subagent
 ends, and the session a fork copies is only its source. Outside Claude Code, a
 start with --fork is a session of its own that no session owns, on the
 computer that holds the conversation it copies.
+
+move starts a copy of a session on --device and ends the original. The copy is the same agent, so its Board threads, claims, inbox, and wakes follow it, and its first prompt carries the conversation as text, as start --fork --device does. The original ends only after the copy starts. A session with no agent, or one that already runs on that device, is refused.
 
 start runs Claude Code, or with --harness the harness a sessions provider
 runs, which cmod sessions harnesses lists. Each flag start does not know goes
@@ -658,6 +661,19 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const session = await named('stop')
     await act(session, 'abort', {})
     process.stdout.write(`Stopped the turn of session ${session}.\n`)
+    return 0
+  }
+  if (command === 'move') {
+    const device = values['device']
+    if (typeof device !== 'string') throw new Error('cmod sessions move takes --device <name>, the device the session moves to. cmod device lists them.')
+    const session = await named('move')
+    const reached = await ask<SessionData | undefined>(conversationMethods.session, { session })
+    if (reached === undefined) throw new Error(`No device holds session ${session}. cmod sessions list names each session's device.`)
+    if (reached.agent === undefined) throw new Error(`Session ${session} has no agent, so cmod cannot carry its threads, claims, and inbox to ${device}.`)
+    if (reached.device !== undefined && (reached.device.name === device || reached.device.id === device)) throw new Error(`Session ${session} already runs on ${device}.`)
+    const moved = (await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ title: reached.title, prompt: `This session moved from ${reached.device?.name ?? 'another device'}. Continue where the conversation above stopped.`, isBackground: true, device, agent: reached.agent, fork: { source: session } }))
+    await act(session, 'end', null)
+    print({ session: moved.id, from: session, device }, () => `Moved session ${session} to ${device} as ${moved.id}, and ended the original.\n`)
     return 0
   }
   if (command === 'end') {

@@ -169,6 +169,19 @@ test.concurrent('cmod sessions reload-plugins, reload-skills, and restart reach 
   ])
 })
 
+test.concurrent('cmod sessions move refuses a move with no --device, and a session no device holds, and ends nothing', async () => {
+  const { home, acted, stop } = await servedSessions({ worker: {} })
+
+  const noDevice = await cmodWith(home, outside, 'sessions', 'move', 'worker')
+  const unheld = await cmodWith(home, outside, 'sessions', 'move', 'ghost', '--device', 'devbox')
+  stop()
+
+  expect(noDevice).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod sessions: cmod sessions move takes --device <name>, the device the session moves to. cmod device lists them.\n' })
+  expect(unheld.exitCode).toBe(1)
+  expect(unheld.stderr).toContain('ghost')
+  expect(acted).toEqual([])
+})
+
 test.concurrent('cmod sessions start starts a background task of this session, and with --fork one of this session on a copy of the session it names, and refuse an outside fork of a session this computer holds no conversation of', async () => {
   const task = (id: string) => (input: unknown) => ({ id, title: (input as { readonly title: string }).title, owner: 'planner', openedBy: 'planner', openedAt: '2026-11-25T10:00:00.000Z', isBackground: true })
   const { home, acted, stop } = await servedSessions({ planner: { startBackgroundTask: task('bg-1'), forkSession: task('bg-2') }, worker: {} })
