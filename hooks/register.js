@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.12.1";
+var coreVersion = "27.12.2";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5368,27 +5368,25 @@ function addressCall(fetch, address) {
   };
 }
 var longestRetryMs = 30000;
-function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, pollWaitMs }) {
+function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, beacons = [], clock, fetchClock = wallClock, retryMs = 1000, random = Math.random, keepsConnecting = false, pollWaitMs }) {
   let current;
   let connecting;
   let isClosed = false;
-  let queued = [];
-  let queuedAt = [];
-  let flushing;
+  const lanes = { posts: { queued: [], queuedAt: [], flushing: undefined }, beacons: { queued: [], queuedAt: [], flushing: undefined } };
   const answered = (path, init) => new Promise((resolve) => {
     const deadlineMs = callDeadline.ms + (init.timeoutMs ?? 0);
     const timer = fetchClock.after(deadlineMs, () => resolve({ status: 0, text: `cmod serve did not answer ${init.method} ${path} within ${deadlineMs / 1000} s` }));
     call(path, init).then((answer) => (timer.cancel(), resolve(answer)), (error) => (timer.cancel(), resolve({ status: 0, text: String(error) })));
   });
   const asked = (messages) => messages.flatMap((message) => ("method" in message) && ("id" in message) ? [message.id] : []);
-  const flush = (link) => {
-    flushing ??= (async () => {
+  const flush = (link, lane) => {
+    lane.flushing ??= (async () => {
       await Promise.resolve();
-      while (queued.length > 0 && current === link) {
-        const batch = queued;
-        const oldest = queuedAt[0] ?? performance.now();
-        queued = [];
-        queuedAt = [];
+      while (lane.queued.length > 0 && current === link) {
+        const batch = lane.queued;
+        const oldest = lane.queuedAt[0] ?? performance.now();
+        lane.queued = [];
+        lane.queuedAt = [];
         const postedAt = performance.now();
         const answer = await answered(`${rpcPath}/${link.id}`, { method: "POST", body: JSON.stringify(batch) });
         onPosted?.({ waitedMs: postedAt - oldest, postMs: performance.now() - postedAt });
@@ -5401,19 +5399,21 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, clock,
         }
       }
     })().finally(() => {
-      flushing = undefined;
-      if (queued.length > 0 && current === link)
-        flush(link);
+      lane.flushing = undefined;
+      if (lane.queued.length > 0 && current === link)
+        flush(link, lane);
     });
   };
   const lose = (link, reason) => {
     if (current !== link)
       return;
     current = undefined;
-    for (const id of asked(queued))
-      link.undelivered.add(id);
-    queued = [];
-    queuedAt = [];
+    for (const lane of Object.values(lanes)) {
+      for (const id of asked(lane.queued))
+        link.undelivered.add(id);
+      lane.queued = [];
+      lane.queuedAt = [];
+    }
     link.peer.close(reason);
     call(`${rpcPath}/${link.id}`, { method: "DELETE" }).catch(() => {
       return;
@@ -5464,7 +5464,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, clock,
   };
   const open = async () => {
     if (isClosed)
-      throw new Error("The connection is closed.");
+      throw new RpcUnreached("The connection is closed.");
     try {
       const answer = await answered(`${rpcPath}/connect`, { method: "POST", signal: closing.signal });
       if (answer.status !== 200)
@@ -5475,9 +5475,10 @@ function connectRpc({ call, handle, onConnect, onError, onLost, onPosted, clock,
         peer: createPeer({
           send: (message) => {
             link.lastAsked = asked([message])[0] ?? link.lastAsked;
-            queued.push(message);
-            queuedAt.push(performance.now());
-            flush(link);
+            const lane = "method" in message && beacons.includes(message.method) ? lanes.beacons : lanes.posts;
+            lane.queued.push(message);
+            lane.queuedAt.push(performance.now());
+            flush(link, lane);
           },
           handle
         }),
@@ -5867,7 +5868,8 @@ ${event ?? ""}`;
   };
   return server;
 }
-function interfaceListeners({ report: reportAll }) {
+var unlistenGraceMs = 2000;
+function interfaceListeners({ report: reportAll, clock }) {
   const registered = new Map;
   const shared = new Map;
   let next = 0;
@@ -5891,6 +5893,8 @@ function interfaceListeners({ report: reportAll }) {
       const each = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${next += 1}` }, joined: new Set, synced, cursor: undefined, isPending: false, sending: Promise.resolve() };
       const mine = { listener };
       each.joined.add(mine);
+      each.lapse?.cancel();
+      delete each.lapse;
       if (!registered.has(each.listening.id)) {
         registered.set(each.listening.id, each);
         if (key !== undefined)
@@ -5902,10 +5906,17 @@ function interfaceListeners({ report: reportAll }) {
         remove() {
           if (!each.joined.delete(mine) || each.joined.size > 0)
             return;
-          registered.delete(each.listening.id);
-          if (key !== undefined)
-            shared.delete(key);
-          request.request(unlistenMethod, { id: each.listening.id }).catch(report);
+          const drop = () => {
+            delete each.lapse;
+            registered.delete(each.listening.id);
+            if (key !== undefined)
+              shared.delete(key);
+            request.request(unlistenMethod, { id: each.listening.id }).catch(report);
+          };
+          if (clock === undefined || key === undefined)
+            drop();
+          else
+            each.lapse = clock.after(unlistenGraceMs, drop);
         }
       };
     },
@@ -6725,6 +6736,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let unheldRequests = 0;
   let collected;
   let collecting = 0;
+  let pressing = 0;
   let handOff;
   let pressLeft;
   let queued;
@@ -7336,10 +7348,13 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     if (caller !== cmodPluginName && known.id !== "markdown")
       throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`);
     const pressed = async () => {
+      pressing += 1;
       try {
         await run(...args);
       } catch (error) {
         report({ id: known.id, message: "Its button failed", error, isCritical: true });
+      } finally {
+        pressing -= 1;
       }
     };
     if (caller === cmodPluginName)
@@ -7370,7 +7385,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       }
       await pressLeft;
     },
-    isPersonActing: () => askedDepth > 0 || collecting > 0,
+    isPersonActing: () => askedDepth > 0 || collecting > 0 || pressing > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests;
       const answer = await asked(run);
@@ -11166,7 +11181,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       claude.http.fetch(url, init).then((answer) => (init.method === "POST" && (posts.fetchMs = Math.max(posts.fetchMs, performance.now() - startedAt)), resolve(answer)), reject);
     }));
   }, address);
-  const held = interfaceListeners({ report: (error) => report("listen", "Missed a change a sessions provider told", error) });
+  const held = interfaceListeners({ report: (error) => report("listen", "Missed a change a sessions provider told", error), ...keepsConnecting ? { clock: claude.clock } : {} });
   let ui = {};
   const liveTasksOver = async (saved, request) => {
     await starting;
@@ -11325,6 +11340,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       call: call(`unix:${serveSocketPath(store)}`),
       pollWaitMs: longestPollMs,
       handle,
+      beacons: [sessionActs.status, sessionActs.end],
       onPosted: ({ waitedMs }) => void (posts.waitedMs = Math.max(posts.waitedMs, waitedMs)),
       onConnect: async (client) => {
         isUnreached = false;
@@ -11722,11 +11738,20 @@ ${target}`;
   };
   const describedWaiters = new Set;
   const heldMetadata = async () => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !await claude.session.isInteractive(), metadata: {} };
+  const agents = new Map;
+  const agentOfSession = (id) => {
+    const known = agents.get(id);
+    if (known !== undefined)
+      return known;
+    const asked = findSession(sessionsAsk(local.client), id).then((found) => found?.agent, (error) => (report("agent", `Could not read the agent of session ${id} from cmod serve`, error), undefined));
+    agents.set(id, asked);
+    return asked;
+  };
   const tellMetadata = async (id) => {
-    const metadata = await heldMetadata();
+    const [metadata, agent] = await Promise.all([heldMetadata(), agentOfSession(id)]);
     if (session !== id)
       return;
-    described = { session: id, ...metadata };
+    described = { session: id, ...metadata, ...agent === undefined ? {} : { agent } };
     for (const waiter of describedWaiters)
       waiter(described);
     describedWaiters.clear();
@@ -13168,7 +13193,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13607,7 +13632,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13638,7 +13663,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13828,7 +13853,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14177,7 +14202,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14837,7 +14862,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-yAJ3A9/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-M1uANo/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

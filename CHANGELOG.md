@@ -4,9 +4,25 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A snoozed inbox thread comes back at its time with an `item.woke` Board event, `{ thread, reader }`, that `cmod serve` tells every Client with no read, so a Client can alert the moment a snooze ends.
+
 ### Fixed
 
-- A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
+- A `cmod` command that ends a listener, such as `cmod sessions wait`, exits at once, where 27.12.2 held it 2 s and sometimes printed `Missed a change a sessions provider told: The connection is closed.`, which failed three sessions tests on the release runner. The 2 s unlisten grace now belongs to the cmod plugin, and a request on a closed client fails as a lost connection that reports nothing.
+- A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.
+
+## [27.12.2] - 2026-12-20
+
+### Fixed
+
+- A session's `sessions.current.agent` holds the agent cmod serve keeps for it from the first read in a mod's setup, with `forkedFrom` and `parent`, where it was unset until the mod read the session again, so a branch that woke as a new process showed no agent to totalrecall.
+- `cmod board tail --last n` and the Board's `poll` with `last` answer the last n events of every device the Board syncs in order, where they answered at most 100, which covered 22 of 352 open tasks.
+- cmod serve answers identical session reads that arrive together with one read of the index, as it does for session lists, so a burst of the same `getSession` no longer queues behind itself.
+- A session's cmod plugin keeps a listener's registration with cmod serve for 2 s after its last removal, so a mod that removes and adds the same watch again, as `agents.onChange` does on each plugin change, sends no `$/unlisten` and no second `$/listen`: a session start sent 138 to 234 `$/listen` and 86 to 130 `$/unlisten`, and now sends 52 to 104 and none.
+- cmod serve tears down a mod that only a `--plugin-dir` session set up, with its record, data, and services, once the last running session that loaded its folder ends, so `cmod list` and Settings no longer show it as removed. A mod installed or linked stays.
+- A press in a mod's view posts to the Board as the person for as long as its handler runs, also after the handler called another mod or the cmod plugin, where it posted as the session before.
 
 ## [27.12.1] - 2026-12-20
 
@@ -20,6 +36,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
 - Linking a program no longer deletes the `cmod` launcher the program link points at, or any other file in the program's `bin` folder: it deletes only older version folders, and keeps the version it links, the one it replaced, the one running, and the two newest.
 
 
