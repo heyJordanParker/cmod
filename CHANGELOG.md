@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.2.2] - 2026-12-19
+
 ### Fixed
 
 - A parent that ends no longer pauses a task whose session already ended, so the parent running again reopens only the sessions its end stopped. Before, each idle branch of a project manager reopened as a new process whenever the project manager woke, and totalrecall ended it again 10 minutes later.
