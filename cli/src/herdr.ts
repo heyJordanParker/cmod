@@ -86,8 +86,7 @@ export function hasHerdrCore(): boolean {
 }
 
 export async function terminalOfPid(pid: number | undefined): Promise<string | undefined> {
-  const listed = pid === undefined || installed('hc') === undefined ? [] : (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals
-  return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
+  return pid === undefined ? undefined : (await terminalsOfPids([pid])).get(pid)
 }
 
 function isSupervised(terminal: CoreTerminal): boolean {
