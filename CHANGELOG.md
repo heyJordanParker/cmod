@@ -4,7 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [26.1.0] - 2026-12-19
+
+### Added
+
+- `sessions.current.waitUntil(promise)` keeps the session's process while the promise is pending, so a mod's own timer or work for its session holds it through the release policy, as `waitUntil` holds a Cloudflare Durable Object. The test kit lists each hold in `tested.shown.held`.
+
+### Fixed
+
+- A session started `asAgent` runs in a herdr-core terminal with no parent, though its record names its parent, so Herdr pulls it into no tab.
+- A session another session started `asAgent` names that session as its `parent`, so every client nests it under the session that started it, and `sessions.list({ parent })` reaches `cmod serve` through the cmod plugin, which dropped it, so a list of a session's children answers its branches, running and ended.
+- The test kit answers `parent` for a session started `asAgent`, `forkedFrom` for `sessions.current`, and `sessions.list({ parent })`.
+
 ## [26.0.0] - 2026-12-19
+
+### Added
+
+- A terminal cmod starts for a session carries the label `cmod.session=<session id>`, and cmod labels a terminal it wakes the same way, so a Herdr client finds the terminal of a session by its label, with no process id to match.
 
 ### Changed
 

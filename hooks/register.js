@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "26.0.0";
+var coreVersion = "26.1.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4250,6 +4250,7 @@ var conversationMethods = {
   subscribeSession: "cmod:subscribeSession",
   watchBefore: "cmod:watchBefore",
   invalidateOffers: "cmod:invalidateOffers",
+  hold: "cmod:hold",
   act: "cmod:act",
   changed: "cmod:changed",
   before: "cmod:before",
@@ -4931,6 +4932,13 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     caption: (toolCall, text) => claude.ui.notice(toolCall.callId, text),
     async invalidateOffers(options = {}) {
       await call(conversationMethods.invalidateOffers, { breakPromptCache: options.breakPromptCache === true });
+    },
+    waitUntil(promise) {
+      const id = globalThis.crypto.randomUUID();
+      const hold = (isHeld) => call(conversationMethods.hold, { id, isHeld }).catch((error) => report(`session:hold`, isHeld ? "Cannot hold its session awake" : "Cannot let its session go", error));
+      const holding = hold(true);
+      const letGo = () => holding.then(() => hold(false));
+      promise.then(letGo, letGo);
     }
   });
   const failedBefore = (session, event, change, error) => {
@@ -10851,6 +10859,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     return claude.prompt.submit({ text: line });
   };
   const reportedJobs = new Map;
+  const heldJobs = new Map;
   const jobOf = (summary) => ({
     id: summary.id,
     type: summary.type,
@@ -10863,7 +10872,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     ...summary.name === undefined ? {} : { name: summary.name }
   });
   const jobsNow = () => {
-    const reported = [...reportedJobs.values()].flat();
+    const reported = [...[...reportedJobs.values()].flat(), ...heldJobs.values()];
     const known = new Set(reported.map((job) => job.id));
     const tracked = openTasks().filter((task) => !known.has(task.id)).map((task) => ({ id: task.id, type: "subagent", status: "running", description: task.title, ...task.agentType === undefined ? {} : { agentType: task.agentType }, startedAt: task.openedAt }));
     return [...reported, ...tracked];
@@ -12169,7 +12178,7 @@ ${target}`;
   };
   const methods = {
     async[conversationMethods.sessions](request) {
-      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ["since", "everyProject", "running", "metadata", "device"]) }, timeoutOf(request));
+      const { sessions: found, skipped } = await listAll({ project: project(), ...fields(request, ["since", "everyProject", "running", "metadata", "device", "parent"]) }, timeoutOf(request));
       const listed = found.map(asHeld);
       return request["isReported"] === true ? { sessions: listed, skipped } : listed;
     },
@@ -12286,6 +12295,15 @@ ${target}`;
     },
     async[conversationMethods.reply](request, caller) {
       replies.take(caller, request);
+      return null;
+    },
+    async[conversationMethods.hold](request, caller) {
+      const id = `${caller ?? ""}:${String(request["id"])}`;
+      if (request["isHeld"] === true)
+        heldJobs.set(id, { id, type: "mod", status: "running", description: `${caller ?? "A mod"} holds the session awake` });
+      else
+        heldJobs.delete(id);
+      tellStatus();
       return null;
     },
     async[conversationMethods.invalidateOffers](request) {
@@ -13110,7 +13128,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13549,7 +13567,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13580,7 +13598,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13770,7 +13788,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14119,7 +14137,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14779,7 +14797,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-IeEC6y/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-EsL7pw/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

@@ -10,17 +10,8 @@
       "description": "Claude Mod Manager: fetches the cmod program for every mod, runs the uninstall step of each mod Claude Code removes, and carries calls from one mod to another.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/cmod/releases/download/v25.2.3/cmod-25.2.3.zip",
-        "sha256": "dd31e4e250dbd2b80509e8b8d564059365e797d7cbf7bddaafc307cfa9aa823e"
-      }
-    },
-    {
-      "name": "cmod-claude-code",
-      "description": "cmod's Claude Code adapter and UI: draws reply styling, the role pill and Roles view, the recall badge, and the pool line and Accounts view from each mod's interface.",
-      "source": {
-        "source": "url",
-        "url": "https://github.com/heyJordanParker/cmod-claude-code.git",
-        "ref": "release"
+        "url": "https://github.com/heyJordanParker/cmod/releases/download/v26.0.0/cmod-26.0.0.zip",
+        "sha256": "b7c1efbac59b569b28577ad312a0c9eb24ee4e106c6b7e648036f62a503a819a"
       }
     }
   ]
