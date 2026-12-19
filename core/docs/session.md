@@ -397,6 +397,12 @@ Claude Code decides when it offers, so `beforeOffer` hears each offer at these p
 sessions.current.beforeOffer({ kind: 'tool', name: /^(Edit|Write)$/ }, () => ({ refuse: 'This session plans, so it changes no file.' }))
 ```
 
+`sessions.current.waitUntil(promise)` keeps the session's process while the promise is pending, as `waitUntil` keeps a Cloudflare Durable Object alive: `cmod serve` counts it as background work, which the `maxBackgroundHoldMs` of the release policy bounds, and the session releases by the usual rules once the promise settles or rejects. A mod that runs its own timer for the session holds it with the timer's promise.
+
+```ts
+sessions.current.waitUntil(afterDelay(10 * 60_000, () => sessions.current.end()))
+```
+
 When a mod's answers change mid-session, such as at a mode switch, `sessions.current.invalidateOffers(options?)` has Claude Code ask the main agent and each running subagent for its tool list again. With `{ breakPromptCache: true }`, each of those lists answers at once with the change, and Claude Code rewrites the agent's whole prompt cache and drops its earlier thinking. cmod adds `breakPromptCache` to every list answer of an agent until that agent's turn completes.
 
 ```ts

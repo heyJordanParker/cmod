@@ -72,6 +72,7 @@ export type FakeSessions = {
   lastTurn(): TurnData | undefined
   readonly sent: { readonly session: SessionId; readonly task?: SubagentId; readonly type: string; readonly text: string; readonly as?: string; readonly from?: SessionId }[]
   readonly ended: { readonly session: SessionId; readonly message?: string }[]
+  readonly held: { readonly mod: string; readonly id: string }[]
   keepMail(mail: Omit<Mail, 'id'> & { readonly id?: MailId }): Mail
   nextMailId(): MailId
 }
@@ -80,6 +81,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
   const kept = new Map<string, Kept>()
   const mailed: Mail[] = []
   const ended: FakeSessions['ended'] = []
+  const held: FakeSessions['held'] = []
   const heard = new Map<string, Map<string, readonly Heard[]>>()
   const watches = new Map<string, Map<string, readonly string[]>>()
   const sent: FakeSessions['sent'] = []
@@ -197,6 +199,12 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
       return { sequence: Sequence.of(testEpoch, 0), changes: [], snapshot: session.data }
     },
     [conversationMethods.harnesses]: () => [claudeCodeHarness],
+    [conversationMethods.hold](request, caller) {
+      const at = held.findIndex((each) => each.mod === caller && each.id === request['id'])
+      if (at !== -1) held.splice(at, 1)
+      if (request['isHeld'] === true) held.push({ mod: caller, id: String(request['id']) })
+      return null
+    },
     async [conversationMethods.start](request, caller) {
       if (!['id', 'title', 'prompt', 'parent'].every((field) => request[field] === undefined || typeof request[field] === 'string')) throw new Error('cmod/Sessions.start takes a task whose id, title, prompt, and parent are text when it gives them.')
       const title = typeof request['title'] === 'string' ? request['title'] : ''
@@ -418,6 +426,7 @@ export function fakeSessions({ project, cwd, given, push, changed, callTool, lis
     lastTurn: () => [...currentSession().turns.values()].filter((turn) => turn.prompt.task === undefined).at(-1),
     sent,
     ended,
+    held,
   }
 }
 

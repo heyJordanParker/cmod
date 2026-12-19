@@ -1364,6 +1364,26 @@ test("a session sessions.start starts asAgent names its parent and agent, sessio
   expect([sessions.current.parent, sessions.current.forkedFrom, sessions.current.agent]).toEqual([SessionId.parse('main'), SessionId.parse('main'), 'ag_abcdefghijkl'])
 })
 
+test("sessions.current.waitUntil holds the session until its promise settles, and a rejected promise lets it go", async () => {
+  const tested = testMod(defineMod({ name: 'demo', setup() {} }))
+  await tested.start()
+  let finish: () => void = () => undefined
+  const working = new Promise<void>((resolve) => (finish = resolve))
+  const holds = () => tested.shown.held.length
+
+  sessions.current.waitUntil(working)
+  await tested.settle()
+  const whileWorking = holds()
+  finish()
+  await working
+  await tested.settle()
+  const afterWorking = holds()
+  sessions.current.waitUntil(Promise.reject(new Error('timer lost')))
+  await tested.settle()
+
+  expect([whileWorking, afterWorking, holds()]).toEqual([1, 0, 0])
+})
+
 test("a send to another running session reaches cmod and resolves its receipt, as: Session names the current session as its sender, and a Prompt to the current one asks Claude for a turn", async () => {
   const receipts: unknown[] = []
   let failure = ''

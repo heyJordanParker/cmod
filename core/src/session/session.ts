@@ -512,6 +512,7 @@ export type CurrentSession = Session & OnMethods & BeforeMethods & ProcessOnMeth
   scrollTo(message: Message, options?: { readonly block?: 'start' | 'center' | 'end' | 'nearest' }): Promise<void>
   caption(toolCall: Message & { readonly type: typeof ToolCall }, text: string | undefined): void
   invalidateOffers(options?: { readonly breakPromptCache?: boolean }): Promise<void>
+  waitUntil(promise: Promise<unknown>): void
 }
 
 export type ListOptions = {

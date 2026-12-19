@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `sessions.current.waitUntil(promise)` keeps the session's process while the promise is pending, so a mod's own timer or work for its session holds it through the release policy, as `waitUntil` holds a Cloudflare Durable Object. The test kit lists each hold in `tested.shown.held`.
+
 ### Fixed
 
 - A session started `asAgent` runs in a herdr-core terminal with no parent, though its record names its parent, so Herdr pulls it into no tab.

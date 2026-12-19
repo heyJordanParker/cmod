@@ -3160,6 +3160,27 @@ test('a Stop with a background shell lists it as a job, and its task-notificatio
   expect([after?.jobs, after?.hasBackgroundWork]).toEqual([[], false])
 })
 
+test("a mod's hold keeps the session's background work while it holds, and the session lists none once the mod lets go", async () => {
+  const { fake, call, listed } = await servedWithProcess({})
+  const bodies: string[] = []
+  fake.fakes.http.fetch = async (url, init) => {
+    bodies.push(String(init?.body ?? ''))
+    return fake.serve.fetch(url, init)
+  }
+  const told = async () => {
+    await fake.settle()
+    const messages = bodies.flatMap((body) => (body === '' ? [] : ([JSON.parse(body)] as unknown[]).flat())) as readonly { readonly method?: string; readonly params?: { readonly hasBackgroundWork?: boolean } }[]
+    return messages.filter((message) => message.method === '$/status').at(-1)?.params?.hasBackgroundWork
+  }
+
+  await call(conversationMethods.hold, { id: 'demo:1', mod: 'demo', isHeld: true })
+  const during = [await told(), (await listed()).process?.hasBackgroundWork]
+  await call(conversationMethods.hold, { id: 'demo:1', mod: 'demo', isHeld: false })
+  const after = [await told(), (await listed()).process?.hasBackgroundWork]
+
+  expect([during, after]).toEqual([[true, true], [false, false]])
+})
+
 test('a session with an open background task lists hasBackgroundWork, and lists none again once the task closes', async () => {
   const { fake, call, listed } = await servedWithProcess({})
   const mail = memoryMail()

@@ -267,6 +267,7 @@ export function serveConversations({
   }
   type BackgroundTaskSummary = NonNullable<EventInput<'classic.Stop'>['background_tasks']>[number]
   const reportedJobs = new Map<string, readonly Job[]>()
+  const heldJobs = new Map<string, Job>()
   const jobOf = (summary: BackgroundTaskSummary): Job => ({
     id: summary.id,
     type: summary.type,
@@ -279,7 +280,7 @@ export function serveConversations({
     ...(summary.name === undefined ? {} : { name: summary.name }),
   })
   const jobsNow = (): readonly Job[] => {
-    const reported = [...reportedJobs.values()].flat()
+    const reported = [...[...reportedJobs.values()].flat(), ...heldJobs.values()]
     const known = new Set(reported.map((job) => job.id))
     const tracked = openTasks()
       .filter((task) => !known.has(task.id))
@@ -1626,6 +1627,13 @@ export function serveConversations({
     },
     async [conversationMethods.reply](request, caller) {
       replies.take(caller, request)
+      return null
+    },
+    async [conversationMethods.hold](request, caller) {
+      const id = `${caller ?? ''}:${String(request['id'])}`
+      if (request['isHeld'] === true) heldJobs.set(id, { id, type: 'mod', status: 'running', description: `${caller ?? 'A mod'} holds the session awake` })
+      else heldJobs.delete(id)
+      tellStatus()
       return null
     },
     async [conversationMethods.invalidateOffers](request) {
