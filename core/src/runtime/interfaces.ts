@@ -497,7 +497,7 @@ export function interfaceServer({
 
 export type Listener = (payload: never, signal: AbortSignal) => unknown
 
-type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; readonly synced: Synced; cursor: string | undefined; isPending: boolean; sending: Promise<void> }
+type Registered = { readonly listening: Listening; readonly joined: Set<{ readonly listener: Listener }>; readonly synced: Synced; cursor: string | undefined; isPending: boolean; sending: Promise<void>; lapse?: { cancel(): void } }
 
 export type Registering = Subscription & { readonly ready: Promise<void> }
 
@@ -508,7 +508,9 @@ export type InterfaceListeners = {
   followProviders(request: Pick<Peer, 'request'>): Subscription
 }
 
-export function interfaceListeners({ report: reportAll }: { readonly report: (error: unknown) => void }): InterfaceListeners {
+export const unlistenGraceMs = 2000
+
+export function interfaceListeners({ report: reportAll, clock }: { readonly report: (error: unknown) => void; readonly clock?: RpcClock }): InterfaceListeners {
   const registered = new Map<string, Registered>()
   const shared = new Map<string, Registered>()
   let next = 0
@@ -535,6 +537,8 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
       const each: Registered = (key === undefined ? undefined : shared.get(key)) ?? { listening: { ...listening, id: `${(next += 1)}` }, joined: new Set(), synced, cursor: undefined, isPending: false, sending: Promise.resolve() }
       const mine = { listener }
       each.joined.add(mine)
+      each.lapse?.cancel()
+      delete each.lapse
       if (!registered.has(each.listening.id)) {
         registered.set(each.listening.id, each)
         if (key !== undefined) shared.set(key, each)
@@ -544,9 +548,14 @@ export function interfaceListeners({ report: reportAll }: { readonly report: (er
         ready: each.sending,
         remove() {
           if (!each.joined.delete(mine) || each.joined.size > 0) return
-          registered.delete(each.listening.id)
-          if (key !== undefined) shared.delete(key)
-          void request.request(unlistenMethod, { id: each.listening.id }).catch(report)
+          const drop = () => {
+            delete each.lapse
+            registered.delete(each.listening.id)
+            if (key !== undefined) shared.delete(key)
+            void request.request(unlistenMethod, { id: each.listening.id }).catch(report)
+          }
+          if (clock === undefined || key === undefined) drop()
+          else each.lapse = clock.after(unlistenGraceMs, drop)
         },
       }
     },

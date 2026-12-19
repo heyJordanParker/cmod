@@ -1196,6 +1196,22 @@ test('two on listeners of one Change whose matchers name the same keys in anothe
   expect(sent).toEqual([...listened, [unlistenMethod, { id: '1' }]])
 })
 
+test('an on listener removed and added again within the unlisten grace sends one $/listen and no $/unlisten, and the last removal sends $/unlisten once the grace ends', () => {
+  const sent: unknown[] = []
+  const peer = { request: async (method: string, params?: unknown) => (sent.push([method, params]), {}) as never }
+  const due: (() => void)[] = []
+  const clock = { after: (_ms: number, run: () => void) => (due.push(run), { cancel: () => void due.splice(due.indexOf(run), 1) }) }
+  const listeners = interfaceListeners({ report: () => undefined, clock })
+  const listening = listeningOf('cmod/Files', 'on', 'Change', [], { root: '/plugins/agents' })
+
+  listeners.listen(peer, listening, () => undefined).remove()
+  listeners.listen(peer, listening, () => undefined).remove()
+  expect((sent as [string, unknown][]).map(([method]) => method)).toEqual([listenMethod])
+  due.splice(0).forEach((run) => run())
+
+  expect((sent as [string, unknown][]).map(([method]) => method)).toEqual([listenMethod, unlistenMethod])
+})
+
 test('a listener added before its program answers reports nothing, and hears the program once it connects', async () => {
   const server = interfaceServer({ implementations: { 'demo/Platform': { machines: () => [] } } })
   const routes = rpcRoutes({ handle: (connection) => server.handler(connection), now: () => Date.now() })

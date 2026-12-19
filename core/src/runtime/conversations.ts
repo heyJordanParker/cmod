@@ -525,7 +525,7 @@ export function serveConversations({
       )
     }, address)
 
-  const held = interfaceListeners({ report: (error) => report('listen', 'Missed a change a sessions provider told', error) })
+  const held = interfaceListeners({ report: (error) => report('listen', 'Missed a change a sessions provider told', error), clock: claude.clock })
 
   let ui: Implementation = {}
 

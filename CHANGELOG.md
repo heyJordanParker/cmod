@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session's cmod plugin keeps a listener's registration with cmod serve for 2 s after its last removal, so a mod that removes and adds the same watch again, as `agents.onChange` does on each plugin change, sends no `$/unlisten` and no second `$/listen`: a session start sent 138 to 234 `$/listen` and 86 to 130 `$/unlisten`, and now sends 52 to 104 and none.
 - cmod serve tears down a mod that only a `--plugin-dir` session set up, with its record, data, and services, once the last running session that loaded its folder ends, so `cmod list` and Settings no longer show it as removed. A mod installed or linked stays.
 - A press in a mod's view posts to the Board as the person for as long as its handler runs, also after the handler called another mod or the cmod plugin, where it posted as the session before.
 
