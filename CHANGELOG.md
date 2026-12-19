@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A mod that starts while `cmod serve` answers slowly, as after a plugin reload on a busy computer, reads its session's metadata from the first line of its setup. The cmod plugin gave up after 4 seconds and told the mod an empty entry, so a mod such as totalrecall read its own entry as null while the stored record held it.
+
 ## [25.2.0] - 2026-12-19
 
 ### Added

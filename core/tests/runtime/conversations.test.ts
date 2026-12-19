@@ -2883,24 +2883,25 @@ test("each mod sets only its own metadata entry, every mod of the session reads 
   expect([sessionOf('anyhost').metadata, sessionOf('oneclaude').metadata]).toEqual([{ anyhost: { effort: 'high', compactWindow: 200000 } }, { anyhost: { effort: 'high', compactWindow: 200000 } }])
 })
 
-test("a mod that starts before the cmod plugin read its session back, as after a reload, reads the session's metadata from the first line of its setup", async () => {
+test("a mod that starts before the cmod plugin read its session back, as after a reload and while cmod serve answers slowly, reads the session's metadata from the first line of its setup", async () => {
   const metadata = { harness: claudeCodeHarness, isHeadless: false, metadata: { totalrecall: { memory: 'global' } } }
   const { metadataAtSetupOf } = await modsOfOneSession(
     'resume',
     (cmod) => {
-      let readBack = () => {}
-      const asked = new Promise<void>((resolve) => (readBack = resolve))
-      const waitsForReadBack: NonNullable<typeof cmod.fakes.clock.after> = (ms, fn) => {
-        if (ms === 4_000) return readBack(), { cancel: () => undefined }
-        delete cmod.fakes.clock.after
-        const timer = cmod.claude.clock.after(ms, fn)
-        cmod.fakes.clock.after = waitsForReadBack
-        return timer
+      const expiresAtOnce: NonNullable<typeof cmod.fakes.clock.after> = (ms, fn) => {
+        if (ms !== 4_000) {
+          delete cmod.fakes.clock.after
+          const timer = cmod.claude.clock.after(ms, fn)
+          cmod.fakes.clock.after = expiresAtOnce
+          return timer
+        }
+        fn()
+        return { cancel: () => undefined }
       }
-      cmod.fakes.clock.after = waitsForReadBack
+      cmod.fakes.clock.after = expiresAtOnce
       cmod.fakes.serve.read = async (_session, part) => {
         if (part !== 'state') return part === 'goal' ? { text: '' } : []
-        await asked
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
         return { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata }
       }
     },

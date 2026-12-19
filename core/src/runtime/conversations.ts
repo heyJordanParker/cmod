@@ -1080,12 +1080,13 @@ export function serveConversations({
     if (!isNew) void starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error: unknown) => report('tasks', 'Could not end the background tasks of its earlier process', error))
     void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
     void starting.then(restoreDraft).catch((error: unknown) => report('draft', 'Could not put the draft back in the prompt box after a restart', error))
-    void starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
+    describedAtStart = starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
     void Promise.all([previous === '' ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error: unknown) => report('follow', 'Kept telling the mods about the session from before', error))
   }
 
   let described: ToldMetadata | undefined
+  let describedAtStart: Promise<unknown> = Promise.resolve()
   let onMetadata: (told: ToldMetadata) => void = () => undefined
   const describedWaiters = new Set<(told: ToldMetadata | undefined) => void>()
 
@@ -1695,13 +1696,14 @@ export function serveConversations({
       onColor = listener
     },
     metadata: () => described,
-    describedMetadata: () =>
-      described?.session === session
-        ? Promise.resolve(described)
-        : new Promise((resolve) => {
-            describedWaiters.add(resolve)
-            claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)))
-          }),
+    describedMetadata: async () => {
+      await describedAtStart
+      if (described?.session === session) return described
+      return new Promise((resolve) => {
+        describedWaiters.add(resolve)
+        claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)))
+      })
+    },
     onMetadata(listener) {
       onMetadata = listener
     },
