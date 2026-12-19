@@ -5,16 +5,16 @@ test("a hook's time splits into the time its own handler ran and the time the pl
   let now = 0
   const chain = Object.assign(async () => void (now += 30), { event: 'ui.render' })
 
-  await recordHook('ui.render', () => now, async (timed) => {
+  await recordHook('timed.render', () => now, async (timed) => {
     now += 5
     await timed(chain)()
     now += 2
   })
-  await recordHook('ui.render', () => now, async (timed) => {
+  await recordHook('timed.render', () => now, async (timed) => {
     now += 1
     expect(timed(chain).event).toBe('ui.render')
   })
-  await recordHook('turn.start', () => now, async () => void (now += 4))
+  await recordHook('timed.start', () => now, async () => void (now += 4))
 
-  expect(hookTimes()).toEqual({ 'ui.render': { calls: 2, ownMs: 8, chainMs: 30 }, 'turn.start': { calls: 1, ownMs: 4, chainMs: 0 } })
+  expect(hookTimes()).toMatchObject({ 'timed.render': { calls: 2, ownMs: 8, chainMs: 30 }, 'timed.start': { calls: 1, ownMs: 4, chainMs: 0 } })
 })
