@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `sessions.list({ parent })` returns the sessions that joined the parent's agent with `asAgent`, and the parent's tasks, running and ended, each as its own row, and takes `metadata` as it does for any list. A list with no `parent` still returns one row per agent.
+
 ## [25.0.0] - 2026-12-19
 
 ### Added

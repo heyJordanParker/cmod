@@ -2169,7 +2169,11 @@ export function routeSessions({
     const [rows, queued] = await Promise.all([keptRows(), computer.queuedSessions().then((sessions) => new Set(sessions))])
     const own = (await device()).id
     const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows, queued)))
-    return agentRows(held.size === 0 ? (views as SessionData[]) : await Promise.all(views))
+    const all = held.size === 0 ? (views as SessionData[]) : await Promise.all(views)
+    const parent = typeof scope['parent'] === 'string' ? SessionId.parse(scope['parent']) : undefined
+    if (parent === undefined) return agentRows(all)
+    const agent = computer.agentOf(parent)
+    return all.filter((row) => row.id !== parent && (row.parent === parent || (row.agent === agent && computer.isBranch(row.id))))
   }
 
   const implementation: Implementation = {

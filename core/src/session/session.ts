@@ -519,6 +519,7 @@ export type ListOptions = {
   readonly since?: string
   readonly everyProject?: boolean
   readonly metadata?: Metadata
+  readonly parent?: SessionId
 }
 
 export type SearchOptions = ListOptions & { readonly before?: Pick<Message, 'session' | 'id'> }

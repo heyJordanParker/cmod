@@ -1457,6 +1457,32 @@ test("a session list shows one row per agent: sessions that joined it asAgent si
   serve.close()
 })
 
+test("a session list that names a parent returns the sessions that joined its agent asAgent, running and ended, with no row folded into another, and a list that names none keeps one row per agent", async () => {
+  const kept = new Map<string, SessionData>([
+    ['parent', sessionNamed('parent', true)],
+    ['running', sessionNamed('running', true)],
+    ['ended', sessionNamed('ended', false)],
+    ['elsewhere', sessionNamed('elsewhere', false)],
+    ['other', sessionNamed('other', false)],
+  ])
+  const listed = ['parent', 'running', 'ended', 'elsewhere', 'other']
+  const computer: Computer = { ...noSessions, sessions: () => listed.flatMap((id) => kept.get(id) ?? []), session: (session) => kept.get(session), start: async (task) => ({ id: SessionId.parse(String(task.id)), title: 'Answer the mail', openedBy: '', openedAt: '2026-12-17T17:00:00.000Z' }) }
+  const { serve, fetch } = servedComputer({}, {}, { computer })
+  const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  const ids = async (scope: Readonly<Record<string, unknown>>) => (await app.request<SessionData[]>(methodName(sessionsInterface, 'sessions'), [scope])).map((row) => row.id)
+  for (const id of ['running', 'ended', 'elsewhere']) await app.request(methodName(sessionsInterface, 'start'), [{ id, parent: 'parent', asAgent: true, title: 'Answer the mail', prompt: 'Answer it.' }])
+
+  const children = await ids({ parent: 'parent' })
+  const none = await ids({ parent: 'other' })
+  const rows = await ids({})
+
+  expect(children.toSorted()).toEqual([SessionId.parse('elsewhere'), SessionId.parse('ended'), SessionId.parse('running')])
+  expect(none).toEqual([])
+  expect(rows).toEqual([SessionId.parse('parent'), SessionId.parse('other')])
+  await app.close()
+  serve.close()
+})
+
 test('a session start refuses asAgent with no parent, as no agent is there to join', async () => {
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, start: async () => ({ id: SessionId.parse('alone'), title: '', openedBy: '', openedAt: '' }) } })
   const app = connectRpc({ call: addressCall(fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
