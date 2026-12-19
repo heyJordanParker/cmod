@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { changePlugin, listPlugins, releasesMarketplace, removeRelease, type InstalledPlugin } from '../claude.js'
+import { cmodPluginName } from '@cmodjs/core/src/runtime/dependencies.js'
+import { version as ownVersion } from '../../package.json'
 import { usesCmod } from '../plugin.js'
+import { keepVersions } from '../program.js'
 import { capture, runAttached } from '../process.js'
 import { startProgress, type Progress } from '../progress.js'
 import { modLock, storePath, takeLock } from '../store.js'
@@ -63,22 +66,22 @@ export async function run(argv: string[]): Promise<number> {
 
   const listed = await listPlugins()
   const mods: InstalledPlugin[] = []
-  const cmodCopies = new Set<string>()
+  const cmodCopies = new Map<string, string>()
   for (const id of updated) {
     const plugin = listed.find((entry) => entry.id === id)
     if (plugin === undefined) throw new Error(`Claude Code updated ${id} but claude plugin list no longer shows it.`)
-    if (plugin.name === 'cmod') cmodCopies.add(plugin.installPath)
+    if (plugin.name === 'cmod') cmodCopies.set(plugin.installPath, plugin.version)
     if (await usesCmod(plugin.installPath, plugin.name)) mods.push(plugin)
   }
-  for (const root of cmodCopies) exitCode = Math.max(exitCode, await fetchCmodProgram(root, progress))
-  const launcher = [...cmodCopies].map((root) => join(root, 'cli', 'bin', 'cmod')).find((path) => existsSync(path))
+  for (const [root, version] of cmodCopies) exitCode = Math.max(exitCode, await fetchCmodProgram(root, version, progress))
+  const launcher = [...cmodCopies.keys()].map((root) => join(root, 'cli', 'bin', 'cmod')).find((path) => existsSync(path))
   if (launcher !== undefined && process.env['CMOD_UPDATE_HANDED'] === undefined) return Math.max(exitCode, await runAttached([launcher, 'update', ...(name === undefined ? [] : [name])], { env: { ...process.env, CMOD_UPDATE_HANDED: '1' } }))
   const isCmodNew = mods.length > 0 && (await installCmodPlugin(progress))
   for (const plugin of mods) exitCode = Math.max(exitCode, await installMod(plugin, [], progress, isCmodNew))
   return exitCode
 }
 
-async function fetchCmodProgram(root: string, progress: Progress): Promise<number> {
+async function fetchCmodProgram(root: string, version: string, progress: Progress): Promise<number> {
   const bootstrap = join(root, 'setup', 'bootstrap.sh')
   progress.step('Downloading the cmod program')
   const { exitCode, stdout, stderr } = await capture(['sh', bootstrap])
@@ -87,5 +90,7 @@ async function fetchCmodProgram(root: string, progress: Progress): Promise<numbe
     return 1
   }
   progress.succeed(stdout.trim().split('\n').at(-1)?.replace(/^progress \d+ \d+ /, '') ?? `Ran ${bootstrap}`)
+  const folder = storePath('bin', cmodPluginName)
+  await keepVersions(cmodPluginName, [join(folder, version, 'cmod'), join(folder, ownVersion, 'cmod')])
   return 0
 }

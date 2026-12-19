@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, watch } from 'node:fs'
-import { chmod, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -520,6 +520,17 @@ test('cmod update cmod downloads the cmod program of the updated plugin, so cmod
   expect(result.exitCode).toBe(0)
   expect(result.stdout).toContain('✔ cmod 0.1.0 is installed\n')
   expect(await readFile(join(home, 'bootstraps'), 'utf8')).toBe(`${join(home, 'setup/bootstrap.sh')}\n`)
+})
+
+test('cmod update cmod deletes every cmod program version but the one it installed and the one running it', async () => {
+  const home = await marketplaceHome({})
+  const program = (version: string) => ({ [`.local/share/cmod/bin/cmod/${version}/cmod`]: '#!/bin/sh\n' })
+  await writeFiles(home, { ...program('0.0.9'), ...program('0.1.0'), ...program('9.9.9'), ...program(cmodVersion) })
+
+  const result = await cmod(home, 'update', 'cmod')
+
+  expect(result.exitCode).toBe(0)
+  expect((await readdir(join(home, '.local/share/cmod/bin/cmod'))).sort()).toEqual(['0.1.0', cmodVersion].sort())
 })
 
 test('cmod update cmod exits 1 and names the failure when the cmod program fails to download', async () => {

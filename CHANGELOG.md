@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A program install or update deletes every older version of the program from the store's `bin` folder except the one it links and the one it replaced, and `cmod update cmod` keeps only the cmod program it installed and the one running it, so a device no longer collects a copy of every version.
+
 ## [27.11.0] - 2026-12-20
 
 ### Added

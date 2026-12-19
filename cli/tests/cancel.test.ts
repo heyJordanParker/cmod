@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { readdir, readFile, readlink } from 'node:fs/promises'
+import { mkdir, readdir, readFile, readlink, symlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ifMissing, listFiles } from '../src/files.js'
 import { cmod, cmodInTerminal, cmodOfStep, createMod, createProgramMod, deleteTemporaryHomes, hashOf, helloBuild, isGone, temporaryHome, serveRelease, sha256Sums, startCmod, waitFor, writeFiles, spawningTestLimitMs } from './cmod.js'
@@ -259,6 +259,29 @@ test('Ctrl+C while cmod setup downloads the program installs nothing', async () 
     expect({ path, isGone: await isGone(path) }).toEqual({ path, isGone: true })
   }
   expect(JSON.parse(await readFile(join(store, 'consent.json'), 'utf8'))).toEqual({})
+})
+
+test('cmod setup keeps of a program only the version it links and the version it replaced, and deletes every older one', async () => {
+  const home = await temporaryHome()
+  const root = join(home, 'hello-mod')
+  const store = join(home, '.local/share/cmod')
+  const script = '#!/bin/sh\necho hello\n'
+  await writeFiles(store, { 'bin/hello/0.1.0/hello': script, 'bin/hello/0.1.5/hello': script, 'bin/hello/0.1.9/hello.linked': script, 'bin/hello/0.2.0/hello': script, 'bin/other/0.1.0/other': script })
+  await mkdir(join(store, 'programs'), { recursive: true })
+  await symlink(join(store, 'bin/hello/0.1.5/hello'), join(store, 'programs/hello'))
+  await writeFiles(root, {
+    '.claude-plugin/plugin.json': JSON.stringify({ name: 'hello-mod', version: '0.2.0' }),
+    'package.json': JSON.stringify({ name: 'hello-mod', cmod: { program: 'hello', install: './setup/install.sh', uninstall: './setup/uninstall.sh' } }),
+    'setup/install.sh': '#!/bin/sh\n',
+    'setup/uninstall.sh': '#!/bin/sh\n',
+  })
+
+  const result = await cmod(home, 'setup', root)
+
+  expect(result.exitCode).toBe(0)
+  expect((await readdir(join(store, 'bin/hello'))).sort()).toEqual(['0.1.5', '0.2.0'])
+  expect(await readdir(join(store, 'bin/other'))).toEqual(['0.1.0'])
+  expect(await readlink(join(store, 'programs/hello'))).toBe(join(store, 'bin/hello/0.2.0/hello'))
 })
 
 test('SIGTERM to cmod setup --events during the install step leaves a recorded mod', async () => {

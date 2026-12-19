@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { chmod, copyFile, lstat, mkdir, readdir, rename, rm, rmdir, stat, symlink } from 'node:fs/promises'
+import { chmod, copyFile, lstat, mkdir, readdir, readlink, rename, rm, rmdir, stat, symlink } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { cacheFolder, dataFolder, developmentPath, developmentProgramPath, instancePath, isAtLeast, isObject, linkedProgramPath, pluginName, programPath, storeFolder, type ProgramInstance, type RunnerEvent } from '@cmodjs/core/src/records.js'
 import { relativePath } from '@cmodjs/core/src/utils/paths.js'
@@ -182,7 +182,7 @@ async function bunTemporaries(folder: string): Promise<string[]> {
 
 export async function installProgram(program: Program, version: string, progress: Progress, environment: Readonly<Record<string, string | undefined>> = process.env): Promise<void> {
   const { target, isChanged } = await storeBuild(program, linkedProgramPath(storeFolder(process.env), program.name, version), progress, environment)
-  const entry = await linkProgram(program.name, target)
+  const entry = await linkKeepingTwo(program.name, target)
   if (isChanged) progress.succeed(`Installed ${program.name} ${version}: Claude Code runs ${tilde(join(programsFolder(), program.name))}, which runs ${tilde(target)}`)
   const note = terminalNote(program.name, entry)
   if (note !== undefined) progress.note(note)
@@ -274,7 +274,7 @@ export async function fetchProgram(plugin: Plugin, name: string, emit: (event: R
     }
   }
   emit({ type: 'progress', done: 2, total: programSteps, label: `Linking ${name}` })
-  const entry = await linkProgram(name, target)
+  const entry = await linkKeepingTwo(name, target)
   const note = terminalNote(name, entry)
   if (note !== undefined) emit({ type: 'log', text: note })
   emit({ type: 'progress', done: programSteps, total: programSteps, label: `${name} ${plugin.version} is installed` })
@@ -459,6 +459,22 @@ export async function download(url: string, missing: string, onProgress: (receiv
     onProgress(received, size)
   }
   return Bun.concatArrayBuffers(chunks)
+}
+
+async function linkKeepingTwo(name: string, target: string): Promise<string | undefined> {
+  const entry0 = join(programsFolder(), name)
+  const previous = (await lstat(entry0).catch(ifMissing(undefined)))?.isSymbolicLink() === true ? await readlink(entry0) : undefined
+  const entry = await linkProgram(name, target)
+  await keepVersions(name, [target, ...(previous === undefined ? [] : [previous])])
+  return entry
+}
+
+export async function keepVersions(name: string, kept: readonly string[]): Promise<void> {
+  const folder = storePath('bin', name)
+  const versions = await readdir(folder).catch(ifMissing([]))
+  const newest = versions.filter((version) => /^\d+(\.\d+)*(-[\w.-]+)?$/.test(version)).toSorted((one, other) => (isAtLeast(one, other) ? -1 : 1))[0]
+  const keep = new Set([...kept.filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1).split('/')[0]), newest])
+  for (const version of versions) if (!keep.has(version)) await rm(join(folder, version), { recursive: true, force: true })
 }
 
 async function linkProgram(name: string, target: string): Promise<string | undefined> {
