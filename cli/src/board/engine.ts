@@ -408,7 +408,7 @@ export function createLocalBoard(options: BoardOptions) {
 
   const tasksOf = () => [...held.values()].flatMap((place) => [...place.log.messages.values()].filter((message): message is Message & { task: Task } => message.task !== undefined && !message.deleted).map((message) => ({ place, message })))
 
-  const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, by: acting.by } }])
+  const blockedBy = (place: Held, task: Message & { task: Task }, acting: Acting, reason: string, kind: string | null, message: string | null) => write(place, [{ type: 'task.blocked', payload: { id: task.id, thread: task.id, kind, reason, message, by: acting.by } }])
 
   const unblocked = (place: Held, task: Message & { task: Task }, acting: Acting) => {
     const satisfied = task.task.needs.length > 0 && task.task.needs.every((need) => place.log.messages.get(need)?.task?.state === 'completed')
@@ -926,7 +926,7 @@ export function createLocalBoard(options: BoardOptions) {
       return view(task)
     },
 
-    async tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly proof?: Proof }): Promise<BoardMessage> {
+    async tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string; readonly proof?: Proof }): Promise<BoardMessage> {
       const { acting } = caller(as)
       const place = heldFor(id)
       const task = ownTask(place.log, id)
@@ -941,7 +941,10 @@ export function createLocalBoard(options: BoardOptions) {
         if (state === 'blocked') return refuse('task_blocked', 409, `#${id} is held already: ${task.task.blocked?.reason ?? ''}`)
         if (finished(state)) return refuse('task_finished', 409, `#${id} is ${state}`)
       }
-      await blockedBy(place, task, acting, note, kind)
+      const named = options?.message === undefined ? undefined : place.log.messages.get(options.message)
+      if (options?.message !== undefined && (named === undefined || named.deleted || rootOf(place.log, named.id)?.id !== id)) return refuse('message_not_found', 404, `${options.message} is no post in #${id}`)
+      const latest = threadOf(place.log, task).replies.findLast((reply) => !reply.deleted && reply.by.actor === acting.by.actor)
+      await blockedBy(place, task, acting, note, kind, named?.id ?? latest?.id ?? null)
       return view(task)
     },
 

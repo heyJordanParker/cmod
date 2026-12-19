@@ -331,7 +331,7 @@ export type Imports = {
       release(claim: BoardClaim): Promise<BoardMessage>
       complete(claim: BoardClaim, result?: string): Promise<BoardMessage>
       fail(claim: BoardClaim, reason: string): Promise<BoardMessage>
-      block(target: string | BoardClaim, reason: string, options?: { kind?: string }): Promise<BoardMessage>
+      block(target: string | BoardClaim, reason: string, options?: { kind?: string; message?: string }): Promise<BoardMessage>
       unblock(id: string): Promise<BoardMessage>
       cancel(id: string, reason: string): Promise<BoardMessage>
       reopen(id: string, reason: string): Promise<BoardMessage>

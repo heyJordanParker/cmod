@@ -231,7 +231,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksRelease: (as, id, proof) => engine.tasksRelease(as as string | null, id as string, proof as Proof),
     tasksComplete: (as, id, proof, result) => engine.tasksComplete(as as string | null, id as string, proof as Proof, result as string | undefined),
     tasksFail: (as, id, proof, reason) => engine.tasksFail(as as string | null, id as string, proof as Proof, reason as string),
-    tasksBlock: (as, id, reason, given) => engine.tasksBlock(as as string | null, id as string, reason as string, given as { readonly kind?: string; readonly proof?: Proof }),
+    tasksBlock: (as, id, reason, given) => engine.tasksBlock(as as string | null, id as string, reason as string, given as { readonly kind?: string; readonly message?: string; readonly proof?: Proof }),
     tasksUnblock: (as, id) => engine.tasksUnblock(as as string | null, id as string),
     tasksCancel: (as, id, reason) => engine.tasksCancel(as as string | null, id as string, reason as string),
     tasksReopen: (as, id, reason) => engine.tasksReopen(as as string | null, id as string, reason as string),

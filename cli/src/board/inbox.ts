@@ -191,7 +191,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
     return {
       id: item.thread,
       thread: item.thread,
-      message: null,
+      message: found.root.task?.state === 'blocked' && found.root.task.blocked?.kind === 'jordan' ? found.root.task.blocked.message : null,
       reader: reader.actor,
       first: messageView(found.root, authorOf),
       last: messageView(last, authorOf),

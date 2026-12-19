@@ -17,7 +17,7 @@ export type Task = {
   needs: string[]
   epoch: number
   claim: { actor: string; until: string; token: string } | null
-  blocked: { kind: string | null; reason: string } | null
+  blocked: { kind: string | null; reason: string; message: string | null } | null
   result: string | null
   reason: string | null
 }
@@ -62,7 +62,7 @@ export type ThreadEntry =
   | Of<'task.expired', OnTask & { readonly epoch: number }>
   | Of<'task.completed', OnTask & ByWhom & { readonly epoch: number; readonly result: string | null }>
   | Of<'task.failed', OnTask & ByWhom & { readonly epoch: number; readonly reason: string }>
-  | Of<'task.blocked', OnTask & ByWhom & { readonly kind: string | null; readonly reason: string }>
+  | Of<'task.blocked', OnTask & ByWhom & { readonly kind: string | null; readonly reason: string; readonly message?: string | null }>
   | Of<'task.unblocked', OnTask & ByWhom>
   | Of<'task.canceled', OnTask & ByWhom & { readonly reason: string }>
   | Of<'task.reopened', OnTask & ByWhom & { readonly reason: string }>
@@ -235,7 +235,7 @@ function foldTask(task: Task, entry: TaskEntry): boolean {
       if (task.state !== 'waiting' && task.state !== 'ready' && task.state !== 'claimed') return false
       task.state = 'blocked'
       task.claim = null
-      task.blocked = { kind: entry.payload.kind, reason: entry.payload.reason }
+      task.blocked = { kind: entry.payload.kind, reason: entry.payload.reason, message: entry.payload.message ?? null }
       return true
     case 'task.unblocked':
       if (task.state !== 'blocked') return false

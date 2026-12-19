@@ -20,6 +20,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `cmod board tasks block <id> <reason> --message <post id>` records the post a block points at, and `board.tasks.block(id, reason, { message })` takes it too. Without it the block points at the blocker's latest post in the thread. The inbox item of a task blocked on `jordan` carries it as `message`, so the browser app highlights the post that needs him.
 - The serve log line for an open of a session says whether the session ran or slept, so a reader can tell an open that woke a sleeping session from one of a running session.
 - cmod serve logs, each minute, how long it took to answer each method, with the count and the longest answer, so a slow answer is named in `cmod.log` instead of guessed from call counts.
 

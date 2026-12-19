@@ -64,7 +64,7 @@ type Board = {
   tasksList(as: string | null, query?: unknown): Promise<BoardTasks>
   tasksClaim(as: string | null, target: unknown, options?: unknown): Promise<BoardClaim | null>
   tasksComplete(as: string | null, id: string, proof: unknown, result?: string): Promise<BoardMessage>
-  tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string }): Promise<BoardMessage>
+  tasksBlock(as: string | null, id: string, reason: string, options?: { readonly kind?: string; readonly message?: string }): Promise<BoardMessage>
   tasksAssign(as: string | null, id: string, actor: string): Promise<BoardMessage>
   tasksCancel(as: string | null, id: string, reason: string): Promise<BoardMessage>
   tasksReopen(as: string | null, id: string, reason: string): Promise<BoardMessage>
@@ -1332,6 +1332,25 @@ test("a task blocked with kind jordan lists in the person's inbox at once, unrea
   const listed = await board.inboxItems(null, { unread: true })
   expect(listed.items.map((each) => each['id'])).toEqual([task.id])
   expect(listed.items[0]).toMatchObject({ reasons: ['task'], unreadTask: 'assigned' })
+})
+
+test("the inbox item of a task blocked on the person carries the post the block names, by default the blocker's latest post in the thread", async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
+  const first = await board.reply(lead, task.id, 'the options are scope A or scope B')
+  const second = await board.reply(lead, task.id, 'scope B costs nothing')
+  const named = await board.tasksCreate(lead, 'work', 'migrate the schema')
+  const proposal = await board.reply(lead, named.task.id, 'the proposal')
+  await board.reply(lead, named.task.id, 'a later note')
+
+  await board.tasksBlock(lead, task.id, 'which npm scope to publish under', { kind: 'jordan' })
+  await board.tasksBlock(lead, named.task.id, 'approve the proposal', { kind: 'jordan', message: proposal.id })
+  const items = (await board.inboxItems(null, {})).items
+
+  expect(first.id).not.toBe(second.id)
+  expect(items.map((each) => [each['thread'], each['message']]).sort()).toEqual([[task.id, second.id], [named.task.id, proposal.id]].sort())
+  const third = await board.tasksCreate(lead, 'work', 'rotate the keys')
+  await expect(board.tasksBlock(lead, third.task.id, 'again', { kind: 'jordan', message: 'missing-post' })).rejects.toMatchObject({ data: { code: 'message_not_found' } })
 })
 
 test('inbox done removes an item until the next post in its thread, and read, unread, and snooze keep their meanings', async () => {

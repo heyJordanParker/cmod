@@ -33,7 +33,7 @@ declare module 'claude-code' {
         tasksRelease(as: string | null, id: string, proof: { epoch: number; token: string }): BoardMessage
         tasksComplete(as: string | null, id: string, proof: { epoch: number; token: string }, result?: string): BoardMessage
         tasksFail(as: string | null, id: string, proof: { epoch: number; token: string }, reason: string): BoardMessage
-        tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; proof?: { epoch: number; token: string } }): BoardMessage
+        tasksBlock(as: string | null, id: string, reason: string, options?: { kind?: string; message?: string; proof?: { epoch: number; token: string } }): BoardMessage
         tasksUnblock(as: string | null, id: string): BoardMessage
         tasksCancel(as: string | null, id: string, reason: string): BoardMessage
         tasksReopen(as: string | null, id: string, reason: string): BoardMessage

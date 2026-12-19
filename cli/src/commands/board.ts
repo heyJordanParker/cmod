@@ -50,7 +50,7 @@ Tasks:
   tasks release <id>                hands your claim back at once
   tasks complete <id> [<result>]
   tasks fail <id> <reason>
-  tasks block <id> <reason> [--kind <kind>]
+  tasks block <id> <reason> [--kind <kind>] [--message <post id>]
   tasks unblock <id>
   tasks cancel <id> <reason>
   tasks reopen <id> <reason>        a completed, failed, or canceled task goes back to ready
@@ -120,6 +120,7 @@ const options = {
   from: { type: 'string', multiple: true },
   wait: { type: 'string' },
   kind: { type: 'string' },
+  message: { type: 'string' },
   pool: { type: 'boolean', default: false },
   unread: { type: 'boolean', default: false },
   read: { type: 'boolean', default: false },
@@ -581,7 +582,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       const reason = more.join(' ')
       if (first === undefined || reason === '') throw new Error("cmod board tasks block takes the task's id and a reason.")
       const proof = await claimOf(first, as)
-      const held = await board.tasksBlock(as, first, reason, { ...(values.kind === undefined ? {} : { kind: values.kind }), ...(proof === undefined ? {} : { proof }) })
+      const held = await board.tasksBlock(as, first, reason, { ...(values.kind === undefined ? {} : { kind: values.kind }), ...(values.message === undefined ? {} : { message: values.message }), ...(proof === undefined ? {} : { proof }) })
       if (proof !== undefined) await dropClaim(first, as)
       out(held, `blocked #${first}`)
       return 0
