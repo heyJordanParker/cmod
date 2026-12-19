@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.9.0] - 2026-12-19
+
 ### Changed
 
 - cmod never reloads a session by itself: a changed plugin shows the Reload offer, and the session reloads when the person presses Reload or runs `/reload-plugins`.
