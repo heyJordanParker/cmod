@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { isObject } from '@cmodjs/core/src/records.js'
 import type { SessionTerminals } from '@cmodjs/core/src/runtime/interfaces.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
-import { capture, sessionEnvironment } from './process.js'
+import { capture, parentPids, sessionEnvironment } from './process.js'
 import { home, ifMissing, readJson, readText, writeAtomically } from './files.js'
 import { storePath, takeLock } from './store.js'
 
@@ -41,7 +41,7 @@ export function keyNamesOf(typed: string): string[] {
   return keys
 }
 
-type CoreTerminal = { readonly address: string; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null; readonly parent?: string | null }
+type CoreTerminal = { readonly address: string; readonly argv?: readonly string[]; readonly pid?: number | null; readonly foreground?: { readonly pid?: number | null } | null; readonly parent?: string | null }
 
 function installed(program: string): string | undefined {
   return Bun.which(program, { PATH: `${process.env['PATH'] ?? ''}:${join(home(), '.local', 'bin')}` }) ?? undefined
@@ -90,10 +90,15 @@ export async function terminalOfPid(pid: number | undefined): Promise<string | u
   return listed.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
 }
 
+function isSupervised(terminal: CoreTerminal): boolean {
+  const at = terminal.argv?.indexOf('sessions') ?? -1
+  return at >= 0 && terminal.argv?.[at + 1] === 'run'
+}
+
 export async function pidOfTerminal(address: string): Promise<number | undefined> {
   if (installed('hc') === undefined) return undefined
   const found = (await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})).terminals.find((terminal) => terminal.address === address)
-  return typeof found?.pid === 'number' ? found.pid : undefined
+  return typeof found?.pid === 'number' && !isSupervised(found) ? found.pid : undefined
 }
 
 export async function parentTerminalPids(pid: number): Promise<readonly number[]> {
@@ -104,19 +109,24 @@ export async function parentTerminalPids(pid: number): Promise<readonly number[]
   return [found?.foreground?.pid, found?.pid].flatMap((each) => (typeof each === 'number' ? [each] : []))
 }
 
-export async function terminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+async function coreTerminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, CoreTerminal>> {
   if (pids.length === 0 || installed('hc') === undefined) return new Map()
   const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
+  const parents = terminals.some(isSupervised) ? await parentPids() : new Map<number, number>()
   return new Map(pids.flatMap((pid) => {
-    const address = terminals.find((terminal) => !terminal.address.includes('/') && (terminal.pid === pid || terminal.foreground?.pid === pid))?.address
-    return address === undefined ? [] : [[pid, address] as const]
+    const found = terminals.find((terminal) => !terminal.address.includes('/') && [terminal.pid, terminal.foreground?.pid].some((each) => each === pid || (isSupervised(terminal) && each === parents.get(pid))))
+    return found === undefined ? [] : [[pid, found] as const]
   }))
 }
 
-export async function stopTerminal(pid: number): Promise<boolean> {
-  const terminal = (await terminalsOfPids([pid])).get(pid)
-  if (terminal === undefined) return false
-  await killTerminal(terminal)
+export async function terminalsOfPids(pids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+  return new Map([...(await coreTerminalsOfPids(pids))].map(([pid, terminal]) => [pid, terminal.address]))
+}
+
+export async function stopTerminal(pid: number, isRelease: boolean): Promise<boolean> {
+  const terminal = (await coreTerminalsOfPids([pid])).get(pid)
+  if (terminal === undefined || (isRelease && isSupervised(terminal))) return false
+  await killTerminal(terminal.address)
   return true
 }
 

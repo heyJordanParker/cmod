@@ -1,8 +1,10 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pidOfTerminal, stopTerminal, terminalsOfPids } from '../src/herdr.js'
 import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -64,4 +66,31 @@ test.concurrent('cmod teardown cmod deletes the Herdr mod an older cmod placed, 
 
   expect([tornDown.exitCode, existsSync(folder)]).toEqual([0, false])
   expect(JSON.parse(await readFile(join(home, '.local/share/cmod/herdr.json'), 'utf8'))).toEqual({})
+})
+
+test('a pane supervisor owns its terminal for the Claude Code child it runs, so a release stops the child and keeps the terminal, and an end kills the terminal', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'pane-'))
+  const kills = join(folder, 'kills')
+  await mkdir(join(folder, 'bin'))
+  const hc = join(folder, 'bin', 'hc')
+  await writeFile(hc, `#!/bin/sh\nread -r line\ncase "$line" in *terminal.kill*) echo "$line" >> "${kills}"; echo '{"jsonrpc":"2.0","id":1,"result":{}}' ;; *) cat "${folder}/list" ;; esac\n`)
+  await chmod(hc, 0o755)
+  const terminal = { address: 't7', pid: process.pid, foreground: { pid: process.pid }, argv: ['cmod', 'sessions', 'run', 'pane', '--', 'claude'] }
+  await writeFile(join(folder, 'list'), JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [terminal] } }))
+  const claude = Bun.spawn(['sleep', '30'])
+  const path = process.env['PATH']
+  process.env['PATH'] = `${join(folder, 'bin')}:${path}`
+  try {
+    const owned = await terminalsOfPids([claude.pid])
+    const released = await stopTerminal(claude.pid, true)
+    const keptAfterRelease = existsSync(kills)
+    const ended = await stopTerminal(claude.pid, false)
+
+    expect([owned.get(claude.pid), released, keptAfterRelease, ended]).toEqual(['t7', false, false, true])
+    expect(await readFile(kills, 'utf8')).toContain('"terminal":"t7"')
+    expect(await pidOfTerminal('t7')).toBeUndefined()
+  } finally {
+    process.env['PATH'] = path
+    claude.kill()
+  }
 })

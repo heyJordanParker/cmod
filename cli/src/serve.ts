@@ -294,7 +294,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const { isStopped } = await (await harnessNamed(localHarnesses, copies[0]?.native.harness ?? claudeCodeHarness)).stop(NativeId.parse(session))
     let signal: NodeJS.Signals | undefined
     for (const copy of copies.filter((each) => !each.isHosted)) {
-      if (!(await stopTerminal(copy.pid))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
+      if (!(await stopTerminal(copy.pid, end.reason === 'release' || end.reason === 'idle'))) signal = (await stopCopy(copy.pid, await startTime(copy.pid))) ?? signal
     }
     if (signal !== undefined) await mail.computer.endSession(session, { ...end, signal })
     await refreshRunning()
