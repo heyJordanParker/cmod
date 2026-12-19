@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [26.2.0] - 2026-12-19
+
 ### Added
 
 - cmod serve writes a line to its log for each reload-plugins, reload-skills, restart, open, and resume of a session, naming the session that asked, so the log shows who woke a sleeping session.
