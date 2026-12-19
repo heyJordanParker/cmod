@@ -117,7 +117,7 @@ async function readAccountShell(): Promise<string> {
   return shell !== undefined && loginShells.has(shell.split('/').at(-1) ?? '') && Bun.which(shell) !== null ? shell : '/bin/sh'
 }
 
-export const parentCheckMs = 5000
+export const parentCheckMs = 1000
 
 const startedUnder = process.ppid
 

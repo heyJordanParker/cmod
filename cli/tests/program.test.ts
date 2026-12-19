@@ -217,6 +217,19 @@ test.concurrent('the owner stops its copy and gives up the election when its par
   expect(existsSync(join(instances(home), 'fake-server.json'))).toBe(false)
 })
 
+test.concurrent('the owner stops its copy within 3 seconds of its parent process dying, as a test home leaves no holder behind', async () => {
+  const home = await serverHome()
+  await writeFiles(home, { 'bin/cmod': cmodExecutable })
+  const parent = startProcess(home, ['sh', '-c', 'cmod program demo -- fake-server & wait'])
+  await until(() => serverIds(home, 'start').length === 1)
+
+  const killedAt = Date.now()
+  parent.kill('SIGKILL')
+  await until(() => serverIds(home, 'stop').length === 1)
+
+  expect(Date.now() - killedAt).toBeLessThan(3000)
+})
+
 test.concurrent("SIGTERM stops the owner's copy even after the session's working folder is deleted", async () => {
   const home = await serverHome()
   await writeFiles(home, { 'bin/cmod': cmodExecutable, 'project/.keep': '' })

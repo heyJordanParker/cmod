@@ -40,7 +40,7 @@ import { observe, type ObserverWork } from './observer.js'
 import { keepPluginsCurrent } from './plugins-current.js'
 import { configRoot } from './settings.js'
 
-export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
+export type SessionServer = SessionRouting & { filesWork(): ObserverWork; visits(): Promise<VisitedAt>; readonly harnessesStarted: Promise<void>; startAdapters(): void; stopPrograms(): void; running(): readonly Running[]; onRunning(listener: () => void): () => void; pluginsChanged(): void; closeBoard(): Promise<void> }
 
 export type Adapter = { readonly program: string; readonly argv: readonly string[] }
 
@@ -781,6 +781,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
   let areAdaptersStarted = false
   const modProgramOf = (name: string): string | undefined => [join(programsFolder(), `cmod-${name}`)].find((path) => existsSync(path)) ?? Bun.which(`cmod-${name}`) ?? undefined
   const served = () => harnesses.filter((name) => adapters.some((adapter) => adapterHarness(adapter.program) === name) || modProgramOf(name) !== undefined)
+  const stopPrograms = () => {
+    isClosed = true
+    for (const each of supervised.values()) each.close()
+  }
   const superviseAdapters = (replaced: ReadonlySet<string>) => {
     if (!areAdaptersStarted || isClosed) return
     for (const name of harnesses) {
@@ -1107,13 +1111,14 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       areAdaptersStarted = true
       superviseAdapters(new Set())
     },
+    stopPrograms,
     closeBoard: () => board.close(),
     close: () => {
       isClosed = true
       updating.abort()
       clearInterval(releasing)
       stopHearingIndex()
-      for (const each of supervised.values()) each.close()
+      stopPrograms()
       for (const observer of observers) observer.close()
       routing.close()
       mail.close()
