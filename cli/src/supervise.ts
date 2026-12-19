@@ -22,6 +22,7 @@ export async function supervise(first: Spec | undefined, supervision: Supervisio
   let woke = first === undefined ? await woken(supervision) : { spec: first, keys: '' }
   for (;;) {
     await supervision.run(woke.spec, woke.keys === '' ? undefined : woke.keys)
+    await supervision.exited?.().catch(supervision.report)
     woke = await woken(supervision)
   }
 }
@@ -66,7 +67,7 @@ export async function wakeSupervisor(session: string, spec: Spec): Promise<strin
   return answer === undefined || answer === '' ? undefined : (JSON.parse(answer) as { readonly terminal: string }).terminal
 }
 
-export async function runPane(session: string, first: Spec | undefined, reopen: () => Promise<void>): Promise<void> {
+export async function runPane(session: string, first: Spec | undefined, reopen: () => Promise<void>, card?: () => Promise<string>): Promise<void> {
   const path = supervisorSocket(session)
   await mkdir(dirname(path), { recursive: true })
   await rm(path, { force: true })
@@ -124,5 +125,6 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
     nextWake,
     reopen,
     report: reportError,
+    ...(card === undefined ? {} : { exited: async () => void process.stdout.write(`\x1b[2J\x1b[H${await card()}`) }),
   })
 }

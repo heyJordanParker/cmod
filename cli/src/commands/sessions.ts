@@ -382,14 +382,13 @@ async function runPaneOf(rest: readonly string[], passed: readonly string[] | un
   const [session, ...extra] = rest
   if (session === undefined || extra.length > 0 || (isWaiting ? passed !== undefined : passed === undefined || passed.length === 0)) throw new Error('cmod sessions run <session> -- <program> [<argument>...], or cmod sessions run <session> --waiting, runs a pane, which keeps its screen when the program exits and runs the session again on a keystroke.')
   const id = SessionId.parse(session)
-  if (isWaiting) {
-    const found = await withScript('sessions', project, async (script) => {
+  const card = () =>
+    withScript('sessions', project, async (script) => {
       const each = await script.sessions.get(id)
       return `${each.title === '' ? each.id : each.title}\nReleased\n${(await lastReplyOf(each)) ?? ''}\n\nPress any key to open it.\n`
     })
-    process.stdout.write(found)
-  }
-  await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined))
+  if (isWaiting) process.stdout.write(await card())
+  await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined), card)
   return 0
 }
 

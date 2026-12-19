@@ -89,7 +89,7 @@ test('a pane started waiting runs nothing first, and runs the spec serve sends',
   expect(ran).toEqual(['woken'])
 })
 
-test.failing("a pane draws its card once Claude Code exits, before it waits for a key", async () => {
+test("a pane draws its card once Claude Code exits, before it waits for a key", async () => {
   const events: string[] = []
   const stopped = supervise(specOf('first'), {
     run: async () => {
