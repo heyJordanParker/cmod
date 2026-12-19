@@ -549,10 +549,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     }
     if (part === 'hooks') {
       const mods = [...new Set((await listRows()).map((row) => row.name.split('@')[0] ?? row.name))].filter((name) => name !== 'cmod')
-      const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>> }
+      const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>>; readonly unanswered: Readonly<Record<string, string>> }
       if (!isObject(hooks.mods)) throw new Error(`Session ${session} runs a cmod plugin from before 24.2.0, which lists no mods. cmod sessions reload-plugins ${session} loads the installed one.`)
       const lines = (name: string, times: HookTimes) => Object.entries(times).map(([event, time]) => ({ name, event, ...time }))
       const rows = [...lines('cmod', hooks.cmod), ...Object.entries(hooks.mods).flatMap(([name, times]) => lines(name, times))].sort((left, right) => right.ownMs + right.chainMs - left.ownMs - left.chainMs)
+      for (const [name, message] of Object.entries(hooks.unanswered)) process.stderr.write(`cmod sessions: ${name} gave no hook times: ${message}\n`)
       print(hooks, () => rows.map((row) => `${row.name}  ${row.event}  ${row.calls} calls  ${Math.round(row.ownMs)} ms own  ${Math.round(row.chainMs)} ms after\n`).join(''))
       return 0
     }

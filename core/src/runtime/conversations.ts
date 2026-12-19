@@ -1292,9 +1292,19 @@ export function serveConversations({
   const hooksOf = async (input: unknown) => {
     const names = isObject(input) && Array.isArray(input['mods']) ? input['mods'].filter((name): name is string => typeof name === 'string') : []
     const asked = await Promise.all(
-      names.map(async (name) => [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null }).catch((error: unknown) => (isNotInstalled(name, error) || isInstalling(error) || isNoMethod(name, hookTimesMethod, error) ? null : Promise.reject(error)))] as const),
+      names.map(async (name) => {
+        try {
+          return [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null })] as const
+        } catch (error) {
+          return [name, isNotInstalled(name, error) || isInstalling(error) || isNoMethod(name, hookTimesMethod, error) ? null : new Error(messageOf(error))] as const
+        }
+      }),
     )
-    return { cmod: hookTimes(), mods: Object.fromEntries(asked.filter(([, times]) => times !== null)) }
+    return {
+      cmod: hookTimes(),
+      mods: Object.fromEntries(asked.filter(([, times]) => times !== null && !(times instanceof Error))),
+      unanswered: Object.fromEntries(asked.flatMap(([name, times]) => (times instanceof Error ? [[name, times.message]] : []))),
+    }
   }
 
   const perform = async (caller: string, action: Act, input: unknown, task: string | undefined): Promise<unknown> => {

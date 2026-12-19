@@ -282,10 +282,11 @@ test('a session asked for its hooks answers the times of the cmod plugin and of 
   const times = { 'ui.render': { calls: 2, ownMs: 3, chainMs: 4 } }
   session.fake.fakes.cmod.call = async ({ to }) => {
     if (to === 'newer') return times
+    if (to === 'slow') throw new Error('slow did not answer in time, so Claude Code went on without it.')
     throw new Error(noMethod(to, 'cmod:hookTimes'))
   }
 
-  expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: ['newer', 'older'] } }, caller: 'cmod' })).toEqual({ value: { cmod: expect.any(Object), mods: { newer: times } } })
+  expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: ['newer', 'older', 'slow'] } }, caller: 'cmod' })).toEqual({ value: { cmod: expect.any(Object), mods: { newer: times }, unanswered: { slow: 'slow did not answer in time, so Claude Code went on without it.' } } })
 })
 
 test("a session asked to restart with a draft in its box types /restart into an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {
