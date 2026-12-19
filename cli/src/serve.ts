@@ -630,7 +630,11 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
               ...(prompt === undefined ? {} : { prompt }),
             }, pidSettled),
           )
-          if (!runs(session)) await recorded(session)
+                    if (!runs(session)) {
+            const launched = liveLaunch(session)
+            if (typeof context['callerPid'] === 'number' && launched?.terminal !== undefined && (await terminalsOfPids([context['callerPid']])).get(context['callerPid']) === launched.terminal) return startingProcess(launched.terminal)
+            await recorded(session)
+          }
         }
         const opened = await openedProcess(session)
         if (opened === undefined) throw new Error(`Session ${session} did not start.`)
@@ -1032,6 +1036,10 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       await Bun.sleep(openPollMs)
     }
     throw new Error(`Session ${session} started no Claude Code process within ${openWaitMs / 1000} seconds.`)
+  }
+  const startingProcess = (terminal: string): SessionProcess => {
+    const startedAt = new Date().toISOString()
+    return { id: ProcessId.of(0, startedAt), pid: 0, startedAt, status: 'starting', jobs: [], hasBackgroundWork: false, runner: { kind: 'terminal', terminal }, isOwned: true }
   }
   const openedProcess = async (session: SessionId): Promise<SessionProcess | undefined> => {
     await readOwners(true)

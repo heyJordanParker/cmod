@@ -2329,6 +2329,7 @@ export function routeSessions({
 
   const calls = new Map<string, number>()
   const clients = new WeakMap<Pick<Peer, 'request' | 'notify'>, string>()
+  const clientPids = new WeakMap<Pick<Peer, 'request' | 'notify'>, number>()
   const callingOf = (connection: Pick<Peer, 'request' | 'notify'>) => {
     const session = registrations.get(connection)?.session
     if (session !== undefined) return `session ${session.slice(0, 8)}`
@@ -2387,8 +2388,14 @@ export function routeSessions({
       if (program !== undefined) return answerProgram(connection as RpcConnection, method, program, params)
       if (method === sessionActs.initialize) {
         const { processId, clientInfo } = (isObject(params) ? params : {}) as { readonly processId?: unknown; readonly clientInfo?: { readonly name?: unknown; readonly version?: unknown } }
+        if (typeof processId === 'number') clientPids.set(connection, processId)
         if (typeof clientInfo?.name === 'string') clients.set(connection, [clientInfo.name, typeof processId === 'number' ? String(processId) : undefined, typeof clientInfo.version === 'string' ? clientInfo.version : undefined].filter((part) => part !== undefined).join(' '))
         return { result: null }
+      }
+      if (method === `${sessionsInterface}.open`) {
+        const [session, input, context] = Array.isArray(params) ? (params as readonly unknown[]) : []
+        const callerPid = clientPids.get(connection)
+        return { result: await call(SessionId.parse(session), 'open', input ?? null, { ...(isObject(context) ? context : {}), ...(callerPid === undefined ? {} : { callerPid }) }) }
       }
       if (method === sessionActs.uiEvent) {
         const registration = registrations.get(connection)
