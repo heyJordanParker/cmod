@@ -1,6 +1,6 @@
 import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
 import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
-import type { Job as SessionJob, SessionStart, LaunchIntent, ReleasePolicy, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
+import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 
 declare module 'claude-code' {
   interface CmodInterfaces {
@@ -61,7 +61,7 @@ declare module 'claude-code' {
         end(session: string, input: { message?: string } | null, context?: { project?: string; caller?: string }): void
         startTask(session: string, task: TaskStartArgs, context?: { project?: string; caller?: string }): { id: string; title: string; openedBy: string; openedAt: string; agentType?: string; model?: string; forkedFrom?: string; isBackground?: true }
         start(task: SessionStart): ReturnType<CmodInterfaces['cmod/Sessions']['methods']['session']>
-        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
+        update(session: string, input: { title?: string; color?: string; metadata?: JsonValue | null; repositoryUrl?: string | null; tools?: string[] | null; agentTypes?: string[] | null; skills?: string[] | null }, context?: { project?: string; caller?: string; task?: string }): void
         open(session: string, input?: null, context?: { project?: string; caller?: string }): { id: string; pid: number; startedAt: string; status: ProcessStatus; statusSince?: string; jobs: readonly SessionJob[]; hasBackgroundWork: boolean; runner: ProcessRunner; isOwned: boolean }
         release(session: string, input?: null, context?: { project?: string; caller?: string }): void
         callTool(session: string, call: { name: string; input: Record<string, unknown> }, context?: { project?: string; caller?: string }): unknown

@@ -1080,7 +1080,6 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       forget: (launch) => mail.endLaunch(launch.session, launch.openedAt),
       entries: () => running,
       isAlive,
-      isBranch: (session) => mail.computer.isBranch(session),
       agentOf: (session) => mail.computer.knownAgentOf(session),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
@@ -1093,7 +1092,6 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       read: (session) => routing.read(session),
       shownAt: (session) => routing.shownAt(session),
       touchedAt: (session) => touched.get(session),
-      queuedSessions: () => mail.computer.queuedSessions(),
       hasDraft: async (session) => {
         try {
           const held = await routing.call(session, 'draft', null)
@@ -1160,14 +1158,12 @@ export type ReleaseWatch = {
   forget(launch: Launch): void
   entries(): readonly Running[]
   isAlive(pid: number): boolean
-  isBranch(session: SessionId): boolean
   agentOf(session: SessionId): string | undefined
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
   touchedAt(session: SessionId): number | undefined
   hasDraft(session: SessionId): Promise<boolean>
-  queuedSessions(): Promise<readonly SessionId[]>
   stop(session: SessionId, end: SessionEnd): Promise<unknown>
 }
 
@@ -1207,21 +1203,19 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     else if (launch.pid !== undefined && !watch.isAlive(launch.pid)) watch.forget(launch)
   }
   const idle: SessionId[] = []
-  const waiting = watched.some(({ session }) => watch.isBranch(session)) ? new Set(await watch.queuedSessions()) : new Set<SessionId>()
   for (const { session, openedAt } of watched) {
-    if (waiting.has(session) && watch.isBranch(session)) continue
     const data = await watch.read(session)
     const process = data === undefined ? undefined : processOf(data)
     if (process === undefined) continue
     const shownAt = watch.shownAt(session)
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
-    if (!mayRelease(process, watch.isBranch(session) ? { ...policy, idleAfterMs: 0 } : policy, now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt, isPinned: data?.pinned === true, isResting: data?.resting === true })) continue
+    if (!mayRelease(process, policy, now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt, isPinned: data?.pinned === true, isResting: data?.resting === true })) continue
     if (await watch.hasDraft(session)) continue
     idle.push(session)
   }
   const sameAgent = (session: SessionId) => {
     const agent = watch.agentOf(session)
-    return agent === undefined || watch.isBranch(session) ? [] : [...new Set(entries.map((entry) => entry.session))].filter((other) => other !== session && !watch.isBranch(other) && watch.agentOf(other) === agent)
+    return agent === undefined ? [] : [...new Set(entries.map((entry) => entry.session))].filter((other) => other !== session && watch.agentOf(other) === agent)
   }
   const released = idle.filter((session) => sameAgent(session).every((other) => idle.includes(other)))
   for (const session of released) await watch.stop(session, sessionEnd('idle', now))

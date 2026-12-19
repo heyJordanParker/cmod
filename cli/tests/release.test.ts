@@ -49,14 +49,12 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     forget: (launch) => void forgotten.push(launch.session),
     entries: () => [owned, person].map(entryOf),
     isAlive: () => false,
-    isBranch: () => false,
     agentOf: () => undefined,
     policy: async () => releasePolicyOf({ releaseIdleAfter: '2m', ...options }),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
     touchedAt: () => undefined,
     hasDraft: async () => false,
-    queuedSessions: async () => [],
     stop: async (session, end) => void (stopped.push(session), ends.push(end)),
   }
   return { watch, stopped, forgotten, ends, advance: (ms: number) => void (now += ms) }
@@ -78,29 +76,11 @@ test('releaseIdle ends a process cmod opened once it has been ready for releaseI
   expect(ends).toEqual([{ reason: 'idle', at: new Date(readyAt + 120_000).toISOString(), exitCode: null, signal: null }])
 })
 
-test('releaseIdle ends a mail branch the moment its turn is over, and leaves a session that is no branch running', async () => {
-  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned), launchOf(person, { pid: 7 })])
-
-  expect(await releaseIdle({ ...watch, isBranch: (session) => session === owned })).toEqual([owned])
-  expect(stopped).toEqual([owned])
-})
-
-test('releaseIdle keeps a mail branch whose own mail waits at its turn end, and releases it once the mail is delivered', async () => {
-  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
-  const branch = { ...watch, isBranch: (session: SessionId) => session === owned }
-
-  expect(await releaseIdle({ ...branch, queuedSessions: async () => [owned] })).toEqual([])
-  expect(await releaseIdle({ ...branch, queuedSessions: async () => [person] })).toEqual([owned])
-  expect(stopped).toEqual([owned])
-})
-
-test("releaseIdle keeps a mail branch while a job of its own runs, and releases it once the job's child no longer runs, as a job that never ran holds nothing", async () => {
-  const { watch, stopped } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
-  const branch = { ...watch, isBranch: (session: SessionId) => session === owned }
-  const holding = (hasBackgroundWork: boolean) => async (session: SessionId) => ({ ...dataOf(session), process: { ...dataOf(session).process!, hasBackgroundWork } }) as SessionData
-
-  expect(await releaseIdle({ ...branch, read: holding(true) })).toEqual([])
-  expect(await releaseIdle({ ...branch, read: holding(false) })).toEqual([owned])
+test('releaseIdle treats a session that mail started like every session: it stays until releaseIdleAfter, as every session does', async () => {
+  const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [launchOf(owned)])
+  expect(await releaseIdle(watch)).toEqual([])
+  advance(24 * 3_600_000)
+  expect(await releaseIdle(watch)).toEqual([owned])
   expect(stopped).toEqual([owned])
 })
 

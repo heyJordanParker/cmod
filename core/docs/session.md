@@ -160,7 +160,7 @@ type SessionCore = {
   mail(options?: { id?: MailId; last?: number }): Promise<Mail[]>
   subagents(): Promise<Subagent[]>
   subagent(id: string): Promise<Subagent | undefined>
-  update(changes: { title?: string; color?: string; model?: string; effort?: string; agentType?: string; metadata?: JsonValue | null; release?: Partial<ReleasePolicy> | null; repositoryUrl?: string | null }): Promise<void>
+  update(changes: { title?: string; color?: string; model?: string; effort?: string; agentType?: string; metadata?: JsonValue | null; repositoryUrl?: string | null }): Promise<void>
   open(): Promise<SessionProcess>
   release(): Promise<void>
   subscribe(options?: { after?: Sequence }): AsyncIterable<SessionEvent>
@@ -214,7 +214,7 @@ type SessionCore = {
 
 ### Release an idle process
 
-A session's Claude Code process stays alive after its work ends and holds memory. `cmod serve` ends the process of a session it opened once the session has been idle long enough, and starts it again the moment someone opens or messages the session, as T3 Code's `ProviderSessionManager` releases the provider sessions it started. A process a person started in their own terminal is ended only by a policy kept for that one session with `update({ release })`, which asks for it: `process.isOwned` is false for it, and the global policy never ends it.
+A session's Claude Code process stays alive after its work ends and holds memory. `cmod serve` ends the process of a session it opened once the session has been idle long enough, and starts it again the moment someone opens or messages the session, as T3 Code's `ProviderSessionManager` releases the provider sessions it started. A process a person started in their own terminal is never ended by the policy: `process.isOwned` is false for it.
 
 - `open()` answers the session's live process. A session that ended resumes first, with its model and the `settings` it started with, and the new process is `isOwned`. It fails for a session no transcript of this computer names.
 - `release()` ends the process of a session cmod opened the next time its `status` is `ready`, as soon as it is already, and records the `end` `release` when the process stops, or `idle` when the release policy stops it. A prompt sent to the session before then cancels it. It fails for a process `isOwned` says is not cmod's.
