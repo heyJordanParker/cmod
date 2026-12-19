@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.10.0] - 2026-12-19
+
+### Added
+
+- `Session.move({ device, cwd })` and the `cmod/Sessions` act `move` start a copy of a session on another device and end the original, as `cmod sessions move` did inside the command, so a Client such as Herdr moves a session through the API. `cmod sessions move` calls it.
+
+### Fixed
+
+- `cmod sessions update <session> --parent ''` clears the parent a running session lists with, not only its task row, because the session's cmod plugin writes a metadata row with no parent.
+- A Board mention reaches the session it names when the inbox holds a reader whose id no session has, such as `person+d7522ce2 copium` from a task filed for a session title, because `cmod serve` no longer looks up the title of an id that is no session, which threw and dropped every arrival of a post that holds an `@word`.
+
 ## [27.9.2] - 2026-12-19
 
 ### Fixed
