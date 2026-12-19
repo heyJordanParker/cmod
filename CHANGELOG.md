@@ -12,6 +12,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - cmod serve asks a session's cmod plugin about every mail queued for it in one `askMails` round trip, where it asked once per mail, and keeps the per-mail ask for a plugin that does not answer it.
 
+### Fixed
+
+- Linking a program no longer deletes the `cmod` launcher the program link points at, or any other file in the program's `bin` folder: it deletes only older version folders, and keeps the version it links, the one it replaced, the one running, and the two newest.
+
+
 ## [27.12.0] - 2026-12-20
 
 ### Added

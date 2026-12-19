@@ -471,9 +471,9 @@ async function linkKeepingTwo(name: string, target: string): Promise<string | un
 
 export async function keepVersions(name: string, kept: readonly string[]): Promise<void> {
   const folder = storePath('bin', name)
-  const versions = await readdir(folder).catch(ifMissing([]))
-  const newest = versions.filter((version) => /^\d+(\.\d+)*(-[\w.-]+)?$/.test(version)).toSorted((one, other) => (isAtLeast(one, other) ? -1 : 1))[0]
-  const keep = new Set([...kept.filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1).split('/')[0]), newest])
+  const versions = (await readdir(folder).catch(ifMissing([]))).filter((entry) => /^\d+\.\d+\.\d+([-+].*)?$/.test(entry))
+  const newest = versions.toSorted((one, other) => (isAtLeast(one, other) ? -1 : 1)).slice(0, 2)
+  const keep = new Set([...kept.filter((path) => path.startsWith(`${folder}/`)).map((path) => path.slice(folder.length + 1).split('/')[0]), ...newest])
   for (const version of versions) if (!keep.has(version)) await rm(join(folder, version), { recursive: true, force: true })
 }
 

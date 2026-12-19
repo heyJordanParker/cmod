@@ -261,12 +261,12 @@ test('Ctrl+C while cmod setup downloads the program installs nothing', async () 
   expect(JSON.parse(await readFile(join(store, 'consent.json'), 'utf8'))).toEqual({})
 })
 
-test('cmod setup keeps of a program only the version it links and the version it replaced, and deletes every older one', async () => {
+test('cmod setup keeps of a program the version it links, the version it replaced, and its two newest versions, deletes every older version, and leaves other files', async () => {
   const home = await temporaryHome()
   const root = join(home, 'hello-mod')
   const store = join(home, '.local/share/cmod')
   const script = '#!/bin/sh\necho hello\n'
-  await writeFiles(store, { 'bin/hello/0.1.0/hello': script, 'bin/hello/0.1.5/hello': script, 'bin/hello/0.1.9/hello.linked': script, 'bin/hello/0.2.0/hello': script, 'bin/other/0.1.0/other': script })
+  await writeFiles(store, { 'bin/hello/0.1.0/hello': script, 'bin/hello/0.1.5/hello': script, 'bin/hello/0.1.9/hello.linked': script, 'bin/hello/0.2.0/hello': script, 'bin/hello/hello': script, 'bin/other/0.1.0/other': script })
   await mkdir(join(store, 'programs'), { recursive: true })
   await symlink(join(store, 'bin/hello/0.1.5/hello'), join(store, 'programs/hello'))
   await writeFiles(root, {
@@ -279,7 +279,7 @@ test('cmod setup keeps of a program only the version it links and the version it
   const result = await cmod(home, 'setup', root)
 
   expect(result.exitCode).toBe(0)
-  expect((await readdir(join(store, 'bin/hello'))).sort()).toEqual(['0.1.5', '0.2.0'])
+  expect((await readdir(join(store, 'bin/hello'))).sort()).toEqual(['0.1.5', '0.1.9', '0.2.0', 'hello'])
   expect(await readdir(join(store, 'bin/other'))).toEqual(['0.1.0'])
   expect(await readlink(join(store, 'programs/hello'))).toBe(join(store, 'bin/hello/0.2.0/hello'))
 })

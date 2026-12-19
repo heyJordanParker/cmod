@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, watch } from 'node:fs'
-import { chmod, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -522,15 +522,19 @@ test('cmod update cmod downloads the cmod program of the updated plugin, so cmod
   expect(await readFile(join(home, 'bootstraps'), 'utf8')).toBe(`${join(home, 'setup/bootstrap.sh')}\n`)
 })
 
-test('cmod update cmod deletes every cmod program version but the one it installed and the one running it', async () => {
+test('cmod update cmod keeps the launcher the program link points at, the running version, and the two newest versions, and deletes the older ones', async () => {
   const home = await marketplaceHome({})
+  const store = join(home, '.local/share/cmod')
   const program = (version: string) => ({ [`.local/share/cmod/bin/cmod/${version}/cmod`]: '#!/bin/sh\n' })
-  await writeFiles(home, { ...program('0.0.9'), ...program('0.1.0'), ...program('9.9.9'), ...program(cmodVersion) })
+  await writeFiles(home, { ...program('0.0.1'), ...program('0.0.2'), ...program('0.0.3'), ...program(cmodVersion), '.local/share/cmod/bin/cmod/cmod': '#!/bin/sh\n' })
+  await mkdir(join(store, 'programs'), { recursive: true })
+  await symlink(join(store, 'bin/cmod/cmod'), join(store, 'programs/cmod'))
 
   const result = await cmod(home, 'update', 'cmod')
 
   expect(result.exitCode).toBe(0)
-  expect((await readdir(join(home, '.local/share/cmod/bin/cmod'))).sort()).toEqual(['0.1.0', cmodVersion].sort())
+  expect((await readdir(join(store, 'bin/cmod'))).sort()).toEqual(['0.0.3', 'cmod', cmodVersion].sort())
+  expect(await stat(await readlink(join(store, 'programs/cmod')))).toBeDefined()
 })
 
 test('cmod update cmod exits 1 and names the failure when the cmod program fails to download', async () => {
