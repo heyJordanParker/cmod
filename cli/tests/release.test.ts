@@ -457,7 +457,7 @@ test('cmod sessions update --release keeps a policy in cmod serve across its res
   expect(updated.exitCode).toBe(0)
   expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
   expect(transcript).toBe(endedTranscript(home))
-  expect(await releaseOf()).toEqual({ idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+  expect(await releaseOf()).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
 })
 
 test("a session whose process runs but whose cmod plugin has reached no cmod serve for 5 minutes is told once, and again only after its plugin came back and was lost again", () => {

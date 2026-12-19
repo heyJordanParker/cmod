@@ -1,7 +1,7 @@
 import { parseDuration } from '../records.js'
 import type { ReleasePolicy, SessionProcess } from '../session/session.js'
 
-export const defaultReleasePolicy: ReleasePolicy = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+export const defaultReleasePolicy: ReleasePolicy = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
 
 export const releaseOptions = ['releaseIdleAfter', 'releaseHoldWhileShown', 'releaseMaxBackgroundHold'] as const
 

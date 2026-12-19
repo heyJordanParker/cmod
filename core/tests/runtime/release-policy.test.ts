@@ -50,6 +50,6 @@ test("a session's override replaces only the fields it names in the global polic
   expect(withRelease(defaultReleasePolicy, undefined)).toEqual(defaultReleasePolicy)
 })
 
-test.failing('defaultReleasePolicy releases a session only after a day idle, so a session the person left for hours keeps its process', () => {
+test('defaultReleasePolicy releases a session only after a day idle, so a session the person left for hours keeps its process', () => {
   expect(defaultReleasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
 })

@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- A session's Claude Code ends after 24 hours idle by default, where it ended after 2 minutes, so a session the person left for hours keeps its process. `releaseIdleAfter` defaults to `24h`.
+
 ## [23.7.3] - 2026-12-19
 
 ### Added
