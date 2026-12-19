@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.7.1] - 2026-12-19
+
+### Added
+
+- `cmod sessions move <session> --device <name>` moves a session to another device. The copy starts there as the same agent, so the session's Board threads, claims, inbox, and wakes follow it, and its first prompt carries the conversation as text, as `start --fork --device` does. The original ends once the copy starts. `cmod sessions start` takes `agent`, an agent id, for a start that continues one.
+
 ## [23.7.0] - 2026-12-19
 
 ### Added
