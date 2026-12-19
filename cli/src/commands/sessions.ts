@@ -1,3 +1,4 @@
+import { listRows } from './list.js'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -307,6 +308,8 @@ later, except the session that runs it.
 index indexes every saved conversation on this computer.`
 
 
+type HookTimes = Readonly<Record<string, { readonly calls: number; readonly ownMs: number; readonly chainMs: number }>>
+
 const parts: readonly string[] = ['messages', 'turns', 'contexts', 'subagents', 'tasks', 'goal', 'usage', 'state', 'mail']
 
 const exportedParts: readonly string[] = ['messages', 'turns', 'contexts', 'subagents', 'tasks', 'goal', 'usage', 'state']
@@ -543,8 +546,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
       return 0
     }
     if (part === 'hooks') {
-      const hooks = (await act(session, 'hooks', null)) as Readonly<Record<string, { readonly calls: number; readonly ownMs: number; readonly chainMs: number }>>
-      print(hooks, () => Object.entries(hooks).sort((left, right) => right[1].ownMs + right[1].chainMs - left[1].ownMs - left[1].chainMs).map(([event, time]) => `${event}  ${time.calls} calls  ${Math.round(time.ownMs)} ms own  ${Math.round(time.chainMs)} ms after\n`).join(''))
+      const mods = [...new Set((await listRows()).map((row) => row.name.split('@')[0] ?? row.name))]
+      const hooks = (await act(session, 'hooks', { mods })) as { readonly cmod: HookTimes; readonly mods: Readonly<Record<string, HookTimes>> }
+      const lines = (name: string, times: HookTimes) => Object.entries(times).map(([event, time]) => ({ name, event, ...time }))
+      const rows = [...lines('cmod', hooks.cmod), ...Object.entries(hooks.mods).flatMap(([name, times]) => lines(name, times))].sort((left, right) => right.ownMs + right.chainMs - left.ownMs - left.chainMs)
+      print(hooks, () => rows.map((row) => `${row.name}  ${row.event}  ${row.calls} calls  ${Math.round(row.ownMs)} ms own  ${Math.round(row.chainMs)} ms after\n`).join(''))
       return 0
     }
     if (part === 'metadata') {

@@ -1,7 +1,7 @@
 import { hookTimes } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
-import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
+import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, hookTimesMethod, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
 import { Message, rowOfAppend, tagOf, textOf, type Row } from '../session/context/turn/message/message.js'
 import { modNote, Note } from '../session/context/turn/message/note.js'
 import { Prompt } from '../session/context/turn/message/prompt.js'
@@ -1289,12 +1289,20 @@ export function serveConversations({
   }
   const endSoon = () => claude.clock.after(0, () => void exitNow().catch((error: unknown) => report('end', `Could not end session ${session}`, error)))
 
+  const hooksOf = async (input: unknown) => {
+    const names = isObject(input) && Array.isArray(input['mods']) ? input['mods'].filter((name): name is string => typeof name === 'string') : []
+    const asked = await Promise.all(
+      names.map(async (name) => [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null }).catch((error: unknown) => (isNotInstalled(name, error) || isInstalling(error) ? null : Promise.reject(error)))] as const),
+    )
+    return { cmod: hookTimes(), mods: Object.fromEntries(asked.filter(([, times]) => times !== null)) }
+  }
+
   const perform = async (caller: string, action: Act, input: unknown, task: string | undefined): Promise<unknown> => {
     await starting
     if (action === 'abort') return abortTurn(input, task)
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
-    if (action === 'hooks') return hookTimes()
+    if (action === 'hooks') return hooksOf(input)
     if (action === 'draft') return { isHeld: (await claude.prompt.read()).text.trim() !== '' }
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
     if (action === 'update') return update(caller, input)

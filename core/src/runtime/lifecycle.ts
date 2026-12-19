@@ -6,7 +6,7 @@ import type { Step } from '../installer.js'
 
 import type { Imports, InterfaceProvider, Mod, ModDefinition, Reservation, SettingsFile, SettingsFileChange, Subscription, Timer as ModTimer } from '../mod.js'
 import type { Options, OptionValues } from '../options.js'
-import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
+import { cacheFolder, claudeCodeHarness, dataFolder, finishStepsMethod, hookTimesMethod, isAtLeast, isNerdFontTerminal, parsePreferences, preferencesPath, isProgramNewer, oldestCmodVersion, pendingStepsMethod, parseEvent, programModifiedMs, readRecord, readSteps, recordPath, isObject, scriptsSha256, serviceFolder, type ReadFile, type RunnerEvent, type Steps } from '../records.js'
 import { homePrefix, ifMissing, relativePath } from '../utils/paths.js'
 import { firstLine, formatExit, messageOf } from '../utils/text.js'
 import type { ModSession } from '../harness.js'
@@ -14,6 +14,7 @@ import { beforeDeadline, callDeadline, hookMs, settledAfterAbort } from './deadl
 import { announcementMs, announcementOf } from './announce.js'
 import { bind } from './bound.js'
 import type { Conversations, Replies } from './conversations.js'
+import { hookTimes } from './hook-times.js'
 import { answerCall, answeringOwnCalls, cmodPluginName, dependencyCalls, isNoMethod, isStillInstalling, loadedMethod, noMethod, overranHook, stillInstalling, whileCmodInstalls, withBareRefusals } from './dependencies.js'
 import type { Device } from '../session/context/turn/device.js'
 import { keepEngine } from './engine.js'
@@ -781,6 +782,7 @@ export function createLifecycle<State extends object, Declared extends Options =
     const call = e as EventInput<'cmod.call'>
     if (event === 'cmod.call' && call.to === definition.name && mod !== undefined) {
       if (call.method === pendingStepsMethod) return { value: await pendingSteps(mod) } as EventAnswer<N>
+      if (call.method === hookTimesMethod) return { value: hookTimes() } as EventAnswer<N>
       if (call.method === finishStepsMethod) {
         const active = mod
         const opened = await installer.collect(() => Promise.race([runSteps(active).catch((error: unknown) => void toastFailure({ id: 'cmod:steps', message: 'Could not finish the setup', error, isCritical: true })), installer.shown()]))

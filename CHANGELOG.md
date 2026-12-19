@@ -18,7 +18,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `cmod sessions read hooks [<session>]` prints, for each Claude Code event the cmod plugin handled since it loaded, its calls, the milliseconds its own handler ran, and the milliseconds the plugins after it ran, so a busy hooks thread shows how much of it is cmod's.
+- `cmod sessions read hooks [<session>]` prints, for each Claude Code event the cmod plugin and every mod built on this `@cmodjs/core` handled since it loaded, its calls, the milliseconds its own handler ran, and the milliseconds the plugins after it ran, so a busy hooks thread names the plugin that holds it.
 - `cmod sessions update --pinned true|false --resting true|false` marks a session's agent, shown as `pinned` and `resting` in `cmod sessions list --json`. A pinned session never releases, and a resting one, snoozed, settled, or archived in an app, releases `releaseRestingAfter` (5m) after it was last shown or ready.
 - `cmod serve` releases every session that has waited idle for `releaseIdleAfter`, whether cmod opened it or not.
 

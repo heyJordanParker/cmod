@@ -242,6 +242,8 @@ export function settingPaths(values: Readonly<Record<string, unknown>>): string[
 
 export const pendingStepsMethod = 'cmod:pendingSteps'
 
+export const hookTimesMethod = 'cmod:hookTimes'
+
 export const finishStepsMethod = 'cmod:finishSteps'
 
 export function marketplaceOf(root: string, name: string): string | undefined {
