@@ -455,6 +455,7 @@ test('cmod serve times each before listener a program asks through it by its int
 
   const timed = serve.methodWork()
 
+  expect(timed.find(({ method }) => method === '$/before from rulebook/rules')?.count).toBe(2)
   expect(timed.find(({ method }) => method === '$/before demo/Rules.Check')).toEqual({ method: '$/before demo/Rules.Check', count: 2, ms: expect.any(Number), maxMs: expect.any(Number) })
   for (const each of [program, session]) await each.client.close()
   serve.close()

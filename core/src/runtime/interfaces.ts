@@ -2550,8 +2550,10 @@ export function routeSessions({
           return await (providers.handler(connection, method, params, signal) ?? own(method, params, signal))
         } finally {
           const took = now() - startedAt
-          const held = methodTimes.get(method) ?? { count: 0, ms: 0, maxMs: 0 }
-          methodTimes.set(method, { count: held.count + 1, ms: held.ms + took, maxMs: Math.max(held.maxMs, took) })
+          const sender = method === beforeMethod ? providers.providerOn(connection) : undefined
+          const key = sender === undefined ? method : `${method} from ${sender.mod}/${sender.program ?? sender.mod}`
+          const held = methodTimes.get(key) ?? { count: 0, ms: 0, maxMs: 0 }
+          methodTimes.set(key, { count: held.count + 1, ms: held.ms + took, maxMs: Math.max(held.maxMs, took) })
         }
       }
     },
