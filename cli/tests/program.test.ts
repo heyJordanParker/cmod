@@ -2,7 +2,6 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync, utimesSync, watch } from 'node:fs'
 import { chmod, mkdir, rm, symlink } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { cmod, cmodExecutable, cmodWith, createMod, deleteTemporaryHomes, isGone, servedChanges, spawned, spawningTestLimitMs, startCmod, startProcess, temporaryHome, writeFiles, until } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
@@ -90,20 +89,6 @@ test.concurrent("SIGTERM to the owner stops its copy, and the waiter starts the 
   expect(serverLog(home)).toEqual([`start ${copy}`, `stop ${copy}`, `start ${next}`])
   second.child.kill()
   await second.done
-})
-
-test('SIGTERM to a holder whose cmod serve holds its socket but answers nothing ends the holder within seconds, not after the 30 s connect limit', async () => {
-  const home = await serverHome()
-  await mkdir(join(home, '.local/share/cmod'), { recursive: true })
-  const unanswering = createServer(() => undefined).listen(join(home, '.local/share/cmod/serve.sock'))
-  const first = startCmod(home, 'program', 'demo', '--', 'fake-server')
-  await until(() => serverIds(home, 'start').length === 1)
-
-  first.child.kill('SIGTERM')
-  const ended = await Promise.race([first.done.then(({ exitCode }) => exitCode), Bun.sleep(10_000).then(() => 'still running')])
-  unanswering.close()
-
-  expect(ended).toBe(0)
 })
 
 test.concurrent('the holder tells cmod/Programs when it writes the instance file and when it deletes it, and a waiting cmod program prints the next address it reads then', async () => {

@@ -415,9 +415,9 @@ class GoneError extends Error {
   }
 }
 
-export type HttpCall = (path: string, init: { readonly method: 'GET' | 'POST' | 'DELETE'; readonly body?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal }) => Promise<{ readonly status: number; readonly text: string }>
+export type HttpCall = (path: string, init: { readonly method: 'GET' | 'POST' | 'DELETE'; readonly body?: string; readonly timeoutMs?: number }) => Promise<{ readonly status: number; readonly text: string }>
 
-export type HttpFetch = (url: string, init: { readonly method: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal }) => Promise<{ readonly status: number; readonly text: string }>
+export type HttpFetch = (url: string, init: { readonly method: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string; readonly timeoutMs?: number }) => Promise<{ readonly status: number; readonly text: string }>
 
 export function httpAddressOf(address: string): { readonly url: string; readonly socketPath?: string } {
   const socketPath = address.startsWith('unix:') ? address.slice('unix:'.length) : address.startsWith('/') ? address : undefined
@@ -428,7 +428,7 @@ export function httpAddressOf(address: string): { readonly url: string; readonly
 export function addressCall(fetch: HttpFetch, address: string): HttpCall {
   const { url: base, socketPath } = httpAddressOf(address)
   return async (path, init) => {
-    const answer = await fetch(`${base}${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), ...(socketPath === undefined ? {} : { socketPath }), ...(init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }), ...(init.signal === undefined ? {} : { signal: init.signal }) })
+    const answer = await fetch(`${base}${path}`, { method: init.method, ...(init.body === undefined ? {} : { body: init.body, headers: { 'content-type': 'application/json' } }), ...(socketPath === undefined ? {} : { socketPath }), ...(init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }) })
     return { status: answer.status, text: answer.text }
   }
 }
@@ -534,7 +534,6 @@ export function connectRpc({
     }
   }
 
-  const closing = new AbortController()
   let hasConnected = false
   let isRetrying = false
   let failedConnects = 0
@@ -554,7 +553,7 @@ export function connectRpc({
   const open = async () => {
     if (isClosed) throw new Error('The connection is closed.')
     try {
-      const answer = await answered(`${rpcPath}/connect`, { method: 'POST', signal: closing.signal })
+      const answer = await answered(`${rpcPath}/connect`, { method: 'POST' })
       if (answer.status !== 200) throw new Error(`cmod serve answered the connect with ${answer.status}: ${answer.text}`)
       const { connection: id } = JSON.parse(answer.text) as { readonly connection: string }
       const link: Link = {
@@ -594,21 +593,9 @@ export function connectRpc({
     return connecting
   }
 
-  const connectUnlessAborted = (method: string, signal: AbortSignal | undefined): Promise<Link> => {
-    if (signal === undefined) return connection()
-    return new Promise<Link>((resolve, reject) => {
-      const stop = () => reject(new RpcError(rpcCodes.cancelled, `${method} was cancelled.`))
-      if (signal.aborted) return stop()
-      signal.addEventListener('abort', stop, { once: true })
-      connection()
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener('abort', stop))
-    })
-  }
-
   const nextLink = (method: string, signal: AbortSignal | undefined): Promise<Link> => {
     if (current !== undefined) return Promise.resolve(current)
-    if (isClosed || !(keepsConnecting || hasConnected)) return connectUnlessAborted(method, signal)
+    if (isClosed || !(keepsConnecting || hasConnected)) return connection()
     if (!isRetrying) void connection().catch(() => undefined)
     return beforeDeadline(
       clock,
@@ -656,7 +643,6 @@ export function connectRpc({
     },
     async close() {
       isClosed = true
-      closing.abort()
       for (const each of waiting) each.reject(closedError(new Error('the client closed it')))
       const was = current
       current = undefined

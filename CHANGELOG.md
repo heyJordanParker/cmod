@@ -13,7 +13,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Fixed
 
 - `cmod check` in a fresh clone writes the cmod plugin's types as a file, where 24.2.1 left a link into a folder it deleted, so `tsc` found no `cmod` types.
-- A `cmod program` holder told to stop ends at once when `cmod serve` has stopped answering, where it waited up to 30 s on its tell to `cmod serve`, so a service restart of `cmod serve` no longer hangs while a mod's program runs under it. A closed `connectServe` client now cancels its connect.
 
 ## [24.2.1] - 2026-12-19
 

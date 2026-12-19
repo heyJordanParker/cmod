@@ -25,10 +25,10 @@ export function bunClock(keepsAlive: boolean): RpcClock {
   }
 }
 
-export type BunInit = { readonly method?: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string; readonly signal?: AbortSignal }
+export type BunInit = { readonly method?: string; readonly body?: string; readonly headers?: Readonly<Record<string, string>>; readonly socketPath?: string }
 
 export async function bunFetch(url: string, init: BunInit = {}): Promise<{ readonly status: number; readonly ok: boolean; readonly headers: Readonly<Record<string, string>>; readonly text: string }> {
-  const answer = await fetch(url, { ...(init.method === undefined ? {} : { method: init.method }), ...(init.body === undefined ? {} : { body: init.body }), ...(init.headers === undefined ? {} : { headers: init.headers }), ...(init.socketPath === undefined ? {} : { unix: init.socketPath }), ...(init.signal === undefined ? {} : { signal: init.signal }) })
+  const answer = await fetch(url, { ...(init.method === undefined ? {} : { method: init.method }), ...(init.body === undefined ? {} : { body: init.body }), ...(init.headers === undefined ? {} : { headers: init.headers }), ...(init.socketPath === undefined ? {} : { unix: init.socketPath }) })
   return { status: answer.status, ok: answer.ok, headers: Object.fromEntries(answer.headers), text: await answer.text() }
 }
 
@@ -57,10 +57,10 @@ export function connectServe({
   })
 }
 
-export async function tellServe(method: string, args: readonly unknown[], signal?: AbortSignal): Promise<void> {
+export async function tellServe(method: string, args: readonly unknown[]): Promise<void> {
   const serve = connectServe({ handle: (asked) => Promise.reject(new RpcError(rpcCodes.methodNotFound, `This connection only tells cmod serve, so it answers no ${asked}.`)) })
   try {
-    await serve.request(method, args, signal)
+    await serve.request(method, args)
   } catch (error) {
     if (!isConnectionGone(error) && !(error instanceof RpcError && error.code === rpcCodes.methodNotFound)) throw error
   } finally {
