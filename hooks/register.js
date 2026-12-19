@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "25.2.2";
+var coreVersion = "25.2.3";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -10727,7 +10727,6 @@ var permissionPrompt = "permission prompt";
 var carryOn = "The conversation was compacted. Carry on with the work from before the compaction.";
 var devCommands = { reloadPlugins: "reload-plugins", reloadSkills: "reload-skills", restart: "restart" };
 var renameCommand = "rename";
-var carriedOn = (command) => `cmod ran /${command}. Carry on with the work from before it.`;
 var isReplying = (answer) => isObject(answer) && answer["isReplying"] === true;
 function createReplies(after, cancelled) {
   const expected = new Map;
@@ -11060,7 +11059,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
       report("compact", "Could not compact the conversation", error);
     }
   };
-  const carriesOnKey = () => sessionKeyOf(cmodPluginName, "carriesOn", session);
   const draftKey = () => sessionKeyOf(cmodPluginName, "draft", session);
   const restart = async () => {
     const { text } = await claude.prompt.read();
@@ -11083,26 +11081,13 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     await claude.prompt.fill({ text, mode: "replace" });
     await claude.store.delete(draftKey());
   };
-  const runCommand = async (command, carriesOn) => {
-    const outlivesPlugin = command !== devCommands.reloadSkills;
-    if (carriesOn && outlivesPlugin)
-      await claude.store.set(carriesOnKey(), command);
-    try {
-      if (command === devCommands.reloadPlugins)
-        await reloadPlugins();
-      else if (command === devCommands.restart)
-        await restart();
-      else
-        await claude.command.run({ command });
-    } catch (error) {
-      if (carriesOn && outlivesPlugin)
-        await claude.store.delete(carriesOnKey());
-      throw error;
-    }
-    if (carriesOn && !outlivesPlugin)
-      await claude.prompt.submit({ text: carriedOn(command) });
-    if (carriesOn && command === devCommands.reloadPlugins)
-      await carryOnAfterCommand();
+  const runCommand = async (command) => {
+    if (command === devCommands.reloadPlugins)
+      await reloadPlugins();
+    else if (command === devCommands.restart)
+      await restart();
+    else
+      await claude.command.run({ command });
   };
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn];
@@ -11127,14 +11112,7 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     const asked = [...commandsAfterTurn];
     commandsAfterTurn.clear();
     for (const command of asked)
-      await runCommand(command, true).catch((error) => report(command, `Could not run /${command}`, error));
-  };
-  const carryOnAfterCommand = async () => {
-    const command = await claude.store.get(carriesOnKey());
-    if (typeof command !== "string")
-      return;
-    await claude.store.delete(carriesOnKey());
-    await claude.prompt.submit({ text: carriedOn(command) });
+      await runCommand(command).catch((error) => report(command, `Could not run /${command}`, error));
   };
   router.add("classic.Stop", async (e, next) => {
     reportJobs("", e.background_tasks);
@@ -11703,7 +11681,6 @@ ${target}`;
     readEndedTasks();
     if (!isNew)
       starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error) => report("tasks", "Could not end the background tasks of its earlier process", error));
-    starting.then(carryOnAfterCommand).catch((error) => report("carry-on", "Could not prompt Claude to carry on after a command", error));
     starting.then(restoreDraft).catch((error) => report("draft", "Could not put the draft back in the prompt box after a restart", error));
     describedAtStart = starting.then(() => describeStart(id, isNew || source === "fork")).catch((error) => report("metadata", `Could not record who started session ${id} and its metadata`, error));
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0)
@@ -12004,9 +11981,9 @@ ${target}`;
       }
       const command = devCommands[action];
       if (command === devCommands.reloadSkills)
-        await runCommand(command, false);
+        await runCommand(command);
       else
-        claude.clock.after(0, () => void runCommand(command, false).catch((error) => report("command", `Could not run /${command}`, error)));
+        claude.clock.after(0, () => void runCommand(command).catch((error) => report("command", `Could not run /${command}`, error)));
       return { runs: "now" };
     }
     if (action === "send") {
@@ -13135,7 +13112,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13574,7 +13551,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13605,7 +13582,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13795,7 +13772,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14144,7 +14121,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14804,7 +14781,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-Ncy9vY/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-pCsnVI/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

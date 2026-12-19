@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.2.3] - 2026-12-19
+
+### Fixed
+
+- cmod publish lists what the cmod plugin depends on in a mod's marketplace, such as cmod-claude-code, because Claude Code looks for cmod's dependencies there. Without it, cmod and every mod of that marketplace failed to load after cmod 25.0.0. Publish the mod again to fix its marketplace.
+
 ## [25.2.2] - 2026-12-19
 
 ### Fixed
