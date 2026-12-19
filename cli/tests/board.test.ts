@@ -72,6 +72,8 @@ type Board = {
   inboxMark(as: string | null, id: string, options?: unknown): Promise<unknown>
   inboxDone(as: string | null, id: string): Promise<unknown>
   inboxUnfollow(as: string | null, id: string): Promise<unknown>
+  inboxFollow(as: string | null, target: string | { readonly channel?: string; readonly id?: string }): Promise<unknown>
+  inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -642,6 +644,40 @@ test('a mention shows that reply and follows nothing, a post follows nothing, an
   expect(mentioned).toEqual([[['mention'], 1]])
   expect(afterPosting).toEqual([[], []])
   expect(await unread(worker)).toEqual([[['mention', 'thread'], 1]])
+})
+
+test('the first start of a Board removes every follow a post or a mention made, keeps the follows a reader asked for, writes the removed ones to a file first, and restore-follows puts them back', async () => {
+  const first = await boardOn()
+  await first.board.post(lead, 'dev', 'warm-up')
+  const roots = [await first.board.post(lead, 'dev', 'one'), await first.board.post(lead, 'dev', 'two'), await first.board.post(lead, 'dev', 'three')]
+  const at = '2026-12-11T09:00:00.000Z'
+  const lines = [
+    { type: 'thread.followed', thread: roots[0]?.id, by: 'posted', at },
+    { type: 'thread.followed', thread: roots[1]?.id, by: 'mentioned', at },
+    { type: 'thread.followed', thread: roots[2]?.id, by: 'asked', at },
+  ]
+  await mkdir(join(first.store, 'inbox'), { recursive: true })
+  await writeFile(join(first.store, 'inbox', `person+${worker}.jsonl`), `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`)
+  const { board, store } = await boardOn({ store: first.store })
+  const heard = async () => {
+    for (const root of roots) await board.reply(lead, root.id, 'later')
+    const threads = (await board.inboxItems(worker, { unread: true })).items.map((each) => each['thread'])
+    for (const thread of threads) await board.inboxMark(worker, String(thread))
+    return roots.map((root) => threads.includes(root.id))
+  }
+
+  const afterStart = await heard()
+  const saved = (await readFile(join(store, 'removed-follows.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
+  const restored = await board.inboxRestoreFollows(null)
+  const afterRestore = await heard()
+
+  expect(afterStart).toEqual([false, false, true])
+  expect(saved.map((each) => [each['actor'], each['thread'], each['by']])).toEqual([
+    [`person+${worker}`, roots[0]?.id, 'posted'],
+    [`person+${worker}`, roots[1]?.id, 'mentioned'],
+  ])
+  expect(restored).toEqual({ restored: 2 })
+  expect(afterRestore).toEqual([true, true, true])
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {

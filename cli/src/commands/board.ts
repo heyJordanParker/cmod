@@ -64,6 +64,7 @@ Inbox:
   inbox unsnooze <id>
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
+  inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
 Live:
   tail [<channel>] [filters] [--all] [--last n]   what happens, until Ctrl-C
@@ -646,6 +647,11 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board inbox unfollow takes a message id.')
       out(await board.inboxUnfollow(as, first), `unfollowed ${first}`)
       return 0
+    case 'restore-follows': {
+      const { restored } = await board.inboxRestoreFollows(as)
+      out({ restored }, `restored ${restored} follows`)
+      return 0
+    }
     default:
       throw new Error(`cmod board inbox has no command ${verb}.\n\n${help}`)
   }

@@ -245,6 +245,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxUnfollow: (as, id) => inbox.unfollow(actor(as as string | null), id as string),
+    inboxRestoreFollows: () => inbox.restoreFollows(),
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
   } satisfies Methods
   const ownMethod = (method: string) => (local as Methods)[method]
@@ -692,6 +693,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxSnooze: (as, id, until) => onHolder(id as string, 'inboxSnooze', [as, id, until]),
     inboxDone: (as, id) => onHolder(id as string, 'inboxDone', [as, id]),
     inboxUnfollow: (as, id) => onHolder(id as string, 'inboxUnfollow', [as, id]),
+    inboxRestoreFollows: () => inbox.restoreFollows(),
     inboxFollow: async (as, target) => {
       const id = typeof target === 'string' ? (isId(target) ? target : undefined) : (target as { readonly id?: string }).id
       if (id !== undefined) return onHolder(id, 'inboxFollow', [as, target])

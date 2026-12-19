@@ -37,6 +37,7 @@ export type Inbox = ReturnType<typeof createInbox>
 
 export function createInbox({ store, now, logs, authorOf, canon = (actor) => actor, write = appendLines }: { readonly store: string; readonly now: () => number; readonly logs: () => readonly Log[]; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string; readonly write?: (path: string, lines: readonly unknown[]) => Promise<void> }) {
   const folder = join(store, 'inbox')
+  const removedFollows = join(store, 'removed-follows.jsonl')
   const readers = new Map<string, Reader>()
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
@@ -219,6 +220,22 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         const reader = readerOf(file.slice(0, -'.jsonl'.length))
         for (const entry of (await readLines(join(folder, file))) as ReaderEntry[]) fold(reader, entry)
       }
+      const removed = [...readers.values()].flatMap((reader) => [...reader.threads].filter(([, followed]) => followed.by !== 'asked').map(([thread, followed]) => ({ reader, line: { actor: reader.actor, thread, by: followed.by, at: followed.at, removedAt: iso() } })))
+      if (removed.length === 0) return
+      await write(removedFollows, removed.map(({ line }) => line))
+      for (const { reader, line } of removed) await append(reader, [{ type: 'thread.unfollowed', thread: line.thread, at: line.removedAt }])
+    },
+
+    async restoreFollows(): Promise<{ readonly restored: number }> {
+      const lines = (await readLines(removedFollows)) as { readonly actor: string; readonly thread: string; readonly by: 'posted' | 'mentioned' }[]
+      let restored = 0
+      for (const { actor, thread, by } of lines) {
+        const reader = readerOf(actor)
+        if (reader.threads.has(thread)) continue
+        await append(reader, [{ type: 'thread.followed', thread, by, at: iso() }])
+        restored += 1
+      }
+      return { restored }
     },
 
     stored(after: Readonly<Record<string, number>>): { readonly lines: Readonly<Record<string, readonly ReaderEntry[]>>; readonly counts: Readonly<Record<string, number>> } {
