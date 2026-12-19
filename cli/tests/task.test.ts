@@ -174,7 +174,7 @@ esac
 
   const started = await cmodWith(home, { CLAUDE_CODE_SESSION_ID: '' }, 'sessions', 'start', '--parent', parent, '--cwd', join(home, 'work'), '--json')
   const args = await lines(home, 'hc-args')
-  const claude = args.slice(args.indexOf('--') + 1)
+  const claude = claudeOf(args)
   const settings = JSON.parse(claude[claude.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
   expect([started.exitCode, started.stderr]).toEqual([0, ''])
@@ -204,7 +204,7 @@ esac
 
   expect([started.stderr, retried.stderr]).toEqual(['', ''])
   expect([JSON.parse(started.stdout).id, JSON.parse(retried.stdout).id]).toEqual([id, id])
-  expect(args.filter((arg) => arg === 'run')).toEqual(['run'])
+  expect(args.filter((arg) => arg === '--bg')).toEqual(['--bg'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 2)).toEqual(['--session-id', id])
   expect(refused.stderr).toContain('Claude Code starts a session only under a lowercase UUID, not worker-1.')
 })
@@ -311,6 +311,8 @@ esac
   expect(projects[await realpath(join(home, 'real', 'work'))]).toEqual({ hasTrustDialogAccepted: true })
 })
 
+const claudeOf = (args: readonly string[]) => args.slice(args.indexOf('--', args.indexOf('sessions')) + 1)
+
 test("a task cmod starts in a herdr-core terminal runs with the environment the person's login shell sets, though herdr-core runs it in its own", async () => {
   const home = await backgroundHome()
   await writeFiles(home, {
@@ -329,7 +331,7 @@ esac
   await cmodWith(home, { CLAUDE_CODE_SESSION_ID: 'starter' }, 'task', 'start', '--title', 'Upgrade', '--cwd', join(home, 'work'), '--json', '--', 'Upgrade every dependency.')
   const args = await lines(home, 'hc-args')
   await writeFiles(home, { 'bin/claude': '#!/bin/sh\nprintf %s "$CMOD_LOGIN_PROBE" > "$HOME/probe"\n' })
-  const ran = await captured(args.slice(args.indexOf('--') + 1), { cwd: join(home, 'work'), env: { HOME: home, PATH: `${join(home, 'bin')}:/usr/bin:/bin` } })
+  const ran = await captured(claudeOf(args), { cwd: join(home, 'work'), env: { HOME: home, PATH: `${join(home, 'bin')}:/usr/bin:/bin` } })
 
   expect([ran.exitCode, ran.stderr]).toEqual([0, ''])
   expect(await readFile(join(home, 'probe'), 'utf8')).toBe('from-login-shell')
