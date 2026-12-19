@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod sessions run <session> --waiting` starts a pane in the released state: it draws the session's title and last reply and waits for a keystroke or a wake from `cmod serve`. A pane declares that command to herdr-core over OSC 7577, so a kept pane comes back waiting, not as a shell, after herdr-core loses its terminals.
 
+### Fixed
+
+- An idle session whose open cmod task has a child that ended on this device releases by its policy, though the task row names this device, where 23.7.2 spared every local task.
+
 ## [23.7.2] - 2026-12-19
 
 ### Fixed
