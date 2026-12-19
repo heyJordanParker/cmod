@@ -1,4 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readDevice } from '@cmodjs/core/src/runtime/device.js'
 import { captured, cmod, deleteTemporaryHomes, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -100,6 +101,22 @@ test('cmod options set sets your value through Claude Code, and cmod options get
   expect(JSON.parse(stdout).person).toEqual({ folders: ['~/notes'], mode: 'fast' })
 })
 
+test('cmod options unset takes your value of an option off, so the mod reads its default again, keeps your other values, and refuses an option the mod does not declare', async () => {
+  const home = await demoHome()
+  await cmod(home, 'options', 'set', 'demo', 'mode', 'fast')
+
+  const unset = await cmod(home, 'options', 'unset', 'demo', 'mode')
+  const again = await cmod(home, 'options', 'unset', 'demo', 'mode')
+  const missing = await cmod(home, 'options', 'unset', 'demo', 'colour')
+  const { stdout } = await cmod(home, 'options', 'get', 'demo', '--project', join(home, 'loose'), '--json')
+
+  expect(unset).toEqual({ exitCode: 0, stdout: 'Unset mode for demo.\n', stderr: '' })
+  expect(again).toEqual({ exitCode: 0, stdout: 'Unset mode for demo.\n', stderr: '' })
+  expect(missing).toEqual({ exitCode: 1, stdout: '', stderr: 'cmod options: demo has no option colour. Its options are: folders, depth, token, mode.\n' })
+  expect(JSON.parse(stdout).person).toEqual({ folders: ['~/notes'] })
+  expect(JSON.parse(await readFile(join(home, '.claude/settings.json'), 'utf8')).pluginConfigs['demo@market'].options).toEqual({ folders: ['~/notes'], token: 'kept-out' })
+})
+
 test('cmod options <mod> and cmod option <mod> <key> <value>, which released sessions run, still print and set the values', async () => {
   const home = await demoHome()
 
@@ -119,7 +136,7 @@ test('cmod options set without its arguments shows the help instead of reading a
   const bare = await cmod(home, 'options', 'set')
 
   expect(bare.exitCode).toBe(1)
-  expect(bare.stderr).toStartWith('cmod options: cmod options takes get <mod>, or set <mod> <key> <value>.\n\nUsage: cmod options get <mod>')
+  expect(bare.stderr).toStartWith('cmod options: cmod options takes get <mod>, set <mod> <key> <value>, or unset <mod> <key>.\n\nUsage: cmod options get <mod>')
 })
 
 test('cmod options get runs git only for a project with an options.json in its folder or a folder above it', async () => {

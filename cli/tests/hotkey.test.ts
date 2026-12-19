@@ -112,6 +112,23 @@ test('cmod hotkeys set moves a hotkey to another combo, an update keeps it, and 
   expect((await readRecord(readText, join(home, '.local/share/cmod'), 'demo'))?.keys).toEqual({ 'ctrl+e': 'demo--cycle', 'alt+m': 'demo--review' })
 })
 
+test('cmod hotkeys list prints each hotkey of a mod with the combo it has now, and reset puts one back on its default combo', async () => {
+  const home = await temporaryHome()
+  const root = await createHotkeysMod(home, { cycle, review })
+  await cmod(home, 'setup', root, '--events')
+  await cmod(home, 'hotkeys', 'set', 'demo', 'cycle', 'ctrl+e')
+
+  const moved = await cmod(home, 'hotkeys', 'list', 'demo')
+  const reset = await cmod(home, 'hotkeys', 'reset', 'demo', 'cycle')
+  const back = await cmod(home, 'hotkeys', 'list', 'demo')
+
+  expect([moved.exitCode, moved.stdout]).toEqual([0, 'cycle  ctrl+e  Switch mode  (default shift+tab)\nreview  alt+m  Review  (default alt+m)\n'])
+  expect([reset.exitCode, reset.stdout]).toEqual([0, 'Bound shift+tab to Switch mode for demo.\n'])
+  expect(back.stdout).toBe('cycle  shift+tab  Switch mode  (default shift+tab)\nreview  alt+m  Review  (default alt+m)\n')
+  expect(JSON.parse(await readFile(keybindings(home), 'utf8'))).toEqual({ bindings: [{ context: 'Chat', bindings: { 'alt+m': 'command:demo--review', 'shift+tab': 'command:demo--cycle' } }] })
+  expect((await cmod(home, 'hotkeys', 'reset', 'demo', 'nope')).stderr).toContain('demo has no hotkey nope')
+})
+
 test('cmod hotkeys set given a plugin folder binds the hotkey of a mod that has no install record, as a --plugin-dir cmod plugin', async () => {
   const home = await temporaryHome()
   const root = await createHotkeysMod(home, { cycle })

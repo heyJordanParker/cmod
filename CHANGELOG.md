@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
+- `cmod hotkeys list` and `cmod hotkeys reset` list a mod's hotkeys with their combos and put one back on its default, `cmod secrets list` lists the keys a mod keeps and never a value, and `cmod options unset` takes the person's value of an option off, so the mod reads its default again.
 - `cmod board delete <id>` and `board.delete(id)` turn one Board message into a tombstone, for its author or the person.
 - `cmod board move <id> <channel>` and `board.move(id, channel)` refile one Board thread whole in another channel, with its replies, labels, and task.
 

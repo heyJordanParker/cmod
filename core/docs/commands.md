@@ -372,7 +372,10 @@ A mod's own program runs outside any session, as one copy per computer or over `
 ```text
 cmod options get <mod> [--project <folder>]... [--json]
 cmod options set <mod> <key> <value>
+cmod options unset <mod> <key>
 ```
+
+`unset` takes the person's value of one option off, so the mod reads the default its declaration gives, or a project's or the organization's value, at its next start, and keeps the person's other values. It leaves a secret option, which Claude Code keeps in the system keychain.
 
 `get` prints a mod's option values in two levels. `person` holds the values the person set in `/config`. `projects` holds the values each project's committed `.claude/cmods/<mod>/options.json` sets, keyed by the project's git root as `git rev-parse --show-toplevel` prints it, or by the project's own folder outside git. With no `--project`, it reads every project cmod's conversation index holds a session of, and lists only those whose `options.json` exists. It skips a project inside `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Library/Mobile Documents`, or `/Volumes`, because macOS asks the person before cmod reads those folders. Each skipped folder prints on stderr as `cmod options get: skipped <folder>: <reason>` and lands in `unread`. `--project <folder>` reads each folder it names, protected or not. It leaves out secrets, and the entries a session would ignore, and names each of those on stderr. A session uses a project's value over the person's, and a value the person's organization locks over both, which this command cannot read outside Claude Code. `--json` prints `{ person, projects, unread }`:
 
@@ -427,8 +430,12 @@ Runs a removed mod's saved uninstall step, then deletes its install record, the 
 ### cmod hotkeys
 
 ```text
+cmod hotkeys list <mod | plugin-root>
 cmod hotkeys set <mod | plugin-root> <hotkey> <combo>
+cmod hotkeys reset <mod | plugin-root> <hotkey>
 ```
+
+`list` prints each hotkey of a mod on a line: its name, the combo it has now or `none`, its title, and its default combo. `reset` binds a hotkey to its default combo again, or takes its combo off when it has no default.
 
 `set` binds one hotkey of a mod to a new combo in Claude Code's `keybindings.json`, such as `cmod hotkeys set my-mod toggle ctrl+shift+n`, and removes the combo it had. It binds a hotkey without a default combo the same way. A plugin root holds a `/`, such as `./my-mod`, so a mod Claude Code loads with `--plugin-dir`, which has no install record, binds its hotkeys too. A combo in Settings, under the mod, Hotkeys, runs it, and so does the cmod plugin for its own two hotkeys at its first start, with its own plugin folder. It refuses a combo that is not one, and a combo the person already bound to something else, with `<combo> already runs something else in ~/.claude/keybindings.json. Pick another combo.` The mod's next update keeps the combo ([mod.md](mod.md#hotkeys)). A cmod plugin before 8.0.0 runs `cmod hotkey` with the same arguments, which still works.
 
@@ -438,7 +445,10 @@ cmod hotkeys set <mod | plugin-root> <hotkey> <combo>
 cmod secrets store <mod> <key>
 cmod secrets get <mod> <key>
 cmod secrets delete <mod> <key>
+cmod secrets list <mod>
 ```
+
+`list` prints the keys a mod keeps, one per line, and never a value.
 
 Keeps a mod's secrets, for `mod.secrets` and the mod's own programs ([mod.md](mod.md#mod-secrets)). `store` reads the value from stdin, such as `printf '%s' "$TOKEN" | cmod secrets store my-mod token`, and refuses a terminal, where the value would show, and an empty value. `get` prints the value to stdout as it was stored, with no newline added, and prints nothing for a secret the mod does not have. `delete` removes one secret. A value never goes in the arguments, where every process on the computer can read it. A mod built on `@cmodjs/core` before 8.0.0 runs `cmod secret` with the same arguments, which still works.
 

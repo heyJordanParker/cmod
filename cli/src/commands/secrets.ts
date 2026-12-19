@@ -1,12 +1,13 @@
 import { parseArgs } from 'node:util'
 import { pluginName } from '@cmodjs/core/src/records.js'
-import { deleteSecrets, readSecret, storeSecret } from '../store.js'
+import { deleteSecrets, listSecrets, readSecret, storeSecret } from '../store.js'
 
-export const summary = "Store, get, or delete one of a mod's secrets, as mod.secrets does."
+export const summary = "Store, get, delete, or list a mod's secrets, as mod.secrets does."
 
 export const help = `Usage: cmod secrets store <mod> <key>
        cmod secrets get <mod> <key>
        cmod secrets delete <mod> <key>
+       cmod secrets list <mod>
 
 ${summary}
 
@@ -15,15 +16,20 @@ printf '%s' "$TOKEN" | cmod secrets store my-mod token, and get prints the
 value to stdout as it was stored, or nothing when the mod has no secret
 <key>. A value never goes in the arguments, where every process on the
 computer can read it. Every mod's secrets live as plain text in secrets.json
-in the cmod store, which only you can read. mod.secrets runs this command for
-its mod, and cmod teardown deletes the secrets of a removed mod.`
+in the cmod store, which only you can read. list prints the keys the mod keeps, one per line, and never a value. mod.secrets
+runs this command for its mod, and cmod teardown deletes the secrets of a removed mod.`
 
-const actions: readonly string[] = ['store', 'get', 'delete']
+const actions: readonly string[] = ['store', 'get', 'delete', 'list']
 
 export async function run(argv: string[]): Promise<number> {
   const { positionals } = parseArgs({ args: argv, allowPositionals: true, options: {} })
   const [action = '', mod = '', key = ''] = positionals
-  if (positionals.length !== 3 || !actions.includes(action) || key === '') throw new Error(`cmod secrets takes store, get, or delete, a mod, and a key.\n\n${help}`)
+  if (action === 'list' && positionals.length === 2) {
+    if (!pluginName.test(mod)) throw new Error(`"${mod}" is not a plugin name: use letters, digits, ".", "_", and "-", starting with a letter or digit.`)
+    for (const listed of await listSecrets(mod)) process.stdout.write(`${listed}\n`)
+    return 0
+  }
+  if (positionals.length !== 3 || action === 'list' || !actions.includes(action) || key === '') throw new Error(`cmod secrets takes store, get, or delete, a mod, and a key, or list and a mod.\n\n${help}`)
   if (!pluginName.test(mod)) throw new Error(`"${mod}" is not a plugin name: use letters, digits, ".", "_", and "-", starting with a letter or digit.`)
   if (action === 'get') {
     process.stdout.write((await readSecret(mod, key)) ?? '')

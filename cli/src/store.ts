@@ -254,6 +254,10 @@ export async function readSecret(mod: string, key: string): Promise<string | und
   return (await changeSecretsFile(() => undefined))[mod]?.[key]
 }
 
+export async function listSecrets(mod: string): Promise<string[]> {
+  return Object.keys((await readSecretsFile())[mod] ?? {}).toSorted()
+}
+
 export async function storeSecret(mod: string, key: string, value: string): Promise<void> {
   await changeSecretsFile((all) => {
     all[mod] = Object.assign(all[mod] ?? Object.create(null), { [key]: value })

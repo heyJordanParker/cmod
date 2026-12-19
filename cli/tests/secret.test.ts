@@ -30,6 +30,19 @@ async function secrets(home: string, args: string[], stdin = '', command = 'secr
   return captured([cmodBinary, command, ...args], { cwd: home, env: environment(home), stdin: { text: stdin } })
 }
 
+test('cmod secrets list prints the keys a mod keeps, one per line and never a value, and nothing for a mod with none', async () => {
+  const home = await temporaryHome()
+  await secrets(home, ['store', 'my-mod', 'token'], token)
+  await secrets(home, ['store', 'my-mod', 'password'], 'hunter2')
+  await secrets(home, ['store', 'other', 'key'], 'x')
+
+  const listed = await secrets(home, ['list', 'my-mod'])
+  const none = await secrets(home, ['list', 'empty'])
+
+  expect([listed.exitCode, listed.stdout, listed.stderr]).toEqual([0, 'password\ntoken\n', ''])
+  expect([none.exitCode, none.stdout]).toEqual([0, ''])
+})
+
 function sealedByOlderCmod(value: string, key: Buffer): string {
   const nonce = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, nonce)

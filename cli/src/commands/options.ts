@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { applyEdits, modify } from 'jsonc-parser'
 import { configFolders, isObject } from '@cmodjs/core/src/records.js'
 import { optionsOf, projectOptionsOf, type Options } from '@cmodjs/core/src/options.js'
 import { ifMissing } from '@cmodjs/core/src/utils/paths.js'
@@ -10,13 +11,14 @@ import { configurePlugin, listPlugins, type InstalledPlugin } from '../claude.js
 import { indexedProjects, openHistory } from '../history.js'
 import { isGuarded } from '../repository.js'
 import { capture } from '../process.js'
-import { settingsPath } from '../settings.js'
+import { indentation, settingsPath } from '../settings.js'
 import { manifestOptions } from './install.js'
 
 export const summary = "Print a mod's option values at each level, or set one of yours."
 
 export const help = `Usage: cmod options get <mod> [--project <folder>]... [--json]
        cmod options set <mod> <key> <value>
+       cmod options unset <mod> <key>
 
 ${summary}
 
@@ -36,17 +38,23 @@ yours, and a value your organization locks over both. --json prints
 set sets the option <key> of an installed plugin through Claude Code, as
 /config does, such as cmod options set my-mod branch main. A list option takes
 its items separated by commas. Settings and the option questions a mod asks at
-its first start run it, and the mod reads the new value at its next start.`
+its first start run it, and the mod reads the new value at its next start.
 
-const actions: readonly string[] = ['get', 'set']
+unset takes your value of the option <key> off, so the mod reads the default its
+declaration gives, or a project's or your organization's value, at its next
+start, and keeps your other values. A secret option stays where Claude Code
+keeps it.`
+
+const actions: readonly string[] = ['get', 'set', 'unset']
 
 export async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { project: { type: 'string', multiple: true }, json: { type: 'boolean', default: false } } })
   const [action = '', ...rest] = positionals
   if (action === 'get' && rest.length === 1) return printOptions(rest[0] as string, values)
   if (action === 'set' && rest.length === 3 && values.project === undefined && !values.json) return setOption(...(rest as [string, string, string]))
+  if (action === 'unset' && rest.length === 2 && values.project === undefined && !values.json) return unsetOption(...(rest as [string, string]))
   if (positionals.length === 1 && !actions.includes(action)) return printOptions(action, values)
-  throw new Error(`cmod options takes get <mod>, or set <mod> <key> <value>.\n\n${help}`)
+  throw new Error(`cmod options takes get <mod>, set <mod> <key> <value>, or unset <mod> <key>.\n\n${help}`)
 }
 
 export async function installedPlugin(name: string): Promise<InstalledPlugin> {
@@ -63,6 +71,29 @@ async function setOption(name: string, key: string, value: string): Promise<numb
   await configurePlugin(installed.id, { [key]: value })
   process.stdout.write(`Set ${key} for ${installed.name}.\n`)
   return 0
+}
+
+async function unsetOption(name: string, key: string): Promise<number> {
+  const installed = await installedPlugin(name)
+  const declared = await manifestOptions(installed.installPath)
+  if (!Object.hasOwn(declared, key)) throw new Error(`${installed.name} has no option ${key}. Its options are: ${Object.keys(declared).join(', ') || 'none'}.`)
+  if (optionsOf(declared)[key]?.type === 'secret') throw new Error(`${key} is a secret option, which Claude Code keeps in the system keychain, so cmod options unset leaves it.`)
+  const text = await readFile(settingsPath(), 'utf8').catch(ifMissing(undefined))
+  const configured = text === undefined ? undefined : readJsonText(text)
+  const given = isObject(configured) && isObject(configured['pluginConfigs']) ? configured['pluginConfigs'][installed.id] : undefined
+  if (text !== undefined && isObject(given) && isObject(given['options']) && Object.hasOwn(given['options'], key)) {
+    await writeFile(settingsPath(), applyEdits(text, modify(text, ['pluginConfigs', installed.id, 'options', key], undefined, { formattingOptions: indentation(text) })))
+  }
+  process.stdout.write(`Unset ${key} for ${installed.name}.\n`)
+  return 0
+}
+
+function readJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    throw new Error(`${settingsPath()} is not JSON (${messageOf(error)}). Fix it, then run cmod options again.`)
+  }
 }
 
 async function personOptionsOf(installed: InstalledPlugin, declared: Options): Promise<Record<string, unknown>> {
