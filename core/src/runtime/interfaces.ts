@@ -672,6 +672,7 @@ export type SessionComputer = {
   agentOf(session: SessionId, forkedFrom?: SessionId): string
   joinAgent(session: SessionId, previous: SessionId): string
   nameAgent(session: SessionId, name: string): string
+  adoptAgent(session: SessionId, agent: string): void
   joinBranch(session: SessionId, parent: SessionId): string
   isBranch(session: SessionId): boolean
   agentType(name: string, cwd: string): Promise<Readonly<Record<string, JsonValue>> | null>
@@ -1560,7 +1561,8 @@ export function routeSessions({
     const fork = task['fork']
     if (fork !== undefined && !(isObject(fork) && typeof fork['source'] === 'string' && (fork['at'] === undefined || typeof fork['at'] === 'string'))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes a fork of { source, at } when it gives one, source the session its conversation copies and at the message it ends with.`)
     if (task['asAgent'] !== undefined && (task['asAgent'] !== true || typeof task['parent'] !== 'string')) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes asAgent: true only with the parent whose agent the session joins.`)
-    const { device: named, parentDevice, asAgent: joinsAgent, ...asked } = task
+    const { device: named, parentDevice, asAgent: joinsAgent, agent: movedAgent, ...asked } = task
+    if (movedAgent !== undefined && !(typeof movedAgent === 'string' && agentIdPattern.test(movedAgent))) throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.start takes agent as an agent id, ag_ and twelve base32 characters.`)
     const asAgent = joinsAgent === true
     const mine = await device()
     const parent = typeof task['parent'] === 'string' && parentDevice === undefined ? SessionId.parse(task['parent']) : undefined
@@ -1576,6 +1578,7 @@ export function routeSessions({
       const given = { ...named, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof named[field] === 'string' ? [[field, SessionId.parse(named[field])]] : []))) } as SessionStart
       const started = await computer.start(given)
       const session = SessionId.parse(started.id)
+      if (typeof movedAgent === 'string') computer.adoptAgent(session, movedAgent)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)
       if (branch !== undefined && branch !== session) throw new Error(`${given.harness ?? claudeCodeHarness} started the asAgent session as ${session}, not the id ${branch} cmod gave it.`)
       if (parent !== undefined && !asAgent) await computer.keepTask({ child: session, parent, title: started.title, openedAt: started.openedAt })
@@ -1596,7 +1599,7 @@ export function routeSessions({
     for (const runner of runners) {
       try {
         const sent = held === undefined ? here : copiesOn(String(runner.device?.id)) ? { ...typedAs(held), ...here } : await forkedStart(here, held)
-        return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [parent === undefined ? sent : { ...sent, parentDevice: mine.id }], ...runner })) as SessionData, runner)
+        return await keep((await providers.call({ interface: sessionsInterface, method: 'start', args: [{ ...(parent === undefined ? sent : { ...sent, parentDevice: mine.id }), ...(movedAgent === undefined ? {} : { agent: movedAgent }) }], ...runner })) as SessionData, runner)
       } catch (error) {
         if (!isNotHeld(error)) throw error
       }

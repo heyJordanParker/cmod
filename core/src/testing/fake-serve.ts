@@ -64,7 +64,7 @@ export const stoppedClock: RpcClock = { after: () => ({ cancel: () => undefined 
 
 const notHere = (session: string) => new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
 
-export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
+export type Mailbox = Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'>
 
 export function memoryMail(): Mailbox {
   const kept: Mail[] = []
@@ -123,6 +123,11 @@ export function memoryMail(): Mailbox {
       if (index !== -1) agentSessions.splice(index, 1)
       agentSessions.unshift({ session, agent })
       return agent
+    },
+    adoptAgent: (session, agent) => {
+      const index = agentSessions.findIndex((each) => each.session === session)
+      if (index !== -1) agentSessions.splice(index, 1)
+      agentSessions.unshift({ session, agent })
     },
     joinBranch: (session, parent) => {
       const agent = agentOf(parent)
@@ -387,6 +392,7 @@ export function fakeServe(
       joinAgent: (...args) => answer('joinAgent')(...args),
       agentSessions: (...args) => answer('agentSessions')(...args),
       nameAgent: (...args) => answer('nameAgent')(...args),
+      adoptAgent: (...args) => answer('adoptAgent')(...args),
       joinBranch: (...args) => answer('joinBranch')(...args),
       isBranch: (...args) => answer('isBranch')(...args),
       agentType: (...args) => answer('agentType')(...args),

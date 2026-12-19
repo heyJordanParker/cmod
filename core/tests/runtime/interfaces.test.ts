@@ -36,6 +36,7 @@ type Computer = Omit<SessionComputer, keyof Mailbox> & Partial<Mailbox>
 
 const noSessions: Computer = {
   starter: async () => undefined,
+  adoptAgent: () => undefined,
   sessions: () => [],
   session: () => undefined,
   status: () => ({}),
@@ -5639,6 +5640,22 @@ test("a fork onto another device starts a fresh session there whose first prompt
   await devices.close()
 })
 
+
+test("a move of a session starts its copy on another device as the same agent, so the copy keeps the agent's threads, claims, and inbox", async () => {
+  const adopted: (readonly [string, string])[] = []
+  const { started, start } = forkedStarts()
+  const devices = linkedDevices({ ...noSessions, start, adoptAgent: (session: string, agent: string) => void adopted.push([session, agent]) }, { ...noSessions, session: (id: string) => (id === 'origin' ? sessionNamed('origin', false) : undefined), read: (id: string, part: string) => (id === 'origin' && part === 'messages' ? forkedMessages : []) })
+  devices.connect(devices.mac, 'boat')
+  await devices.linked()
+  const app = connectRpc({ call: addressCall(devices.mac.fetch, 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Moved', prompt: 'Go on.', device: 'devbox', fork: { source: 'origin' }, agent: 'ag_abcdefghijkl' }])
+
+  expect(adopted).toEqual([['devbox-fork', 'ag_abcdefghijkl']])
+  expect(started.map((task) => (task as { readonly agent?: string }).agent)).toEqual([undefined])
+  await app.close()
+  await devices.close()
+})
 test("a fork whose source no device holds, but a third provider answers for, starts with that provider's messages up to the message it names", async () => {
   const { started, start } = forkedStarts()
   const devices = linkedDevices({ ...noSessions, start })
