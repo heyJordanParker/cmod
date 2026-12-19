@@ -8,13 +8,14 @@ import { appendLines, listLineFiles, readLines } from './files.js'
 import { deviceKeyOf, formatId, holderKey, holderOf, isThreadId, newThreadId, replyIdOf, threadIdOf, type Holder } from './ids.js'
 import { emptyLog, foldChannel, foldEntry, isChannelEntry, rootOf, threadOf, type BoardEntry, type By, type ChannelRule, type Labels, type Log, type Message, type PostedEntry, type Task } from './record.js'
 import { canonicalEmoji } from './emoji.js'
-import { actorIdOf as namedActor, byOf } from './identity.js'
+import { actorIdOf as namedActor, byOf, person } from './identity.js'
 import { cursorText, eventView, filtersOf, hasCriteria, inChannel, labelFiltersOf, labelsHold, matches, messageView, parseCursor, refuse, type Author, type Cursor, type Filters } from './views.js'
 
 export type Acting = { readonly by: By; readonly author: Author }
 
 export type BoardOptions = {
   readonly store: string
+  readonly runs?: (session: string) => Promise<boolean>
   readonly device: string
   readonly now: () => number
   readonly after: (ms: number, run: () => unknown) => void
@@ -219,7 +220,7 @@ export function createLocalBoard(options: BoardOptions) {
       lines.set(file, [...(lines.get(file) ?? []), entry])
     }
     for (const [file, each] of lines) await appendLines(file, each)
-    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until)
+    for (const entry of entries) if (entry.type === 'task.claimed' || entry.type === 'task.renewed') expireAt(place, entry.payload.id, entry.payload.epoch, entry.payload.until, Math.max(Date.parse(entry.payload.until) - now(), leaseRange[0] * 1000))
     if (!quiet) await onWrite(place.holder, entries)
     return entries
   }
@@ -313,14 +314,29 @@ export function createLocalBoard(options: BoardOptions) {
   const claimantOf = (task: Task) => (task.claim === null ? '' : `${authorOf(task.claim.actor).name} (${task.claim.actor.slice(task.claim.actor.indexOf('+') + 1)})`)
   const stateNow = (task: Task) => (lapsed(task) ? 'ready' : task.state)
 
-  const expireAt = (place: Held, id: string, epoch: number, until: string) =>
-    after(Math.max(Date.parse(until) - now(), 0), () => {
-      if (held.get(holderKey(place.holder)) !== place) return
-      const task = place.log.messages.get(id)?.task
-      if (task === undefined || task.state !== 'claimed' || task.epoch !== epoch || task.claim === null) return
-      if (Date.parse(task.claim.until) - now() > 1000) return
+  const renewAheadMs = 10_000
+
+  const expireAt = (place: Held, id: string, epoch: number, until: string, leaseMs: number) => {
+    const current = () => {
+      const task = held.get(holderKey(place.holder)) === place ? place.log.messages.get(id)?.task : undefined
+      return task === undefined || task.state !== 'claimed' || task.epoch !== epoch || task.claim === null ? undefined : task.claim
+    }
+    const expire = () => {
+      const claim = current()
+      if (claim === undefined || Date.parse(claim.until) - now() > 1000) return
       return write(place, [{ type: 'task.expired', payload: { id, thread: id, epoch } }])
+    }
+    after(Math.max(Date.parse(until) - now() - renewAheadMs, 0), async () => {
+      const claim = current()
+      if (claim === undefined || Date.parse(claim.until) !== Date.parse(until)) return undefined
+      after(Math.max(Date.parse(until) - now(), 0), expire)
+      const profile = claim.actor.startsWith(`${person}+`) ? claim.actor.slice(person.length + 1) : undefined
+      if (profile !== undefined && (await options.runs?.(profile)) === true) {
+        await write(place, [{ type: 'task.renewed', payload: { id, thread: id, epoch, until: new Date(now() + leaseMs).toISOString(), by: byOf(profile) } }])
+      }
+      return undefined
     })
+  }
 
   const fenced = (task: Task, id: string, proof: Proof) => {
     if (task.state !== 'claimed' || task.epoch !== proof.epoch || task.claim === null || Date.parse(task.claim.until) <= now() || !sameHash(proof.token, task.claim.token)) return refuse('claim_lost', 409, `this claim on #${id} is over: claim it again`)
@@ -491,7 +507,7 @@ export function createLocalBoard(options: BoardOptions) {
         const channelLines = holder.kind === 'device' ? ((await readLines(join(folder, 'channels.jsonl'))) as BoardEntry[]) : []
         for (const entry of [...lines, ...channelLines].sort((left, right) => left.seq - right.seq)) foldEntry(place.log, entry)
         if (holder.kind === 'session') replayChannels(place.log)
-        for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until)
+        for (const message of place.log.messages.values()) if (message.task?.state === 'claimed' && message.task.claim !== null) expireAt(place, message.id, message.task.epoch, message.task.claim.until, leaseDefault * 1000)
       }
       await fold(device, (await listLineFiles(join(store, 'board'))).filter((file) => file.includes('/')), join(store, 'board'))
       const sessionFiles = await listLineFiles(join(store, 'sessions'))

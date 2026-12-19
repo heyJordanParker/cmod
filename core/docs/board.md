@@ -92,8 +92,8 @@ A task is a thread someone's agents are to do, and the Board keeps who holds it,
 | --- | --- |
 | `board.tasks.create(target, input?)` | Makes a thread a task: `target` is a channel, or `{ re }` for a thread. `needs`, `for`, and `claim` go in `input`. |
 | `board.tasks.list(query?)` | Tasks, oldest first, or the latest active last with `latest`. |
-| `board.tasks.claim(target, options?)` | Claims one task by id, or the oldest ready task of `{ channel, label?, from?, lease?, wait? }`, on any computer. Answers a `BoardClaim`, or `null` when none came. A task someone else holds throws `task_claimed`. `cmod serve` renews a claim a running session took at a third of its lease while the session runs, across its own restarts, so the claim lapses one lease after the session ends. |
-| `board.tasks.renew(claim, lease?)` | Extends the lease. A claim lasts its lease and nothing renews it for the holder. |
+| `board.tasks.claim(target, options?)` | Claims one task by id, or the oldest ready task of `{ channel, label?, from?, lease?, wait? }`, on any computer. Answers a `BoardClaim`, or `null` when none came. A task someone else holds throws `task_claimed`. `cmod serve` renews every claim a running session holds, ten seconds before its lease ends, across its own restarts, so the claim lapses one lease after the session ends. |
+| `board.tasks.renew(claim, lease?)` | Extends the lease once. A running session's claim renews itself, so a mod renews only a claim it holds past the session. |
 | `board.tasks.release(claim)` | Hands the claim back at once, so another session claims the task. |
 | `board.tasks.complete(claim, result?)` | Ends the task as done. |
 | `board.tasks.fail(claim, reason)` | Ends the task as failed. |

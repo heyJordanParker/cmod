@@ -515,24 +515,21 @@ test('a claimed task is fenced: once its lease lapses, the old claim completes n
   expect(await board.tasksClaim(lead, { channel: 'work', label: { step: 'fix' } })).toMatchObject({ task: { id: task.id }, epoch: held.epoch + 1 })
 })
 
-test("a claim lasts its lease while its holder's session runs, so another session claims the task once it lapses", async () => {
+test("a claim renews itself while its holder's session runs, and lapses once the session stops, as a Kubernetes Lease holder renews while alive", async () => {
   const clock = fakeClock()
-  const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker } })
+  let isRunning = true
+  const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker && isRunning } })
   const { task } = await board.tasksCreate(lead, 'work', { text: 'fix CVE-123' })
+  const made = (await board.tasksCreate(worker, 'work', { text: 'migrate the schema', claim: true, lease: 30 })) as unknown as { readonly task: { readonly id: string } }
   await board.tasksClaim(worker, task.id, { lease: 30 })
 
+  await clock.advance(200_000)
+  const whileRunning = await Promise.all([task.id, made.task.id].map((id) => board.tasksClaim(lead, id).catch((error: { readonly data?: { readonly code?: string } }) => error.data?.code)))
+  isRunning = false
   await clock.advance(31_000)
 
+  expect(whileRunning).toEqual(['task_claimed', 'task_claimed'])
   expect(await board.tasksClaim(lead, task.id)).toMatchObject({ task: { id: task.id } })
-})
-
-test("a claim made with its task lasts its lease while the session that made it runs", async () => {
-  const clock = fakeClock()
-  const { board } = await boardOn({ clock, sessions: { runs: async (session: string) => session === worker } })
-  const made = (await board.tasksCreate(worker, 'work', { text: 'fix CVE-123', claim: true, lease: 60 })) as unknown as { readonly task: { readonly id: string } }
-
-  await clock.advance(61_000)
-
   expect(await board.tasksClaim(lead, made.task.id)).toMatchObject({ task: { id: made.task.id } })
 })
 

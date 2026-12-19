@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `cmod board inbox unfollow <id>` and `board.inbox.unfollow(id)` stop a thread's posts reaching the session, as GitHub's Unsubscribe does. A later post that @mentions the session reaches it again.
+
+### Fixed
+
+- A Board claim a running session holds renews itself ten seconds before its lease ends, so it lapses only once its session stops, and a lease of any length is only the window that detects a dead holder. Before, only a claim a session started on renewed, and a claim made with `cmod board tasks claim` lapsed mid-work.
+
 ## [25.1.0] - 2026-12-19
 
 ### Added
