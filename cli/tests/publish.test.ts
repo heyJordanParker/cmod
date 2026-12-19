@@ -579,3 +579,23 @@ test('publish builds only the machines the "os" and "cpu" keys of package.json l
   expect(await readFile(join(home, 'machines'), 'utf8')).toBe('darwin-arm64\n')
   expect(result.stdout).toContain('Built hello: hello-darwin-arm64\n')
 })
+
+test.failing("a mod's marketplace lists what the cmod plugin depends on too, since Claude Code resolves cmod's dependencies in the mod's marketplace", async () => {
+  const home = await temporaryHome()
+  const root = await committedHooksMod(home, { '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.2.0' }), 'package.json': JSON.stringify({ name: 'demo' }) })
+  await writeFiles(home, {
+    'cache/cmod/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '25.2.2', dependencies: [{ name: 'cmod-claude-code', version: '>=1.0.0' }] }),
+    'cache/harness/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod-claude-code', version: '1.0.0', description: 'Claude Code for cmod', repository: 'https://github.com/owner/cmod-claude-code' }),
+    'bin/claude': claudeAnswering([
+      { id: 'cmod@cmod', version: '25.2.2', scope: 'user', enabled: true, installPath: join(home, 'cache/cmod') },
+      { id: 'cmod-claude-code@cmod-claude-code', version: '1.0.0', scope: 'user', enabled: true, installPath: join(home, 'cache/harness') },
+    ]),
+  })
+
+  const result = await cmod(home, 'publish', root, '--dry-run')
+
+  expect(result.exitCode).toBe(0)
+  const listed = await publishedListing(result)
+  expect(listed.map((plugin) => (plugin as { name: string }).name)).toEqual(['demo', 'cmod', 'cmod-claude-code'])
+  expect(listed[2]).toEqual({ name: 'cmod-claude-code', description: 'Claude Code for cmod', source: { source: 'url', url: 'https://github.com/owner/cmod-claude-code.git', ref: 'release' } })
+})
