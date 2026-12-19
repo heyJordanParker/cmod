@@ -1192,8 +1192,9 @@ export function routeSessions({
     const target = isObject(input) ? input['device'] : undefined
     if (typeof target !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.move takes device, the name of the device the session moves to.`)
     const cwd = isObject(input) ? input['cwd'] : undefined
-    const reached = await computer.session(session, registeredSession, toldAt())
-    if (reached === undefined) throw new RpcError(rpcCodes.notHeld, `No device holds session ${session}. cmod sessions list names each session's device.`)
+    const found = await computer.session(session, registeredSession, toldAt())
+    if (found === undefined) throw new RpcError(rpcCodes.notHeld, `No device holds session ${session}. cmod sessions list names each session's device.`)
+    const reached = withAgent(found, (await device()).id)
     if (reached.agent === undefined) throw new Error(`Session ${session} has no agent, so cmod cannot carry its threads, claims, and inbox to ${target}.`)
     if (reached.device !== undefined && (reached.device.name === target || reached.device.id === target)) throw new Error(`Session ${session} already runs on ${target}.`)
     const claims = await computer.claimsOf(session, reached.agent)
