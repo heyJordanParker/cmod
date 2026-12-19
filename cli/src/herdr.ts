@@ -145,11 +145,13 @@ async function terminalOf(session: string, pidOf: (session: string) => number | 
   return found
 }
 
-export async function runInTerminal(argv: readonly string[], cwd: string, parent: string | undefined): Promise<string> {
+export const sessionLabel = 'cmod.session'
+
+export async function runInTerminal(argv: readonly string[], cwd: string, parent: string | undefined, session: string): Promise<string> {
   const hc = installed('hc')
   if (hc === undefined) throw new Error('herdr-core is not installed on this computer, so cmod has no terminal to run Claude Code in.')
   const placed = parent === undefined ? ['--no-parent'] : ['--parent', parent, '--no-notify', '--outlive-parent']
-  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
+  const { exitCode, stdout, stderr } = await capture([hc, 'run', '--bg', '--json', '--rm', ...placed, '--label', `${sessionLabel}=${session}`, '--cwd', cwd, '--', ...argv], { env: sessionEnvironment() })
   const started: unknown = exitCode === 0 ? JSON.parse(stdout) : undefined
   if (!isObject(started) || typeof started['address'] !== 'string') throw new Error(`hc run exited ${exitCode}: ${(stderr || stdout).trim()}`)
   return started['address']
