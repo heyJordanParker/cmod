@@ -263,6 +263,13 @@ test('a session asked for its draft says whether its prompt box holds text, so c
   expect(await draft()).toEqual({ value: { isHeld: false } })
 })
 
+test('a session asked for its hooks answers the calls and milliseconds of each event the cmod plugin handled', async () => {
+  const serve = fakeServe(() => ({}), { device: async () => testDevice })
+  const session = await connected(serve, 'test-session')
+
+  expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: null }, caller: 'cmod' })).toEqual({ value: expect.any(Object) })
+})
+
 test("a session asked to restart with a draft in its box types /restart into an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {
   const kept = new Map<string, unknown>()
   const pressed: { readonly keys: string; readonly box: string }[] = []

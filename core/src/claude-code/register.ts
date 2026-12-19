@@ -5,6 +5,7 @@ import type { ModDefinition } from '../mod.js'
 import type { Options } from '../options.js'
 import type { RoutedEvent } from '../harness.js'
 import { permissionRoutes, type PermissionRoutes } from '../runtime/permission-check.js'
+import { recordHook } from '../runtime/hook-times.js'
 import { serveCmodPlugin } from '../runtime/serve-cmod-plugin.js'
 import type { ServeCmodPlugin } from '../runtime/lifecycle.js'
 import type { PartsRedrawn } from '../runtime/widgets.js'
@@ -128,7 +129,7 @@ function startMod($: EngineInterface, eventInput: Frozen<Args<'session.start'>>,
 }
 
 function routeToMod<N extends RoutedEvent>(_$: EngineInterface, eventInput: Frozen<Args<N>>, passOn: PassOn<N>): Promise<EventResult<N>> {
-  return handlerOf(passOn.event)(passOn.event, eventInput, passOn) as Promise<EventResult<N>>
+  return recordHook(passOn.event, () => performance.now(), (timed) => handlerOf(passOn.event)(passOn.event, eventInput, timed(passOn))) as Promise<EventResult<N>>
 }
 
 function routeFailure<N extends RoutedEvent>(_$: EngineInterface, eventInput: Frozen<Args<N>>, passOn: PassOn<N> & Caught): Promise<EventResult<N>> {

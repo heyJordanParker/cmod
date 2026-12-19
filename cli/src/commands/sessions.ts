@@ -50,6 +50,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions read mail [<session>] [--last <n>] [--json]
        cmod sessions read metadata [<session>] [--json]
        cmod sessions read surfaces [<session>] [--json]
+       cmod sessions read hooks [<session>] [--json]
        cmod sessions read <part> <session> --transcripts <folder> [--json]
        cmod sessions read <part> <session> --exports <file>... [the read flags] [--json]
        cmod sessions export <session> --output <file> [--since <cursor>] [--json]
@@ -544,6 +545,11 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     if (part === 'surfaces') {
       const surfaces = (await act(session, 'surfaces', null)) as readonly string[]
       print(surfaces, () => surfaces.map((surface) => `${surface}\n`).join(''))
+      return 0
+    }
+    if (part === 'hooks') {
+      const hooks = (await act(session, 'hooks', null)) as Readonly<Record<string, { readonly calls: number; readonly ownMs: number; readonly chainMs: number }>>
+      print(hooks, () => Object.entries(hooks).sort((left, right) => right[1].ownMs + right[1].chainMs - left[1].ownMs - left[1].chainMs).map(([event, time]) => `${event}  ${time.calls} calls  ${Math.round(time.ownMs)} ms own  ${Math.round(time.chainMs)} ms after\n`).join(''))
       return 0
     }
     if (part === 'metadata') {

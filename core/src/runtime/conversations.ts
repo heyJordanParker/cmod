@@ -1,3 +1,4 @@
+import { hookTimes } from './hook-times.js'
 import { agentOf, AgentId, MessageId, noDevice, noSession, SessionId, SubagentId, unsavedTask } from '../ids.js'
 import type { EventInput, EventAnswer } from '../harness.js'
 import { chosenOf, claudeCodeHarness, coreVersion, dataFolder, isObject, serveSocketPath, sessionMetadataText, settingCommands, updateOf, withMetadataEntry, type SessionMetadata } from '../records.js'
@@ -1293,6 +1294,7 @@ export function serveConversations({
     if (action === 'abort') return abortTurn(input, task)
     if (task !== undefined) return performInTask(caller, action, input, task)
     if (action === 'usage') return usageOf(claude)
+    if (action === 'hooks') return hookTimes()
     if (action === 'draft') return { isHeld: (await claude.prompt.read()).text.trim() !== '' }
     if (action === 'surfaces') return [...(await claude.session.surfaces())] satisfies Surface[]
     if (action === 'update') return update(caller, input)
