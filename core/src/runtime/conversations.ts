@@ -669,6 +669,7 @@ export function serveConversations({
       call: call(`unix:${serveSocketPath(store)}`),
       pollWaitMs: longestPollMs,
       handle,
+      beacons: [sessionActs.status, sessionActs.end],
       onPosted: ({ waitedMs }) => void (posts.waitedMs = Math.max(posts.waitedMs, waitedMs)),
       onConnect: async (client) => {
         isUnreached = false
@@ -1082,10 +1083,23 @@ export function serveConversations({
 
   const heldMetadata = async (): Promise<SessionMetadata> => conversation.state.metadata ?? { harness: claudeCodeHarness, isHeadless: !(await claude.session.isInteractive()), metadata: {} }
 
+  const agents = new Map<SessionId, Promise<string | undefined>>()
+
+  const agentOfSession = (id: SessionId) => {
+    const known = agents.get(id)
+    if (known !== undefined) return known
+    const asked = findSession(sessionsAsk(local.client), id).then(
+      (found) => found?.agent,
+      (error: unknown) => (report('agent', `Could not read the agent of session ${id} from cmod serve`, error), undefined),
+    )
+    agents.set(id, asked)
+    return asked
+  }
+
   const tellMetadata = async (id: SessionId) => {
-    const metadata = await heldMetadata()
+    const [metadata, agent] = await Promise.all([heldMetadata(), agentOfSession(id)])
     if (session !== id) return
-    described = { session: id, ...metadata }
+    described = { session: id, ...metadata, ...(agent === undefined ? {} : { agent }) }
     for (const waiter of describedWaiters) waiter(described)
     describedWaiters.clear()
     onMetadata(described)

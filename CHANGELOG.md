@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session's `sessions.current.agent` holds the agent cmod serve keeps for it from the first read in a mod's setup, with `forkedFrom` and `parent`, where it was unset until the mod read the session again, so a branch that woke as a new process showed no agent to totalrecall.
 - `cmod board tail --last n` and the Board's `poll` with `last` answer the last n events of every device the Board syncs in order, where they answered at most 100, which covered 22 of 352 open tasks.
 - cmod serve answers identical session reads that arrive together with one read of the index, as it does for session lists, so a burst of the same `getSession` no longer queues behind itself.
 

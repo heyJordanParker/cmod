@@ -60,7 +60,7 @@ export const conversationMethods = {
   start: 'cmod:start',
 } as const
 
-export type ToldMetadata = SessionMetadata & { readonly session: SessionId }
+export type ToldMetadata = SessionMetadata & { readonly session: SessionId; readonly agent?: string }
 
 export type SessionColor = { readonly session: SessionId; readonly color?: string }
 
