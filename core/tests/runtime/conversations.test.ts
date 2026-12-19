@@ -1,3 +1,4 @@
+import { noMethod } from '../../src/runtime/dependencies.js'
 import { expect, test } from 'bun:test'
 import { engineOf } from '../../src/runtime/engine.js'
 import { installRetryMs } from '../../src/runtime/dependencies.js'
@@ -263,11 +264,16 @@ test('a session asked for its draft says whether its prompt box holds text, so c
   expect(await draft()).toEqual({ value: { isHeld: false } })
 })
 
-test('a session asked for its hooks answers the calls and milliseconds of each event the cmod plugin handled', async () => {
+test('a session asked for its hooks answers the times of the cmod plugin and of each mod that answers cmod:hookTimes, and leaves out a mod built on an older core', async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const session = await connected(serve, 'test-session')
+  const times = { 'ui.render': { calls: 2, ownMs: 3, chainMs: 4 } }
+  session.fake.fakes.cmod.call = async ({ to }) => {
+    if (to === 'newer') return times
+    throw new Error(noMethod(to, 'cmod:hookTimes'))
+  }
 
-  expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: [] } }, caller: 'cmod' })).toEqual({ value: { cmod: expect.any(Object), mods: {} } })
+  expect(await session.served.answer({ to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: ['newer', 'older'] } }, caller: 'cmod' })).toEqual({ value: { cmod: expect.any(Object), mods: { newer: times } } })
 })
 
 test("a session asked to restart with a draft in its box types /restart into an empty box, and the cmod plugin that starts after it puts the draft back, unsent", async () => {

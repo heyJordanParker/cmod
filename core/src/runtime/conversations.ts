@@ -1292,7 +1292,7 @@ export function serveConversations({
   const hooksOf = async (input: unknown) => {
     const names = isObject(input) && Array.isArray(input['mods']) ? input['mods'].filter((name): name is string => typeof name === 'string') : []
     const asked = await Promise.all(
-      names.map(async (name) => [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null }).catch((error: unknown) => (isNotInstalled(name, error) || isInstalling(error) ? null : Promise.reject(error)))] as const),
+      names.map(async (name) => [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null }).catch((error: unknown) => (isNotInstalled(name, error) || isInstalling(error) || isNoMethod(name, hookTimesMethod, error) ? null : Promise.reject(error)))] as const),
     )
     return { cmod: hookTimes(), mods: Object.fromEntries(asked.filter(([, times]) => times !== null)) }
   }
