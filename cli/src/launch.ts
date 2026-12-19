@@ -14,7 +14,8 @@ import { hasHerdrCore, runInTerminal, terminalOfPid } from './herdr.js'
 import { readPlugin } from './plugin.js'
 import { findCheckout } from './repository.js'
 import { installDevelopmentProgram } from './program.js'
-import { capture, inLoginShell, sessionEnvironment } from './process.js'
+import { capture, cmodArgv, inLoginShell, sessionEnvironment } from './process.js'
+import { wakeSupervisor } from './supervise.js'
 
 export type Harness = {
   capabilities(): Promise<{ readonly harness: string }>
@@ -67,6 +68,7 @@ export type SessionStart = {
   readonly pluginDirs?: readonly string[]
   readonly args?: readonly string[]
   readonly disablesInstalledPlugins?: boolean
+  readonly isBranch?: boolean
 }
 
 export async function prepareDevelopment(session: SessionId, pluginDirs: readonly string[]): Promise<void> {
@@ -118,12 +120,12 @@ export async function startSession(harnesses: () => Promise<readonly Harness[]>,
     ...(forkedFrom === undefined ? {} : { forkedFrom }),
     isBackground: parentTerminal === undefined && !hasHerdrCore(),
   }
-  const ran = await run(start.harness, await harness.launch(intent), intent, parentTerminal)
+  const ran = await run(start.harness, await harness.launch(intent), intent, parentTerminal, start.isBranch !== true)
   const id = sessionOfNative({ harness: harnessId, id: NativeId.parse(ran.native) })
   return { started: { id, title: start.title ?? '', ...(forkedFrom === undefined ? {} : { forkedFrom }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(fields['model'] === undefined ? {} : { model: fields['model'] }), openedBy: '', openedAt: new Date().toISOString(), isBackground: true }, ...(ran.terminal === undefined ? {} : { terminal: ran.terminal }) }
 }
 
-export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[] }, pidOf: PidOf): Promise<string | undefined> {
+export async function resumeSession(harnesses: () => Promise<readonly Harness[]>, resumed: { readonly harness: string; readonly session: SessionId; readonly cwd: string; readonly prompt?: string; readonly model?: string; readonly agentType?: string; readonly effort?: string; readonly options?: Readonly<Record<string, string>>; readonly owner?: string; readonly pluginDirs?: readonly string[]; readonly checkouts?: readonly string[]; readonly isBranch?: boolean }, pidOf: PidOf): Promise<string | undefined> {
   const harness = await harnessNamed(harnesses, resumed.harness)
   const { session, prompt, model, agentType, effort, options, owner } = resumed
   const checkout = existsSync(resumed.cwd) ? undefined : await findCheckout(resumed.checkouts ?? [])
@@ -134,7 +136,7 @@ export async function resumeSession(harnesses: () => Promise<readonly Harness[]>
   const developed = (await readJson(developmentPath(storeFolder(process.env), session))) as { readonly pluginDirs?: readonly string[] } | undefined
   const pluginDirs = resumed.pluginDirs ?? developed?.pluginDirs
   const intent: LaunchIntent = { kind: 'resume', native: nativeOf(HarnessId.parse(resumed.harness), session).id, cwd, ...(pluginDirs === undefined ? {} : { pluginDirs }), ...(prompt === undefined ? {} : { prompt }), ...(model === undefined ? {} : { model }), ...(agentType === undefined ? {} : { agentType }), ...(effort === undefined ? {} : { effort }), ...(options === undefined || Object.keys(options).length === 0 ? {} : { options }) }
-  const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)))
+  const ran = await run(resumed.harness, await harness.launch(intent), intent, owner === undefined ? undefined : await terminalOfPid(await pidOf(owner)), resumed.isBranch !== true)
   return ran.terminal
 }
 
@@ -156,7 +158,7 @@ export async function harnessNamed(harnesses: () => Promise<readonly Harness[]>,
   return found.harness
 }
 
-async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined): Promise<{ readonly native: string; readonly terminal?: string }> {
+async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, parentTerminal: string | undefined, isPane: boolean): Promise<{ readonly native: string; readonly terminal?: string }> {
   if (spec.isDetached === true) {
     const { exitCode, stdout, stderr } = await capture(await inLoginShell([spec.program, ...spec.args]), { cwd: spec.cwd, env: { ...sessionEnvironment(), ...spec.env } })
     const id = stdout.trim().split('\n').at(-1)?.trim()
@@ -165,8 +167,12 @@ async function run(harness: string, spec: LaunchSpec, intent: LaunchIntent, pare
   }
   if (intent.isBackground === true) throw new Error(`The ${harness} harness answered a background launch with a program that does not detach, and this computer has no herdr-core terminal to run it in.`)
   const env = Object.entries(spec.env).map(([name, value]) => `${name}=${value}`)
-  const terminal = await runInTerminal(await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args]), spec.cwd, parentTerminal)
-  return { native: intent.native, terminal }
+  const argv = await inLoginShell([...(env.length === 0 ? [] : ['env', ...env]), spec.program, ...spec.args])
+  if (!isPane) return { native: intent.native, terminal: await runInTerminal(argv, spec.cwd, parentTerminal) }
+  const session = sessionOfNative({ harness: HarnessId.parse(harness), id: NativeId.parse(intent.native) })
+  const woken = await wakeSupervisor(session, { argv, cwd: spec.cwd, env: {} })
+  if (woken !== undefined) return { native: intent.native, terminal: woken }
+  return { native: intent.native, terminal: await runInTerminal([...cmodArgv(), 'sessions', 'run', session, '--', ...argv], spec.cwd, parentTerminal) }
 }
 
 export function harnessFieldsOf(argv: readonly string[], known: Readonly<Record<string, unknown>>, command: string): { readonly known: string[]; readonly fields: Readonly<Record<string, string>> } {

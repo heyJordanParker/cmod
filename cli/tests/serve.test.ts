@@ -339,7 +339,7 @@ test.concurrent('cmod serve wakes an ended session on a message in a herdr-core 
   expect(JSON.parse(readFileSync(join(home, '.local/share/cmod/visited.json'), 'utf8'))).toEqual({})
 })
 
-test.failing("cmod serve runs a woken session as the child of cmod sessions run, so the herdr-core terminal a pane shows is the one Claude Code runs in", async () => {
+test("cmod serve runs a woken session as the child of cmod sessions run, so the herdr-core terminal a pane shows is the one Claude Code runs in", async () => {
   const { home, act, mailChanges, stop } = await servedHome()
   const nextMailChange = await mailChanges('ended')
 
@@ -1206,7 +1206,7 @@ test.concurrent("cmod serve takes fd 3 only from its parent's LISTEN_PID, and no
   expect(readFileSync(join(home, 'child-state'), 'utf8')).toBe('0\nclosed\n')
 })
 
-const runsOf = (home: string) => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((line) => line === 'run').length : 0)
+const runsOf = (home: string) => (existsSync(join(home, 'hc-args')) ? readFileSync(join(home, 'hc-args'), 'utf8').split('\n').filter((line) => line === '--bg').length : 0)
 
 const terminalClaude = `#!/bin/sh
 case "$1" in

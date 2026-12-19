@@ -45,7 +45,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -134,7 +134,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const harness = found?.harness ?? claudeCodeHarness
     const cwd = found?.cwd || project || process.cwd()
     const checkouts = await checkoutsOf(found)
-    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found, mail.agentTypeOf(session))), ...(owner === undefined ? {} : { owner }) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
+    if (!(await launch(session, { harness, cwd }, () => resumeSession(localHarnesses, { harness, session, cwd, checkouts, prompt: text, ...(found === undefined ? {} : resumedOn(found, mail.agentTypeOf(session))), ...(owner === undefined ? {} : { owner }), ...(mail.computer.isBranch(session) ? { isBranch: true } : {}) }, pidSettled)))) throw new NotTaken(`Session ${session} starts already, so this message waits for it to take it.`)
     return { session }
   }
 
@@ -277,7 +277,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
     const data: SessionData = { id: session, title: task.title ?? '', project: cwd, cwd, model: fields['model'] ?? '', ...metadataOf({}), metadata: isObject(task.metadata) ? task.metadata : {}, harness: HarnessId.parse(harness), startedAt: openedAt, lastAt: openedAt, isRunning: true, ...(parent === undefined ? {} : { parent }), ...(fields['agentType'] === undefined ? {} : { agentType: fields['agentType'] }), ...(forkedFrom === undefined ? {} : { forkedFrom: SessionId.parse(forkedFrom) }) }
     let started: TaskData = { id: session, title: task.title ?? '', openedBy: '', openedAt, isBackground: true }
     await launch(session, { harness, cwd }, async () => {
-      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
+      const ran = await startSession(localHarnesses, { harness, ...(task.title === undefined ? {} : { title: task.title }), ...(task.prompt === undefined ? {} : { prompt: task.prompt }), cwd, fields, id: session, ...(parent === undefined ? {} : { parent }), ...(isObject(task.metadata) ? { metadata: task.metadata } : {}), ...(task.color === undefined ? {} : { color: task.color }), ...(task.fork === undefined ? {} : { fork: task.fork }), ...(task.forkedFrom === undefined ? {} : { forkedFrom: task.forkedFrom }), ...(task.asAgent === true ? { isBranch: true } : {}), ...(task.pluginDirs === undefined ? {} : { pluginDirs: task.pluginDirs }), ...(task.args === undefined ? {} : { args: task.args }), ...(task.disablesInstalledPlugins === true ? { disablesInstalledPlugins: true } : {}) }, pidSettled)
       started = ran.started
       return ran.terminal
     }, data)
@@ -610,6 +610,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
               checkouts,
               ...resumedOn(found, mail.agentTypeOf(session)),
               ...(owner === undefined ? {} : { owner }),
+              ...(mail.computer.isBranch(session) ? { isBranch: true } : {}),
               ...(prompt === undefined ? {} : { prompt }),
             }, pidSettled),
           )
@@ -1507,12 +1508,12 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       return agent
     })()
   const isBranch = (session: SessionId): boolean => db.query<{ isBranch: number }, [string]>('select isBranch from agent_sessions where session = ?').get(session)?.isBranch === 1
-  const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
   const knownAgentOf = (session: SessionId): string | undefined => db.query<{ agent: string }, [string]>('select agent from agent_sessions where session = ?').get(session)?.agent
   const foundingSession = (agent: string): SessionId | undefined => {
     const found = db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at asc, rowid asc limit 1').get(agent)
     return found === null ? undefined : SessionId.parse(found.session)
   }
+  const agentSessions = (agent: string): readonly SessionId[] => db.query<{ session: string }, [string]>('select session from agent_sessions where agent = ? and isBranch = 0 order by at desc, rowid desc').all(agent).map((row) => SessionId.parse(row.session))
   const taskRow = (child: SessionId) => db.query<TaskRow, [string]>(`select ${taskSelect} from sessions where session = ? and parent is not null`).get(child)
   const queue = (sent: Omit<Mail, 'id' | 'to' | 'deliveredAt' | 'failure' | 'via'>) =>
     MailId.parse(
@@ -1573,9 +1574,9 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       joinBranch,
       isBranch,
       agentSessions,
-      queue: async (sent) => queue(sent),
       knownAgentOf,
       foundingSession,
+      queue: async (sent) => queue(sent),
       amend: async (id, { session, via, text, type }) => void db.query('update queue set session = coalesce(?, session), via = coalesce(?, via), text = coalesce(?, text), type = coalesce(?, type) where id = ?').run(session ?? null, via === undefined ? null : JSON.stringify(via), text ?? null, type ?? null, id),
       keepTask: async (task) =>
         void db

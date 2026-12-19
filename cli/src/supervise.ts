@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { storeFolder } from '@cmodjs/core/src/records.js'
@@ -29,11 +30,15 @@ async function woken(supervision: Supervision): Promise<Spec> {
   }
 }
 
+const wakeAnswerMs = 3000
+
 export const supervisorSocket = (session: string): string => join(storeFolder(process.env), 'supervisors', `${session}.sock`)
 
 export async function wakeSupervisor(session: string, spec: Spec): Promise<string | undefined> {
+  if (!existsSync(supervisorSocket(session))) return undefined
   let answer: string | undefined
   const done = Promise.withResolvers<void>()
+  const timer = setTimeout(() => done.resolve(), wakeAnswerMs)
   const handlers = { open: (open: { write: (text: string) => unknown }) => void open.write(`${JSON.stringify(spec)}\n`), data: (_: unknown, data: Uint8Array) => ((answer = String(data).trim()), done.resolve()), close: () => done.resolve(), error: () => done.resolve() }
   const socket = await Bun.connect({ unix: supervisorSocket(session), socket: handlers }).catch((error: unknown) => {
     if (error instanceof Error && ['ENOENT', 'ECONNREFUSED'].includes((error as { code?: string }).code ?? '')) return undefined
@@ -41,6 +46,7 @@ export async function wakeSupervisor(session: string, spec: Spec): Promise<strin
   })
   if (socket === undefined) return undefined
   await done.promise
+  clearTimeout(timer)
   socket.end()
   return answer === undefined || answer === '' ? undefined : (JSON.parse(answer) as { readonly terminal: string }).terminal
 }
