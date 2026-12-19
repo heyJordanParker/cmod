@@ -166,10 +166,6 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       if (target !== null && canon(target) !== canon(entry.payload.by.actor)) add(target, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
       return out
     }
-    if (entry.type === 'task.blocked') {
-      if (entry.payload.kind === 'jordan' && entry.payload.by.actor !== person) add(person, { type: 'item.arrived', thread: entry.payload.id, message: null, reasons: ['task'], task: 'assigned', at })
-      return out
-    }
     if (entry.type === 'task.ready') {
       const root = log.messages.get(entry.payload.id)
       if (root === undefined) return out

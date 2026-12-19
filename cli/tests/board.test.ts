@@ -1380,7 +1380,7 @@ test('a reply by the person a task is blocked on leaves it ready and out of the 
   expect(await blockedOnJordan()).toEqual([])
 })
 
-test("a task blocked with kind jordan lists in the person's inbox at once, unread, with no assignment or mention", async () => {
+test("a task blocked with kind jordan posts its question as a reply that mentions the person, so it reaches his inbox as that mention and no other item", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
   const other = await board.tasksCreate(lead, 'work', 'migrate the schema')
@@ -1389,15 +1389,18 @@ test("a task blocked with kind jordan lists in the person's inbox at once, unrea
   await board.tasksBlock(lead, other.task.id, 'waiting on ops', { kind: 'ops' })
 
   const listed = await board.inboxItems(null, { unread: true })
+  const replies = (await board.thread(null, task.id)).replies
   expect(listed.items.map((each) => each['id'])).toEqual([task.id])
-  expect(listed.items[0]).toMatchObject({ reasons: ['task'], unreadTask: 'assigned' })
+  expect(listed.items[0]).toMatchObject({ reasons: ['mention'], unread: 1, unreadTask: null })
+  expect(replies.map((reply) => [reply.text, reply.by.profile])).toEqual([['@[person] which npm scope to publish under', lead]])
+  expect((await board.thread(null, other.task.id)).replies).toEqual([])
 })
 
-test("the inbox item of a task blocked on the person carries the post the block names, by default the blocker's latest post in the thread", async () => {
+test("the inbox item of a task blocked on the person carries the post the block names, by default the question the block posts", async () => {
   const { board } = await boardOn()
   const { task } = await board.tasksCreate(lead, 'work', 'ship the release')
-  const first = await board.reply(lead, task.id, 'the options are scope A or scope B')
-  const second = await board.reply(lead, task.id, 'scope B costs nothing')
+  await board.reply(lead, task.id, 'the options are scope A or scope B')
+  await board.reply(lead, task.id, 'scope B costs nothing')
   const named = await board.tasksCreate(lead, 'work', 'migrate the schema')
   const proposal = await board.reply(lead, named.task.id, 'the proposal')
   await board.reply(lead, named.task.id, 'a later note')
@@ -1406,8 +1409,8 @@ test("the inbox item of a task blocked on the person carries the post the block 
   await board.tasksBlock(lead, named.task.id, 'approve the proposal', { kind: 'jordan', message: proposal.id })
   const items = (await board.inboxItems(null, {})).items
 
-  expect(first.id).not.toBe(second.id)
-  expect(items.map((each) => [each['thread'], each['message']]).sort()).toEqual([[task.id, second.id], [named.task.id, proposal.id]].sort())
+  const question = (await board.thread(null, task.id)).replies.find((reply) => reply.text.startsWith('@[person] '))
+  expect(items.map((each) => [each['thread'], each['message']]).sort()).toEqual([[task.id, question?.id], [named.task.id, proposal.id]].sort())
   const third = await board.tasksCreate(lead, 'work', 'rotate the keys')
   await expect(board.tasksBlock(lead, third.task.id, 'again', { kind: 'jordan', message: 'missing-post' })).rejects.toMatchObject({ data: { code: 'message_not_found' } })
 })

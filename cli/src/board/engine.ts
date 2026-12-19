@@ -944,7 +944,8 @@ export function createLocalBoard(options: BoardOptions) {
       const named = options?.message === undefined ? undefined : place.log.messages.get(options.message)
       if (options?.message !== undefined && (named === undefined || named.deleted || rootOf(place.log, named.id)?.id !== id)) return refuse('message_not_found', 404, `${options.message} is no post in #${id}`)
       const latest = threadOf(place.log, task).replies.findLast((reply) => !reply.deleted && reply.by.actor === acting.by.actor)
-      await blockedBy(place, task, acting, note, kind, named?.id ?? latest?.id ?? null)
+      const asked = kind === 'jordan' && acting.by.profile !== null ? await send(acting, { re: id }, postInputOf(`@[person] ${note}`, true)) : undefined
+      await blockedBy(place, task, acting, note, kind, named?.id ?? asked?.id ?? latest?.id ?? null)
       return view(task)
     },
 
