@@ -123,7 +123,7 @@ export const cmodPlugin = defineMod({
     releaseIdleAfter: option.text({
       title: 'Release idle sessions after',
       description: 'How long a session cmod started waits with no turn before cmod ends its Claude Code process, such as 30s, 2m, or 1h. It starts again the moment someone opens or messages the session. never keeps every process running.',
-      default: '2m',
+      default: '24h',
     }),
     releaseHoldWhileShown: option.text({
       title: 'Keep a shown session running for',
@@ -134,6 +134,11 @@ export const cmodPlugin = defineMod({
       title: 'Keep background work running for',
       description: "The longest cmod keeps an idle session's process running for a background task it still runs, such as 4h or 24h.",
       default: '4h',
+    }),
+    releaseRestingAfter: option.text({
+      title: 'Release a resting session after',
+      description: 'How long after a resting session, one the person snoozed, settled, or archived, leaves every screen cmod ends its Claude Code process, such as 5m or 1h.',
+      default: '5m',
     }),
   },
   hotkeys: {
