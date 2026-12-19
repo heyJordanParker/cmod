@@ -4,6 +4,24 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [26.2.0] - 2026-12-19
+
+### Added
+
+- cmod serve writes a line to its log for each reload-plugins, reload-skills, restart, open, and resume of a session, naming the session that asked, so the log shows who woke a sleeping session.
+- cmod serve labels every live runner terminal that runs a session with `cmod.session=<session id>` once when it starts, so a terminal started before the label existed is found by its label with no wake.
+
+### Changed
+
+- `reloadPlugins`, `reloadSkills`, and `restart` on a session that sleeps no longer refuse, and no longer wake it: they answer `{ runs: 'atWake' }`, because the session loads the current plugins and skills when it wakes.
+
+### Fixed
+
+- `cmod watch` runs `claude plugin validate` only after a change to a file Claude Code loads (`.claude-plugin/`, `hooks/`, `skills/`, `commands/`, `agents/`, `rules/`, `monitors/`, `output-styles/`, `.mcp.json`, `.lsp.json`), after a retry, or while the mod has a failure, so a change to its source launches no Claude Code.
+- `cmod rules sync --plugin`, which the cmod plugin runs at each session start, reads the installed copy of the cmod plugin from Claude Code's `installed_plugins.json` and `settings.json`, where it started `claude plugin list --json`: 1.41 s on a loaded Mac became 0.04 s, and no session start launches Claude Code.
+- `cmod sessions restart` restarts a running session whose cmod plugin cannot reach `cmod serve`, as `docker restart` does a hung container: it ends the process and opens the session again, where it refused with `no cmod plugin in it reaches cmod serve`.
+- A helper process that starts after its parent ended ends at its first parent check, because `cmod` hands each child its pid in `CMOD_PARENT_PID`, so a test run or a stopped program leaves no fake Claude Code helper running with the init process as its parent.
+
 ## [26.1.0] - 2026-12-19
 
 ### Added
