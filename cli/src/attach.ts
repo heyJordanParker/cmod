@@ -28,7 +28,7 @@ export async function lastReplyOf(session: Session): Promise<string | undefined>
   return messages.flatMap((message) => (message.type === Reply ? [message.text] : [])).at(-1)
 }
 
-async function screenOf(session: Session): Promise<string> {
+export async function screenOf(session: Session): Promise<string> {
   const state = session.process === undefined ? 'Released' : session.process.status
   const reply = await lastReplyOf(session)
   return `${session.title === '' ? session.id : session.title}\n${state}\n${reply === undefined ? '' : `\n${reply}\n`}\nenter: open · q: detach\n`

@@ -28,7 +28,7 @@ import { givenMetadataOf, jsonOf, metadataFilterOf, pairOf } from '../claude.js'
 import { harnessFieldsOf, prepareDevelopment, runningOn } from '../launch.js'
 import { removeDevelopment } from '../program.js'
 import { runningOf, type Running } from '../running.js'
-import { attach, lastReplyOf } from '../attach.js'
+import { attach, screenOf } from '../attach.js'
 import { runPane } from '../supervise.js'
 import { currentSession, whenParentEnds } from '../process.js'
 import { startingHere } from '../lookup.js'
@@ -390,7 +390,7 @@ async function runPaneOf(rest: readonly string[], passed: readonly string[] | un
   const card = () =>
     withScript('sessions', project, async (script) => {
       const each = await script.sessions.get(id)
-      return `${each.title === '' ? each.id : each.title}\nReleased\n${(await lastReplyOf(each)) ?? ''}\n\nPress any key to open it.\n`
+      return screenOf(each)
     })
   if (isWaiting) process.stdout.write(await card())
   await runPane(session, isWaiting ? undefined : { argv: passed ?? [], cwd: process.cwd(), env: {} }, () => withScript('sessions', project, async (script) => void (await (await script.sessions.get(id)).open())).then(() => undefined), card)
