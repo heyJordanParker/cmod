@@ -2374,6 +2374,20 @@ test('siblings that answer before their parent takes the first wake reach the pa
   serve.close()
 })
 
+test('a task that answers after the parent was handed the first wake gets a wake of its own, so the handed text still matches what the parent read', async () => {
+  const mail = memoryMail()
+  const planner = SessionId.parse('planner')
+  for (const child of ['api', 'ui']) await mail.keepTask({ child: SessionId.parse(child), parent: planner, title: child, openedAt: '2026-12-14T07:00:00.000Z' })
+  const answered = (child: string) => () => ({ status: 'answered' as const, key: '1:answered', wake: `Task ${child} (${child}) [answered]:\n${child} done.` })
+
+  const first = await mail.moveTask(SessionId.parse('api'), answered('api'), '2026-12-14T07:01:00.000Z')
+  await mail.handed(first!.mail!, '2026-12-14T07:01:01.000Z')
+  const second = await mail.moveTask(SessionId.parse('ui'), answered('ui'), '2026-12-14T07:01:02.000Z')
+
+  expect(second!.mail).not.toBe(first!.mail)
+  expect((await mail.queued(planner)).map((each) => each.text)).toEqual(['Task api (api) [answered]:\napi done.', 'Task ui (ui) [answered]:\nui done.'])
+})
+
 test('a parent that reads a settled child\'s messages acknowledges its answer, so the undelivered wake is cancelled and nothing reaches the parent', async () => {
   const watched = watchedMail()
   const wakes = countedWakes(watched.mailbox)
@@ -4247,6 +4261,27 @@ test("an update of a session that runs on this computer takes its model before t
 
   expect({ answer, chosen }).toEqual({ answer: null, chosen: [['worker', { model: 'sonnet' }]] })
   await app.close()
+  await program.client.close()
+  serve.close()
+})
+
+test("mail to an ended session a program on this computer lists but refuses to send to resumes the session here, so the mail neither waits out its ttl nor fails", async () => {
+  const resumed: unknown[] = []
+  const watched = watchedMail()
+  const { serve, connect, fetch, computer } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'moved' ? sessionNamed('moved', false) : undefined), unheld: async (session, action, input) => void resumed.push([session, action, input]) } })
+  const program = connect('anyhost', { mod: 'anyhost', program: 'sessions' })
+  program.served.provide('cmod/Sessions', {
+    session: async (id: string) => sessionNamed(id, false),
+    send: async () => Promise.reject(new Error('moved runs outside herdr-core, so it leaves it where the person runs it.')),
+  })
+  await program.client.request('$/providers', { interface: 'cmod/Sessions' })
+  const { send } = appOn(fetch)
+
+  await send('moved', { type: 'prompt', text: 'Run it again', from: planner })
+  await watched.deliveredTimes(1)
+
+  expect(resumed).toEqual([['moved', 'send', { type: 'prompt', text: fromPlanner(1, 'Run it again') }]])
+  expect((await computer.mail(SessionId.parse('moved'), {})).map((mail) => mail.deliveredAt === undefined)).toEqual([false])
   await program.client.close()
   serve.close()
 })

@@ -85,6 +85,7 @@ export function memoryMail(): Mailbox {
     if (mail !== undefined) kept[id - 1] = { ...mail, ...fields }
   }
   const isQueued = (mail: Mail) => mail.deliveredAt === undefined && mail.failure === undefined
+  const isJoinable = (mail: Mail) => isQueued(mail) && mail.handedAt === undefined
   const tasks = new Map<SessionId, KeptTask>()
   const queue = (mail: Omit<Mail, 'id' | 'to' | 'via'>) => MailId.parse(kept.push({ ...mail, to: mail.session, via: [], id: MailId.parse(kept.length + 1) }))
   const carried = (wake: MailId) => [...tasks.values()].filter((task) => task.wake === wake).toSorted((first, second) => first.at.localeCompare(second.at))
@@ -148,7 +149,7 @@ export function memoryMail(): Mailbox {
       if (task === undefined || move === undefined) return task === undefined ? undefined : { task, isChanged: false }
       const own = task.wake === undefined ? undefined : kept[task.wake - 1]
       if (move.key !== undefined && move.key === task.key) {
-        if (own !== undefined && move.wake !== undefined && isQueued(own)) {
+        if (own !== undefined && move.wake !== undefined && isJoinable(own)) {
           tasks.set(child, { ...task, wakeText: move.wake })
           rendered(own.id)
         }
@@ -161,7 +162,7 @@ export function memoryMail(): Mailbox {
         tasks.set(child, moved)
         return { task: moved, isChanged: moved.status !== task.status }
       }
-      const open = kept.find((mail) => mail.session === task.parent && mail.task !== undefined && isQueued(mail))
+      const open = kept.find((mail) => mail.session === task.parent && mail.task !== undefined && isJoinable(mail))
       const wake = open?.id ?? queue({ session: task.parent, from: task.child, fromTitle: task.title, ...(move.fromAgent === undefined ? {} : { fromAgent: move.fromAgent }), type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child })
       const moved: KeptTask = { ...task, status: move.status, at: sentAt, wake, wakeText: move.wake, ...(move.key === undefined ? {} : { key: move.key }) }
       tasks.set(child, moved)

@@ -1440,6 +1440,9 @@ pragma user_version = 24;`
 const mailNoReleases = `drop table releases;
 pragma user_version = 26;`
 
+const mailHandedWakes = `update queue set deliveredAt = handedAt where task is not null and handedAt is not null and deliveredAt is null and failure is null;
+pragma user_version = 27;`
+
 const mailMarks = `alter table agents add column pinned integer not null default 0;
 alter table agents add column resting integer not null default 0;
 pragma user_version = 25;`
@@ -1550,6 +1553,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   if (version() === 23) db.transaction(() => db.exec(mailHanded))()
   if (version() === 24) db.transaction(() => db.exec(mailMarks))()
   if (version() === 25) db.transaction(() => db.exec(mailNoReleases))()
+  if (version() === 26) db.transaction(() => db.exec(mailHandedWakes))()
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1611,6 +1615,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
         .run(sent.session, sent.from ?? null, sent.fromTitle ?? null, sent.fromAgent ?? null, sent.sender ?? null, sent.caller ?? null, sent.type, sent.text, sent.replyTo ?? null, sent.asUser ? 1 : 0, sent.sentAt, sent.task ?? null).lastInsertRowid,
     )
   const isQueued = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null').get(mail) !== null
+  const isJoinable = (mail: MailId) => db.query('select 1 from queue where id = ? and deliveredAt is null and failure is null and handedAt is null').get(mail) !== null
   const render = (mail: MailId) => {
     const texts = db.query<{ wakeText: string }, [number]>('select wakeText from sessions where wake = ? and wakeText is not null order by taskAt, rowid').all(mail).map((row) => row.wakeText)
     if (texts.length > 0) db.query('update queue set text = ? where id = ?').run(texts.join('\n\n'), mail)
@@ -1679,7 +1684,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
           const move = decide(task)
           if (move === undefined) return { task, isChanged: false }
           if (move.key !== undefined && move.key === task.key) {
-            if (move.wake !== undefined && task.wake !== undefined && isQueued(task.wake)) {
+            if (move.wake !== undefined && task.wake !== undefined && isJoinable(task.wake)) {
               db.query('update sessions set wakeText = ? where session = ?').run(move.wake, child)
               render(task.wake)
             }
@@ -1691,7 +1696,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
             const moved = keptTaskOf(taskRow(child) as TaskRow)
             return { task: moved, isChanged: moved.status !== task.status }
           }
-          const open = db.query<{ id: number }, [string]>('select id from queue where session = ? and task is not null and deliveredAt is null and failure is null order by id limit 1').get(task.parent)
+          const open = db.query<{ id: number }, [string]>('select id from queue where session = ? and task is not null and deliveredAt is null and failure is null and handedAt is null order by id limit 1').get(task.parent)
           const mail = open === null ? queue({ session: task.parent, from: task.child, fromTitle: task.title, ...(move.fromAgent === undefined ? {} : { fromAgent: move.fromAgent }), type: Prompt, text: move.wake, asUser: false, sentAt, task: task.child }) : MailId.parse(open.id)
           db.query('update sessions set taskStatus = ?, taskAt = ?, key = ?, wake = ?, wakeText = ? where session = ?').run(move.status, sentAt, move.key ?? null, mail, move.wake, child)
           if (open !== null) render(mail)
