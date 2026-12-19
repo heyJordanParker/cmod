@@ -8,7 +8,7 @@ import { cmodWith as cmodWithHere, startCmod, writeFiles } from './cmod.js'
 
 export const [s1, s2] = [SessionId.parse('s1'), SessionId.parse('s2')]
 
-export const defaultRelease = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+export const defaultRelease = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 }
 
 export const serves = new Map<string, ReturnType<typeof startCmod>>()
 
