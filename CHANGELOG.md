@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.0.0] - 2026-12-19
+
 ### Fixed
 
 - cmod serve no longer waits for the runner-terminal labels before it serves, and labels the terminals in parallel, so a serve start is not slower by one `hc label` per runner.
@@ -16,7 +18,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod serve` has no branch-only sleep rules: a session another session started sleeps and wakes like every session, at the person's release settings, and sleeps with its agent's other sessions. Mail queued for it no longer keeps it awake, and it no longer ends at its turn end. A mod that wants one of those ends it, or holds it with `sessions.current.waitUntil`.
 - `update({ release })` is gone from the documented `Session.update` and the Claude Code types, since `cmod serve` never accepted it.
-
 
 ## [26.2.0] - 2026-12-19
 
