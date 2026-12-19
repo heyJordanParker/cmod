@@ -4,8 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.0.0] - 2026-12-19
+
 ### Fixed
 
+- `cmod terminal screen`, `press`, and `show` find the terminal of a session whose pane runs it under `cmod sessions run`, where they answered that no terminal runs it.
 - A `cmod program` holder told to stop gives its tells to `cmod serve` 2 s in all, so a service restart of `cmod serve` no longer hangs while a mod's program runs under it, where the holder waited up to 30 s on a serve that answered nothing. A closed `connectServe` client now cancels its connect.
 
 ### Removed
