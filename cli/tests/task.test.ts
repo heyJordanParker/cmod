@@ -131,7 +131,7 @@ esac
 
   expect(started.stderr).toBe('')
   expect(task).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), title: 'Upgrade', agentType: 'Explore', openedBy: '', openedAt: expect.any(String), isBackground: true })
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--parent', 't7', '--no-notify', '--outlive-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
   expect(await lines(home, 'hc-variables')).toEqual(['unset unset unset'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 6)).toEqual(['--session-id', task.id, '--agent', 'Explore', '--name', 'Upgrade'])
   expect(args.slice(-2)).toEqual(['--', 'Upgrade every dependency.'])
@@ -154,7 +154,7 @@ esac
   const claudeAt = args.indexOf('--') + 1
 
   expect(started.stderr).toBe('')
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--cwd', join(home, 'work'), '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--label', `cmod.session=${task.id}`, '--cwd', join(home, 'work'), '--'])
   expect(args.slice(args.indexOf('--session-id'), args.indexOf('--session-id') + 4)).toEqual(['--session-id', task.id, '--name', 'Upgrade'])
   expect(existsSync(join(home, 'bg-args'))).toBe(false)
 })
@@ -233,7 +233,7 @@ esac
   const settings = JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') as { readonly env: { readonly CMOD_TASK: string } }
 
   expect([started.exitCode, started.stderr, inside.exitCode, inside.stderr]).toEqual([0, '', 0, ''])
-  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--cwd', work, '--'])
+  expect(args.slice(0, claudeAt)).toEqual(['run', '--bg', '--json', '--rm', '--no-parent', '--label', `cmod.session=${(JSON.parse(started.stdout) as { readonly id: string }).id}`, '--cwd', work, '--'])
   expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 2)).toEqual(['--model', 'haiku'])
   expect(JSON.parse(settings.env.CMOD_TASK)).toMatchObject({ session: '', title: 'Upgrade', model: 'haiku' })
   expect(trusted).toEqual({ numStartups: 3, projects: { [work]: { allowedTools: ['Read'], hasTrustDialogAccepted: true } } })
