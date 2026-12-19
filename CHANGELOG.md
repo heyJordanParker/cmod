@@ -11,6 +11,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod board inbox pause --until`, `cmod board inbox resume`, and `board.inbox.pause(until)` hold every wake of a reader until the pause ends, then wake it once with what arrived, as Slack's Pause notifications does.
 - `cmod board inbox catch-up` and `board.inbox.catchUp()` show the unread threads one at a time, oldest first, and read each when the reader moves on, as Slack's Catch up does.
 
+### Changed
+
+- A task blocked with `--kind jordan` reaches Jordan only as its question, posted in the thread as a reply that mentions him; the separate task item in his inbox is gone.
+
 ## [27.5.0] - 2026-12-19
 
 ### Changed
