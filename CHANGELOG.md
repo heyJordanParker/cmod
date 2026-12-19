@@ -4,11 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.11.0] - 2026-12-20
+
 ### Added
 
 - `cmod board schedule edit <schedule> [<text>] [--in|--at|--every|--cron]` and `board.editSchedule(id, changes)` change a schedule's text, or its next send and repeat, and keep its id and its sends so far.
-
-## [27.10.2] - 2026-12-20
 
 ### Fixed
 
