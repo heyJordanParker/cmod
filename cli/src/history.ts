@@ -1471,7 +1471,8 @@ export function readGoal(history: History, request: { readonly session: SessionI
 
 export function readUsage(request: { readonly session: SessionId; readonly project: string; readonly task?: SubagentId }): Usage {
   const transcripts = sessionTranscripts(request.session, request.project)
-  const transcript = transcripts.find((each) => each.task === request.task)
+  const child = request.task === undefined ? undefined : SessionId.parse(request.task)
+  const transcript = transcripts.find((each) => each.task === request.task) ?? (child !== undefined && hasTranscript(child, request.project) ? sessionTranscripts(child, request.project)[0] : undefined)
   if (transcript === undefined) throw new Error(`Session ${request.session} has no task ${request.task ?? ''}.`)
   const size = sizeOf(transcript.path)
   let usage: Usage | undefined

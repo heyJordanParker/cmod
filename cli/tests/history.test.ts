@@ -247,6 +247,14 @@ test("--task reads the agent a task runs like a conversation: its turns, context
   expect(await json(home, 'read', 'usage', 's1', '--project', project)).toEqual({ model: '', contextWindow: {} })
 })
 
+test("--subagent naming the background session a task started reads that session's usage, as the id cmod sessions read subagents prints", async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  await writeFiles(home, { [`${projectFolder(project)}/c1.jsonl`]: lines([{ type: 'assistant', uuid: 'y1', timestamp: at(3), message: { role: 'assistant', model: 'claude-haiku-5', content: [{ type: 'text', text: 'done' }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 80, output_tokens: 10 } } }]) })
+
+  expect(await json(home, 'read', 'usage', 's1', '--project', project, '--subagent', 'c1')).toEqual({ model: 'claude-haiku-5', contextWindow: { tokenCount: 1000 } })
+})
+
 test('search --session keeps one conversation, and --task, --turn, and --agent keep a part of it', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)
