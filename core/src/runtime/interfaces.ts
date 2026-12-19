@@ -752,6 +752,7 @@ export type SessionRouting = {
   agentOf(id: SessionId): string
   changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number; readonly maxHandleMs: number; readonly maxQueueMs: number; readonly maxBuildMs: number; readonly maxTransitMs: number } }
   callWork(): readonly { readonly key: string; readonly count: number }[]
+  methodWork(): readonly { readonly method: string; readonly count: number; readonly ms: number; readonly maxMs: number }[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
 }
@@ -2344,6 +2345,7 @@ export function routeSessions({
         }
 
   const calls = new Map<string, number>()
+  const methodTimes = new Map<string, { count: number; ms: number; maxMs: number }>()
   const clients = new WeakMap<Pick<Peer, 'request' | 'notify'>, string>()
   const clientPids = new WeakMap<Pick<Peer, 'request' | 'notify'>, number>()
   const callingOf = (connection: Pick<Peer, 'request' | 'notify'>) => {
@@ -2540,7 +2542,16 @@ export function routeSessions({
   const routes = rpcRoutes({
     handle: (connection) => {
       const own = interfaces.handler(connection)
-      return (method, params, signal) => providers.handler(connection, method, params, signal) ?? own(method, params, signal)
+      return async (method, params, signal) => {
+        const startedAt = now()
+        try {
+          return await (providers.handler(connection, method, params, signal) ?? own(method, params, signal))
+        } finally {
+          const took = now() - startedAt
+          const held = methodTimes.get(method) ?? { count: 0, ms: 0, maxMs: 0 }
+          methodTimes.set(method, { count: held.count + 1, ms: held.ms + took, maxMs: Math.max(held.maxMs, took) })
+        }
+      }
     },
     onClose: (connection) => {
       forget(connection)
@@ -2609,6 +2620,11 @@ export function routeSessions({
       const counted = [...calls].map(([key, count]) => ({ key, count })).sort((first, second) => second.count - first.count)
       calls.clear()
       return counted
+    },
+    methodWork: () => {
+      const timed = [...methodTimes].map(([method, each]) => ({ method, ...each })).sort((first, second) => second.ms - first.ms)
+      methodTimes.clear()
+      return timed
     },
     carryWork: () => providers.carryWork(),
     changeWork: () => {

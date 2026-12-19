@@ -4,6 +4,14 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- cmod serve no longer waits for the runner-terminal labels before it serves, and labels the terminals in parallel, so a serve start is not slower by one `hc label` per runner.
+
+### Added
+
+- cmod serve logs, each minute, how long it took to answer each method, with the count and the longest answer, so a slow answer is named in `cmod.log` instead of guessed from call counts.
+
 ### Removed
 
 - `cmod serve` has no branch-only sleep rules: a session another session started sleeps and wakes like every session, at the person's release settings, and sleeps with its agent's other sessions. Mail queued for it no longer keeps it awake, and it no longer ends at its turn end. A mod that wants one of those ends it, or holds it with `sessions.current.waitUntil`.

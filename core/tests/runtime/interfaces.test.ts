@@ -1915,6 +1915,22 @@ test('cmod serve notes each open of a session with the session that asked, so a 
   serve.close()
 })
 
+test('cmod serve times each method it answers, so its log names the slow ones', async () => {
+  const { serve, fetch } = servedComputer()
+  const client = changeListener(fetch, listeningOf('cmod/Sessions', 'on', 'Change', [], undefined))
+  await client.client.request('cmod/Sessions.sessions', [{}])
+  await client.client.request('cmod/Sessions.sessions', [{}])
+  await expect(client.client.request('cmod/Sessions.session', ['s1'])).rejects.toThrow('No session s1 on this computer.')
+
+  const timed = serve.methodWork()
+
+  expect(timed.find(({ method }) => method === 'cmod/Sessions.sessions')).toEqual({ method: 'cmod/Sessions.sessions', count: 2, ms: expect.any(Number), maxMs: expect.any(Number) })
+  expect(timed.find(({ method }) => method === 'cmod/Sessions.session')?.count).toBe(1)
+  expect(serve.methodWork()).toEqual([])
+  await client.client.close()
+  serve.close()
+})
+
 test("a session reaches a program on another device over the message channel a cmod/Devices provider carries: providers names that device, the call answers, and its Change reaches the session", async () => {
   const devices = linkedDevices()
   const program = devices.connect(devices.devbox, 'demo', { mod: 'demo', program: 'echo' })

@@ -174,11 +174,13 @@ export async function labelTerminal(terminal: string, labels: Readonly<Record<st
 export async function labelRunners(): Promise<void> {
   if (installed('hc') === undefined) return
   const { terminals } = await herdrCore<{ readonly terminals: readonly CoreTerminal[] }>('terminal.list', {})
-  for (const terminal of terminals) {
-    const at = terminal.argv?.indexOf('sessions') ?? -1
-    const session = isSupervised(terminal) ? terminal.argv?.[at + 2] : undefined
-    if (session !== undefined && session !== '--' && terminal.labels?.[sessionLabel] === undefined) await labelTerminal(terminal.address, { [sessionLabel]: session })
-  }
+  await Promise.all(
+    terminals.map((terminal) => {
+      const at = terminal.argv?.indexOf('sessions') ?? -1
+      const session = isSupervised(terminal) ? terminal.argv?.[at + 2] : undefined
+      return session !== undefined && session !== '--' && terminal.labels?.[sessionLabel] === undefined ? labelTerminal(terminal.address, { [sessionLabel]: session }) : undefined
+    }),
+  )
 }
 
 export async function terminalIsLive(target: string): Promise<boolean> {
