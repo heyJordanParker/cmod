@@ -50,6 +50,7 @@ function watching(options: Record<string, unknown>, launches: readonly Launch[])
     entries: () => [owned, person].map(entryOf),
     isAlive: () => false,
     isBranch: () => false,
+    agentOf: () => undefined,
     policy: async () => releasePolicyOf({ releaseIdleAfter: '2m', ...options }),
     read: async (session) => dataOf(session),
     shownAt: () => undefined,
@@ -511,4 +512,18 @@ esac
   copy.kill()
 
   expect(listed.map(({ id, process: running }) => [id, running.isOwned])).toEqual([['cleared', true]])
+})
+
+test('releaseIdle releases an agent main session and its branch together, and neither while one of them is in a turn', async () => {
+  const branch = SessionId.parse('branch')
+  const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
+  const entries = [entryOf(person), entryOf(branch)].map((entry, at) => ({ ...entry, pid: 20 + at }))
+  const busy = (session: SessionId) => ({ ...dataOf(session), process: { ...dataOf(session).process!, status: session === branch ? 'running' : 'ready' } }) as SessionData
+  const agent = { ...watch, entries: () => entries, agentOf: () => 'ag_one' }
+
+  advance(24 * 3_600_000)
+  expect(await releaseIdle({ ...agent, read: async (session) => busy(session) })).toEqual([])
+  expect(stopped).toEqual([])
+  expect(await releaseIdle(agent)).toEqual([person, branch])
+  expect(stopped).toEqual([person, branch])
 })

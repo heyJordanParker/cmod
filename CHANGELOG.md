@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- An agent's sessions release together: `cmod serve` releases a session only once every other running session of its agent, a `/branch` of it included, is idle too, so a branch in a turn keeps its main session running. A mail branch that answers one message still releases at its turn's end.
+
 ## [24.0.0] - 2026-12-19
 
 ### Added

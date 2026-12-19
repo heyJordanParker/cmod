@@ -1038,6 +1038,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       entries: () => running,
       isAlive,
       isBranch: (session) => mail.computer.isBranch(session),
+      agentOf: (session) => mail.computer.knownAgentOf(session),
       policy: async () => {
         policy = await (cmodCopy ??= installedPlugin(cmodPluginName)).then(personOptions).then(releasePolicyOf, (error: unknown) => {
           cmodCopy = undefined
@@ -1115,6 +1116,7 @@ export type ReleaseWatch = {
   entries(): readonly Running[]
   isAlive(pid: number): boolean
   isBranch(session: SessionId): boolean
+  agentOf(session: SessionId): string | undefined
   policy(): Promise<ReleasePolicy>
   read(session: SessionId): Promise<SessionData | undefined>
   shownAt(session: SessionId): number | undefined
@@ -1158,7 +1160,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     if (entry !== undefined) watched.push({ session: entry.session, openedAt: Date.parse(launch.openedAt) })
     else if (launch.pid !== undefined && !watch.isAlive(launch.pid)) watch.forget(launch)
   }
-  const released: SessionId[] = []
+  const idle: SessionId[] = []
   for (const { session, openedAt } of watched) {
     const data = await watch.read(session)
     const process = data === undefined ? undefined : processOf(data)
@@ -1167,9 +1169,14 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
     if (!mayRelease(process, watch.isBranch(session) ? { ...policy, idleAfterMs: 0 } : policy, now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt, isPinned: data?.pinned === true, isResting: data?.resting === true })) continue
     if (await watch.hasDraft(session)) continue
-    await watch.stop(session, sessionEnd('idle', now))
-    released.push(session)
+    idle.push(session)
   }
+  const sameAgent = (session: SessionId) => {
+    const agent = watch.agentOf(session)
+    return agent === undefined || watch.isBranch(session) ? [] : [...new Set(entries.map((entry) => entry.session))].filter((other) => other !== session && !watch.isBranch(other) && watch.agentOf(other) === agent)
+  }
+  const released = idle.filter((session) => sameAgent(session).every((other) => idle.includes(other)))
+  for (const session of released) await watch.stop(session, sessionEnd('idle', now))
   return released
 }
 
