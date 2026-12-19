@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { appendFile, chmod, rename, stat, utimes } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, rename, stat, utimes } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.js'
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
@@ -352,6 +352,25 @@ test("cmod serve runs a woken session as the child of cmod sessions run, so the 
 
   expect(args.slice(supervisor, supervisor + 4)).toEqual(['sessions', 'run', 'ended', '--'])
   expect(args.indexOf('--resume')).toBeGreaterThan(supervisor)
+})
+
+test.concurrent("cmod serve answers at once an open that its session's own supervisor makes, because only that supervisor starts the process the open would wait for", async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, {
+    'hc-terminals.json': `{"jsonrpc":"2.0","id":1,"result":{"terminals":[{"address":"t9","pid":${process.ppid},"argv":["cmod","sessions","run","idle","--"]}]}}`,
+  })
+  const supervisorSocket = join(home, '.local/share/cmod/supervisors/idle.sock')
+  await mkdir(dirname(supervisorSocket), { recursive: true })
+  const listener = Bun.listen({ unix: supervisorSocket, socket: { data: (socket) => void socket.write('{"terminal":"t9"}\n') } })
+  await writeFiles(await servedFiles(home), { [`${projectFolder(home)}/idle.jsonl`]: transcript('idle', project(home)) })
+  const { act, client, stop } = await servedHome({}, home)
+  await client.request('$/initialize', { processId: process.ppid, clientInfo: { name: 'cmod sessions run', version: '23.7.1' } })
+
+  const opened = await Promise.race([act('open', 'idle'), Bun.sleep(8000).then(() => 'waited for a process')])
+  stop()
+  listener.stop(true)
+
+  expect(opened).toMatchObject({ status: 'starting', runner: { kind: 'terminal', terminal: 't9' } })
 })
 
 test.concurrent("cmod serve wakes an ended task on a message as a sub-agent of its owner's herdr-core terminal", async () => {
