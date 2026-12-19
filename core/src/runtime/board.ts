@@ -47,6 +47,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
       items: async (query) => served().inboxItems(await session(), query),
       mark: async (id, options) => served().inboxMark(await session(), id, options),
       markAll: async () => served().inboxMarkAll(await session()),
+      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
       snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
       done: async (id) => served().inboxDone(await session(), id),
       follow: async (target) => served().inboxFollow(await session(), target),

@@ -65,6 +65,7 @@ Inbox:
   inbox unsnooze <id>
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
+  inbox level <channel> <all|mentions|mute>  every post, only mentions (the default), or mute
   inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
 Live:
@@ -653,6 +654,12 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board inbox unfollow takes a message id.')
       out(await board.inboxUnfollow(as, first), `unfollowed ${first}`)
       return 0
+    case 'level': {
+      const level = rest[2]
+      if (first === undefined || level === undefined) throw new Error('cmod board inbox level takes a channel and all, mentions, or mute.')
+      out(await board.inboxLevel(as, first, level), `${first}: ${level}`)
+      return 0
+    }
     case 'restore-follows': {
       const { restored } = await board.inboxRestoreFollows(as)
       out({ restored }, `restored ${restored} follows`)

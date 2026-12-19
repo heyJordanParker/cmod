@@ -98,7 +98,7 @@ export async function readBoard(options: { readonly store: string; readonly devi
     tasksList: async (as, query) => board.engine.tasksList(as, query),
     inboxItems: async (as, query) => {
       const page = await reads.inboxItems(as, query)
-      return { items: page.items, older: page.older, unread: page['unread'] ?? 0 }
+      return { items: page.items, older: page.older, mentions: page['mentions'] ?? 0, unread: page['unread'] ?? 0 }
     },
     schedules: async (as, query) => reads.schedules(as, query),
   }
@@ -245,6 +245,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
+    inboxLevel: (as, channel, level) => inbox.level(actor(as as string | null), channel as string, level as string),
     inboxUnfollow: (as, id) => inbox.unfollow(actor(as as string | null), id as string),
     inboxRestoreFollows: () => inbox.restoreFollows(),
     inboxFollow: (as, target) => inbox.follow(actor(as as string | null), target as string | { readonly channel?: string; readonly id?: string }),
@@ -555,7 +556,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
       if (cut) older[key] = lastShown?.order ?? (before?.[key] ?? Number.MAX_SAFE_INTEGER)
       else if (page.older !== null) older[key] = Number(page.older)
     }
-    return withUnreached({ items: shown.map((each) => each.item), older: Object.keys(older).length > 0 ? cursorText(older) : null, unread: pages.reduce((sum, { page }) => sum + (typeof page['unread'] === 'number' ? page['unread'] : 0), 0) }, unreached)
+    return withUnreached({ items: shown.map((each) => each.item), older: Object.keys(older).length > 0 ? cursorText(older) : null, mentions: pages.reduce((sum, { page }) => sum + (typeof page['mentions'] === 'number' ? page['mentions'] : 0), 0), unread: pages.reduce((sum, { page }) => sum + (typeof page['unread'] === 'number' ? page['unread'] : 0), 0) }, unreached)
   }
 
   const pollMerged = async (as: unknown, query: unknown) => {
@@ -695,6 +696,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxDone: (as, id) => onHolder(id as string, 'inboxDone', [as, id]),
     inboxUnfollow: (as, id) => onHolder(id as string, 'inboxUnfollow', [as, id]),
     inboxRestoreFollows: () => inbox.restoreFollows(),
+    inboxLevel: async (as, channel, level) => {
+      const own = await inbox.level(actor(as as string | null), channel as string, level as string)
+      await Promise.all((await peersNow()).map((peer) => callOn(peer, 'inboxLevel', [as, channel, level]).catch((error: unknown) => {
+        if (!isUnanswered(error)) report(new Error(`${peer.name} keeps no level for ${String(channel)}`, { cause: error }))
+      })))
+      return own
+    },
     inboxMarkAll: async (as) => {
       const own = await inbox.markAll(actor(as as string | null))
       const others = await Promise.all(

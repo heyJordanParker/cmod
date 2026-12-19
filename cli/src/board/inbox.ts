@@ -13,6 +13,7 @@ const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 
 export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
+  | { readonly type: 'channel.level'; readonly channel: string; readonly level: 'all' | 'mentions' | 'mute'; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
@@ -28,6 +29,7 @@ type Reader = {
   readonly actor: string
   readonly lines: ReaderEntry[]
   readonly channels: Map<string, string>
+  readonly muted: Map<string, string>
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
   order: number
@@ -42,7 +44,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), threads: new Map(), items: new Map(), order: 0 })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), threads: new Map(), items: new Map(), order: 0 })
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
@@ -51,6 +53,13 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
     switch (entry.type) {
       case 'channel.followed':
         reader.channels.set(entry.channel, entry.at)
+        reader.muted.delete(entry.channel)
+        return
+      case 'channel.level':
+        if (entry.level === 'all') reader.channels.set(entry.channel, entry.at)
+        else reader.channels.delete(entry.channel)
+        if (entry.level === 'mute') reader.muted.set(entry.channel, entry.at)
+        else reader.muted.delete(entry.channel)
         return
       case 'thread.followed':
         if (!reader.threads.has(entry.thread)) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
@@ -136,6 +145,8 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const followsChannel = (reader: Reader, channel: string) => [...reader.channels.keys()].some((followed) => inChannel(channel, followed))
 
+  const mutes = (reader: Reader, channel: string) => [...reader.muted.keys()].some((muted) => inChannel(channel, muted))
+
   const iso = () => new Date(now()).toISOString()
 
   const arrivalsFor = (log: Log, entry: BoardEntry): Map<string, ReaderEntry[]> => {
@@ -155,7 +166,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       for (const actor of new Set([...readers.keys(), ...mentioned])) {
         if (actor === writer && (payload.schedule === undefined || !mentioned.has(actor))) continue
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(mentioned.has(actor) ? (['mention'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length === 0) continue
         add(actor, { type: 'item.arrived', thread: root.id, message: payload.id, reasons, at })
       }
@@ -171,7 +182,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       if (root === undefined) return out
       for (const actor of new Set([...readers.keys(), ...(entry.payload.for === null ? [] : [entry.payload.for])])) {
         const reader = readerOf(actor)
-        const reasons: Reason[] = [...(entry.payload.for !== null && canon(entry.payload.for) === actor ? (['task'] as const) : []), ...(follows(reader, root) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) ? (['channel'] as const) : [])]
+        const reasons: Reason[] = [...(entry.payload.for !== null && canon(entry.payload.for) === actor ? (['task'] as const) : []), ...(follows(reader, root) && !mutes(reader, root.channel) ? (['thread'] as const) : []), ...(followsChannel(reader, root.channel) && !mutes(reader, root.channel) ? (['channel'] as const) : [])]
         if (reasons.length > 0) add(actor, { type: 'item.arrived', thread: root.id, message: null, reasons, task: 'ready', at })
       }
     }
@@ -285,12 +296,14 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         const shownItem = itemView(reader, item)
         if (shownItem !== undefined) shown.push(shownItem)
       }
+      const counted = [...reader.items.values()].filter((item) => item.snoozed === null && isUnread(item) && located(item.thread) !== undefined)
       const hasMore = lastLooked !== undefined && ordered.indexOf(lastLooked) < ordered.length - 1
       return {
         items: shown,
         cursor: String(reader.order),
         older: hasMore && lastLooked !== undefined ? String(lastLooked.order) : null,
-        unread: [...reader.items.values()].filter((item) => item.snoozed === null && isUnread(item) && located(item.thread) !== undefined).length,
+        mentions: counted.filter((item) => item.reasons.includes('mention') || item.reasons.includes('task')).length,
+        unread: counted.filter((item) => !item.reasons.includes('mention') && !item.reasons.includes('task')).length,
       }
     },
 
@@ -311,6 +324,13 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const at = iso()
       await append(reader, unread.map((item) => ({ type: 'item.read' as const, thread: item.thread, through: item.thread, at })))
       return { marked: unread.length }
+    },
+
+    async level(actor: string, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }> {
+      if (!/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/.test(channel)) return refuse('invalid_request', 400, 'channel: a channel, or a subtree such as work/')
+      if (level !== 'all' && level !== 'mentions' && level !== 'mute') return refuse('invalid_request', 400, 'level: all, mentions, or mute')
+      await append(readerOf(actor), [{ type: 'channel.level', channel, level, at: iso() }])
+      return { channel, level }
     },
 
     async snooze(actor: string, id: string, until: string | null): Promise<BoardInboxItem> {

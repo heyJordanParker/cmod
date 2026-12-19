@@ -75,6 +75,7 @@ type Board = {
   inboxFollow(as: string | null, target: string | { readonly channel?: string; readonly id?: string }): Promise<unknown>
   inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
   inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
+  inboxLevel(as: string | null, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -697,6 +698,25 @@ test('mark all reads every unread item of the reader at once, tasks included, an
   expect(marked).toEqual({ marked: 3 })
   expect(after).toMatchObject({ items: [], unread: 0 })
   expect(all.items).toHaveLength(3)
+})
+
+test('a channel level brings every post at all, only mentions at mentions, the default, and nothing but mentions at mute, and the inbox page counts mentions apart from the rest', async () => {
+  const { board } = await boardOn()
+  const arrived = async (text: string) => (await board.inboxItems(worker, {})).items.filter((each) => (each['first'] as { text: string }).text.endsWith(text)).map((each) => each['reasons'])
+
+  await board.inboxLevel(worker, 'dev', 'all')
+  await board.post(lead, 'dev', 'plain at all')
+  await board.inboxLevel(worker, 'dev', 'mentions')
+  await board.post(lead, 'dev', 'plain at mentions')
+  await board.post(lead, 'dev', `@[person+${worker}] mention at mentions`)
+  await board.inboxLevel(worker, 'dev', 'mute')
+  await board.post(lead, 'dev', 'plain at mute')
+  await board.post(lead, 'dev', `@[person+${worker}] mention at mute`)
+  const page = await board.inboxItems(worker, {})
+  await expect(board.inboxLevel(worker, 'dev', 'loud')).rejects.toMatchObject({ data: { code: 'invalid_request' } })
+
+  expect([await arrived('plain at all'), await arrived('plain at mentions'), await arrived('mention at mentions'), await arrived('plain at mute'), await arrived('mention at mute')]).toEqual([[['channel']], [], [['mention']], [], [['mention']]])
+  expect(page).toMatchObject({ mentions: 2, unread: 1 })
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {
