@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { changePlugin, listPlugins, releasesMarketplace, removeRelease, type InstalledPlugin } from '../claude.js'
 import { usesCmod } from '../plugin.js'
-import { capture } from '../process.js'
+import { capture, runAttached } from '../process.js'
 import { startProgress, type Progress } from '../progress.js'
 import { modLock, storePath, takeLock } from '../store.js'
 import { followUpdates, installCmodPlugin, installMod } from './install.js'
@@ -18,7 +18,7 @@ ${summary}
 Updates the named plugin, or every plugin Claude Code has installed, through
 Claude Code, then runs the install step of each mod whose version or scripts
 changed. Given a mod installed as name@version, it removes that release and turns
-the copies cmod install turned off back on, then updates them. A linked plugin is skipped, because saving its files updates it. When
+the copies cmod install turned off back on, then updates them. After it downloads a newer cmod program, the program it just installed runs the update again, so one run moves every copy. A linked plugin is skipped, because saving its files updates it. When
 Claude Code fails to update a plugin, cmod update names it, updates the rest,
 and exits 1. An updated cmod plugin also downloads its cmod program, as a
 session start does, and cmod serve starts again on it. Every running session
@@ -71,6 +71,8 @@ export async function run(argv: string[]): Promise<number> {
     if (await usesCmod(plugin.installPath, plugin.name)) mods.push(plugin)
   }
   for (const root of cmodCopies) exitCode = Math.max(exitCode, await fetchCmodProgram(root, progress))
+  const launcher = [...cmodCopies].map((root) => join(root, 'cli', 'bin', 'cmod')).find((path) => existsSync(path))
+  if (launcher !== undefined && process.env['CMOD_UPDATE_HANDED'] === undefined) return Math.max(exitCode, await runAttached([launcher, 'update', ...(name === undefined ? [] : [name])], { env: { ...process.env, CMOD_UPDATE_HANDED: '1' } }))
   const isCmodNew = mods.length > 0 && (await installCmodPlugin(progress))
   for (const plugin of mods) exitCode = Math.max(exitCode, await installMod(plugin, [], progress, isCmodNew))
   return exitCode

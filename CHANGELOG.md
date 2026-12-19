@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod update` hands its run to the cmod program it just downloaded, so one `cmod update cmod` moves every copy of the cmod plugin, the copies a checkout turned on for its own folder too, where it took two runs.
+
 ## [27.10.1] - 2026-12-19
 
 ### Fixed

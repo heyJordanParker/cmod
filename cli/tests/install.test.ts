@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readFileSync, watch } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { version as cmodVersion } from '../package.json'
 import { cmod, cmodWith, deleteTemporaryHomes, environment, servedChanges, spawned, spawningTestLimitMs, temporaryHome, writeFiles } from './cmod.js'
@@ -492,6 +492,24 @@ test('cmod update cmod updates every copy of the cmod plugin, and sets up no hot
   expect(result.exitCode).toBe(0)
   expect(await claudeCalls(home)).toBe('plugin list --json\nplugin update cmod@cmod --json\nplugin update cmod@market --json\nplugin list --json\n')
   expect(existsSync(storeOf(home))).toBe(false)
+})
+
+test('cmod update cmod hands the update to the cmod program it just downloaded, once, so that program updates the copies the older one could not reach', async () => {
+  const home = await marketplaceHome({})
+  const copy = (id: string) => JSON.stringify({ id, version: '4.0.0', scope: 'user', enabled: true, installPath: join(home, 'cmod-plugin') })
+  await writeFiles(home, {
+    'cmod-plugin/.claude-plugin/plugin.json': JSON.stringify({ name: 'cmod', version: '4.0.0' }),
+    'cmod-plugin/setup/bootstrap.sh': bootstrap,
+    'cmod-plugin/cli/bin/cmod': '#!/bin/sh\necho "$* handed=$CMOD_UPDATE_HANDED" >> "$HOME/handed"\n',
+    'available/cmod@cmod': copy('cmod@cmod'),
+    'installed/cmod@cmod': copy('cmod@cmod'),
+  })
+  await chmod(join(home, 'cmod-plugin/cli/bin/cmod'), 0o755)
+
+  const result = await cmod(home, 'update', 'cmod')
+
+  expect([result.exitCode, result.stderr]).toEqual([0, ''])
+  expect(await readFile(join(home, 'handed'), 'utf8')).toBe('update cmod handed=1\n')
 })
 
 test('cmod update cmod downloads the cmod program of the updated plugin, so cmod serve moves to it without a session start', async () => {
