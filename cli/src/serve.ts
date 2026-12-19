@@ -1258,10 +1258,11 @@ function adapterHarness(program: string): string {
   return program.slice('harness-'.length)
 }
 
-function keepRunning({ program, argv }: Adapter, report: (error: unknown) => void): Supervised {
+export function keepRunning({ program, argv }: Adapter, report: (error: unknown) => void): Supervised {
   let isClosed = false
   let isRunning = false
   let child: ReturnType<typeof spawn> | undefined
+  let restarting: Timer | undefined
   const start = () => {
     child = spawn([...argv], { stdout: 'ignore', stderr: 'inherit', env: { ...process.env, CMOD_MOD: cmodPluginName, CMOD_PROGRAM: program } })
     isRunning = true
@@ -1269,7 +1270,8 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
       isRunning = false
       if (isClosed) return
       report(new Error(`it exited ${code}, so it starts again in ${restartMs / 1000} second.`))
-      setTimeout(start, restartMs).unref()
+      restarting = setTimeout(start, restartMs)
+      restarting.unref()
     })
   }
   start()
@@ -1277,6 +1279,7 @@ function keepRunning({ program, argv }: Adapter, report: (error: unknown) => voi
     isRunning: () => isRunning,
     close: () => {
       isClosed = true
+      clearTimeout(restarting)
       child?.kill()
     },
   }

@@ -7,6 +7,7 @@ import { claudeCodeHarness, sessionMetadataOf } from '@cmodjs/core/src/records.j
 import { bunClock, bunFetch } from '@cmodjs/core/src/runtime/bun.js'
 import { addressCall, connectRpc, RpcError, rpcCodes, type RpcClient } from '@cmodjs/core/src/runtime/rpc.js'
 import { scripts, version } from '../package.json'
+import { keepRunning } from '../src/serve.js'
 import { fakePrograms } from './fake-programs.js'
 import { claudeCodeProgram, cmod, cmodExecutable, cmodWith, deleteTemporaryHomes, environment, fakeHarness, fakeSession, recordedRunning, servedChanges, serveChanges, spawned, spawningTestLimitMs, startCmod, startCmodWith, procStartOf, temporaryHome, until, writeFiles } from './cmod.js'
 
@@ -1366,4 +1367,16 @@ test('a launch whose terminal exits before Claude Code records a process frees i
   stop()
 
   expect(runsOf(home)).toBe(2)
+})
+
+test('a program cmod serve keeps running does not start again once serve closed it while the program was waiting to restart', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'bin/exits': `#!/bin/sh\necho started >> "${join(home, 'starts')}"\nexit 1\n` })
+  const keeping = keepRunning({ program: 'exits', argv: [join(home, 'bin', 'exits')] }, () => undefined)
+  await until(() => existsSync(join(home, 'starts')))
+  await Bun.sleep(100)
+  keeping.close()
+  await Bun.sleep(1500)
+
+  expect(readFileSync(join(home, 'starts'), 'utf8')).toBe('started\n')
 })

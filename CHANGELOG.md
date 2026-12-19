@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod serve` no longer starts a program again after it closed, so a `cmod-claude-code` holder that exited just before serve ended is not left running with no parent to end it.
+
 ## [25.0.0] - 2026-12-19
 
 ### Fixed
