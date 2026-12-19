@@ -4,6 +4,17 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.2.0] - 2026-12-19
+
+### Added
+
+- `cmod sessions read hooks <session>` lists each mod built on this `@cmodjs/core` with the time its own handlers took per Claude Code event, so the plugin that holds a session's hooks thread has a name.
+
+### Fixed
+
+- A session claims again a Board task its own agent already holds, as after `cmod sessions move` or a fork that joined the agent.
+- `cmod serve` starts the installed `cmod-<harness>` program of each harness itself, `cmod-claude-code serve` for Claude Code, so a computer where no session loaded the mod serves that harness through the mod's adapter, not cmod's own.
+
 ## [24.1.0] - 2026-12-19
 
 ### Fixed
@@ -18,7 +29,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `cmod sessions read hooks [<session>]` prints, for each Claude Code event the cmod plugin handled since it loaded, its calls, the milliseconds its own handler ran, and the milliseconds the plugins after it ran, so a busy hooks thread shows how much of it is cmod's.
+- `cmod sessions read hooks [<session>]` prints, for each Claude Code event the cmod plugin and every mod built on this `@cmodjs/core` handled since it loaded, its calls, the milliseconds its own handler ran, and the milliseconds the plugins after it ran, so a busy hooks thread names the plugin that holds it.
 - `cmod sessions update --pinned true|false --resting true|false` marks a session's agent, shown as `pinned` and `resting` in `cmod sessions list --json`. A pinned session never releases, and a resting one, snoozed, settled, or archived in an app, releases `releaseRestingAfter` (5m) after it was last shown or ready.
 - `cmod serve` releases every session that has waited idle for `releaseIdleAfter`, whether cmod opened it or not.
 

@@ -346,6 +346,7 @@ function readPermissions(steps) {
 var installFix = "Install it in Plugins.";
 var secretFix = "Set it in /config, where Claude Code keeps it in your keychain.";
 var pendingStepsMethod = "cmod:pendingSteps";
+var hookTimesMethod = "cmod:hookTimes";
 var finishStepsMethod = "cmod:finishSteps";
 function marketplaceOf(root, name) {
   const installed = /\/cache\/([^/]+)\/([^/]+)\/[^/]+\/?$/.exec(root);
@@ -546,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "24.1.0";
+var coreVersion = "24.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1317,6 +1318,34 @@ function jsonOf(text) {
     if (error instanceof SyntaxError)
       return;
     throw error;
+  }
+}
+
+// node_modules/@cmodjs/core/runtime/hook-times.js
+var times = new Map;
+function hookTimes() {
+  return Object.fromEntries([...times].map(([event, time]) => [event, { ...time }]));
+}
+async function recordHook(event, now, run) {
+  const time = times.get(event) ?? { calls: 0, ownMs: 0, chainMs: 0 };
+  times.set(event, time);
+  const started = now();
+  let chained = 0;
+  try {
+    return await run((chain) => new Proxy(chain, {
+      async apply(target, _this, args) {
+        const begun = now();
+        try {
+          return await target(...args);
+        } finally {
+          chained += now() - begun;
+        }
+      }
+    }));
+  } finally {
+    time.calls += 1;
+    time.chainMs += chained;
+    time.ownMs += now() - started - chained;
   }
 }
 
@@ -6570,7 +6599,7 @@ function paneSize(pane, state) {
   }
   return size;
 }
-function times(count) {
+function times2(count) {
   return count === 1 ? "1 time" : `${count} times`;
 }
 function pieceProps(props, given, isFirst) {
@@ -6628,7 +6657,7 @@ async function drawComponent(table, draw, drawDefault, markdown, source) {
     return { failure: threw(error) };
   }
   if (used !== pieces.length)
-    return { failure: `used Default ${times(pieces.length)}, then ${times(used)}, so Claude Code draws its own. A render must draw the same for the same props.` };
+    return { failure: `used Default ${times2(pieces.length)}, then ${times2(used)}, so Claude Code draws its own. A render must draw the same for the same props.` };
   return { drawing: second, isClaudesRow: whole >= 0 };
 }
 function drawPieces(pieces, place) {
@@ -9846,6 +9875,8 @@ ${String(asked.input.session)}`, asked);
     if (event === "cmod.call" && call.to === definition.name && mod !== undefined) {
       if (call.method === pendingStepsMethod)
         return { value: await pendingSteps(mod) };
+      if (call.method === hookTimesMethod)
+        return { value: hookTimes() };
       if (call.method === finishStepsMethod) {
         const active = mod;
         const opened = await installer.collect(() => Promise.race([runSteps(active).catch((error) => void toastFailure({ id: "cmod:steps", message: "Could not finish the setup", error, isCritical: true })), installer.shown()]));
@@ -10616,34 +10647,6 @@ function createModRuntime(session, definition, ui, parts = {}) {
   const handler = Object.assign(handle, { failed });
   const names = [...Object.keys(harnessEvents), "client"];
   return Object.fromEntries(names.map((name) => [name, handler]));
-}
-
-// node_modules/@cmodjs/core/runtime/hook-times.js
-var times2 = new Map;
-function hookTimes() {
-  return Object.fromEntries([...times2].map(([event, time]) => [event, { ...time }]));
-}
-async function recordHook(event, now, run) {
-  const time = times2.get(event) ?? { calls: 0, ownMs: 0, chainMs: 0 };
-  times2.set(event, time);
-  const started = now();
-  let chained = 0;
-  try {
-    return await run((chain) => new Proxy(chain, {
-      async apply(target, _this, args) {
-        const begun = now();
-        try {
-          return await target(...args);
-        } finally {
-          chained += now() - begun;
-        }
-      }
-    }));
-  } finally {
-    time.calls += 1;
-    time.chainMs += chained;
-    time.ownMs += now() - started - chained;
-  }
 }
 
 // node_modules/@cmodjs/core/runtime/conversations.js
@@ -11952,6 +11955,11 @@ ${target}`;
       throw new Error(`cmod serve stopped no process of session ${session}, so it still runs.`);
   };
   const endSoon = () => claude.clock.after(0, () => void exitNow().catch((error) => report("end", `Could not end session ${session}`, error)));
+  const hooksOf = async (input) => {
+    const names = isObject(input) && Array.isArray(input["mods"]) ? input["mods"].filter((name) => typeof name === "string") : [];
+    const asked = await Promise.all(names.map(async (name) => [name, await claude.cmod.call({ to: name, method: hookTimesMethod, input: null }).catch((error) => isNotInstalled(name, error) || isInstalling(error) ? null : Promise.reject(error))]));
+    return { cmod: hookTimes(), mods: Object.fromEntries(asked.filter(([, times]) => times !== null)) };
+  };
   const perform = async (caller, action, input, task) => {
     await starting;
     if (action === "abort")
@@ -11961,7 +11969,7 @@ ${target}`;
     if (action === "usage")
       return usageOf(claude);
     if (action === "hooks")
-      return hookTimes();
+      return hooksOf(input);
     if (action === "draft")
       return { isHeld: (await claude.prompt.read()).text.trim() !== "" };
     if (action === "surfaces")
@@ -13130,7 +13138,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13569,7 +13577,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/icons.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/icons.ts
 var icons2 = {
   check: { nerd: "", plain: "✓" },
   x: { nerd: "", plain: "✗" },
@@ -13627,7 +13635,7 @@ function iconNamed(name) {
   return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
@@ -13941,7 +13949,7 @@ function plainText(node) {
 `);
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/attachments.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/attachments.ts
 var attachmentsMemory = { attachments: {} };
 var shownTextMax = 200000;
 var imageBytesMax = 2 * 1024 * 1024;
@@ -14014,7 +14022,7 @@ function attachments(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/emphasis.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/emphasis.ts
 import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
 var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
 var iconTag = /^<icon\b([^>]*?)\/?>$/i;
@@ -14294,7 +14302,7 @@ function emphasis(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/blocks.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/blocks.ts
 var blocksSession = { openedDetails: {} };
 var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
 var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
@@ -14447,7 +14455,7 @@ function blocks(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/code.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/code.ts
 var header2 = "subtle";
 var body = "userMessageBackground";
 var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
@@ -14572,7 +14580,7 @@ function code(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/step-aside.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/step-aside.ts
 var replyStylesOwner = "cmod-claude-code";
 function stepsAside(mod) {
   const added = [];
@@ -14614,7 +14622,7 @@ function stepsAside(mod) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/messages.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/messages.ts
 var messagesMemory = { senders: {}, mods: {} };
 var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
 function snippetOf(body) {
@@ -14687,7 +14695,7 @@ function messageRows(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14877,7 +14885,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -15226,7 +15234,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -15901,7 +15909,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-KtCUW4/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-oH1xAs/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
