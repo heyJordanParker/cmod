@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.1.0] - 2026-12-19
+
+### Fixed
+
+- A pane whose Claude Code a release stopped keeps its terminal and draws the session's title and last reply, where it showed only Claude Code's resume line.
+
+### Changed
+
+- An agent's sessions release together: `cmod serve` releases a session only once every other running session of its agent, a `/branch` of it included, is idle too, so a branch in a turn keeps its main session running. A mail branch that answers one message still releases at its turn's end.
+
 ## [24.0.0] - 2026-12-19
 
 ### Added
