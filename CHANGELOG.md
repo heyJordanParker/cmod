@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A prompt whose sender's Claude Code holds it past 30 s, as a sender in the middle of a turn does, stays handed until its receiver takes it, and no longer bounces to the sender with "Send it again", which made the sender send a duplicate.
+
 ## [27.12.1] - 2026-12-20
 
 ### Added

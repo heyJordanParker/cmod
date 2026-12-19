@@ -1537,7 +1537,7 @@ export function routeSessions({
       return true
     } catch (error) {
       if (error instanceof Undelivered) throw error
-      if (error instanceof NotTaken) throw new Undelivered(error.message)
+      if (error instanceof NotTaken) return true
       if (!(error instanceof RpcError && (error.code === rpcCodes.methodNotFound || error.code === rpcCodes.notHeld))) report(new Error(`Session ${mail.from} could not message session ${mail.session} through Claude Code, so cmod hands the message to session ${mail.session} itself: ${messageOf(error)}`))
       return false
     }

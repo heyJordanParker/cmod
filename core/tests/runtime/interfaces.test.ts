@@ -3285,6 +3285,39 @@ test("a prompt from one held session to another whose cmod plugin answers no $/m
   serve.close()
 })
 
+test("a prompt whose sender's Claude Code holds it past acceptMs, as a sender in the middle of a turn does, stays handed with no bounce and no note to the sender, and reads delivered once the receiver takes it", async () => {
+  const watched = watchedMail()
+  const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
+  let holding = () => undefined as void
+  const inFlight = new Promise<void>((resolve) => (holding = resolve))
+  const worker = heldBy(fetch, 'worker')
+  const sender = heldBy(fetch, planner.session, undefined, () => {
+    holding()
+    return new Promise(() => undefined)
+  })
+  await worker.holdTelling()
+  await sender.hold(true)
+  const { app, send } = appOn(fetch)
+
+  await send('worker', { type: 'prompt', text: 'Rerun the deploy', from: planner })
+  await inFlight
+  clock.pass(acceptMs)
+  await new Promise<void>((done) => setTimeout(done, 50))
+  const held = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, handedOf(mail) !== undefined, mail.failure])
+  const noted = (await computer.mail(planner.session, {})).filter((mail) => mail.type === 'note').length
+  await taken(worker, 'Rerun the deploy')
+  const after = (await computer.mail(SessionId.parse('worker'), {})).map((mail) => [mail.deliveredAt === undefined, mail.failure])
+
+  expect(held).toEqual([[true, true, undefined]])
+  expect(noted).toBe(0)
+  expect(after).toEqual([[false, undefined]])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  await sender.plugin.close()
+  serve.close()
+})
+
 test("a delivery a cmod plugin that accepts mail does not take within acceptMs stays queued with no Log line, and goes out with the mail behind it once the session takes mail again", async () => {
   const watched = watchedMail()
   const { serve, fetch, computer, clock, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })
