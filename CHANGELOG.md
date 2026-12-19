@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.1] - 2026-12-20
+
 ### Added
 
 - cmod serve's 60 s index work line splits each index call's time into its trip to the worker's start, its running time, and its trip back to the serve thread, so a wait counts where it sits.
