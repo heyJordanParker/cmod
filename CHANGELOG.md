@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.1.1] - 2026-12-19
+
 ### Added
 
 - The `answer times` line in the `cmod serve` log names the program that sent each `$/before`, as `$/before from <mod>/<program>`.
