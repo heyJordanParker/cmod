@@ -32,6 +32,7 @@ Messages:
                                     stopped by --until <time>, --for <duration>, or --times n; --run <command> posts
                                     what the command prints at each send, run in --folder (default: here); --attach <path>... sends files with it
   schedule cancel|pause|resume <schedule>
+  schedule edit <schedule> [<text>] change its text, or its next send and repeat: --in, --at, --every, or --cron
   schedules [<id>] [--channel <channel>] [--all]
   upload <path>                     store a file to attach by its id, at most 4 MB
   download <attachment> [<path>|-]  save a message's file by its own name here, to <path>, or to stdout
@@ -398,7 +399,7 @@ export async function run(argv: string[]): Promise<number> {
   async function reading(board: Served): Promise<number> {
     const out = (json: unknown, text: string) => process.stdout.write(values.json ? `${JSON.stringify(json)}\n` : `${[text, ...unreachedLines(json)].join('\n')}\n`)
     const given = inputOf(values['cli-input-json'])
-    const [first, second] = rest
+    const [first, second, third] = rest
     switch (command) {
       case 'read': {
         if (first !== undefined && isId(first)) {
@@ -468,6 +469,14 @@ export async function run(argv: string[]): Promise<number> {
           if (second === undefined) throw new Error(`cmod board schedule ${first} takes the schedule's id, as cmod board schedules shows it.`)
           const changed = first === 'cancel' ? (await board.cancelSchedule(as, second)).schedule : first === 'pause' ? await board.pauseSchedule(as, second) : await board.resumeSchedule(as, second)
           out(changed, scheduleText(changed))
+          return 0
+        }
+        if (first === 'edit') {
+          if (second === undefined) throw new Error("cmod board schedule edit takes the schedule's id, as cmod board schedules shows it.")
+          const text = values.file === undefined && third === undefined ? undefined : await textOf(third, values.file, true)
+          const changes = { ...(text === undefined ? {} : { text }), ...Object.fromEntries((['in', 'at', 'every', 'cron'] as const).flatMap((key) => (values[key] === undefined ? [] : [[key, values[key]]]))) }
+          const edited = await board.editSchedule(as, second, changes)
+          out(edited, scheduleText(edited))
           return 0
         }
         if (first === undefined) throw new Error('cmod board schedule takes a channel, or a message id to reply in its thread.')

@@ -173,6 +173,8 @@ export type BoardInboxItem = { id: string; [field: string]: JsonValue }
 
 export type BoardInboxPage = { items: BoardInboxItem[]; older: string | null; [field: string]: JsonValue }
 
+export type BoardScheduleEdit = { text?: string; in?: string; at?: string; every?: string; cron?: string }
+
 export type BoardSchedule = { text?: string; run?: string; folder?: string; in?: string; at?: string; every?: string; cron?: string; until?: string; for?: string; times?: number; labels?: Record<string, string>; noSync?: boolean; attachments?: (string | BoardAttachment)[] }
 
 export type BoardScheduleView = {
@@ -317,6 +319,7 @@ export type Imports = {
     cancelSchedule(id: string): Promise<{ schedule: BoardScheduleView; canceled: boolean }>
     pauseSchedule(id: string): Promise<BoardScheduleView>
     resumeSchedule(id: string): Promise<BoardScheduleView>
+    editSchedule(id: string, changes: BoardScheduleEdit): Promise<BoardScheduleView>
     thread(id: string, range?: { after?: string; limit?: number }): Promise<BoardThread>
     threads(query?: BoardThreadsQuery): Promise<BoardThreads>
     channels(query?: BoardChannelsQuery): Promise<BoardChannels>
@@ -436,6 +439,7 @@ export const board: Imports['board'] = {
   cancelSchedule: (id) => bound().board.cancelSchedule(id),
   pauseSchedule: (id) => bound().board.pauseSchedule(id),
   resumeSchedule: (id) => bound().board.resumeSchedule(id),
+  editSchedule: (id, changes) => bound().board.editSchedule(id, changes),
   thread: (id, range) => bound().board.thread(id, range),
   threads: (query) => bound().board.threads(query),
   channels: (query) => bound().board.channels(query),

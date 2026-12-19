@@ -23,6 +23,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
     cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
     pauseSchedule: async (id) => served().pauseSchedule(await session(), id),
     resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
+    editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
     thread: async (id, range) => served().thread(await session(), id, range),
     threads: async (query) => served().threads(await session(), query),
     channels: async (query) => served().channels(await session(), query),

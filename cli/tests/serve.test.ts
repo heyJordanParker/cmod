@@ -1155,6 +1155,20 @@ test.concurrent("a Board post by a running session shows the session's current t
   expect((JSON.parse(read.stdout) as { readonly message: { readonly author: { readonly name: string } } }).message.author.name).toBe('Current title')
 })
 
+test.concurrent('cmod board schedule edit changes the text and the repeat of a schedule through cmod serve, and schedules shows them', async () => {
+  const home = await servedFiles(await temporaryHome())
+  const { stop } = await servedHome({}, home)
+  const inside = { CLAUDE_CODE_SESSION_ID: 'older' }
+  const made = JSON.parse((await cmodWith(home, inside, 'board', 'schedule', 'dev', 'tick', '--every', '30m', '--json')).stdout) as { readonly id: string }
+
+  const edited = await cmodWith(home, inside, 'board', 'schedule', 'edit', made.id, 'tock', '--every', '2h', '--json')
+  const listed = await cmodWith(home, inside, 'board', 'schedules', '--json')
+  stop()
+
+  expect([edited.exitCode, edited.stderr]).toEqual([0, ''])
+  expect(JSON.parse(listed.stdout)).toMatchObject([{ id: made.id, text: 'tock', every: 7_200_000, cron: null, sent: 0 }])
+})
+
 test.concurrent('a mention reaches the session it names when the inbox holds a reader whose id no session has', async () => {
   const home = await servedFiles(await temporaryHome())
   await writeFiles(home, { '.local/share/cmod/inbox/person+d7522ce2 copium.jsonl': '{"type":"item.arrived","thread":"th_old","message":null,"reasons":["task"],"task":"assigned","at":"2026-12-17T10:26:09.555Z"}\n' })

@@ -22,15 +22,15 @@ export type Schedule = {
   readonly holder: Holder
   readonly channel: string
   readonly re: string | null
-  readonly text: string | null
+  text: string | null
   readonly run: string | null
   readonly folder: string | null
   readonly labels: Labels
   readonly noSync: boolean
   readonly attachments?: readonly Attachment[]
   readonly first: string
-  readonly every: number | null
-  readonly cron: string | null
+  every: number | null
+  cron: string | null
   readonly until: string | null
   readonly times: number | null
   readonly by: By
@@ -52,6 +52,7 @@ type Line =
   | { readonly type: 'schedule.paused'; readonly payload: { readonly by: By } }
   | { readonly type: 'schedule.resumed'; readonly payload: { readonly by: By; readonly next: string | null } }
   | { readonly type: 'schedule.canceled'; readonly payload: Canceled }
+  | { readonly type: 'schedule.edited'; readonly payload: { readonly by: By; readonly text?: string; readonly every?: number | null; readonly cron?: string | null; readonly next?: string } }
 
 export type Stored = Line & { readonly schedule: number; readonly at: string }
 
@@ -170,6 +171,16 @@ export function createScheduler(options: SchedulerOptions) {
       case 'schedule.canceled':
         schedule.canceled = line.payload
         schedule.next = null
+        return
+      case 'schedule.edited':
+        if (line.payload.text !== undefined) schedule.text = line.payload.text
+        if (line.payload.every !== undefined) schedule.every = line.payload.every
+        if (line.payload.cron !== undefined) {
+          schedule.cron = line.payload.cron
+          if (line.payload.cron === null) crons.delete(schedule.id)
+          else crons.set(schedule.id, parseCron(line.payload.cron))
+        }
+        if (line.payload.next !== undefined) schedule.next = line.payload.next
         return
       case 'schedule.created':
         return
@@ -398,6 +409,43 @@ export function createScheduler(options: SchedulerOptions) {
       if (schedule.canceled !== null || schedule.next === null) return { schedule: view(schedule), canceled: false }
       await record(schedule, { type: 'schedule.canceled', payload: { by: byOf(as), reason: 'canceled' } })
       return { schedule: view(schedule), canceled: true }
+    },
+
+    async editSchedule(as: string | null, id: string, input: Readonly<Record<string, unknown>>): Promise<ScheduleView> {
+      const schedule = owned(id, as)
+      if (schedule.canceled !== null || schedule.next === null) return refuse('schedule_finished', 409, `${id} is ${view(schedule).state}`)
+      const text = input['text'] === undefined ? undefined : typeof input['text'] === 'string' && input['text'].trim() !== '' ? input['text'] : refuse('invalid_request', 400, 'text: message text is empty')
+      if (text !== undefined && schedule.run !== null) return refuse('invalid_request', 400, `${id} runs a command and sends no text`)
+      if (text !== undefined && text.length > 10_000) return refuse('text_too_long', 400, 'text: a message is at most 10,000 characters')
+      const inMs = durationOf(input['in'], 'in')
+      const at = timeOf(input['at'], 'at')
+      const every = durationOf(input['every'], 'every')
+      const cronText = input['cron'] === undefined ? undefined : typeof input['cron'] === 'string' ? input['cron'] : refuse('invalid_request', 400, 'cron: a cron is text, such as "0 9 * * 1-5"')
+      if (text === undefined && inMs === undefined && at === undefined && every === undefined && cronText === undefined) return refuse('invalid_request', 400, 'say what to change: `text`, `in`, `at`, `every`, or `cron`')
+      if (inMs !== undefined && at !== undefined) return refuse('invalid_request', 400, '`in` and `at` contradict each other')
+      if (cronText !== undefined && (inMs !== undefined || every !== undefined)) return refuse('invalid_request', 400, '`cron` says every time it sends: it takes no `in` or `every`')
+      if (every !== undefined && every < minEveryMs) return refuse('invalid_request', 400, '`every` is at least 1m')
+      if (every !== undefined && every > aheadMs) return refuse('invalid_request', 400, '`every` is at most a year')
+      const cron = cronText === undefined ? undefined : parseCron(cronText)
+      const start = now()
+      const moved = inMs !== undefined || at !== undefined || every !== undefined || cron !== undefined
+      const next = !moved ? undefined : at ?? (inMs !== undefined ? start + inMs : cron !== undefined ? nextCron(cron, start, start + aheadMs) : start + (every as number))
+      if (next === null) return refuse('invalid_request', 400, `cron: ${cronText ?? ''} sends nothing within a year`)
+      if (next !== undefined && next < start - 60_000) return refuse('invalid_request', 400, '`at` is in the past')
+      if (next !== undefined && next > start + aheadMs) return refuse('invalid_request', 400, 'a schedule reaches at most a year out')
+      if (next !== undefined && schedule.until !== null && next > Date.parse(schedule.until)) return refuse('invalid_request', 400, 'the schedule stops before that send')
+      await record(schedule, {
+        type: 'schedule.edited',
+        payload: {
+          by: byOf(as),
+          ...(text === undefined ? {} : { text: board.settle(schedule.holder, text) }),
+          ...(every === undefined ? (cronText === undefined ? {} : { every: null }) : { every, cron: null }),
+          ...(cronText === undefined ? {} : { cron: cronText }),
+          ...(next === undefined ? {} : { next: iso(next) }),
+        },
+      })
+      arm(schedule)
+      return view(schedule)
     },
 
     async pauseSchedule(as: string | null, id: string): Promise<ScheduleView> {

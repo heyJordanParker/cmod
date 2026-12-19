@@ -84,6 +84,7 @@ type Board = {
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
   resumeSchedule(as: string | null, id: string): Promise<BoardScheduleView>
+  editSchedule(as: string | null, id: string, input: unknown): Promise<BoardScheduleView>
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
   createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
@@ -969,6 +970,42 @@ test('a schedule posts at each send, and skips while paused', async () => {
     ['tick', { id: made.id, n: 1 }],
   ])
   expect(await board.schedules(null)).toMatchObject([{ id: made.id, sent: 2, state: 'pending' }])
+})
+
+test('editing a schedule changes the text of its next sends and moves its next send, keeps its id and its sent count, and survives a restart', async () => {
+  const clock = fakeClock()
+  const store = await mkdtemp(join(tmpdir(), 'cmod-board-'))
+  folders.push(store)
+  const { board } = await boardOn({ clock, store })
+  const root = await board.post(lead, 'work', { text: 'loop', labels: { wake: lead } })
+  const made = await board.schedule(lead, { re: root.id }, { text: 'tick', every: '30m' })
+  await clock.advance(30 * 60_000)
+
+  const retexted = await board.editSchedule(lead, made.id, { text: 'tock' })
+  const moved = await board.editSchedule(lead, made.id, { in: '10m' })
+  await clock.advance(10 * 60_000)
+  const every = await board.editSchedule(lead, made.id, { every: '1h' })
+  await clock.advance(60 * 60_000)
+
+  expect([retexted.text, retexted.sent, moved.next === new Date(clock.now() - 60 * 60_000).toISOString(), every.every]).toEqual(['tock', 1, true, 3_600_000])
+  expect((await board.thread(null, root.id)).replies.map((reply) => reply.text)).toEqual(['tick', 'tock', 'tock'])
+  const again = await boardOn({ clock, store })
+  expect(await again.board.schedules(null)).toMatchObject([{ id: made.id, text: 'tock', every: 3_600_000, sent: 3 }])
+})
+
+test('editing a schedule refuses what a new one refuses, and a schedule that finished', async () => {
+  const clock = fakeClock()
+  const { board } = await boardOn({ clock })
+  const root = await board.post(lead, 'work', 'loop')
+  const made = await board.schedule(lead, { re: root.id }, { text: 'tick', in: '5m' })
+  const messageOf = (run: Promise<unknown>) => run.then(() => 'accepted', (error: unknown) => (error as Error).message)
+
+  expect(await messageOf(board.editSchedule(lead, made.id, {}))).toContain('change')
+  expect(await messageOf(board.editSchedule(lead, made.id, { text: ' ' }))).toContain('empty')
+  expect(await messageOf(board.editSchedule(lead, made.id, { in: '5m', at: '2026-12-12T09:00:00Z' }))).toContain('contradict')
+  expect(await messageOf(board.editSchedule(lead, made.id, { every: '10s' }))).toContain('at least 1m')
+  await clock.advance(5 * 60_000)
+  expect(await messageOf(board.editSchedule(lead, made.id, { text: 'late' }))).toContain('done')
 })
 
 test("a run schedule posts what its command printed at each send, and keeps the whole output in the schedule's log", async () => {

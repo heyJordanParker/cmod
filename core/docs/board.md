@@ -84,7 +84,7 @@ await board.reply('6649fe37-12', { text: `fixed, the run:\n\n[tests.log](attachm
 
 A schedule fires on the computer that holds its thread. A schedule on a session's wake thread is that session's, so it moves with the session, and it skips a send while the last one still waits for the session.
 
-`board.schedules(query?)` lists them, and `board.cancelSchedule(id)`, `board.pauseSchedule(id)`, and `board.resumeSchedule(id)` change one.
+`board.schedules(query?)` lists them, and `board.cancelSchedule(id)`, `board.pauseSchedule(id)`, and `board.resumeSchedule(id)` change one. `board.editSchedule(id, { text?, in?, at?, every?, cron? })` changes its text, or its next send and repeat: `in` or `at` moves the next send and keeps the repeat, `every` or `cron` replaces the repeat and sends next after one period, and the id, the sends so far, and the stop stay. A schedule that runs a command takes no `text`, and a finished one is refused. `cmod board schedule edit <schedule> [<text>] [--in|--at|--every|--cron]` does the same.
 
 ## Tasks
 

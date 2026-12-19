@@ -1,5 +1,5 @@
 import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
 import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 
 declare module 'claude-code' {
@@ -20,6 +20,7 @@ declare module 'claude-code' {
         cancelSchedule(as: string | null, id: string): { schedule: BoardScheduleView; canceled: boolean }
         pauseSchedule(as: string | null, id: string): BoardScheduleView
         resumeSchedule(as: string | null, id: string): BoardScheduleView
+        editSchedule(as: string | null, id: string, changes: BoardScheduleEdit): BoardScheduleView
         thread(as: string | null, id: string, range?: { after?: string; limit?: number }): BoardThread
         threads(as: string | null, query?: BoardThreadsQuery): BoardThreads
         channels(as: string | null, query?: BoardChannelsQuery): BoardChannels
