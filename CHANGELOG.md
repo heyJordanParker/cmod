@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [24.1.0] - 2026-12-19
+
 ### Fixed
 
 - A pane whose Claude Code a release stopped keeps its terminal and draws the session's title and last reply, where it showed only Claude Code's resume line.
