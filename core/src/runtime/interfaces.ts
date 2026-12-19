@@ -1188,7 +1188,8 @@ export function routeSessions({
   const update = async (session: SessionId, input: Readonly<Record<string, unknown>>, context: SessionContext): Promise<unknown> => {
     const changes = updateOf(input)
     const chosen = chosenOf(changes)
-    const { pinned, resting, repositoryUrl, parent, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    const { pinned, resting, repositoryUrl, ...rest } = Object.fromEntries(Object.entries(changes).filter(([key]) => !(key in chosen))) as typeof changes
+    const { parent } = rest
     if ((pinned !== undefined || resting !== undefined || Object.keys(chosen).length > 0) && registrationOf(session) === undefined && (await computer.session(session, registeredSession, toldAt()))?.isRunning !== true) {
       const runner = await runnerElsewhere(session)
       if (runner !== undefined) throw new RpcError(rpcCodes.notHeld, `Session ${session} runs on ${nameOf(runner)}, so this computer keeps no ${pinned !== undefined || resting !== undefined ? 'mark' : 'title, model, or effort'} for it.`)
@@ -1210,8 +1211,10 @@ export function routeSessions({
     }
     const told = Object.keys(chosen).length > 0 ? await computer.choose(session, chosen, context, registeredSession) : null
     if (chosen.title !== undefined && registrationOf(session) !== undefined) await acted(session, 'rename', chosen.title, context).catch((error: unknown) => (error instanceof RpcError && error.code === rpcCodes.methodNotFound ? null : Promise.reject(error)))
-    if (Object.keys(rest).length === 0) return told
-    const acting = await acted(session, 'update', rest, context)
+    const { parent: _kept, ...others } = rest
+    const acts = parent === null && registrationOf(session) !== undefined ? rest : others
+    if (Object.keys(acts).length === 0) return told
+    const acting = await acted(session, 'update', acts, context)
     return told ?? acting
   }
 

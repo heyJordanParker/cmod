@@ -3000,6 +3000,18 @@ test("the cmod plugin answers cmod serve's update action for its own session und
   plugin.close()
 })
 
+test("the cmod plugin answers cmod serve's update of parent: null with one metadata row that holds no parent, so the session lists with none and keeps its metadata", async () => {
+  const plugin = await heldByStub({}, startedAsTask({ anyhost: { effort: 'high' } }))
+  const holder = plugin.holder()
+  if (holder === undefined) throw new Error('The cmod plugin never held its session.')
+
+  await holder.request(sessionActs.act, { action: 'update', input: { parent: null } })
+
+  expect(plugin.rows().at(-1)).toEqual({ harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' } } })
+  expect(plugin.sessions.current.parent).toBeUndefined()
+  plugin.close()
+})
+
 test("session.update runs /color in that session and hands its title, model, and effort to cmod serve, which writes them, and compact() runs /compact with what to keep", async () => {
   const toServe: unknown[] = []
   const plugin = await heldByStub({ [`${sessionsInterface}.read`]: () => [], [`${sessionsInterface}.update`]: (params: unknown) => (toServe.push(params), null) })

@@ -3786,6 +3786,23 @@ test('an action on a session that started moments ago waits for its cmod plugin 
   serve.close()
 })
 
+test("update with parent null reaches the cmod plugin of a running session, so it writes the metadata row that lists it with no parent, and wakes no ended session", async () => {
+  const unheld: unknown[] = []
+  const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, unheld: async (session, action) => void unheld.push([session, action]) } })
+  const worker = heldBy(fetch, 'worker')
+  const { app } = appOn(fetch)
+  await worker.hold(true)
+
+  await app.request('cmod/Sessions.update', ['worker', { parent: null }])
+  await app.request('cmod/Sessions.update', ['old', { parent: null }])
+
+  expect(worker.acted).toEqual([['update', { parent: null }]])
+  expect(unheld).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test("cmod serve keeps a session's marks itself, and hands the session's cmod plugin only the color or metadata of the same update", async () => {
   const kept: unknown[] = []
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, keepMarks: async (session, marks) => void kept.push([session, marks]) } })

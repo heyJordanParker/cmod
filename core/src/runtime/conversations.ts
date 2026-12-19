@@ -1119,6 +1119,7 @@ export function serveConversations({
       if (engineTurns.has('')) settingsAfterTurn.set(command, value)
       else await claude.command.run({ command, args: value })
     }
+    if (changes.parent === null) await describe(({ parent: _parent, ...held }) => held)
     if (metadata === undefined) return null
     return describe((held) => ({ ...held, metadata: withMetadataEntry(held.metadata, caller, metadata) }))
   }
