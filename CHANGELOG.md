@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod board tasks --for <id>` and `board.tasks.list({ for })` take the id of any of an agent's sessions as well as the agent's id, and list the claims the agent holds with the tasks assigned to it, so an agent finds its own claims from the id it knows.
+
+## [27.7.0] - 2026-12-19
+
+### Added
+
+- `cmod sessions update <id> --parent ''` and `sessions.update({ parent: null })` clear a session's parent, so it leaves its starter's tasks and mails the starter no more.
+
 ## [27.6.0] - 2026-12-19
 
 ### Added

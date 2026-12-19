@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.6.0";
+var coreVersion = "27.7.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -667,10 +667,12 @@ var textSettings = [...chosenSettings, ...Object.keys(settingCommands)];
 function updateOf(input) {
   if (!isObject(input))
     throw new Error("update takes { title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl }.");
-  const named = [...textSettings, "metadata", "pinned", "resting", "repositoryUrl"];
+  const named = [...textSettings, "metadata", "pinned", "resting", "repositoryUrl", "parent"];
   const unknown = Object.keys(input).filter((key) => !named.includes(key));
   if (unknown.length > 0)
-    throw new Error(`update takes title, color, model, effort, agentType, metadata, pinned, resting, and repositoryUrl, not ${unknown.join(", ")}.`);
+    throw new Error(`update takes title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl, and parent, not ${unknown.join(", ")}.`);
+  if (input["parent"] !== undefined && input["parent"] !== null)
+    throw new Error("update takes parent as null, to clear it: a session cannot get a new parent.");
   for (const mark of ["pinned", "resting"])
     if (input[mark] !== undefined && typeof input[mark] !== "boolean")
       throw new Error(`update takes ${mark} as true or false.`);
@@ -682,7 +684,7 @@ function updateOf(input) {
       throw new Error(`update takes ${key} as text.`);
   }
   if (Object.values(input).every((value) => value === undefined))
-    throw new Error("update needs a change: title, color, model, effort, agentType, metadata, pinned, resting, or repositoryUrl.");
+    throw new Error("update needs a change: title, color, model, effort, agentType, metadata, pinned, resting, repositoryUrl, or parent.");
   return input;
 }
 function chosenOf(update) {
@@ -13121,7 +13123,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13560,7 +13562,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13591,7 +13593,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13781,7 +13783,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14130,7 +14132,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14790,7 +14792,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-ztVeL1/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-tpdKUz/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
