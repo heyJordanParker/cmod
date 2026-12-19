@@ -196,7 +196,10 @@ export async function run(argv: string[]): Promise<number> {
   else await runCommand(['gh', 'release', 'create', tag, ...assets, '--repo', repository, '--title', `${plugin.name} ${plugin.version}`, '--generate-notes', '--notes', notes])
   await git('tag', dependencyTag, release)
   await git('push', '--atomic', 'origin', dependencyTag, `${release}:refs/heads/${releaseBranch}`)
-  await git('push', 'origin', 'HEAD')
+  if ((await capture(['git', '-C', plugin.root, 'push', 'origin', 'HEAD'])).exitCode !== 0) {
+    await git('pull', '--rebase', 'origin', (await answer('branch', '--show-current')).trim())
+    await git('push', 'origin', 'HEAD')
+  }
   const defaultBranch = (await runCommand(['gh', 'repo', 'view', repository, '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'])).trim()
   if (defaultBranch === releaseBranch) await runCommand(['gh', 'repo', 'edit', repository, '--default-branch', (await answer('branch', '--show-current')).trim()])
   await rm(output, { recursive: true, force: true })

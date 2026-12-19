@@ -97,12 +97,12 @@ jobs:
       - name: Publish @cmodjs/core to npm
         if: needs.version.outputs.core != 'done' && steps.main.outputs.changed != 'true'
         working-directory: core
-        run: npm publish --provenance
+        run: npm view "@cmodjs/core@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
 
       - name: Publish @cmodjs/cli to npm
         if: needs.version.outputs.cli != 'done' && steps.main.outputs.changed != 'true'
         working-directory: cli
-        run: npm publish --provenance
+        run: npm view "@cmodjs/cli@${{ needs.version.outputs.version }}" version > /dev/null 2>&1 || npm publish --provenance
 
       - name: Release the cmod plugin and the cmod program on GitHub
         if: needs.version.outputs.release != 'done' && steps.main.outputs.changed != 'true'

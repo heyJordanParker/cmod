@@ -125,6 +125,35 @@ test('publish uploads the release files before it pushes the marketplace, so no 
   expect(after).toContain(`refs/heads/${branch}`)
 })
 
+test('publish rebases its marketplace commit onto a main that moved while it released, so a push by another agent never fails the release', async () => {
+  const home = await temporaryHome()
+  const root = await committedMod(home, `mkdir -p dist && for platform in ${platforms.join(' ')}; do echo "hello $platform" > dist/hello-$platform; done`)
+  const remote = join(home, 'remote.git')
+  await spawned(['git', 'init', '-q', '--bare', remote]).exited
+  await spawned(['git', '-C', root, 'config', `url.${remote}.pushInsteadOf`, 'https://github.com/owner/cmod.git']).exited
+  for (const [key, value] of [['protocol.https.allow', 'never'], ['user.name', 'Test'], ['user.email', 'test@example.com']]) await spawned(['git', '-C', root, 'config', key as string, value as string]).exited
+  const branch = (await new Response(spawned(['git', '-C', root, 'branch', '--show-current'], { stdout: 'pipe' }).stdout).text()).trim()
+  await spawned(['git', '-C', root, 'push', '-q', remote, `HEAD:refs/heads/${branch}`]).exited
+  await writeFiles(home, {
+    'bin/gh': `#!/bin/sh
+case "$1 $2" in
+  "release view") exit 1 ;;
+  "release create")
+    git -C "${root}" config url.${remote}.insteadOf https://github.com/owner/cmod.git
+    git clone -q "${remote}" "${home}/other" && cd "${home}/other" && echo more > other.txt && git add other.txt && git -c user.name=Other -c user.email=other@example.com commit -q -m other && git push -q origin HEAD:refs/heads/${branch} ;;
+  "repo view") echo ${branch} ;;
+esac
+`,
+  })
+
+  const result = await cmod(home, 'publish', root)
+
+  expect(result.stderr).toBe('')
+  expect(result.exitCode).toBe(0)
+  const log = (await new Response(spawned(['git', '--git-dir', remote, 'log', '--format=%s', branch], { stdout: 'pipe' }).stdout).text()).trim().split('\n')
+  expect(log).toEqual(['release v0.2.0', 'other', 'mod'])
+})
+
 test('a publish GitHub fails to release moves no update to the version, and publishing again releases it', async () => {
   const home = await temporaryHome()
   const root = await committedMod(home, `mkdir -p dist && for platform in ${platforms.join(' ')}; do echo "hello $platform" > dist/hello-$platform; done`)
