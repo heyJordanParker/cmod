@@ -485,6 +485,22 @@ test('a program ask with first set stops at the first answer, and asks no later 
   serve.close()
 })
 
+test('a program that connects to cmod serve again drops the listeners an earlier cmod serve registered, so it asks none of them', async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('rulebook', { mod: 'rulebook', program: 'rules' })
+  const rules = program.served.provide('demo/Rules', {})
+  await program.client.request('$/providers', { interface: 'demo/Rules' })
+  await program.served.handler('$/listen', { id: '99', interface: 'demo/Rules', event: 'Check', kind: 'before' }, new AbortController().signal)
+  serve.methodWork()
+
+  await program.served.replay()
+  await rules.ask('Check', { tool: 'Bash' })
+
+  expect(serve.methodWork().find(({ method }) => method.startsWith('$/before from'))).toBeUndefined()
+  await program.client.close()
+  serve.close()
+})
+
 test("a program's provide is ready once cmod serve holds it, so another connection's list names it at once, as a server is ready once it listens", async () => {
   const { serve, connect } = servedComputer()
   const program = connect('demo', { mod: 'demo', program: 'echo' })

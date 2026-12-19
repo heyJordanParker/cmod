@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- A program that connects to `cmod serve` again drops the listeners the earlier `cmod serve` registered, so it no longer asks ids the new `cmod serve` answers null, which sent 100,000 `$/before` a minute after a restart.
+
 ### Added
 
 - `ask(event, payload, { first: true })` on a `Provided` asks the before listeners one at a time and stops at the first answer, so a caller that reads one answer no longer asks every session's listener.

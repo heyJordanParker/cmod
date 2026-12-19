@@ -143,7 +143,7 @@ type Provided<Name> = Subscription & {
 }
 ```
 
-`ask` asks the listeners one at a time and resolves with each answer in the order it asked, leaving out a listener that answered nothing. It stops at the first answer that holds `refuse`, and with `{ first: true }` at the first answer of any kind, so a caller that reads one answer asks one listener, not every session's. No listener after it is asked. Each listener runs within its own `timeoutMs`, 10 seconds when it gives none, and a listener that throws, passes its `timeoutMs`, or cannot be reached counts as its `onFailure` says: `'pass'`, the default, leaves its answer out, and `'refuse'` answers `{ refuse: '<its error>' }`. A provider reads the answers as its interface defines them:
+`ask` asks the listeners one at a time and resolves with each answer in the order it asked, leaving out a listener that answered nothing. It stops at the first answer that holds `refuse`, and with `{ first: true }` at the first answer of any kind, as Tapable's `AsyncSeriesBailHook` does, so a caller that reads one answer asks one listener, not every session's. No listener after it is asked. Each listener runs within its own `timeoutMs`, 10 seconds when it gives none, and a listener that throws, passes its `timeoutMs`, or cannot be reached counts as its `onFailure` says: `'pass'`, the default, leaves its answer out, and `'refuse'` answers `{ refuse: '<its error>' }`. A provider reads the answers as its interface defines them:
 
 ```ts
 const rules = provide('demo/Rules', {})

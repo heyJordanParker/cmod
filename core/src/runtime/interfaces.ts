@@ -3808,6 +3808,7 @@ export function serveProviders({
       return isProvided ? Promise.resolve(handle(method, params, signal)) : undefined
     },
     async replay() {
+      server.closed(serve)
       await Promise.all(Object.keys(implementations).map(announce))
     },
   }
