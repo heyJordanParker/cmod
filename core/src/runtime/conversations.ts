@@ -1103,8 +1103,16 @@ export function serveConversations({
       if (session === id) await describe(() => ({ ...started, ...(parent === undefined ? {} : { parent }) }))
       const color = startedColor(env)
       if (session === id && color !== undefined) await claude.command.run({ command: settingCommands.color, args: color })
-    }
+    } else await recordLineage(id).catch((error: unknown) => report('lineage', `Could not read the parent of session ${id} from cmod serve`, error))
     await tellMetadata(id)
+  }
+
+  const recordLineage = async (id: SessionId) => {
+    const held = await heldMetadata()
+    if (held.forkedFrom !== undefined && held.parent !== undefined) return
+    const found = await findSession(sessionsAsk(local.client), id)
+    const lineage = { ...(held.forkedFrom === undefined && found?.forkedFrom !== undefined ? { forkedFrom: found.forkedFrom } : {}), ...(held.parent === undefined && found?.parent !== undefined ? { parent: found.parent } : {}) }
+    if (session === id && Object.keys(lineage).length > 0) await describe((metadata) => ({ ...metadata, ...lineage }))
   }
 
   const update = async (caller: string, input: unknown) => {

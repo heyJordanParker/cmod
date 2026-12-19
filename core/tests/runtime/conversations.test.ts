@@ -3258,6 +3258,25 @@ test("a fork cmod launched resumes its copy and records the metadata it was star
   expect(await forkRows({ ...emptyConversation(SessionId.parse('fork-session')), metadata: recorded })).toEqual([])
 })
 
+test("a branch that wakes as a new process with no lineage in its metadata row records the forkedFrom and parent cmod serve holds, so a mod with an older copy of core reads them from the row", async () => {
+  const rows = async (held: Record<string, unknown>) => {
+    const fake = fakeClaude({ name: 'cmod', root: '/plugins/cmod' })
+    const router = createRouter()
+    fake.fakes.fs = fakeFiles({})
+    const row = { harness: claudeCodeHarness, isHeadless: false, metadata: {} }
+    const record = { id: 'branch-session', title: 'Branch', project: '/work/app', cwd: '/work/app', model: '', harness: claudeCodeHarness, isHeadless: false, metadata: {}, startedAt: '2026-12-11T10:00:00.000Z', lastAt: '2026-12-11T10:00:00.000Z', isRunning: true, ...held }
+    fake.fakes.http.fetch = fakeServe(() => ({ read: async (_session, part) => (part === 'state' ? { ...emptyConversation(SessionId.parse('branch-session')), metadata: row } : []), session: (id: string) => (id === 'branch-session' ? (record as never) : undefined) }), { device: async () => testDevice }).fetch
+    fake.fakes.process.spawn = () => printed('[]')
+    serveConversations({ claude: fake.claude, router, store: '/store', project: () => '/work/app', report: () => {}, clear: () => {} })
+    await router.dispatch('classic.SessionStart', { session_id: 'branch-session', source: 'resume' } as never, async () => ({}))
+    await fake.settle()
+    return fake.calls.filter((each) => each.call === 'session.append').map((each) => sessionMetadataOf(String((each.args[0] as { message: { content: { text: string }[] } }).message.content[0]?.text)))
+  }
+
+  expect(await rows({ forkedFrom: 'origin', parent: 'origin' })).toEqual([{ harness: claudeCodeHarness, forkedFrom: SessionId.parse('origin'), parent: SessionId.parse('origin'), isHeadless: false, metadata: {} }])
+  expect(await rows({})).toEqual([])
+})
+
 test("a fork's turn copied open from its source ends with the copy, so the fork's mods hear only the fork's own turns end", async () => {
   const source = createConversation(emptyConversation(SessionId.parse('source-session')))
   const copiedPrompt = rowOfLine({ uuid: 'copied-1', timestamp: '2026-12-11T09:00:00.000Z', type: 'user', message: { role: 'user', content: 'Say ready.' } })
