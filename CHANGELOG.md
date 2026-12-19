@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod sessions move` and `Session.move` find the agent of a session the way `cmod sessions list` does, so a move no longer refuses a session with an agent as one with none.
 - `cmod update` hands its run to the cmod program it just downloaded, so one `cmod update cmod` moves every copy of the cmod plugin, the copies a checkout turned on for its own folder too, where it took two runs.
 
 ## [27.10.1] - 2026-12-19
@@ -18,7 +19,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Added
 
-- `Session.move({ device, cwd })` and the `cmod/Sessions` act `move` start a copy of a session on another device and end the original, as `cmod sessions move` did inside the command, so a Client such as Herdr moves a session through the API. `cmod sessions move` calls it, and it finds the agent of a session the way `cmod sessions list` does.
+- `Session.move({ device, cwd })` and the `cmod/Sessions` act `move` start a copy of a session on another device and end the original, as `cmod sessions move` did inside the command, so a Client such as Herdr moves a session through the API. `cmod sessions move` calls it.
 
 ### Fixed
 
