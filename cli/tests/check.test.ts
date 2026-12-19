@@ -30,7 +30,7 @@ test('cmod check refuses an install command that names no script', async () => {
 test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, beside a cmod plugin, with a config of its own and no reachable model, then type-checks', async () => {
   const home = await temporaryHome()
   const root = join(home, 'demo')
-  const writeTypes = 'env > "$HOME/claude-env"; cat "$2/.claude-plugin/plugin.json" > "$HOME/cmod-plugin"; mkdir -p "$4/.claude-plugin/types" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
+  const writeTypes = 'env > "$HOME/claude-env"; cat "$2/.claude-plugin/plugin.json" > "$HOME/cmod-plugin"; cat "$2/types/index.d.ts" > "$HOME/cmod-types"; mkdir -p "$4/.claude-plugin/types" && echo "{}" > "$4/.claude-plugin/types/tsconfig.json"'
   await writeFiles(home, {
     'bin/claude': claudeAnswering(cmodPluginListed, writeTypes),
     '.local/share/cmod/tools/oxlint/1.86.0/node_modules/.bin/oxlint': 'process.exit(0)\n',
@@ -46,7 +46,8 @@ test('cmod check has Claude Code write .claude-plugin/types/ for a fresh clone, 
 
   expect(result.stdout).toContain('✔ tsc 7.0.2 found no type errors with tsconfig.json\n')
   expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`--plugin-dir ${root} -p ok\n`)
-  expect(JSON.parse(await readFile(join(home, 'cmod-plugin'), 'utf8'))).toEqual({ name: 'cmod', version: cmodVersion })
+  expect(JSON.parse(await readFile(join(home, 'cmod-plugin'), 'utf8'))).toEqual({ name: 'cmod', version: cmodVersion, types: './types/index.d.ts' })
+  expect(await readFile(join(home, 'cmod-types'), 'utf8')).toBe(await readFile(join(import.meta.dir, '..', '..', 'types', 'index.d.ts'), 'utf8'))
   const env = await readFile(join(home, 'claude-env'), 'utf8')
   expect(env).toContain('ANTHROPIC_BASE_URL=http://127.0.0.1:9\n')
   expect(env).toMatch(/^CLAUDE_CONFIG_DIR=.*cmod-claude-/m)
