@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.8.0] - 2026-12-19
+
 ### Added
 
 - `cmod hotkeys list` and `cmod hotkeys reset` list a mod's hotkeys with their combos and put one back on its default, `cmod secrets list` lists the keys a mod keeps and never a value, and `cmod options unset` takes the person's value of an option off, so the mod reads its default again.
