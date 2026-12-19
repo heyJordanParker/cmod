@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.0.0] - 2026-12-19
+
 ### Added
 
 - `cmod sessions read hooks` also prints each call a mod makes to the cmod plugin, as `call <method> <mod>`, with its count and the milliseconds the cmod plugin took to answer, so a slow `sessions.get` or `board.thread` from a mod shows whether the wait is in cmod or around it.
@@ -13,11 +15,6 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - A `cmod-claude-code` holder ends within 1 s of the `cmod serve` that started it dying, where it took 5 s, and `cmod serve` signals its programs first when it ends, so a slow or failed shutdown of the rest leaves no holder running.
 - A mod's `sessions.get` of a session on the same computer asks `cmod serve` once, where it asked for the providers list first and the session second, so it waits for one round trip through a busy Claude Code and no longer for two.
 - `cmod serve` no longer starts a program again after it closed, so a `cmod-claude-code` holder that exited just before serve ended is not left running with no parent to end it.
-
-## [25.0.0] - 2026-12-19
-
-### Fixed
-
 - `cmod terminal screen`, `press`, and `show` find the terminal of a session whose pane runs it under `cmod sessions run`, where they answered that no terminal runs it.
 - A `cmod program` holder told to stop gives its tells to `cmod serve` 2 s in all, so a service restart of `cmod serve` no longer hangs while a mod's program runs under it, where the holder waited up to 30 s on a serve that answered nothing. A closed `connectServe` client now cancels its connect.
 
