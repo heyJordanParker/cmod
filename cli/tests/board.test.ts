@@ -55,6 +55,7 @@ type Board = {
   download(as: string | null, id: string): Promise<BoardAttachment & { data: string }>
   post(as: string | null, channel: string, input: unknown): Promise<BoardMessage>
   edit(as: string | null, id: string, text: string): Promise<{ ok: true }>
+  delete(as: string | null, id: string): Promise<{ ok: true }>
   reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
   label(as: string | null, id: string, change: unknown): Promise<{ ok: true }>
   thread(as: string | null, id: string): Promise<BoardThread>
@@ -313,6 +314,23 @@ test("tasks --for finds the tasks assigned to an agent and the claims it holds, 
 
   expect([(await idsFor(worker)).toSorted(), (await idsFor(forked)).toSorted(), (await idsFor(agent)).toSorted()]).toEqual(Array.from({ length: 3 }, () => [assigned.task.id, claimed.task.id].toSorted()))
   expect(await idsFor(worker, 'claimed')).toEqual([claimed.task.id])
+})
+
+test('delete turns one message into a tombstone for its author or the person, refuses another session, and leaves the rest of the thread', async () => {
+  const { board } = await boardOn()
+  const root = await board.post(lead, 'dev', 'root')
+  const mine = await board.reply(lead, root.id, 'a wrong reply')
+  const other = await board.reply(worker, root.id, 'a right reply')
+  const third = await board.reply(worker, root.id, 'a reply the person removes')
+  const view = async () => (await board.thread(null, root.id)).replies.map((reply) => [reply.id, reply.text, reply.deleted])
+
+  await expect(board.delete(worker, mine.id)).rejects.toMatchObject({ data: { code: 'forbidden' } })
+  await board.delete(lead, mine.id)
+  await board.delete(null, third.id)
+  await board.delete(null, third.id)
+
+  expect(await view()).toEqual([[mine.id, '', true], [other.id, 'a right reply', false], [third.id, '', true]])
+  await expect(board.delete(lead, `${root.id}-zzz`)).rejects.toThrow('No device holds thread')
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {

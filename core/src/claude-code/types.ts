@@ -11,6 +11,7 @@ declare module 'claude-code' {
         post(as: string | null, channel: string, input: BoardPost): BoardMessage
         reply(as: string | null, id: string, input: BoardReply): BoardMessage
         edit(as: string | null, id: string, text: string, options?: { revision?: number }): { ok: true }
+        delete(as: string | null, id: string): { ok: true }
         label(as: string | null, id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): { ok: true }
         react(as: string | null, id: string, emoji: string, options?: { remove?: boolean }): { ok: true }
         schedule(as: string | null, target: string | { re: string }, input: BoardSchedule): BoardScheduleView

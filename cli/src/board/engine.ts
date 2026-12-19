@@ -625,6 +625,18 @@ export function createLocalBoard(options: BoardOptions) {
       return { ok: true as const }
     },
 
+    async delete(as: string | null, id: string) {
+      const { acting } = caller(as)
+      const place = heldFor(id)
+      const message = messageIn(place.log, id)
+      const isOwner = message.by.principal === acting.by.principal && (acting.by.actor === acting.by.principal || acting.by.actor === message.by.actor)
+      if (!isOwner) return refuse('forbidden', 403, 'only the author can delete a message')
+      if (message.deleted) return { ok: true as const }
+      const root = rootOf(place.log, id) as Message
+      await write(place, [{ type: 'message.deleted', payload: { id, thread: root.id, by: acting.by } }])
+      return { ok: true as const }
+    },
+
     async label(as: string | null, id: string, change: { readonly set?: unknown; readonly unset?: unknown; readonly if?: unknown }) {
       const { acting } = caller(as)
       if (change.set === undefined && change.unset === undefined) return refuse('invalid_request', 400, 'nothing to change: pass `set` or `unset`')

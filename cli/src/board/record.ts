@@ -52,6 +52,7 @@ type ByWhom = { readonly by: By }
 export type ThreadEntry =
   | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
   | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
+  | Of<'message.deleted', OnMessage & ByWhom>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
   | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null }>
@@ -150,6 +151,13 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
   const message = log.messages.get(entry.payload.id)
   if (message === undefined || message.deleted) return undefined
   switch (entry.type) {
+    case 'message.deleted':
+      message.deleted = true
+      message.text = ''
+      message.labels = {}
+      message.reactions = {}
+      message.attachments = []
+      return message
     case 'message.edited':
       message.text = entry.payload.text
       message.editedAt = entry.at

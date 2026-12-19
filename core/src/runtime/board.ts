@@ -14,6 +14,7 @@ export function createModBoard({ served, session, isPersonActing }: { readonly s
     post: async (channel, input) => served().post(await writer(), channel, input),
     reply: async (id, input) => served().reply(await writer(), id, input),
     edit: async (id, text, options) => served().edit(await writer(), id, text, options),
+    delete: async (id) => served().delete(await writer(), id),
     label: async (id, change) => served().label(await writer(), id, change),
     react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
     schedule: async (target, input) => served().schedule(await session(), target, input),

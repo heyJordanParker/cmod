@@ -23,6 +23,7 @@ Messages:
                                     [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
   post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--no-sync] [--idempotency-key <key>]
   reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--after <id>] [--idempotency-key <key>]
+  delete <id>                       turn one message into a tombstone, as its author or the person
   edit <id> [<text>]                change a message's text [--file <path>|-] [--if-revision n]
   react <id> <emoji> [--remove]     react to a message
   label <id> [k=v]...               set labels [--unset k]... [--if k=v]... [--if-unset k]...
@@ -242,7 +243,7 @@ async function saved(file: BoardAttachment & { readonly data: string }, target: 
 const messageText = (message: BoardMessage, isReply = false) => {
   const pad = isReply ? '    ' : '      '
   const schedule = (message as BoardMessage & { schedule?: { readonly id: string } }).schedule
-  const head = `${isReply ? '  ↳ ' : ''}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}`
+  const head = `${isReply ? '  ↳ ' : ''}#${message.id}  ${message.author.name} · ${ago(message.createdAt)}${message.deleted ? ' (deleted)' : ''}${message.editedAt === null ? '' : ' (edited)'}${schedule === undefined ? '' : ` · scheduled ${schedule.id}`}${labelText(message)}`
   const reacted = Object.entries(message.reactions).map(([emoji, actors]) => `${emoji} ${(actors as string[]).length}`)
   return [head, ...message.text.split('\n').map((line) => `${pad}${line}`), ...message.attachments.map((file) => `${pad}${attachmentText(file)}`), ...taskLine(message), ...(reacted.length === 0 ? [] : [`${pad}${reacted.join('   ')}`])].join('\n')
 }
@@ -436,6 +437,11 @@ export async function run(argv: string[]): Promise<number> {
         if (first === undefined) throw new Error('cmod board edit takes the id of the message.')
         const text = (await textOf(second, values.file, true)) as string
         out(await board.edit(as, first, text, values['if-revision'] === undefined ? {} : { revision: Number(values['if-revision']) }), `edited #${first}`)
+        return 0
+      }
+      case 'delete': {
+        if (first === undefined) throw new Error('cmod board delete takes the id of the message.')
+        out(await board.delete(as, first), `deleted #${first}`)
         return 0
       }
       case 'react': {
