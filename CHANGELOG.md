@@ -14,6 +14,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod board tasks release`, `complete`, `fail`, `renew`, and `block` work from any session of the agent that holds the claim, because cmod keeps the claim's proof by task and no longer by the session that claimed.
 - `cmod publish` rebases its release commit onto a main that moved while it released, and the release workflow publishes a package to npm only when `npm view` finds no such version, so a builder's push during a release no longer fails it.
 - `cmod board tasks --for <id>` and `board.tasks.list({ for })` take the id of any of an agent's sessions as well as the agent's id, and list the claims the agent holds with the tasks assigned to it, so an agent finds its own claims from the id it knows.
 

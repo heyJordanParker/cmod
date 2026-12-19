@@ -556,7 +556,7 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
         id: key,
         ...(await uploaded(board, as, values.attach)),
       }))
-      if (made.claim !== undefined) await keepClaim(made.claim, as)
+      if (made.claim !== undefined) await keepClaim(made.claim)
       out(made, `#${made.task.id}${made.claim === undefined ? '' : `  yours until ${made.claim.until}`}`)
       return 0
     }
@@ -569,21 +569,21 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
         out(null, 'no task is ready')
         return 1
       }
-      await keepClaim(claim, as)
+      await keepClaim(claim)
       out(claim, `#${claim.task.id}  yours until ${claim.until}  ${firstLine(claim.task, 52)}`)
       return 0
     }
     case 'renew': {
       if (first === undefined) throw new Error("cmod board tasks renew takes the task's id.")
-      const claim = await board.tasksRenew(as, first, await heldClaim(first, as), seconds(values.lease, 'lease'))
-      if (claim !== null) await keepClaim(claim, as)
+      const claim = await board.tasksRenew(as, first, await heldClaim(first), seconds(values.lease, 'lease'))
+      if (claim !== null) await keepClaim(claim)
       out(claim, claim === null ? `#${first} is no longer yours` : `#${first}  yours until ${claim.until}`)
       return 0
     }
     case 'release': {
       if (first === undefined) throw new Error("cmod board tasks release takes the task's id.")
-      await board.tasksRelease(as, first, await heldClaim(first, as))
-      await dropClaim(first, as)
+      await board.tasksRelease(as, first, await heldClaim(first))
+      await dropClaim(first)
       out(null, `released #${first}`)
       return 0
     }
@@ -592,18 +592,18 @@ async function tasks(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error(`cmod board tasks ${verb} takes the task's id.`)
       const note = more.join(' ')
       if (verb === 'fail' && note === '') throw new Error('cmod board tasks fail takes a reason.')
-      const proof = await heldClaim(first, as)
+      const proof = await heldClaim(first)
       const done = verb === 'complete' ? await board.tasksComplete(as, first, proof, note === '' ? undefined : note) : await board.tasksFail(as, first, proof, note)
-      await dropClaim(first, as)
+      await dropClaim(first)
       out(done, `${verb === 'complete' ? 'completed' : 'failed'} #${first}`)
       return 0
     }
     case 'block': {
       const reason = more.join(' ')
       if (first === undefined || reason === '') throw new Error("cmod board tasks block takes the task's id and a reason.")
-      const proof = await claimOf(first, as)
+      const proof = await claimOf(first)
       const held = await board.tasksBlock(as, first, reason, { ...(values.kind === undefined ? {} : { kind: values.kind }), ...(values.message === undefined ? {} : { message: values.message }), ...(proof === undefined ? {} : { proof }) })
-      if (proof !== undefined) await dropClaim(first, as)
+      if (proof !== undefined) await dropClaim(first)
       out(held, `blocked #${first}`)
       return 0
     }

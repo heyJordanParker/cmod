@@ -682,7 +682,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         if (typeof task.agent === 'string' && (task.claims?.length ?? 0) > 0) mail.computer.adoptAgent(SessionId.parse(started.id), task.agent)
         for (const claimed of task.claims ?? []) {
           const claim = await (board.implementation['tasksClaim'] as (as: string, target: string) => Promise<BoardClaim | null>)(started.id, claimed)
-          if (claim !== null) await keepClaim(claim, started.id)
+          if (claim !== null) await keepClaim(claim)
         }
         return started
       },
