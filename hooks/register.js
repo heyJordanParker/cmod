@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "27.1.1";
+var coreVersion = "27.2.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6024,10 +6024,10 @@ function providerPeer(serve, identity) {
     }
   };
 }
-function askListeners(server, name, event, payload, after, report) {
-  return askInTurn(server.listeners(name, event).filter((listening) => listening.kind === "before" && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal) => listening.connection.request(beforeMethod, { id: listening.id, payload }, signal) })), after, report);
+function askListeners(server, name, event, payload, after, report, isFirst = false) {
+  return askInTurn(server.listeners(name, event).filter((listening) => listening.kind === "before" && isHeardAt(listening, [], payload)).map((listening) => ({ ...listening, ask: (signal) => listening.connection.request(beforeMethod, { id: listening.id, payload }, signal) })), after, report, isFirst);
 }
-async function askInTurn(asked, after, report) {
+async function askInTurn(asked, after, report, isFirst = false) {
   const answers = [];
   for (const { event, timeoutMs = listenerMs, onFailure, listener, ask } of asked) {
     const passed = new AbortController;
@@ -6048,7 +6048,7 @@ async function askInTurn(asked, after, report) {
     if (answer === null || answer === undefined)
       continue;
     answers.push(answer);
-    if (isObject(answer) && typeof answer["refuse"] === "string")
+    if (isFirst || isObject(answer) && typeof answer["refuse"] === "string")
       break;
   }
   return answers;
@@ -6072,7 +6072,7 @@ ${id}`);
         hear(caller, { id: listening.id, payload: told.payload }, unaborted).catch(report);
       return null;
     },
-    ask: (provider, asked) => askInTurn(heldFor(provider, asked, "before").map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report)
+    ask: (provider, asked) => askInTurn(heldFor(provider, asked, "before").map(({ caller, listening }) => ({ ...listening, listener: caller, ask: (signal) => hear(caller, { id: listening.id, payload: asked.payload }, signal) })), after, report, asked.first === true)
   };
 }
 function passable(method, value, path) {
@@ -6150,14 +6150,14 @@ function createProviders({ name, call, changed, after, report, held }) {
       checkInterfaceName(named);
       provided.set(named, methods);
       const ready = Promise.resolve(changed());
-      const send = (method, event, payload) => toCmod(method, { interface: named, event, payload });
+      const send = (method, event, payload, options) => toCmod(method, { interface: named, event, payload, ...options?.first === true ? { first: true } : {} });
       return {
         remove() {
           if (provided.get(named) === methods && provided.delete(named))
             changed();
         },
         tell: (event, payload) => void send(interfaceMethods.tell, event, payload).catch(report),
-        ask: (event, payload) => send(interfaceMethods.ask, event, payload),
+        ask: (event, payload, options) => send(interfaceMethods.ask, event, payload, options),
         ready
       };
     },
@@ -6220,7 +6220,7 @@ ${id}`))
       changed();
     return null;
   };
-  const ask = (name, event, payload) => askListeners(server, name, event, payload, after, report);
+  const ask = (name, event, payload, options) => askListeners(server, name, event, payload, after, report, options?.first === true);
   const listed = async (named) => {
     const mods = sessionCode(named);
     const asking = session?.();
@@ -6280,7 +6280,7 @@ ${id}`))
           serve.request(providerActs.unprovide, { interface: name }).catch(reported);
         },
         tell: (event, payload) => server.emit(name, event, payload),
-        ask: (event, payload) => ask(name, event, payload),
+        ask: (event, payload, options) => ask(name, event, payload, options),
         ready
       };
     },
@@ -6307,6 +6307,7 @@ ${id}`))
       return isProvided ? Promise.resolve(handle(method, params, signal)) : undefined;
     },
     async replay() {
+      server.closed(serve);
       await Promise.all(Object.keys(implementations).map(announce));
     }
   };
@@ -13128,7 +13129,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13567,7 +13568,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13598,7 +13599,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13788,7 +13789,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14137,7 +14138,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14797,7 +14798,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-yKRShm/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-CtikcJ/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
