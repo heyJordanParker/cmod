@@ -53,6 +53,7 @@ export type ThreadEntry =
   | Of<'message.posted', { readonly id: string; readonly key: string | null; readonly channel: string; readonly text: string; readonly re: string | null; readonly replyTo: string | null; readonly labels: Labels; readonly noSync: boolean; readonly attachments?: readonly Attachment[]; readonly by: By; readonly schedule?: { readonly id: string; readonly n: number } }>
   | Of<'message.edited', OnMessage & ByWhom & { readonly text: string }>
   | Of<'message.deleted', OnMessage & ByWhom>
+  | Of<'thread.moved', OnMessage & ByWhom & { readonly from: string; readonly to: string }>
   | Of<'reaction.added' | 'reaction.removed', OnMessage & ByWhom & { readonly emoji: string }>
   | Of<'labels.changed', OnMessage & ByWhom & { readonly set: Labels; readonly unset: readonly string[] }>
   | Of<'task.created', OnTask & ByWhom & { readonly needs: readonly string[]; readonly for: string | null }>
@@ -151,6 +152,13 @@ function foldMessage(log: Log, entry: Exclude<ThreadEntry, { readonly type: 'thr
   const message = log.messages.get(entry.payload.id)
   if (message === undefined || message.deleted) return undefined
   switch (entry.type) {
+    case 'thread.moved':
+      message.channel = entry.payload.to
+      for (const reply of log.threads.get(message.id) ?? []) {
+        const found = log.messages.get(reply)
+        if (found !== undefined) found.channel = entry.payload.to
+      }
+      return message
     case 'message.deleted':
       message.deleted = true
       message.text = ''

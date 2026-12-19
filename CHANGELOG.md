@@ -7,6 +7,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 ### Added
 
 - `cmod board delete <id>` and `board.delete(id)` turn one Board message into a tombstone, for its author or the person.
+- `cmod board move <id> <channel>` and `board.move(id, channel)` refile one Board thread whole in another channel, with its replies, labels, and task.
 
 ### Fixed
 

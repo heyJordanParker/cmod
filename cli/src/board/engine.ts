@@ -1,7 +1,7 @@
 import { ifMissing } from '../files.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { BoardAttachment, BoardLabelChange, BoardChannel, BoardChannels, BoardClaim, BoardMessage, BoardThread, BoardThreads, BoardEvents, BoardTasks } from '@cmodjs/core/src/mod.js'
 import { RpcError, rpcCodes } from '@cmodjs/core/src/runtime/rpc.js'
 import { appendLines, listLineFiles, readLines } from './files.js'
@@ -623,6 +623,25 @@ export function createLocalBoard(options: BoardOptions) {
       const hold: Written[] = message.task !== undefined && message.task.owner !== acting.by.principal && ['waiting', 'ready', 'claimed'].includes(message.task.state) ? [{ type: 'task.blocked', payload: { id, thread: id, kind: 'edited', reason: 'its text was edited by someone who does not own the task', by: acting.by } }] : []
       await write(place, [edited, ...hold])
       return { ok: true as const }
+    },
+
+    async move(as: string | null, id: string, channel: string): Promise<BoardMessage> {
+      const { acting } = caller(as)
+      const place = heldFor(id)
+      const root = rootOf(place.log, messageIn(place.log, id).id) as Message
+      const to = channelOf(channel)
+      if (root.deleted) return refuse('message_not_found', 404, `message not found: #${id}`)
+      postable(to)
+      if (root.channel === to) return view(root)
+      const from = root.channel
+      const old = fileOf(place, root)
+      const moved = place.holder.kind === 'session' ? old : join(place.folder, ...to.split('/'), `${root.id}.jsonl`)
+      if (moved !== old) {
+        await mkdir(dirname(moved), { recursive: true })
+        await rename(old, moved)
+      }
+      await write(place, [{ type: 'thread.moved', payload: { id: root.id, thread: root.id, from, to, by: acting.by } }])
+      return view(root)
     },
 
     async delete(as: string | null, id: string) {

@@ -309,6 +309,7 @@ export type Imports = {
     reply(id: string, input: BoardReply): Promise<BoardMessage>
     edit(id: string, text: string, options?: { revision?: number }): Promise<{ ok: true }>
     delete(id: string): Promise<{ ok: true }>
+    move(id: string, channel: string): Promise<BoardMessage>
     label(id: string, change: { set?: Record<string, string>; unset?: string[]; if?: Record<string, string | null> }): Promise<{ ok: true }>
     react(id: string, emoji: string, options?: { remove?: boolean }): Promise<{ ok: true }>
     schedule(target: string | { re: string }, input: BoardSchedule): Promise<BoardScheduleView>
@@ -427,6 +428,7 @@ export const board: Imports['board'] = {
   reply: (id, input) => bound().board.reply(id, input),
   edit: (id, text, options) => bound().board.edit(id, text, options),
   delete: (id) => bound().board.delete(id),
+  move: (id, channel) => bound().board.move(id, channel),
   label: (id, change) => bound().board.label(id, change),
   react: (id, emoji, options) => bound().board.react(id, emoji, options),
   schedule: (target, input) => bound().board.schedule(target, input),

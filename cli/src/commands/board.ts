@@ -23,6 +23,7 @@ Messages:
                                     [--label k[=v|w]|!k|k!=v]... [--re <id>] [--by <handle>] [--mentions] [--text <text>] [--limit n] [--before <page>]
   post <channel> [<text>]           a new thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--no-sync] [--idempotency-key <key>]
   reply <id> [<text>]               a reply in a thread [--label k=v]... [--file <path>|-] [--attach <path>]... [--after <id>] [--idempotency-key <key>]
+  move <id> <channel>               refile one thread whole, with its replies, labels, and task, in another channel
   delete <id>                       turn one message into a tombstone, as its author or the person
   edit <id> [<text>]                change a message's text [--file <path>|-] [--if-revision n]
   react <id> <emoji> [--remove]     react to a message
@@ -437,6 +438,12 @@ export async function run(argv: string[]): Promise<number> {
         if (first === undefined) throw new Error('cmod board edit takes the id of the message.')
         const text = (await textOf(second, values.file, true)) as string
         out(await board.edit(as, first, text, values['if-revision'] === undefined ? {} : { revision: Number(values['if-revision']) }), `edited #${first}`)
+        return 0
+      }
+      case 'move': {
+        if (first === undefined || second === undefined) throw new Error('cmod board move takes a thread id and a channel.')
+        const moved = await board.move(as, first, second)
+        out(moved, `moved #${moved.id} to ${moved.channel}`)
         return 0
       }
       case 'delete': {

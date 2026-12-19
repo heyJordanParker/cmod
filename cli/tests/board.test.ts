@@ -56,6 +56,7 @@ type Board = {
   post(as: string | null, channel: string, input: unknown): Promise<BoardMessage>
   edit(as: string | null, id: string, text: string): Promise<{ ok: true }>
   delete(as: string | null, id: string): Promise<{ ok: true }>
+  move(as: string | null, id: string, channel: string): Promise<BoardMessage>
   reply(as: string | null, id: string, input: unknown): Promise<BoardMessage>
   label(as: string | null, id: string, change: unknown): Promise<{ ok: true }>
   thread(as: string | null, id: string): Promise<BoardThread>
@@ -331,6 +332,27 @@ test('delete turns one message into a tombstone for its author or the person, re
 
   expect(await view()).toEqual([[mine.id, '', true], [other.id, 'a right reply', false], [third.id, '', true]])
   await expect(board.delete(lead, `${root.id}-zzz`)).rejects.toThrow('No device holds thread')
+})
+
+test('move refiles one thread whole in another channel, with its replies, labels, and task, and the new channel keeps it after a restart', async () => {
+  const first = await boardOn()
+  const { board, store } = first
+  const { task } = await board.tasksCreate(lead, 'dev', { text: 'wrong channel', labels: { step: 'fix' } })
+  const reply = await board.reply(worker, task.id, 'a reply')
+  const stays = await board.post(lead, 'dev', 'stays in dev')
+
+  const moved = await board.move(lead, reply.id, 'ops')
+  await board.reply(worker, task.id, 'a reply after the move')
+  const listed = async (named: Board, channel: string) => (await named.threads(null, { channel })).threads.map((each) => each.message.id)
+
+  expect(moved.id).toBe(task.id)
+  expect([await listed(board, 'ops'), await listed(board, 'dev')]).toEqual([[task.id], [stays.id]])
+  const thread = await board.thread(null, task.id)
+  expect([thread.message.channel, thread.message.labels['step'], thread.message.task?.['state'], ...thread.replies.map((each) => each.channel)]).toEqual(['ops', 'fix', 'ready', 'ops', 'ops'])
+  await expect(board.move(lead, task.id, 'ops')).resolves.toMatchObject({ channel: 'ops' })
+
+  const again = await boardOn({ store })
+  expect([await listed(again.board, 'ops'), (await again.board.thread(null, task.id)).replies.map((each) => each.text)]).toEqual([[task.id], ['a reply', 'a reply after the move']])
 })
 
 test('a file uploaded to the Board posts by its id or as uploaded, reads back on the message with the name, type, and size the Board stored, and downloads whole', async () => {
