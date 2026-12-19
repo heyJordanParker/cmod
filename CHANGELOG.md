@@ -12,6 +12,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `sessions.get(sessions.current.id)` in a branch keeps the session's `parent` and `forkedFrom` after a plugin reload or a resume, as `cmod serve` holds them, where the session's own copy lost both.
 - `cmod sessions restart` of a session in a terminal Herdr started leaves one pane, the new session's, where the old terminal's empty shell stayed beside it.
 
 ## [27.4.0] - 2026-12-19

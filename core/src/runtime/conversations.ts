@@ -1495,9 +1495,8 @@ export function serveConversations({
   const asHeld = (found: SessionData): SessionData => {
     if (found.id !== session) return found
     if (described?.session !== session) return { ...found, isRunning: true }
-    const { parent: _parent, ...data } = found
     const { session: _session, ...metadata } = described
-    return { ...data, ...metadata, isRunning: true }
+    return { ...found, ...metadata, isRunning: true }
   }
 
   const sessionNamed = async (id: string, asking?: string): Promise<SessionData> => {

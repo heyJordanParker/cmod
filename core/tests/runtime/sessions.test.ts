@@ -464,3 +464,22 @@ test("testMod's sessions option gives sessions.current its process", async () =>
 
   expect([here.process?.status, sessions.current.process?.status]).toEqual(['running', 'running'])
 })
+
+test("a branch reads its own parent, forkedFrom, and agent from sessions.get(sessions.current.id) after a plugin reload, when cmod serve holds them and the new plugin copy never saw the fork", async () => {
+  const read: unknown[] = []
+  const { fake, lifecycle } = await installedMod(() => {
+    sessions.current.onPrompt(() => undefined)
+  })
+  fake.fakes.cmod.call = async (call) => {
+    if (call.method === conversationMethods.session)
+      return { id: 'test-session', title: 'Branch', project: '/work', cwd: '/work', model: 'm', harness: 'claude-code', isHeadless: false, metadata: {}, startedAt: '', lastAt: '', isRunning: true, parent: 'main', forkedFrom: 'main', agent: 'ag_abcdefghijkl' }
+    return null
+  }
+  await lifecycle.route('classic.SessionStart', { session_id: 'test-session', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'resume' } as unknown as Frozen<Args<'classic.SessionStart'>>, async () => ({}))
+  await fake.settle()
+
+  const own = await sessions.get(sessions.current.id)
+  read.push(own.parent, own.forkedFrom, own.agent, sessions.current.parent, sessions.current.forkedFrom, sessions.current.agent)
+
+  expect(read).toEqual(['main', 'main', 'ag_abcdefghijkl', 'main', 'main', 'ag_abcdefghijkl'])
+})

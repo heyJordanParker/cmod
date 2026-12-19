@@ -187,7 +187,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
 
   const colored = ({ color: _color, ...data }: SessionData): SessionData => (told.session === data.id && told.color !== undefined ? { ...data, color: told.color } : data)
 
-  const describedAs = ({ parent: _parent, ...data }: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
+  const describedAs = (data: SessionData, { session: _session, ...metadata }: ToldMetadata): SessionData => ({ ...data, ...metadata })
 
   const withMetadata = (data: SessionData): SessionData => (described?.session === data.id ? describedAs(data, described) : data)
 
@@ -780,7 +780,7 @@ export function createSessionsClient({ name, claude, report, hearChanges, hookOn
       known.set(data.id, data)
       return sessionOf(() => known.get(data.id) ?? data, undefined, false, false)
     }
-    current = { ...current, title: current.title || data.title, device: data.device, ...(data.agent === undefined ? {} : { agent: data.agent }), ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }), ...(data.process === undefined ? {} : { process: data.process }) }
+    current = { ...current, title: current.title || data.title, device: data.device, ...(data.agent === undefined ? {} : { agent: data.agent }), ...(data.parent === undefined ? {} : { parent: data.parent }), ...(data.forkedFrom === undefined ? {} : { forkedFrom: data.forkedFrom }), ...(data.effort === undefined ? {} : { effort: data.effort }), ...(data.release === undefined ? {} : { release: data.release }), ...(data.process === undefined ? {} : { process: data.process }) }
     return currentSession
   }
 
