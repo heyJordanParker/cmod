@@ -4925,7 +4925,7 @@ test('a program that listens with a matcher naming status hears each status Chan
   expect(computer.reported).toEqual([])
 })
 
-test("cmod serve reads the open tasks once for 100 status Changes, and their parent's status still shows its background work", async () => {
+test("cmod serve shows a parent with an open task no background work, since only a job or a waitUntil hold is background work, and reads no tasks for 100 status Changes", async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'running', jobs: [], hasBackgroundWork: false } as const
   const mail = memoryMail()
   await mail.keepTask({ child: SessionId.parse('child'), parent: SessionId.parse('s1'), title: 'Fix the parser', openedAt: '2026-12-14T07:00:00.000Z' })
@@ -4947,8 +4947,8 @@ test("cmod serve reads the open tasks once for 100 status Changes, and their par
   await caller.client.close()
   computer.serve.close()
 
-  expect(heard.at(-1)).toEqual({ session: 's1', part: 'status', sequence: expect.any(String), status: { process: { ...process, hasBackgroundWork: true } } })
-  expect(reads.filter((scope) => scope.startsWith('isOpen') || scope.startsWith('isOwed')).length).toBe(2)
+  expect(heard.at(-1)).toEqual({ session: 's1', part: 'status', sequence: expect.any(String), status: { process } })
+  expect(reads.filter((scope) => scope.startsWith('isOpen') || scope.startsWith('isOwed')).length).toBe(0)
   expect(computer.reported).toEqual([])
 })
 

@@ -8,6 +8,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A session lists `process.hasBackgroundWork` only while a job or a `waitUntil` hold runs. A session that started tasks, or one a wake message was handed to and never delivered, listed `true` with no job, so Herdr showed Tasks running on sessions doing nothing: of 30 listed sessions, 18 listed `true` and 11 of those had no job.
 - cmod serve no longer waits for the runner-terminal labels before it serves, and labels the terminals in parallel, so a serve start is not slower by one `hc label` per runner.
 
 ### Added

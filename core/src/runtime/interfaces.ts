@@ -910,7 +910,7 @@ export function routeSessions({
   const payloadOf = async ({ session, part }: SequencedChange, stamp?: number): Promise<Pick<SessionsChange, 'data' | 'status'>> => {
     const startedAt = now()
     try {
-      if (part === 'status') return { status: statusDataOf(withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session), await waitingParents(session))) }
+      if (part === 'status') return { status: statusDataOf(withStatus({ id: session, ...(await computer.status(session, toldAt())) }, registrationOf(session))) }
       return await dataOf(session, stamp)
     } finally {
       building.calls += 1
@@ -1422,10 +1422,11 @@ export function routeSessions({
     }
     return out
   }
-  const viewOf = async (data: SessionData): Promise<SessionData> => {
-    const [own, parents, rows] = await Promise.all([device(), waitingParents(data.id), keptRows(data.id)])
+  const viewOf = async (data: SessionData, countsTasks = false): Promise<SessionData> => {
+    const [own, parents, rows] = await Promise.all([device(), countsTasks ? waitingParents(data.id) : new Set<string>(), keptRows(data.id)])
     const queued = new Set(await computer.queuedSessions())
-    return withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id), parents), rows, queued))
+    const view = await withTask(restoreOf(withStatus(withAgent(data, own.id), registrationOf(data.id)), rows, queued))
+    return parents.has(data.id) && view.process !== undefined ? { ...view, process: { ...view.process, hasBackgroundWork: true } } : view
   }
 
   const acknowledge = async (child: SessionId, reader: string) => {
@@ -1817,7 +1818,7 @@ export function routeSessions({
     const [task] = await computer.tasks({ child })
     if (task === undefined || task.device !== undefined) return
     const found = await computer.session(child, registeredSession, toldAt())
-    if (found !== undefined) await moveTask(child, await viewOf(found), async () => computer.read(child, 'messages', { last: answerMessages }, registeredSession))
+    if (found !== undefined) await moveTask(child, await viewOf(found, true), async () => computer.read(child, 'messages', { last: answerMessages }, registeredSession))
   }
 
   const follows = new Map<SessionId, Subscription>()
@@ -2154,10 +2155,10 @@ export function routeSessions({
     return new Set([...open, ...owed.filter(owesWake)].map((task) => task.parent).filter((parent) => of === undefined || parent === of))
   }
 
-  const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined, parents: ReadonlySet<string>): Listed & SessionStatusData => {
+  const withStatus = <Listed extends StatusSource>(listed: Listed, registration: Pick<Registration, 'told' | 'toldAt'> | undefined): Listed & SessionStatusData => {
     const shown = toldStatus(listed, registration)
     const told = isHeldForPerson(listed.id) && shown.process !== undefined ? { ...shown, process: { ...shown.process, status: 'waiting' as const }, waitingFor: { dialog: 'message' } } : shown
-    const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}), ...(parents.has(listed.id) ? { hasBackgroundWork: true } : {}) }
+    const process = told.process === undefined ? undefined : { ...told.process, ...(told.process.status === 'ready' && awaitsTurn(told) ? { status: 'running' as const } : {}) }
     return process === undefined ? told : { ...told, process }
   }
 
@@ -2178,10 +2179,9 @@ export function routeSessions({
 
   const listSessions = async (scope: Readonly<Record<string, unknown>> = {}) => {
     const listed = await computer.sessions(scope, registeredSession, toldAt())
-    const parents = await waitingParents()
     const [rows, queued] = await Promise.all([keptRows(), computer.queuedSessions().then((sessions) => new Set(sessions))])
     const own = (await device()).id
-    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id), parents), rows, queued)))
+    const views = listed.map((each) => withTask(restoreOf(withStatus(withAgent(each, own), registrationOf(each.id)), rows, queued)))
     const all = held.size === 0 ? (views as SessionData[]) : await Promise.all(views)
     const parent = typeof scope['parent'] === 'string' ? SessionId.parse(scope['parent']) : undefined
     if (parent === undefined) return agentRows(all)
