@@ -593,7 +593,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const read = async () => {
       const { pages, unreached } = await ask({ ...start, wait: 0 })
       const events = pages.flatMap((page) => page.events).sort((left, right) => (left.createdAt < right.createdAt ? -1 : left.createdAt > right.createdAt ? 1 : 0))
-      const shown = typeof given['last'] === 'number' ? events.slice(-Math.min(Math.max(given['last'], 1), 100)) : events
+      const shown = typeof given['last'] === 'number' ? events.slice(-Math.max(given['last'], 1)) : events
       return withUnreached({ events: shown, cursor: mergedCursor([...(typeof start['after'] === 'string' ? [start['after']] : []), ...deviceCursors(pages)]) }, unreached)
     }
     return waited(waitOf(given['wait']), read, (answer) => answer.events.length === 0)

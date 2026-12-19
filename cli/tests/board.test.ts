@@ -709,6 +709,16 @@ test('an event the Board makes by itself, such as a task turning ready, names th
   expect(events.filter((event) => typeof (event.actor as unknown) !== 'object').map((event) => event.type)).toEqual([])
 })
 
+test('poll with last n answers the last n events in order, however large n is, so a client counts a day of events', async () => {
+  const { board } = await boardOn()
+  for (let each = 0; each < 130; each++) await board.post(lead, 'work', `post ${each}`)
+
+  const { events } = await board.poll(null, { last: 130 })
+
+  expect(events.length).toBe(130)
+  expect(events.map((event) => event.createdAt)).toEqual([...events.map((event) => event.createdAt)].sort())
+})
+
 test('an at-word whose reader cmod cannot name reaches no one, and the post still reaches every session it mentions', async () => {
   const reported: unknown[] = []
   const { board } = await boardOn({ report: (error) => void reported.push(error), sessions: { titleOf: (session) => (session === 'broken' ? ((): never => { throw new Error('"broken" is no session') })() : session === worker ? 'Fix the login bug' : undefined) } })

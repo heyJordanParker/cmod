@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- `cmod board tail --last n` and the Board's `poll` with `last` answer the last n events of every device the Board syncs in order, where they answered at most 100, which covered 22 of 352 open tasks.
 - cmod serve answers identical session reads that arrive together with one read of the index, as it does for session lists, so a burst of the same `getSession` no longer queues behind itself.
 
 ## [27.12.2] - 2026-12-20

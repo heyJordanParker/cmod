@@ -810,7 +810,7 @@ export function createLocalBoard(options: BoardOptions) {
         position[key] = place.log.seq
       }
       const ordered = events.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : left.seq - right.seq))
-      const shown = typeof last === 'number' ? ordered.slice(-Math.min(Math.max(last, 1), 100)) : ordered.slice(0, 200)
+      const shown = typeof last === 'number' ? ordered.slice(-Math.max(last, 1)) : ordered.slice(0, 200)
       const head = typeof last === 'number' || shown.length === ordered.length ? position : { ...start, ...Object.fromEntries(shown.map((each) => [each.key, each.seq])) }
       return { events: shown.map((each) => each.view()), cursor: cursorText(head) }
     },
