@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.10.2] - 2026-12-20
+
 ### Fixed
 
 - `cmod sessions move` and `Session.move` find the agent of a session the way `cmod sessions list` does, so a move no longer refuses a session with an agent as one with none.
