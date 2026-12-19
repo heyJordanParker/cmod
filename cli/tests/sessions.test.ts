@@ -525,6 +525,20 @@ test.concurrent('cmod sessions wait --condition ready exits 0 and prints the ses
   expect([json.exitCode, json.stderr, JSON.parse(json.stdout)]).toMatchObject([0, '', { id: 'worker', isRunning: true, process: { status: 'ready' } }])
 })
 
+test.concurrent('cmod sessions wait returns as soon as the condition holds, with no timer of its listeners keeping the command alive', async () => {
+  const { home, stop } = await servedSessions({}, { isFake: true })
+  await fakeRunning(home, { worker: { pid: process.pid, cwd: home, status: 'running', startedAt: '2026-12-09T10:00:00.000Z' } })
+  await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'running')
+
+  const startedAt = performance.now()
+  const waited = await cmodWith(home, outside, 'sessions', 'wait', 'worker', '--condition', 'running')
+  const tookMs = performance.now() - startedAt
+  stop()
+
+  expect([waited.exitCode, waited.stderr]).toEqual([0, ''])
+  expect(tookMs).toBeLessThan(1500)
+})
+
 test.concurrent('cmod sessions wait --notify returns at once, and cmod serve mails the calling session once the session reaches the condition', async () => {
   const { home, acted, actedTimes, stop } = await servedSessions({ planner: {} }, { isFake: true })
   const record = (status: string) => ({ pid: process.pid, cwd: home, status, startedAt: '2026-12-09T10:00:00.000Z' })

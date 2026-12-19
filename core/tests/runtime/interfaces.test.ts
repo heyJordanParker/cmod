@@ -3,7 +3,7 @@ import { defineMod, provide, providers, sessions, type Provided } from '../../sr
 import { stillInstalling } from '../../src/runtime/dependencies.js'
 import { acceptMs, batchMethod, askListeners, drainGraceMs, boardInterface, cancellable, createProviders, mailTtlMs, registerWithinMs, findSession, interfaceListeners, interfaceMethods, interfaceServer, listeningOf, listenMethod, methodName, missedMethod, onMethod, programConnection, programsInterface, providerActs, providerHoldMs, routeSessions, serveProviders, sessionsInterface, showLeaseMs, storeInterface, syncedMethod, uiInterface, unlistenMethod, type CursorStore, type Initial, wakeText, type Heard, type Implementation, type RegisteredSessionOf, type Listening, type ProgramReach, type Registering, type ProviderIdentity, type ServedProviders, type SessionComputer, type SessionSubscribed, type SessionsChange, type SessionTerminals } from '../../src/runtime/interfaces.js'
 import { changeGapMs, deviceRestMs, deviceWaitMs, listenerMs } from '../../src/runtime/deadline.js'
-import { addressCall, connectRpc, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
+import { addressCall, connectRpc, isConnectionGone, RpcError, rpcCodes, rpcRoutes, type HttpFetch, type RpcHttpAnswer, type RpcHttpRequest, type RpcRoutes } from '../../src/runtime/rpc.js'
 import { didNotAnswer } from '../../src/runtime/dependencies.js'
 import { agentIdOfName, DeviceId, MailId, ProcessId, Sequence, SessionId, SubagentId } from '../../src/ids.js'
 import { claudeCodeHarness, isObject, type JsonValue } from '../../src/records.js'
@@ -892,6 +892,18 @@ test("an answer larger than Claude Code's 4 MiB fetch limit reaches the client w
   expect(polled.filter((bytes) => bytes > 500_000).length).toBeGreaterThanOrEqual(6)
   expect(Math.max(...polled)).toBeLessThan(4_194_304)
   await client.close()
+  routes.close()
+})
+
+test('a request on a client that closed fails as a gone connection, so a listener that removes itself after the close reports nothing', async () => {
+  const routes = rpcRoutes({ handle: () => async () => null, now: () => Date.now() })
+  const client = connectRpc({ call: addressCall(fetchOf(() => routes), 'unix:/store/serve.sock'), handle: async () => null, clock: retriesAtOnce })
+  await client.request('$/ping')
+  await client.close()
+
+  const failure = await client.request('$/unlisten', { id: '1' }).then(() => undefined, (error: unknown) => error)
+
+  expect(isConnectionGone(failure)).toBe(true)
   routes.close()
 })
 

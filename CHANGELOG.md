@@ -10,6 +10,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A `cmod` command that ends a listener, such as `cmod sessions wait`, exits at once, where 27.12.2 held it 2 s and sometimes printed `Missed a change a sessions provider told: The connection is closed.`, which failed three sessions tests on the release runner. The 2 s unlisten grace now belongs to the cmod plugin, and a request on a closed client fails as a lost connection that reports nothing.
 - A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.
 
 ## [27.12.2] - 2026-12-20

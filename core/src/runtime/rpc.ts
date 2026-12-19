@@ -563,7 +563,7 @@ export function connectRpc({
   }
 
   const open = async () => {
-    if (isClosed) throw new Error('The connection is closed.')
+    if (isClosed) throw new RpcUnreached('The connection is closed.')
     try {
       const answer = await answered(`${rpcPath}/connect`, { method: 'POST', signal: closing.signal })
       if (answer.status !== 200) throw new Error(`cmod serve answered the connect with ${answer.status}: ${answer.text}`)
