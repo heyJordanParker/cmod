@@ -26,7 +26,7 @@ import { keepClaim } from './board/claims.js'
 import { openBoard, type BoardPeer } from './board/route.js'
 import { activeSessions, type InstalledPlugin } from './claude.js'
 import { ifMissing, nodeFiles, readJson, writeAtomically } from './files.js'
-import { herdrTerminals, labelsOfPid, labelTerminal, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
+import { herdrTerminals, killTerminal, labelsOfPid, labelTerminal, terminalOfPid, parentTerminalPids, pidOfTerminal, stopTerminal, terminalIsLive, terminalsOfPids } from './herdr.js'
 import { harnessNamed, harnessOfExport, harnessThrough, resumeSession, startSession, type Harness } from './launch.js'
 import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { keptWhenListFailed, runningOf, type Running } from './running.js'
@@ -510,10 +510,13 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const entry = newestRunning(session)
     const labels = entry === undefined ? undefined : await labelsOfPid(entry.pid)
     if (labels === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} runs in a herdr-core terminal on this computer.`)
+    const oldTerminal = await terminalOfPid(entry?.pid)
     carriedLabels.set(session, labels)
     try {
       await stopped(session, sessionEnd('release', Date.now(), typeof context['caller'] === 'string' ? context['caller'] : undefined))
       await open(session, context, registeredSession)
+      const newTerminal = await terminalOfPid(newestRunning(session)?.pid)
+      if (oldTerminal !== undefined && newTerminal !== undefined && newTerminal !== oldTerminal) await killTerminal(oldTerminal)
     } finally {
       carriedLabels.delete(session)
     }
