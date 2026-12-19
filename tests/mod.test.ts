@@ -239,6 +239,18 @@ test('the cmod plugin tears down only keys removed from user settings', async ()
   expect(tested.state.global.installedPlugins).toEqual(['cmod', 'four-step'])
 })
 
+test("a key removed from user settings runs no teardown while Claude Code still lists the mod in another scope, such as a linked checkout's project, because the mod stays on the machine", async () => {
+  const { tested, teardowns } = testRemovals(['cmod', 'four-step'], { 'cmod@fixtures': true })
+  const { write } = tested.fakes.fs
+  if (write === undefined) throw new Error('The test kit fakes no fs.write.')
+  await write('/test/home/.claude/plugins/installed_plugins.json', JSON.stringify({ version: 2, plugins: { 'four-step@Developer-linked': [{ scope: 'local', projectPath: '/work/four-step', installPath: '/cache/four-step', version: '1.0.0' }] } }))
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+  await prompt(tested, 'hello')
+  await settled()
+  expect(teardowns).toEqual([])
+  expect(tested.state.global.installedPlugins).toEqual(['cmod', 'four-step'])
+})
+
 test('a key set to false runs nothing', async () => {
   const { tested, teardowns } = testRemovals(['cmod', 'four-step'], { 'cmod@fixtures': true, 'four-step@fixtures': false })
   await prompt(tested, 'hello')

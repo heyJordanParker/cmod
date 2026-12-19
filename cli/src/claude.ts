@@ -134,13 +134,13 @@ export async function linkPlugin(plugin: Plugin): Promise<string> {
     else await addMarketplace(parent)
     const id = `${plugin.name}@${name}`
     const everywhere = (await listPlugins(plugin.root)).filter((each) => each.id === id && each.scope !== 'local')
+    await changePlugin('install', id, { folder: plugin.root })
     if (everywhere.length > 0) {
-      await changePlugin('uninstall', id)
+      await changePlugin('uninstall', id, 'user')
       for (const turnedOff of links.turnedOff[plugin.name] ?? []) await changePlugin('enable', turnedOff)
     }
-    await changePlugin('install', id, plugin.root)
     const published = (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id && each.enabled)
-    for (const each of published) await changePlugin('disable', each.id, plugin.root)
+    for (const each of published) await changePlugin('disable', each.id, { folder: plugin.root })
     links.turnedOff[plugin.name] = [...new Set([...(links.turnedOff[plugin.name] ?? []), ...published.map((each) => each.id)])]
     return id
   })
@@ -155,7 +155,7 @@ export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
     if (name === undefined || kept.length === entries.length) return false
     const linkedId = `${plugin.name}@${name}`
     const isEverywhere = (await listPlugins(plugin.root)).some((each) => each.id === linkedId && each.scope !== 'local')
-    await changePlugin('uninstall', linkedId, isEverywhere ? undefined : plugin.root)
+    await changePlugin('uninstall', linkedId, isEverywhere ? 'user' : { folder: plugin.root })
     if (kept.length > 0) {
       await writeLinkedMarketplace(parent, name, kept)
       await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
@@ -328,8 +328,8 @@ async function copyLinkedFiles(folder: string, from: string): Promise<void> {
   }
 }
 
-export async function changePlugin(action: 'install' | 'uninstall' | 'update' | 'enable' | 'disable', id: string, onlyIn?: string): Promise<void> {
-  const result = await capture([claudeCode(), 'plugin', action, id, ...(onlyIn === undefined ? [] : ['--scope', 'local']), '--json'], onlyIn === undefined ? {} : { cwd: onlyIn })
+export async function changePlugin(action: 'install' | 'uninstall' | 'update' | 'enable' | 'disable', id: string, where?: { readonly folder: string } | 'user'): Promise<void> {
+  const result = await capture([claudeCode(), 'plugin', action, id, ...(where === undefined ? [] : ['--scope', where === 'user' ? 'user' : 'local']), '--json'], where === undefined || where === 'user' ? {} : { cwd: where.folder })
   const lastLine = result.stdout.trim().split('\n').at(-1) ?? ''
   const outcome = lastLine.startsWith('{') ? parse(lastLine, `claude plugin ${action} --json`) : undefined
   if (result.exitCode !== 0 || !isObject(outcome) || outcome['outcome'] !== 'ok') {

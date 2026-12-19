@@ -90,7 +90,7 @@ test('link installs the checkout and turns the published copy off only for the f
   expect(folders).toEqual([`plugin install demo@Developer-linked --scope local --json in ${real}`, `plugin disable demo@market --scope local --json in ${real}`])
 })
 
-test('linking a checkout an older cmod installed for every session uninstalls that copy and turns the published copy back on, then installs the checkout for its folder alone', async () => {
+test('linking a checkout an older cmod installed for every session installs the checkout for its folder first, so the mod never leaves the machine and its uninstall step never runs, then uninstalls that copy and turns the published copy back on', async () => {
   const { home, checkout } = await linkedHome(settings)
   const claude = claudeAnswering([...cmodPluginListed, { ...published, installPath: join(home, 'cache/demo/0.1.0') }, { id: 'demo@Developer-linked', version: '0.1.0', scope: 'user', enabled: true, installPath: checkout }]).replace(
     '  "plugin "*) exit 1 ;;',
@@ -101,7 +101,7 @@ test('linking a checkout an older cmod installed for every session uninstalls th
   const linked = await cmod(home, 'link', checkout)
 
   expect(linked.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --json\nplugin enable demo@market --json\nplugin install demo@Developer-linked --scope local --json\n')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin install demo@Developer-linked --scope local --json\nplugin uninstall demo@Developer-linked --scope user --json\nplugin enable demo@market --json\n')
 })
 
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {

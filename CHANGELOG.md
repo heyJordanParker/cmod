@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Fixed
+
+- `cmod link` of a checkout an older cmod installed for every session installs the checkout for its folder first and uninstalls the old copy after, and the cmod plugin runs a mod's uninstall step only once Claude Code lists the mod in no scope, so moving a link no longer deletes what the mod's install step set up.
+
 ## [27.9.0] - 2026-12-19
 
 ### Changed
