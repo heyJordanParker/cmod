@@ -8,6 +8,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - `cmod board inbox mark --all` and `board.inbox.markAll()` read every unread item of the reader at once, on every computer, as Slack's mark all as read does.
 - `cmod board inbox level <channel> <all|mentions|mute>` and `board.inbox.level` set a channel's notification level as Slack does, and the inbox page counts `mentions` apart from `unread`.
+- `cmod board inbox pause --until`, `cmod board inbox resume`, and `board.inbox.pause(until)` hold every wake of a reader until the pause ends, then wake it once with what arrived, as Slack's Pause notifications does.
 
 ## [27.5.0] - 2026-12-19
 

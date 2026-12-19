@@ -136,7 +136,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     const log = engine.logOf(holder)
     if (log === undefined) return
     const key = holderKey(holder)
-    const arrivals = await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))
+    const arrivals = (await inbox.heard(log, entries).catch((error: unknown) => (report(error), []))).filter(({ actor }) => !inbox.isPaused(actor))
     const followers = [...new Set(arrivals.flatMap(({ actor }) => sessionOfActor(actor) ?? []))]
     const running = new Set((await Promise.all(followers.map(async (session) => ((await (sessions.runs?.(session) ?? false)) ? [session] : [])))).flat())
     for (const wake of wakesOf(log, entries.filter((entry): entry is ThreadEntry => !isChannelEntry(entry)), arrivals, (session) => running.has(session), { authorOf, cursorOf: (entry) => cursorText({ [key]: entry.seq }), agentOf: sessions.agentOf ?? ((session) => session) })) void sessions.wake(wake).catch(report)
@@ -147,6 +147,27 @@ export function openBoard(options: BoardOptions): ServedBoard {
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
+  }
+  const settlePause = async (actor: string, until: string) => {
+    if (inbox.pauseOf(actor) !== until) return
+    const session = sessionOfActor(actor)
+    const arrived = await inbox.endPause(actor)
+    if (session === undefined || arrived.length === 0) return
+    const isRunning = (await (sessions.runs?.(session) ?? false)) === true
+    if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'task'))) return
+    void sessions.wake({ session, text: `<board-event>${JSON.stringify({ type: 'inbox.resumed', items: arrived })}</board-event>` }).catch(report)
+  }
+  const holdPause = (actor: string, until: string) => after(Math.max(0, Date.parse(until) - now()), () => settlePause(actor, until).catch(report))
+  const pause = async (as: unknown, until: unknown): Promise<{ readonly until: string | null }> => {
+    const reader = actor(as as string | null)
+    if (until === null) {
+      const current = inbox.pauseOf(reader)
+      if (current !== null) await settlePause(reader, current)
+      return { until: null }
+    }
+    await inbox.pause(reader, until as string)
+    holdPause(reader, until as string)
+    return { until: until as string }
   }
   let changes = 0
   const wakeWaiters = () => {
@@ -168,6 +189,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const left of olderBoardFiles) await rm(join(store, 'board', left), { force: true })
     await engine.open()
     await inbox.open()
+    for (const { actor, until } of inbox.pauses()) holdPause(actor, until)
     if (closing.signal.aborted) return
     await scheduler.open()
   })()
@@ -245,6 +267,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
+    inboxPause: pause,
     inboxLevel: (as, channel, level) => inbox.level(actor(as as string | null), channel as string, level as string),
     inboxUnfollow: (as, id) => inbox.unfollow(actor(as as string | null), id as string),
     inboxRestoreFollows: () => inbox.restoreFollows(),
@@ -700,6 +723,13 @@ export function openBoard(options: BoardOptions): ServedBoard {
       const own = await inbox.level(actor(as as string | null), channel as string, level as string)
       await Promise.all((await peersNow()).map((peer) => callOn(peer, 'inboxLevel', [as, channel, level]).catch((error: unknown) => {
         if (!isUnanswered(error)) report(new Error(`${peer.name} keeps no level for ${String(channel)}`, { cause: error }))
+      })))
+      return own
+    },
+    inboxPause: async (as, until) => {
+      const own = await pause(as, until)
+      await Promise.all((await peersNow()).map((peer) => callOn(peer, 'inboxPause', [as, until]).catch((error: unknown) => {
+        if (!isUnanswered(error)) report(new Error(`${peer.name} keeps no pause for ${String(as)}`, { cause: error }))
       })))
       return own
     },

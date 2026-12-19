@@ -14,6 +14,7 @@ const reasonOrder: readonly Reason[] = ['mention', 'task', 'thread', 'channel']
 export type ReaderEntry =
   | { readonly type: 'channel.followed'; readonly channel: string; readonly at: string }
   | { readonly type: 'channel.level'; readonly channel: string; readonly level: 'all' | 'mentions' | 'mute'; readonly at: string }
+  | { readonly type: 'inbox.paused'; readonly until: string | null; readonly at: string }
   | { readonly type: 'thread.followed'; readonly thread: string; readonly by: 'asked' | 'posted' | 'mentioned'; readonly at: string }
   | { readonly type: 'thread.unfollowed'; readonly thread: string; readonly at: string }
   | { readonly type: 'item.arrived'; readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly task?: 'assigned' | 'ready'; readonly at: string }
@@ -30,6 +31,7 @@ type Reader = {
   readonly lines: ReaderEntry[]
   readonly channels: Map<string, string>
   readonly muted: Map<string, string>
+  pause: { readonly until: string; readonly from: number } | null
   readonly threads: Map<string, { readonly by: string; readonly at: string }>
   readonly items: Map<string, Item>
   order: number
@@ -44,7 +46,7 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
 
   const fileOf = (actor: string) => join(folder, `${actor}.jsonl`)
 
-  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), threads: new Map(), items: new Map(), order: 0 })
+  const blank = (actor: string): Reader => ({ actor, lines: [], channels: new Map(), muted: new Map(), pause: null, threads: new Map(), items: new Map(), order: 0 })
 
   const fold = (reader: Reader, entry: ReaderEntry) => {
     reader.lines.push(entry)
@@ -60,6 +62,9 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
         else reader.channels.delete(entry.channel)
         if (entry.level === 'mute') reader.muted.set(entry.channel, entry.at)
         else reader.muted.delete(entry.channel)
+        return
+      case 'inbox.paused':
+        reader.pause = entry.until === null ? null : { until: entry.until, from: reader.pause?.from ?? reader.lines.length }
         return
       case 'thread.followed':
         if (!reader.threads.has(entry.thread)) reader.threads.set(entry.thread, { by: entry.by, at: entry.at })
@@ -324,6 +329,33 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       const at = iso()
       await append(reader, unread.map((item) => ({ type: 'item.read' as const, thread: item.thread, through: item.thread, at })))
       return { marked: unread.length }
+    },
+
+    async pause(actor: string, until: string): Promise<{ readonly until: string }> {
+      if (!(Date.parse(until) > now())) return refuse('invalid_request', 400, 'until: a pause ends later than now')
+      await append(readerOf(actor), [{ type: 'inbox.paused', until, at: iso() }])
+      return { until }
+    },
+
+    isPaused: (actor: string): boolean => {
+      const paused = readerOf(actor).pause
+      return paused !== null && Date.parse(paused.until) > now()
+    },
+
+    pauseOf: (actor: string): string | null => readerOf(actor).pause?.until ?? null,
+
+    pauses: (): { readonly actor: string; readonly until: string }[] => [...readers.values()].flatMap((reader) => (reader.pause === null ? [] : [{ actor: reader.actor, until: reader.pause.until }])),
+
+    async endPause(actor: string): Promise<readonly { readonly thread: string; readonly message: string | null; readonly reasons: readonly Reason[]; readonly text: string }[]> {
+      const reader = readerOf(actor)
+      const since = reader.pause?.from
+      if (since === undefined) return []
+      const arrived = reader.lines.slice(since).flatMap((line) => (line.type === 'item.arrived' ? [line] : []))
+      await append(reader, [{ type: 'inbox.paused', until: null, at: iso() }])
+      return arrived.flatMap((line) => {
+        const found = located(line.message ?? line.thread)
+        return found === undefined ? [] : [{ thread: line.thread, message: line.message, reasons: line.reasons, text: found.message.text }]
+      })
     },
 
     async level(actor: string, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }> {

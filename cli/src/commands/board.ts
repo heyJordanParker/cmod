@@ -65,6 +65,8 @@ Inbox:
   inbox unsnooze <id>
   inbox follow <channel|id>
   inbox unfollow <id>               stop hearing a thread's posts, unless one @mentions you
+  inbox pause --until <time|duration>  hold every wake until then, then wake once with what arrived
+  inbox resume                      end the pause now
   inbox level <channel> <all|mentions|mute>  every post, only mentions (the default), or mute
   inbox restore-follows             put back every follow the cleanup of automatic follows removed
 
@@ -654,6 +656,13 @@ async function inbox(board: Served, as: string | null, values: Values, rest: rea
       if (first === undefined) throw new Error('cmod board inbox unfollow takes a message id.')
       out(await board.inboxUnfollow(as, first), `unfollowed ${first}`)
       return 0
+    case 'pause':
+    case 'resume': {
+      if (verb === 'pause' && values.until === undefined) throw new Error('cmod board inbox pause takes --until <time|duration>.')
+      const until = verb === 'pause' ? timeOrIn(values.until as string) : null
+      out(await board.inboxPause(as, until), until === null ? 'resumed' : `paused until ${until}`)
+      return 0
+    }
     case 'level': {
       const level = rest[2]
       if (first === undefined || level === undefined) throw new Error('cmod board inbox level takes a channel and all, mentions, or mute.')

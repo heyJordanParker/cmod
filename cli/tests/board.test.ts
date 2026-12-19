@@ -76,6 +76,7 @@ type Board = {
   inboxRestoreFollows(as: string | null): Promise<{ readonly restored: number }>
   inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
   inboxLevel(as: string | null, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }>
+  inboxPause(as: string | null, until: string | null): Promise<{ readonly until: string | null }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
   pauseSchedule(as: string | null, id: string): Promise<BoardScheduleView>
@@ -717,6 +718,37 @@ test('a channel level brings every post at all, only mentions at mentions, the d
 
   expect([await arrived('plain at all'), await arrived('plain at mentions'), await arrived('mention at mentions'), await arrived('plain at mute'), await arrived('mention at mute')]).toEqual([[['channel']], [], [['mention']], [], [['mention']]])
   expect(page).toMatchObject({ mentions: 2, unread: 1 })
+})
+
+test('pause holds every wake of the reader until it ends, items keep collecting, and one wake then lists what arrived, and a resume ends the pause at once', async () => {
+  const clock = fakeClock()
+  const { board, wakes } = await boardOn({ clock })
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  expect(wakes.map((wake) => wake.session)).toEqual([worker])
+
+  const until = new Date(clock.now() + 3_600_000).toISOString()
+  await board.inboxPause(worker, until)
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+  const third = await board.post(lead, 'dev', `@[person+${worker}] third`)
+  const held = wakes.length
+  const listed = (await board.inboxItems(worker, { unread: true })).items.map((each) => each['thread'])
+  await clock.advance(3_599_000)
+  const stillHeld = wakes.length
+  await clock.advance(2_000)
+
+  expect([held, stillHeld]).toEqual([1, 1])
+  expect(listed.toSorted()).toEqual([first.id, second.id, third.id].toSorted())
+  expect(wakes).toHaveLength(2)
+  expect(wakes[1]?.session).toBe(worker)
+  expect(wakes[1]?.text).toContain(second.id)
+  expect(wakes[1]?.text).toContain(third.id)
+  expect(wakes[1]?.text).not.toContain(first.id)
+
+  await board.inboxPause(worker, new Date(clock.now() + 3_600_000).toISOString())
+  await board.post(lead, 'dev', `@[person+${worker}] fourth`)
+  await board.inboxPause(worker, null)
+  await clock.advance(3_700_000)
+  expect(wakes).toHaveLength(3)
 })
 
 test('inbox unfollow stops the posts of a thread reaching a session, and a later post that mentions it reaches it again, as GitHub unsubscribe does', async () => {
