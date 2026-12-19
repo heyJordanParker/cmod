@@ -19,6 +19,7 @@ export type BoardOptions = {
   readonly now: () => number
   readonly after: (ms: number, run: () => unknown) => void
   readonly authorOf: (actor: string) => Author
+  readonly canon?: (actor: string) => string
   readonly onWrite: (holder: Holder, entries: readonly BoardEntry[]) => Promise<void>
 }
 
@@ -186,7 +187,7 @@ export function createLocalBoard(options: BoardOptions) {
     const found = held.get(key)
     if (found !== undefined) return found
     if (holder.kind === 'provider' || (holder.kind === 'device' && holder.device !== device.device)) return notHeld(key)
-    const fresh = { holder, log: emptyLog(), folder: folderOf(holder) }
+    const fresh = { holder, log: emptyLog(options.canon), folder: folderOf(holder) }
     held.set(key, fresh)
     return fresh
   }

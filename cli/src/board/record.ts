@@ -1,3 +1,4 @@
+import { mappedActors } from './canon.js'
 export const taskLabel = 'board.task'
 
 export type TaskState = 'waiting' | 'ready' | 'claimed' | 'blocked' | 'completed' | 'failed' | 'canceled'
@@ -94,14 +95,16 @@ export type Log = {
   readonly threads: Map<string, string[]>
   readonly entries: BoardEntry[]
   readonly adopted: Map<string, number>
+  readonly canon?: (actor: string) => string
   seq: number
 }
 
-export const emptyLog = (): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), seq: 0 })
+export const emptyLog = (canon?: (actor: string) => string): Log => ({ channels: new Map(), messages: new Map(), threads: new Map(), entries: [], adopted: new Map(), ...(canon === undefined ? {} : { canon }), seq: 0 })
 
-export function foldEntry(log: Log, entry: BoardEntry): Message | undefined {
-  log.entries.push(entry)
-  log.seq = Math.max(log.seq, entry.seq)
+export function foldEntry(log: Log, raw: BoardEntry): Message | undefined {
+  log.entries.push(raw)
+  log.seq = Math.max(log.seq, raw.seq)
+  const entry = log.canon === undefined ? raw : mappedActors(raw, log.canon)
   if (isChannelEntry(entry)) {
     foldChannel(log, entry)
     return undefined

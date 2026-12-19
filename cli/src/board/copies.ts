@@ -39,11 +39,11 @@ export function readsOf({ engine, inbox, scheduler }: HeldBoard) {
 
 export type BoardReads = ReturnType<typeof readsOf>
 
-export function heldBoard({ store, device, now, authorOf: ownAuthorOf }: { readonly store: string; readonly device: string; readonly now: () => number; readonly authorOf: (actor: string) => Author }) {
+export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon }: { readonly store: string; readonly device: string; readonly now: () => number; readonly authorOf: (actor: string) => Author; readonly canon?: (actor: string) => string }) {
   const after = () => undefined
   const authors = new Map<string, Author>()
   const authorOf = (actor: string) => authors.get(actor) ?? ownAuthorOf(actor)
-  const engine = createLocalBoard({ store, device, now, after, authorOf, onWrite: async () => undefined })
+  const engine = createLocalBoard({ store, device, now, after, authorOf, ...(canon === undefined ? {} : { canon }), onWrite: async () => undefined })
   const inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf, write: async () => undefined })
   const scheduler = createScheduler({
     store,

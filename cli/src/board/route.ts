@@ -13,6 +13,7 @@ import { holderKey, holderOf, isId, isModChannel, isThreadId, type Holder } from
 import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { createAliases } from './aliases.js'
+import { canonicalActorOf } from './canon.js'
 import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
 import { wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
@@ -64,12 +65,12 @@ const readMethods = new Set(['thread', 'threads', 'tasksList', 'schedules', 'inb
 
 const waitOf = (value: unknown) => (typeof value === 'number' && value > 0 ? Math.min(value * 1000, waitMaxMs) : 0)
 
-const authorsOf = (titleOf: (session: string) => string | undefined) => {
+const authorsOf = (titleOf: (session: string) => string | undefined, handleOf?: (agent: string) => string | undefined) => {
   const owner = userInfo().username
   return (actor: string): Author => {
     const session = sessionOfActor(actor)
     if (session === undefined) return { kind: 'person', handle: owner, name: owner, avatar: null }
-    const handle = session.slice(0, 8)
+    const handle = handleOf?.(session) ?? session.slice(0, 8)
     return { kind: 'agent', handle, name: titleOf(session) ?? handle, avatar: null }
   }
 }
@@ -96,7 +97,8 @@ export async function readBoard(options: { readonly store: string; readonly devi
 
 export function openBoard(options: BoardOptions): ServedBoard {
   const { store, now, after, sessions, report } = options
-  const authorOf = authorsOf(sessions.titleOf)
+  const authorOf = authorsOf(sessions.titleOf, sessions.handleOf)
+  const canon = canonicalActorOf(sessions.knownAgentOf)
   const waiters = new Set<() => void>()
   const sessionsOpened = new Map<string, Promise<void>>()
   const openSession = (session: string): Promise<void> => {
@@ -149,7 +151,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   let hasScheduler = false
   const closing = new AbortController()
   const opened = (async () => {
-    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, onWrite: heard })
+    engine = createLocalBoard({ store, device: await options.device, now, after, authorOf, canon, onWrite: heard })
     inbox = createInbox({ store, now, logs: () => engine.holders().flatMap((holder) => engine.logOf(holder) ?? []), authorOf })
     scheduler = createScheduler({ store, board: engine, now, after, authorOf, holds: holdsHere, forbids: sessions.forbids, run: options.run ?? runInShell, onFail: (schedule, error) => report(new Error(`schedule ${schedule} failed to fire`, { cause: error })) })
     hasScheduler = true
@@ -363,7 +365,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
   const filled = async (copy: Copy) => {
     try {
       const page = await storedOf(copy, undefined)
-      const board = heldBoard({ store, device: copy.key, now, authorOf })
+      const board = heldBoard({ store, device: copy.key, now, authorOf, canon })
       board.take(page)
       copy.board = board
       copy.reads = readsOf(board)

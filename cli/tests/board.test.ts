@@ -260,7 +260,7 @@ const forked = '33333333-2222-4333-8444-555555555555'
 const ofAgent: Record<string, string> = { [worker]: agent, [forked]: agent }
 const asAgent = { agentOf: (session: string) => ofAgent[session] ?? session, knownAgentOf: (session: string) => ofAgent[session], actingAs: (session: string) => ofAgent[session] ?? session, handleOf: (id: string) => (id === agent ? worker.slice(0, 8) : undefined) }
 
-test.failing("a Board write by a session is by its agent, with the handle of the agent's founding session, and a fork of the session under a new id writes as the same actor", async () => {
+test("a Board write by a session is by its agent, with the handle of the agent's founding session, and a fork of the session under a new id writes as the same actor", async () => {
   const { board } = await boardOn({ sessions: asAgent })
 
   const first = await board.post(worker, 'dev', 'from the founding session')
