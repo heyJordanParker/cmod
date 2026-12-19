@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.2] - 2026-12-20
+
 ### Fixed
 
 - A session's cmod plugin keeps a listener's registration with cmod serve for 2 s after its last removal, so a mod that removes and adds the same watch again, as `agents.onChange` does on each plugin change, sends no `$/unlisten` and no second `$/listen`: a session start sent 138 to 234 `$/listen` and 86 to 130 `$/unlisten`, and now sends 52 to 104 and none.
