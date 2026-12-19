@@ -4876,7 +4876,7 @@ test("cmod serve reads the open tasks once for 100 status Changes, and their par
   expect(computer.reported).toEqual([])
 })
 
-test.failing("cmod serve shows no background work for a parent whose open task's child no longer runs, as a finished process holds nothing", async () => {
+test("cmod serve shows no background work for a parent whose open task's child no longer runs, as a finished process holds nothing", async () => {
   const process = { pid: 42, startedAt: '2026-12-14T07:00:00.000Z', status: 'ready', jobs: [], hasBackgroundWork: false } as const
   const mail = memoryMail()
   await mail.keepTask({ child: SessionId.parse('child'), parent: SessionId.parse('s1'), title: 'Fix the parser', openedAt: '2026-12-01T07:00:00.000Z' })
