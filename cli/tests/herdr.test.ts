@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pidOfTerminal, stopTerminal, terminalsOfPids } from '../src/herdr.js'
+import { pidOfTerminal, stopTerminal, terminalOfPid, terminalsOfPids } from '../src/herdr.js'
 import { cmod, deleteTemporaryHomes, spawningTestLimitMs, startCmodWith, temporaryHome, writeFiles } from './cmod.js'
 
 setDefaultTimeout(spawningTestLimitMs)
@@ -111,6 +111,25 @@ test("a release stops the Claude Code process of a pane whose terminal is its ow
     const idle = await stopTerminal(claude.pid, true)
 
     expect([idle, existsSync(kills)]).toEqual([false, false])
+  } finally {
+    process.env['PATH'] = path
+    claude.kill()
+  }
+})
+
+test("a session's terminal is the pane of the cmod sessions run supervisor that runs its Claude Code child, so cmod terminal screen and press find it", async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'pane-'))
+  await mkdir(join(folder, 'bin'))
+  const hc = join(folder, 'bin', 'hc')
+  await writeFile(hc, `#!/bin/sh\nread -r line\ncat "${folder}/list"\n`)
+  await chmod(hc, 0o755)
+  const terminal = { address: 't74g', pid: process.pid, foreground: { pid: process.pid }, argv: ['cmod', 'sessions', 'run', 'pane', '--', 'claude'] }
+  await writeFile(join(folder, 'list'), JSON.stringify({ jsonrpc: '2.0', id: 1, result: { terminals: [terminal] } }))
+  const claude = Bun.spawn(['sleep', '30'])
+  const path = process.env['PATH']
+  process.env['PATH'] = `${join(folder, 'bin')}:${path}`
+  try {
+    expect(await terminalOfPid(claude.pid)).toBe('t74g')
   } finally {
     process.env['PATH'] = path
     claude.kill()
