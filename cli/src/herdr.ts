@@ -195,6 +195,8 @@ async function herdrApp(...args: string[]): Promise<string> {
   return stdout
 }
 
+export const pressTerminal = async (terminal: string, keys: string): Promise<void> => void (await herdrCore('terminal.keys', { terminal, keys: keyNamesOf(keys) }))
+
 export const herdrTerminals = (pidOf: (session: string) => number | undefined): SessionTerminals => ({
   screen: async (session) => screenOfTerminal(await terminalOf(session, pidOf)),
   press: async (session, keys) => void (await herdrCore('terminal.keys', { terminal: await terminalOf(session, pidOf), keys: keyNamesOf(keys) })),

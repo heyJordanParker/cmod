@@ -5,7 +5,7 @@ const specOf = (name: string): Spec => ({ argv: ['claude', name], cwd: '/work', 
 
 test('a pane keeps its terminal after Claude Code exits, and a keystroke opens the session and runs the spec serve answers with', async () => {
   const ran: string[] = []
-  const wakes: Wake[] = [{ isKey: true }, { spec: specOf('again') }]
+  const wakes: Wake[] = [{ isKey: true, keys: '' }, { spec: specOf('again') }]
   const opened: number[] = []
   let exits = 0
   const stopped = supervise(specOf('first'), {
@@ -16,7 +16,7 @@ test('a pane keeps its terminal after Claude Code exits, and a keystroke opens t
     },
     nextWake: async () => {
       exits += 1
-      return wakes.shift() ?? { isKey: true }
+      return wakes.shift() ?? { isKey: true, keys: '' }
     },
     reopen: async () => void opened.push(exits),
     report: () => undefined,
@@ -29,7 +29,7 @@ test('a pane keeps its terminal after Claude Code exits, and a keystroke opens t
 
 test('a pane runs the spec serve sends while the keystroke that asked for it waits for open to answer', async () => {
   const ran: string[] = []
-  const wakes: Wake[] = [{ isKey: true }, { isKey: true }, { spec: specOf('again') }]
+  const wakes: Wake[] = [{ isKey: true, keys: '' }, { isKey: true, keys: '' }, { spec: specOf('again') }]
   let opened = 0
   const stopped = supervise(specOf('first'), {
     run: async (spec) => {
@@ -37,7 +37,7 @@ test('a pane runs the spec serve sends while the keystroke that asked for it wai
       if (ran.length === 2) throw new Error('done')
       return 0
     },
-    nextWake: async () => wakes.shift() ?? { isKey: true },
+    nextWake: async () => wakes.shift() ?? { isKey: true, keys: '' },
     reopen: () => {
       opened += 1
       return new Promise<void>(() => undefined)
@@ -49,16 +49,16 @@ test('a pane runs the spec serve sends while the keystroke that asked for it wai
   expect([outcome, ran, opened]).toEqual(['done', ['first', 'again'], 1])
 })
 
-test.failing('the keystrokes that wake a released pane are typed into the new Claude Code, never swallowed', async () => {
+test('the keystrokes that wake a released pane are typed into the new Claude Code, never swallowed', async () => {
   const typed: (string | undefined)[] = []
-  const wakes = [{ isKey: true, keys: 'h' }, { isKey: true, keys: 'i' }, { spec: specOf('again') }] as Wake[]
+  const wakes: Wake[] = [{ isKey: true, keys: 'h' }, { isKey: true, keys: 'i' }, { spec: specOf('again') }]
   const stopped = supervise(specOf('first'), {
     run: async (spec, keys?: string) => {
       typed.push(keys)
       if (spec.argv[1] === 'again') throw new Error('done')
       return 0
     },
-    nextWake: async () => wakes.shift() ?? { isKey: true },
+    nextWake: async () => wakes.shift() ?? { isKey: true, keys: '' },
     reopen: async () => undefined,
     report: () => undefined,
   })

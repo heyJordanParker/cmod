@@ -3,32 +3,35 @@ import { existsSync } from 'node:fs'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { storeFolder } from '@cmodjs/core/src/records.js'
+import { pressTerminal } from './herdr.js'
 import { cmodArgv } from './process.js'
 
 export type Spec = { readonly argv: readonly string[]; readonly cwd: string; readonly env: Readonly<Record<string, string>> }
 
-export type Wake = { readonly spec: Spec } | { readonly isKey: true }
+export type Wake = { readonly spec: Spec } | { readonly isKey: true; readonly keys: string }
 
 export type Supervision = {
-  readonly run: (spec: Spec) => Promise<number>
+  readonly run: (spec: Spec, keys?: string) => Promise<number>
   readonly nextWake: () => Promise<Wake>
   readonly reopen: () => Promise<void>
   readonly report: (error: unknown) => void
 }
 
 export async function supervise(first: Spec | undefined, supervision: Supervision): Promise<void> {
-  let spec = first ?? (await woken(supervision))
+  let woke = first === undefined ? await woken(supervision) : { spec: first, keys: '' }
   for (;;) {
-    await supervision.run(spec)
-    spec = await woken(supervision)
+    await supervision.run(woke.spec, woke.keys === '' ? undefined : woke.keys)
+    woke = await woken(supervision)
   }
 }
 
-async function woken(supervision: Supervision): Promise<Spec> {
+async function woken(supervision: Supervision): Promise<{ readonly spec: Spec; readonly keys: string }> {
   let isOpening = false
+  let keys = ''
   for (;;) {
     const wake = await supervision.nextWake()
-    if ('spec' in wake) return wake.spec
+    if ('spec' in wake) return { spec: wake.spec, keys }
+    keys += wake.keys
     if (isOpening) continue
     isOpening = true
     void supervision.reopen().catch(supervision.report).finally(() => void (isOpening = false))
@@ -93,7 +96,7 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
     const queuedFirst = queued.shift()
     if (queuedFirst !== undefined) return { spec: queuedFirst }
     const key = Promise.withResolvers<Wake>()
-    const heard = () => key.resolve({ isKey: true })
+    const heard = (chunk: Buffer | string) => key.resolve({ isKey: true, keys: String(chunk) })
     wakeUp = () => key.resolve({ spec: queued.shift() as Spec })
     if (process.stdin.isTTY) process.stdin.setRawMode(true)
     process.stdin.once('data', heard)
@@ -107,15 +110,18 @@ export async function runPane(session: string, first: Spec | undefined, reopen: 
       if (process.stdin.isTTY) process.stdin.setRawMode(false)
     }
   }
+  const reportError = (error: unknown) => process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
   await supervise(first, {
-    run: async (spec) => {
+    run: async (spec, keys) => {
       child = Bun.spawn([...spec.argv], { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })
+      const terminal = process.env['HC_TERMINAL_ID']
+      if (keys !== undefined && terminal !== undefined) void pressTerminal(terminal, keys).catch(reportError)
       const code = await child.exited
       child = undefined
       return code
     },
     nextWake,
     reopen,
-    report: (error) => process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`),
+    report: reportError,
   })
 }
