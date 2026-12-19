@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Changed
+
+- cmod never reloads a session by itself: a changed plugin shows the Reload offer, and the session reloads when the person presses Reload or runs `/reload-plugins`.
+- `cmod link` loads a checkout only in the Claude Code sessions that work in its folder, through `--scope local`, and every other session keeps the installed release. Run `cmod link` again in a checkout linked by an older cmod to move it.
+
 ## [27.8.2] - 2026-12-19
 
 ### Fixed

@@ -23,7 +23,7 @@ export async function switchPlugin(action: 'enable' | 'disable', argv: string[],
   const { installed: plugins, builtIn } = await readPluginList()
   const matching = plugins.filter((plugin) => plugin.name === name || plugin.id === name)
   const linked = matching.find((plugin) => plugin.isLinked)
-  if (linked !== undefined) throw new Error(`${linked.id} is linked from ${linked.installPath}, so Claude Code loads it in every session. cmod unlink stops loading it.`)
+  if (linked !== undefined) throw new Error(`${linked.id} is linked from ${linked.installPath}, so Claude Code loads it in the sessions that work in its folder. cmod unlink stops loading it.`)
   const installed = matching[0] ?? builtIn.find((plugin) => plugin.name === name || plugin.id === name)
   if (installed === undefined) throw new Error(`No installed plugin is named ${name}. cmod list shows the installed plugins.`)
 

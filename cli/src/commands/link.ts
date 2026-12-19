@@ -7,14 +7,15 @@ import { startProgress } from '../progress.js'
 import { installCmodPlugin, setOptions } from './install.js'
 import { setupInTerminal } from './setup.js'
 
-export const summary = 'Load a checkout in every Claude Code session.'
+export const summary = 'Load a checkout in the Claude Code sessions that work in it.'
 
 export const help = `Usage: cmod link [path]
 
 ${summary}
 
-Loads the checkout at path (default: the current folder) in every Claude Code
-session, the running ones too, in place of the installed mod. Installs the
+Loads the checkout at path (default: the current folder) in the Claude Code
+sessions that work in it, the running ones at their next /reload-plugins, in
+place of the installed mod. Every other session keeps the installed release. Installs the
 cmod plugin when Claude Code lacks it, unless the checkout is cmod itself. Then
 installs the checkout's packages, builds the program cli/ declares and links it
 into cmod's programs folder and ~/.local/bin, and lists the checkout in the
@@ -22,10 +23,12 @@ marketplace cmod keeps in the checkout's parent folder, at
 .claude-plugin/marketplace.json beside the cmod plugin, and declares that
 marketplace in the parent folder's .claude/settings.local.json, so the
 settings.json you share between computers holds no path of this one. It
-installs the checkout from that marketplace through Claude Code, turns off the
-installed copy of the mod, and runs the checkout's install step. Once a change
-builds, every session still running the old build offers Reload, 35 seconds
-after the last change and between turns. To test a build in one session
+installs the checkout from that marketplace through Claude Code, and turns off
+the installed copy of the mod, both with --scope local in the checkout's folder,
+so only that project loads the checkout, and runs the checkout's install step.
+Once a change builds, every session running the old build of that mod offers
+Reload, 35 seconds after the last change and between turns. cmod reloads no
+session by itself. To test a build in one session
 alone, with nothing installed, run cmod sessions start --plugin-dir <path>
 instead.
 
@@ -52,6 +55,6 @@ export async function run(argv: string[]): Promise<number> {
   if (values.option !== undefined) await setOptions({ id, installPath: plugin.root }, values.option, progress)
 
   const code = await setupInTerminal(plugin, progress)
-  if (code === 0) progress.note(`Every Claude Code session loads ${plugin.name} from ${tilde(plugin.root)}. Once a change you save builds, every session still running the old build offers Reload. To test a build in one session alone, run cmod sessions start --plugin-dir ${tilde(plugin.root)}.`)
+  if (code === 0) progress.note(`Claude Code sessions that work in ${tilde(plugin.root)} load ${plugin.name} from it, and every other session keeps the installed release. Once a change you save builds, every session running the old build of ${plugin.name} offers Reload, and none reloads by itself. To test a build in one session with nothing installed, run cmod sessions start --plugin-dir ${tilde(plugin.root)}.`)
   return code
 }

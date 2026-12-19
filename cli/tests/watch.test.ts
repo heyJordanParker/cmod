@@ -219,7 +219,7 @@ test.concurrent('cmod watch links a folder an older cmod put in CLAUDE_CODE_PLUG
   const watching = await watchingFolders(home, join(home, 'Developer/demo'))
 
   expect(JSON.parse(await readFile(join(home, '.claude/settings.json'), 'utf8'))).toEqual({})
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin install demo@Developer-linked --json\n`)
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin list --json\nplugin install demo@Developer-linked --scope local --json\n`)
   expect(JSON.parse(await readFile(store(home, 'links.json'), 'utf8'))).toMatchObject({ marketplaces: { 'Developer-linked': join(home, 'Developer') } })
   watching.child.kill()
 })

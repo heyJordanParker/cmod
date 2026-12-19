@@ -1,3 +1,4 @@
+import { applyEdits, modify } from 'jsonc-parser'
 import { cmodTypes } from './cmod-types.js'
 import { existsSync, readlinkSync } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
@@ -10,7 +11,7 @@ import { version as cmodVersion } from '../package.json'
 import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
-import { configRoot, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
+import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
 import { changeLinks, storePath } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
@@ -57,8 +58,8 @@ function readlinkOf(path: string): string | undefined {
   }
 }
 
-export async function listPlugins(): Promise<InstalledPlugin[]> {
-  return (await readPluginList()).installed
+export async function listPlugins(folder?: string): Promise<InstalledPlugin[]> {
+  return (await readPluginList(folder)).installed
 }
 
 export async function installedCopyFromFiles(name: string): Promise<string | undefined> {
@@ -74,8 +75,8 @@ export async function installedCopyFromFiles(name: string): Promise<string | und
   return (copies.find((copy) => enabled[copy.id] === true) ?? copies[0])?.installPath
 }
 
-export async function readPluginList(): Promise<{ installed: InstalledPlugin[]; builtIn: BuiltInPlugin[] }> {
-  const entries = parse(await run([claudeCode(), 'plugin', 'list', '--json']), 'claude plugin list --json')
+export async function readPluginList(folder?: string): Promise<{ installed: InstalledPlugin[]; builtIn: BuiltInPlugin[] }> {
+  const entries = parse(await run([claudeCode(), 'plugin', 'list', '--json'], folder === undefined ? {} : { cwd: folder }), 'claude plugin list --json')
   if (!Array.isArray(entries)) throw new Error('claude plugin list --json printed no list. Update Claude Code to 2.1.289 or later.')
   const linked = new Map((await linkedPlugins()).map((plugin) => [plugin.id, plugin.folder]))
   const isBuiltIn = (entry: Record<string, unknown>) => typeof entry['installPath'] !== 'string' && !linked.has(String(entry['id']))
@@ -132,9 +133,14 @@ export async function linkPlugin(plugin: Plugin): Promise<string> {
     if (marketplaces.some((marketplace) => marketplace.name === name)) await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
     else await addMarketplace(parent)
     const id = `${plugin.name}@${name}`
-    await changePlugin('install', id)
-    const published = (await listPlugins()).filter((each) => each.name === plugin.name && each.id !== id && each.enabled)
-    for (const each of published) await changePlugin('disable', each.id)
+    const everywhere = (await listPlugins(plugin.root)).filter((each) => each.id === id && each.scope !== 'local')
+    if (everywhere.length > 0) {
+      await changePlugin('uninstall', id)
+      for (const turnedOff of links.turnedOff[plugin.name] ?? []) await changePlugin('enable', turnedOff)
+    }
+    await changePlugin('install', id, plugin.root)
+    const published = (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id && each.enabled)
+    for (const each of published) await changePlugin('disable', each.id, plugin.root)
     links.turnedOff[plugin.name] = [...new Set([...(links.turnedOff[plugin.name] ?? []), ...published.map((each) => each.id)])]
     return id
   })
@@ -147,7 +153,9 @@ export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
     const entries = name === undefined ? [] : await linkedEntries(parent)
     const kept = entries.filter((entry) => join(parent, entry.source) !== plugin.root)
     if (name === undefined || kept.length === entries.length) return false
-    await changePlugin('uninstall', `${plugin.name}@${name}`)
+    const linkedId = `${plugin.name}@${name}`
+    const isEverywhere = (await listPlugins(plugin.root)).some((each) => each.id === linkedId && each.scope !== 'local')
+    await changePlugin('uninstall', linkedId, isEverywhere ? undefined : plugin.root)
     if (kept.length > 0) {
       await writeLinkedMarketplace(parent, name, kept)
       await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
@@ -161,8 +169,9 @@ export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
       await excludeFromGit(parent, ['.claude-plugin/marketplace.json', '.claude/settings.local.json'], false)
       delete links.marketplaces[name]
     }
-    const installed = new Set((await listPlugins()).map((each) => each.id))
-    for (const id of links.turnedOff[plugin.name] ?? []) if (installed.has(id)) await changePlugin('enable', id)
+    const turnedOff = links.turnedOff[plugin.name] ?? []
+    await dropLocalOverrides(plugin.root, turnedOff)
+    for (const each of await listPlugins(plugin.root)) if (turnedOff.includes(each.id) && !each.enabled) await changePlugin('enable', each.id)
     delete links.turnedOff[plugin.name]
     return true
   })
@@ -319,8 +328,8 @@ async function copyLinkedFiles(folder: string, from: string): Promise<void> {
   }
 }
 
-export async function changePlugin(action: 'install' | 'uninstall' | 'update' | 'enable' | 'disable', id: string): Promise<void> {
-  const result = await capture([claudeCode(), 'plugin', action, id, '--json'])
+export async function changePlugin(action: 'install' | 'uninstall' | 'update' | 'enable' | 'disable', id: string, onlyIn?: string): Promise<void> {
+  const result = await capture([claudeCode(), 'plugin', action, id, ...(onlyIn === undefined ? [] : ['--scope', 'local']), '--json'], onlyIn === undefined ? {} : { cwd: onlyIn })
   const lastLine = result.stdout.trim().split('\n').at(-1) ?? ''
   const outcome = lastLine.startsWith('{') ? parse(lastLine, `claude plugin ${action} --json`) : undefined
   if (result.exitCode !== 0 || !isObject(outcome) || outcome['outcome'] !== 'ok') {
@@ -451,4 +460,12 @@ function parse(text: string, command: string): unknown {
   } catch (error) {
     throw new Error(`${command} printed text that is not JSON:\n${text.trim().split('\n').slice(0, 5).join('\n')}`, { cause: error })
   }
+}
+
+async function dropLocalOverrides(folder: string, ids: readonly string[]): Promise<void> {
+  const path = join(folder, '.claude', 'settings.local.json')
+  const text = await readText(path)
+  if (text === undefined) return
+  const edited = ids.reduce((current, id) => applyEdits(current, modify(current, ['enabledPlugins', id], undefined, { formattingOptions: indentation(current) })), text)
+  if (edited !== text) await writeAtomically(path, edited)
 }

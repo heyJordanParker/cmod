@@ -429,7 +429,6 @@ export const cmodPlugin = defineMod({
     engineOf(mod).onReloadPlugins(reloadNow)
     const stopWorking = () => {
       isWorking = false
-      if (offered !== undefined) isReloadDue = true
       if (isReloadDue && reloadWait?.isRunning !== true) reloadAfter(reloadDelayMs)
       if (isLinkedCheckDue) mod.after(linkedAfterTurnMs, checkChanges)
       isLinkedCheckDue = false

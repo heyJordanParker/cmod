@@ -1,6 +1,6 @@
 import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { chmod, lstat, mkdir, readdir, readFile, readlink, symlink } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cmod, deleteTemporaryHomes, fourStepInstall, spawned, spawningTestLimitMs, temporaryHome, writeFiles, writeLinked } from './cmod.js'
 import { claudeAnswering, cmodPluginListed } from './fake-programs.js'
@@ -33,7 +33,7 @@ const published = { id: 'demo@market', version: '0.1.0', scope: 'user', enabled:
 
 const claudeWithPublished = (installPath: string) => claudeAnswering([...cmodPluginListed, { ...published, installPath }]).replace(
   '  "plugin "*) exit 1 ;;',
-  '  "plugin disable demo@market --json"|"plugin enable demo@market --json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;',
+  '  "plugin disable demo@market "*"--json"|"plugin enable demo@market "*"--json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;',
 )
 
 const linkedMarketplace = (home: string) => join(home, 'Developer', '.claude-plugin', 'marketplace.json')
@@ -58,21 +58,50 @@ test("link lists the checkout in a marketplace in its parent folder beside the c
     ],
   })
   expect(await readFile(excludes, 'utf8')).toBe(`${excludedBefore}/.claude-plugin/marketplace.json\n/.claude/settings.local.json\n`)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin install demo@Developer-linked --json\nplugin list --json\nplugin disable demo@market --json\n`)
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin list --json\nplugin install demo@Developer-linked --scope local --json\nplugin list --json\nplugin disable demo@market --scope local --json\n`)
   expect(JSON.parse(await readFile(join(home, '.local/share/cmod/links.json'), 'utf8'))).toEqual({ marketplaces: { 'Developer-linked': join(home, 'Developer') }, turnedOff: { demo: ['demo@market'] } })
   expect(await readFile(target, 'utf8')).toBe(settings)
   expect((await lstat(link)).isSymbolicLink()).toBe(true)
-  await writeFiles(home, { 'claude-calls': '' })
+  await writeFiles(home, { 'claude-calls': '', 'Developer/demo/.claude/settings.local.json': '{\n  "enabledPlugins": {\n    "demo@Developer-linked": true,\n    "demo@market": false,\n    "other@market": true\n  }\n}\n' })
 
   const unlinked = await cmod(home, 'unlink', checkout)
 
   expect(unlinked.exitCode).toBe(0)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --json\nplugin list --json\nplugin marketplace remove Developer-linked\nplugin list --json\nplugin enable demo@market --json\n')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --scope local --json\nplugin list --json\nplugin marketplace remove Developer-linked\n')
+  expect(JSON.parse(await readFile(join(checkout, '.claude/settings.local.json'), 'utf8'))).toEqual({ enabledPlugins: { 'demo@Developer-linked': true, 'other@market': true } })
   expect(existsSync(join(home, 'Developer', '.claude-plugin'))).toBe(false)
   expect(await readFile(join(home, 'Developer', '.claude', 'settings.local.json'), 'utf8')).toBe('{\n  "extraKnownMarketplaces": {}\n}\n')
   expect(await readFile(excludes, 'utf8')).toBe(`${excludedBefore}/.claude/settings.local.json\n`)
   expect(existsSync(join(home, '.local/share/cmod/links.json'))).toBe(false)
   expect(await readFile(target, 'utf8')).toBe(settings)
+})
+
+test('link installs the checkout and turns the published copy off only for the folder of the checkout, so every other session runs the release', async () => {
+  const { home, checkout } = await linkedHome(settings)
+  const claude = claudeWithPublished(join(home, 'cache/demo/0.1.0'))
+  const logged = claude.replace('\n', '\ncase "$1" in plugin) case "$2" in install|disable|uninstall) echo "$* in $(pwd -P)" >> "$HOME/claude-folders" ;; esac ;; esac\n')
+  await writeFiles(home, { 'bin/claude': logged, 'cache/demo/0.1.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }) })
+
+  const linked = await cmod(home, 'link', checkout)
+  const folders = (await readFile(join(home, 'claude-folders'), 'utf8')).trim().split('\n').filter((line) => line.includes('demo@'))
+
+  expect(linked.exitCode).toBe(0)
+  const real = await realpath(checkout)
+  expect(folders).toEqual([`plugin install demo@Developer-linked --scope local --json in ${real}`, `plugin disable demo@market --scope local --json in ${real}`])
+})
+
+test('linking a checkout an older cmod installed for every session uninstalls that copy and turns the published copy back on, then installs the checkout for its folder alone', async () => {
+  const { home, checkout } = await linkedHome(settings)
+  const claude = claudeAnswering([...cmodPluginListed, { ...published, installPath: join(home, 'cache/demo/0.1.0') }, { id: 'demo@Developer-linked', version: '0.1.0', scope: 'user', enabled: true, installPath: checkout }]).replace(
+    '  "plugin "*) exit 1 ;;',
+    '  "plugin disable demo@market "*"--json"|"plugin enable demo@market "*"--json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;',
+  )
+  await writeFiles(home, { 'bin/claude': claude, 'cache/demo/0.1.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'demo', version: '0.1.0' }), '.local/share/cmod/links.json': JSON.stringify({ marketplaces: { 'Developer-linked': join(home, 'Developer') }, turnedOff: { demo: ['demo@market'] } }) })
+
+  const linked = await cmod(home, 'link', checkout)
+
+  expect(linked.exitCode).toBe(0)
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --json\nplugin enable demo@market --json\nplugin install demo@Developer-linked --scope local --json\n')
 })
 
 test("unlink sets up the installed copy cmod link turned off, so the mod keeps its data and its uninstall step never runs", async () => {
@@ -117,7 +146,7 @@ test("link keeps the installed copy's program beside the checkout's build, and u
   await writeFiles(home, {
     'bin/claude': claudeAnswering([...cmodPluginListed, { ...published, id: 'hello-mod@market', installPath: copy }]).replace(
       '  "plugin "*) exit 1 ;;',
-      '  "plugin disable hello-mod@market --json"|"plugin enable hello-mod@market --json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;',
+      '  "plugin disable hello-mod@market "*"--json"|"plugin enable hello-mod@market "*"--json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;',
     ),
     '.local/share/cmod/bin/hello/0.2.0/hello': '#!/bin/sh\necho hello from the release\n',
   })
@@ -177,7 +206,7 @@ test('two checkouts in one folder share its marketplace, and unlinking one keeps
     ['other', './other'],
     ['cmod', { source: 'url', url: 'https://github.com/heyJordanParker/cmod.git', ref: 'release' }],
   ])
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --json\nplugin marketplace update Developer-linked\n')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain('plugin uninstall demo@Developer-linked --scope local --json\nplugin marketplace update Developer-linked\n')
   expect((await cmod(home, 'unlink', join(home, 'Developer/demo'))).stderr).toBe('cmod unlink: ~/Developer/demo is not linked. cmod link links it.\n')
 })
 
@@ -244,7 +273,7 @@ test('cmod enable of a linked mod refuses, so it never turns on the published co
   const enabled = await cmod(home, 'enable', 'demo')
 
   expect(enabled.exitCode).toBe(1)
-  expect(enabled.stderr).toBe(`cmod enable: demo@Developer-linked is linked from ${checkout}, so Claude Code loads it in every session. cmod unlink stops loading it.\n`)
+  expect(enabled.stderr).toBe(`cmod enable: demo@Developer-linked is linked from ${checkout}, so Claude Code loads it in the sessions that work in its folder. cmod unlink stops loading it.\n`)
   expect(await readFile(join(home, 'claude-calls'), 'utf8')).toBe('plugin list --json\n')
 })
 
@@ -282,7 +311,7 @@ test('cmod setup links each folder an older cmod put in CLAUDE_CODE_PLUGIN_DIRS 
   expect(setUp.exitCode).toBe(0)
   expect(JSON.parse(await readFile(join(home, '.claude/settings.json'), 'utf8'))).toEqual({ env: { FOO: '1', CLAUDE_CODE_PLUGIN_DIRS: '~/Developer/missing', CLAUDE_CODE_PLUGIN_DIR_WATCH: 'false' } })
   expect(setUp.stderr).toBe(`cmod kept ~/Developer/missing in CLAUDE_CODE_PLUGIN_DIRS, because linking it as a marketplace failed: ${join(home, 'Developer/missing')} does not exist.\n`)
-  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin install demo@Developer-linked --json\n`)
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).toContain(`plugin marketplace add ${join(home, 'Developer')} --scope local\nplugin list --json\nplugin install demo@Developer-linked --scope local --json\n`)
   expect(JSON.parse(await readFile(linkedMarketplace(home), 'utf8')).plugins[0]).toEqual({ name: 'demo', source: './demo', description: 'demo' })
 })
 

@@ -7,7 +7,7 @@
 - A person can read and set a mod's options, rebind its hotkeys, and keep its secrets (`cmod options`, `cmod hotkeys set`, `cmod secrets`).
 - A person can read the Log of every mod's failures and warnings, with the versions each happened on (`cmod log`).
 - A mod author can create a mod, or a project plugin with `--project` (`cmod new`).
-- A mod author can load a checkout in every session, and every session running the old build offers Reload after each change (`cmod link`, `cmod watch`).
+- A mod author can load a checkout in the sessions that work in it, with every other session on the installed release, and every session running the old build of that mod offers Reload after each change, with none reloading by itself (`cmod link`, `cmod watch`).
 - A mod author can run every check on a mod, each failure with its fix (`cmod check`).
 - A mod author can build a mod's release, tag it, and publish it on GitHub (`cmod publish`).
 - A mod author can run one copy of the mod's program for every session, or as a service of the computer (`cmod program`).

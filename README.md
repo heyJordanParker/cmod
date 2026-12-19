@@ -60,7 +60,7 @@ The cmod plugin runs these programs, and sends no data anywhere:
 - **`cmod hotkeys set <cmod plugin folder> sidebar meta+0`**, **`cmod hotkeys set <cmod plugin folder> settings meta+m`**, and **`cmod hotkeys set <cmod plugin folder> history meta+h`**, once, the first time the cmod plugin runs, to bind its own hotkeys.
 - **`cmod serve`**, as a service of your computer, `com.claudemodmanager.cmod.cmod`, which every session's cmod plugin connects to on `~/.local/share/cmod/serve.sock`, a socket only you can open. It answers a mod's reads of your saved conversations from the index, carries a mod's action to the session it names. When a mod's program provides `cmod/Devices`, it reaches the `cmod serve` of each of your devices that program names. When Herdr is installed, it deletes the Herdr mod an older cmod placed in `mods/cmod/` of Herdr's home at its start, as cmod-herdr-ui draws every session in Herdr.
 - **`cmod sessions index`**, in the background at each session start while a mod other than cmod is set up. It reads your saved Claude Code conversations into an index on your device, so a mod searches them at once.
-- **`cmod watch`**, only while a mod you linked with `cmod link` is linked. One of them watches your checkouts, and tells every session once a change builds, so each one still running the old build offers Reload. It skips files git ignores. A change that still doesn't build after 10 seconds shows its error in one toast.
+- **`cmod watch`**, only while a mod you linked with `cmod link` is linked. One of them watches your checkouts, and tells every session once a change builds, so each one running the old build of that mod offers Reload, and none reloads by itself. It skips files git ignores. A change that still doesn't build after 10 seconds shows its error in one toast.
 - **`cmod settings update <mod> …`**, when a mod changes one of your Claude Code settings.
 - **`cmod secrets store|get|delete <mod> <key>`**, when a mod keeps one of its own secrets, such as a token it got from a sign-in. The value travels on stdin and stdout, never in the command's arguments. On macOS it runs `security` only to open a secret cmod 7.0.0 or older sealed with the `cmod Safe Storage` key in your login keychain, once, and then keeps it plain.
 - **`cmod program <mod> --no-wait -- <program> …`**, in one session of a mod that runs one copy of a program for the whole computer. That session's `cmod program` runs the program. Every other session reads the program's address from the cmod store, and runs `cmod program` again to take over when that session ends.
@@ -109,7 +109,7 @@ cd my-mod
 cmod link
 ```
 
-`npm i -g @cmodjs/cli` puts `cmod` on PATH, and `bun add -g @cmodjs/cli` does the same. `bunx @cmodjs/cli new my-mod` runs it once without installing. `cmod new` writes the mod and its `CHANGELOG.md`, and installs its packages. `cmod link` loads it in every Claude Code session, the running ones too. The mod lives in `src/`:
+`npm i -g @cmodjs/cli` puts `cmod` on PATH, and `bun add -g @cmodjs/cli` does the same. `bunx @cmodjs/cli new my-mod` runs it once without installing. `cmod new` writes the mod and its `CHANGELOG.md`, and installs its packages. `cmod link` loads it in the Claude Code sessions that work in its folder, and every other session keeps the installed release. The mod lives in `src/`:
 
 ```text
 src/
