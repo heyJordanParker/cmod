@@ -4,21 +4,23 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.3] - 2026-12-20
+
+### Fixed
+
+- A branch wakes in the `cmod sessions run --waiting` pane that waits for it, where it opened a plain terminal beside the pane.
+- A released `cmod sessions run` pane draws the card `cmod sessions attach` draws, `enter: open · q: detach`, opens on enter only, and exits on q, where it said `Press any key to open it.` and opened on any key.
+
+## [27.12.2] - 2026-12-20
+
 ### Added
 
 - A snoozed inbox thread comes back at its time with an `item.woke` Board event, `{ thread, reader }`, that `cmod serve` tells every Client with no read, so a Client can alert the moment a snooze ends.
 
 ### Fixed
 
-- A branch wakes in the `cmod sessions run --waiting` pane that waits for it, where it opened a plain terminal beside the pane.
-- A released `cmod sessions run` pane draws the card `cmod sessions attach` draws, `enter: open · q: detach`, opens on enter only, and exits on q, where it said `Press any key to open it.` and opened on any key.
 - A `cmod` command that ends a listener, such as `cmod sessions wait`, exits at once, where 27.12.2 held it 2 s and sometimes printed `Missed a change a sessions provider told: The connection is closed.`, which failed three sessions tests on the release runner. The 2 s unlisten grace now belongs to the cmod plugin, and a request on a closed client fails as a lost connection that reports nothing.
 - A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.
-
-## [27.12.2] - 2026-12-20
-
-### Fixed
-
 - A session's `sessions.current.agent` holds the agent cmod serve keeps for it from the first read in a mod's setup, with `forkedFrom` and `parent`, where it was unset until the mod read the session again, so a branch that woke as a new process showed no agent to totalrecall.
 - `cmod board tail --last n` and the Board's `poll` with `last` answer the last n events of every device the Board syncs in order, where they answered at most 100, which covered 22 of 352 open tasks.
 - cmod serve answers identical session reads that arrive together with one read of the index, as it does for session lists, so a burst of the same `getSession` no longer queues behind itself.
