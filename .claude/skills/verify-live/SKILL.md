@@ -1,6 +1,6 @@
 ---
 name: verify-live
-description: Prove a cmod behavior in a real Claude Code session, because the test kit's fake Claude Code passes code that real Claude Code breaks. TRIGGER when a change depends on which events Claude Code fires and in what order, what it draws, what its validator accepts, or when it loads mods, and on "live run", "verify live", "run book", "prove it in Claude Code". DO NOT TRIGGER for logic the test kit runs whole, such as parsing, records, or state values; use /write-test.
+description: Prove a cmod behavior in a real Claude Code session, because the test kit's fake Claude Code passes code that real Claude Code breaks. Use when a change depends on which events Claude Code fires and in what order, what it draws, what its validator accepts, or when it loads mods, and on "live run", "verify live", "run book", "prove it in Claude Code". Not for logic the test kit runs whole, such as parsing, records, or state values; use /write-test.
 ---
 
 # Verify Live

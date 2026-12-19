@@ -1,6 +1,6 @@
 ---
 name: repack-core
-description: Get a change to the `@cmodjs/core` package in `core/` into the code that runs it, because every mod runs the packed tarball, never `core/src/`, so a green core suite proves nothing about them. TRIGGER after any change under `core/src/` or `core/package.json`, before a live run, and on "repack", "rebuild the SDK", "reinstall the SDK", "end gate". DO NOT TRIGGER for a change only in `cli/`, `src/`, or `hooks/`; run that folder's own suite.
+description: Get a change to the `@cmodjs/core` package in `core/` into the code that runs it, because every mod runs the packed tarball, never `core/src/`, so a green core suite proves nothing about them. Use after any change under `core/src/` or `core/package.json`, before a live run, and on "repack", "rebuild the SDK", "reinstall the SDK", "end gate". Not for a change only in `cli/`, `src/`, or `hooks/`; run that folder's own suite.
 ---
 
 # Repack Core

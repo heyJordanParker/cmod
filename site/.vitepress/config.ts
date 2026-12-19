@@ -75,7 +75,7 @@ export default defineConfig({
   lang: 'en-US',
   appearance: 'force-dark',
   cleanUrls: true,
-  srcExclude: ['README.md'],
+  srcExclude: ['README.md', 'CLAUDE.md'],
   sitemap: { hostname: site },
   head: [
     ['link', { rel: 'icon', type: 'image/png', href: '/icon.png' }],

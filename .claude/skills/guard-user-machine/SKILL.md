@@ -1,6 +1,6 @@
 ---
 name: guard-user-machine
-description: Change code that acts on the User's machine (consent, permission grants, a mod's install and uninstall steps, the program link, `cmod try`, teardown, and permission rules), where two parts of cmod that disagree open a hole the User never agreed to. TRIGGER when editing `core/src/records.ts`, `core/src/runtime/grants.ts`, `cli/src/store.ts`, `cli/src/files.ts`, `cli/src/program.ts`, `cli/src/commands/setup.ts`, `grant.ts`, `teardown.ts`, or `try.ts`, the cmod plugin's `src/mod.ts`, `readPlugin` in `core/src/runtime/lifecycle.ts`, or `core/src/jobs/permissions/`. DO NOT TRIGGER for what a mod author writes against; use /change-public-api.
+description: Change code that acts on the User's machine (consent, permission grants, a mod's install and uninstall steps, the program link, `cmod try`, teardown, and permission rules), where two parts of cmod that disagree open a hole the User never agreed to. Use when editing `core/src/records.ts`, `core/src/runtime/grants.ts`, `cli/src/store.ts`, `cli/src/files.ts`, `cli/src/program.ts`, `cli/src/commands/setup.ts`, `grant.ts`, `teardown.ts`, or `try.ts`, the cmod plugin's `src/mod.ts`, `readPlugin` in `core/src/runtime/lifecycle.ts`, or `core/src/jobs/permissions/`. Not for what a mod author writes against; use /change-public-api.
 ---
 
 # Guard User Machine

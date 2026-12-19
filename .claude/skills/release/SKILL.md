@@ -1,6 +1,6 @@
 ---
 name: release
-description: Release a new cmod version, so npm, the GitHub release, and the cmod plugin carry it and the GitHub release says what changed. TRIGGER on "release", "publish", "ship", "cut a version", and after a /commit that was asked to release. DO NOT TRIGGER for a mod's own release; `cmod publish` in that mod's folder does it.
+description: Release a new cmod version, so npm, the GitHub release, and the cmod plugin carry it and the GitHub release says what changed. Use on "release", "publish", "ship", "cut a version", and after a /commit that was asked to release. Not for a mod's own release; `cmod publish` in that mod's folder does it.
 ---
 
 # Release
@@ -39,7 +39,7 @@ Set `<date>` in `## [<version>] - <date>` to today's date just before the releas
 
 ## 4. Watch the release to its end
 
-Run `gh run watch <run id> --exit-status` on the run the push started. Then `git pull --ff-only`, which brings the release bot's `marketplace.json` commit.
+In the background, run `gh run watch <run id> --exit-status; cmod board reply <thread id> "Run <run id> exited $?."` on the run the push started, so the run's end wakes you. Then fetch `main`, which brings the release bot's `marketplace.json` commit.
 
 ### Prove the release reached people
 `gh release view v<version> --repo heyJordanParker/cmod` shows the changelog section. `git ls-remote origin refs/tags/cmod--v<version>` prints the same commit as `git ls-remote origin refs/heads/release`. `npm view @cmodjs/core@<version> version` and `npm view @cmodjs/cli@<version> version` print the version. The release lists `cmod-<version>.zip`, `SHA256SUMS`, and a `cmod-<os>-<arch>` build for `darwin-arm64`, `darwin-x64`, `linux-arm64`, and `linux-x64`.

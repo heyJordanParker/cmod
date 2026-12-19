@@ -1,6 +1,6 @@
 ---
 name: change-public-api
-description: Change what a mod author writes against, so the `@cmodjs/core` library, the `cmod new` template, `core/docs/`, and README.md keep one word per idea and one way per job, and Claude Code still loads the result. TRIGGER when adding, renaming, or removing an export of `core/src/mod.ts`, `options.ts`, `testing.ts`, `register.ts`, `rpc.ts`, `shell.ts`, `path.ts`, `ui/`, or `jobs/`, when editing `cli/src/commands/new.ts`, `core/docs/`, or README.md, and when moving code between `core/src/` folders. DO NOT TRIGGER for consent, a mod's install and uninstall steps, `cmod try`, teardown, or permission rules; use /guard-user-machine.
+description: Change what a mod author writes against, so the `@cmodjs/core` library, the `cmod new` template, `core/docs/`, and README.md keep one word per idea and one way per job, and Claude Code still loads the result. Use when adding, renaming, or removing an export of `core/src/mod.ts`, `options.ts`, `testing.ts`, `register.ts`, `rpc.ts`, `shell.ts`, `path.ts`, `ui/`, or `jobs/`, when editing `cli/src/commands/new.ts`, `core/docs/`, or README.md, and when moving code between `core/src/` folders. Not for consent, a mod's install and uninstall steps, `cmod try`, teardown, or permission rules; use /guard-user-machine.
 ---
 
 # Change Public API
