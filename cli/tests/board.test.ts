@@ -472,6 +472,22 @@ test("a post by an agent's branch is authored by the agent's instance, as every 
   expect([reply.author.handle, reply.author.name]).toEqual([worker.slice(0, 8), 'Fix the login bug'])
 })
 
+test.failing("a Board read asks for an author's title once a half minute, however many times it reads and however many messages the author wrote", async () => {
+  const asked: string[] = []
+  const { board, clock } = await boardOn({ sessions: { titleOf: (session) => (asked.push(session), session === worker ? 'Fix the login bug' : undefined) } })
+  const root = await board.post(worker, 'work', 'review the fix')
+  await board.reply(worker, root.id, 'one')
+  await board.reply(worker, root.id, 'two')
+  asked.length = 0
+
+  for (let read = 0; read < 5; read += 1) await board.thread(null, root.id)
+  const withinHalfMinute = asked.filter((session) => session === worker).length
+  await clock.advance(31_000)
+  await board.thread(null, root.id)
+
+  expect([withinHalfMinute, asked.filter((session) => session === worker).length]).toEqual([0, 1])
+})
+
 test('cmod board takes the start of a session id in a wake label, as cmod sessions does, and labels the thread with the whole id', async () => {
   const home = await temporaryHome()
   const id = '7e57ab1e-0000-4000-8000-000000000003'
