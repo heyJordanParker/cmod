@@ -3442,6 +3442,25 @@ test('a beforeSend refusal fails the send with its reason, delivers nothing, and
   serve.close()
 })
 
+test('three mails queued for a session whose cmod plugin asks beforeMail reach it in one $/act round trip, each answered by its own entry', async () => {
+  const watched = watchedMail()
+  const { serve, fetch, reported } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox, session: (id) => (id === 'worker' ? sessionNamed('worker', true) : undefined) } })
+  const { app, send } = appOn(fetch)
+  await send('worker', { type: 'prompt', text: 'One.' })
+  await send('worker', { type: 'prompt', text: 'Two.' })
+  await send('worker', { type: 'prompt', text: 'Three.' })
+  const worker = heldBy(fetch, 'worker', (input, action) => (action === 'askMails' ? (input as { readonly asks: unknown[] }).asks.map(() => ({ sent: true })) : null))
+  await worker.holdAsking()
+  await watched.deliveredTimes(3)
+
+  expect(actedOf(worker).map(([action]) => action)).toEqual(['askMails'])
+  expect((actedOf(worker)[0]![1] as { readonly asks: { readonly mail: { readonly id: number } }[] }).asks.map((ask) => ask.mail.id)).toEqual([1, 2, 3])
+  expect(reported).toEqual([])
+  await app.close()
+  await worker.plugin.close()
+  serve.close()
+})
+
 test('a bounce of a mail whose beforeSend set another from goes to the session that sent it, and Session.mail reads the mail by id', async () => {
   const watched = watchedMail()
   const { serve, fetch } = servedComputer({}, {}, { computer: { ...noSessions, ...watched.mailbox } })

@@ -1372,13 +1372,18 @@ export function serveConversations({
       else landed(as === Person ? claude.prompt.submit({ text, asUser: true }) : isReady.then(async () => modsStarted(await mailDeciders())).then(() => submitMail(text)))
       return null
     }
-    if (action === 'askMail') {
-      const { mail, process, send } = input as { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }
-      const answer = await askMail(mail, process)
-      if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return answer
-      if (!enteredMail.has(mail.id)) await perform(caller, 'send', send, task)
-      enteredMail.add(mail.id)
-      return { sent: true }
+    if (action === 'askMail' || action === 'askMails') {
+      const answerAsk = async ({ mail, process, send }: { readonly mail: Mail; readonly process?: SessionData['process']; readonly send?: unknown }) => {
+        const answer = await askMail(mail, process)
+        if (send === undefined || (answer !== null && Object.keys(answer).length > 0)) return answer
+        if (!enteredMail.has(mail.id)) await perform(caller, 'send', send, task)
+        enteredMail.add(mail.id)
+        return { sent: true }
+      }
+      if (action === 'askMail') return answerAsk(input as Parameters<typeof answerAsk>[0])
+      const answers: unknown[] = []
+      for (const ask of (input as { readonly asks: Parameters<typeof answerAsk>[0][] }).asks) answers.push(await answerAsk(ask))
+      return answers
     }
     if (action === 'askSend') return askSend((input as { readonly mail: Mail }).mail)
     if (action === 'tellMail') {

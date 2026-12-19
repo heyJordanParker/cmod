@@ -1919,15 +1919,34 @@ export function routeSessions({
 
   const sentWithAsk = new Set<number>()
 
-  const consult = async (mail: Mail, registration: Registration, send?: object): Promise<Mail | undefined> => {
+  const askOf = async (mail: Mail, registration: Registration, send?: object) => {
+    const here = await computer.session(registration.session, registeredSession, toldAt())
+    const process = here === undefined ? undefined : (await viewOf(here)).process
+    return { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }), ...(send === undefined ? {} : { send }) }
+  }
+
+  const sendOf = (mail: Mail) => (senderOf(mail) === undefined ? { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) } : undefined)
+
+  const askedTogether = async (queued: readonly Mail[], registration: Registration): Promise<Map<MailId, unknown>> => {
+    const answers = new Map<MailId, unknown>()
+    const waiting = queued.filter((mail) => mail.handedAt === undefined && (mail.task !== undefined || now() - Date.parse(mail.sentAt) <= mailTtlMs) && !asked.has(`${mail.id}@${mail.session}`))
+    if (registration.asksMail !== true || waiting.length < 2) return answers
+    try {
+      const given = await accepted(registration, sessionActs.act, { action: 'askMails', input: { asks: await Promise.all(waiting.map((mail) => askOf(mail, registration, sendOf(mail)))) } })
+      if (Array.isArray(given) && given.length === waiting.length) waiting.forEach((mail, index) => answers.set(mail.id, given[index]))
+    } catch (error) {
+      if (!(error instanceof NotTaken || error instanceof Undelivered || (error instanceof RpcError && error.code === rpcCodes.methodNotFound))) report(error)
+    }
+    return answers
+  }
+
+  const consult = async (mail: Mail, registration: Registration, send?: object, prefetched?: unknown): Promise<Mail | undefined> => {
     const key = `${mail.id}@${mail.session}`
     if (registration.asksMail !== true || asked.has(key)) return mail
     asked.add(key)
     let answer: Readonly<Record<string, unknown>> = {}
     try {
-      const here = await computer.session(registration.session, registeredSession, toldAt())
-      const process = here === undefined ? undefined : (await viewOf(here)).process
-      const given = await accepted(registration, sessionActs.act, { action: 'askMail', input: { mail: mailSeenBy(mail, registration.session), ...(process === undefined ? {} : { process }), ...(send === undefined ? {} : { send }) } })
+      const given = prefetched ?? (await accepted(registration, sessionActs.act, { action: 'askMail', input: await askOf(mail, registration, send) }))
       if (isObject(given)) answer = given
       if (answer['sent'] === true) sentWithAsk.add(mail.id)
     } catch (error) {
@@ -1980,7 +1999,10 @@ export function routeSessions({
     inOrder(session, async () => {
       const done: MailId[] = []
       let unheld: Unheld | undefined
-      for (const listed of await computer.queued(session)) {
+      const queued = await computer.queued(session)
+      const registered = registrationOf(session)
+      const together = registered === undefined || isDraining(registered) ? new Map<MailId, unknown>() : await askedTogether(queued, registered)
+      for (const listed of queued) {
         let mail = listed
         if (mail.task === undefined && now() - Date.parse(mail.sentAt) > mailTtlMs) {
           if (mail.handedAt !== undefined) {
@@ -2004,7 +2026,7 @@ export function routeSessions({
         }
         if (route.to === 'wake' && done.length > 0) break
         if (route.to === 'registration') {
-          const consulted = await consult(mail, route.registration, senderOf(mail) === undefined ? { type: mail.type, text: labelledText(mail), ...(mail.asUser ? { as: Person } : {}) } : undefined).catch((error: unknown) => {
+          const consulted = await consult(mail, route.registration, sendOf(mail), together.get(mail.id)).catch((error: unknown) => {
             if (error instanceof NotTaken) return null
             throw error
           })
