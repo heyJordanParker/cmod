@@ -21,6 +21,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A helper process that starts after its parent ended ends at its first parent check, because `cmod` hands each child its pid in `CMOD_PARENT_PID`, so a test run or a stopped program leaves no fake Claude Code helper running with the init process as its parent.
 - A session started `asAgent` runs in a herdr-core terminal with no parent, though its record names its parent, so Herdr pulls it into no tab.
 - A session another session started `asAgent` names that session as its `parent`, so every client nests it under the session that started it, and `sessions.list({ parent })` reaches `cmod serve` through the cmod plugin, which dropped it, so a list of a session's children answers its branches, running and ended.
 - The test kit answers `parent` for a session started `asAgent`, `forkedFrom` for `sessions.current`, and `sessions.list({ parent })`.

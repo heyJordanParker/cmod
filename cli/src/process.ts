@@ -85,7 +85,7 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
     return Bun.spawn(argv, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      env: options.env ?? process.env,
+      env: { ...(options.env ?? process.env), [parentVariable]: String(process.pid) },
       ...(options.socket === undefined ? { stdin, stdout: options.stdout, stderr: options.stderr } : { stdio: [stdin, options.stdout, options.stderr, options.socket] as never }),
     })
   } catch (error) {
@@ -94,7 +94,9 @@ export function spawn<Out extends 'pipe' | 'inherit' | 'ignore', Err extends 'pi
   }
 }
 
-const programVariables = ['CMOD_MOD', 'CMOD_PROGRAM', 'CMOD_SESSION', 'CMOD_DATA', 'CMOD_CACHE', 'CMOD_TAILNET_NAME', 'CMOD_TAILNET_LOGIN']
+const parentVariable = 'CMOD_PARENT_PID'
+
+const programVariables = [parentVariable, 'CMOD_MOD', 'CMOD_PROGRAM', 'CMOD_SESSION', 'CMOD_DATA', 'CMOD_CACHE', 'CMOD_TAILNET_NAME', 'CMOD_TAILNET_LOGIN']
 
 export function sessionEnvironment(): Record<string, string | undefined> {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !programVariables.includes(name) && name !== 'CLAUDE_CODE_SESSION_ID'))
@@ -121,7 +123,12 @@ export const parentCheckMs = 1000
 
 const startedUnder = process.ppid
 
+const designatedParent = Number(process.env[parentVariable])
+
+const isOrphanAtStart = startedUnder === 1 && Number.isInteger(designatedParent) && designatedParent > 1 && !isAlive(designatedParent)
+
 export function whenParentEnds(end: () => void): () => void {
+  if (isOrphanAtStart) setImmediate(end)
   const check = setInterval(() => {
     if (process.ppid !== startedUnder) end()
   }, parentCheckMs)
