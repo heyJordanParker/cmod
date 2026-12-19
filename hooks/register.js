@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "24.3.1";
+var coreVersion = "25.0.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1184,52 +1184,6 @@ var fs = {
   list: (path) => bound().fs.list(path),
   stat: (path, options) => bound().fs.stat(path, options),
   onChange: (matcher, listener) => bound().fs.onChange(matcher, listener)
-};
-var board = {
-  upload: (file) => bound().board.upload(file),
-  download: (id) => bound().board.download(id),
-  post: (channel, input) => bound().board.post(channel, input),
-  reply: (id, input) => bound().board.reply(id, input),
-  edit: (id, text, options) => bound().board.edit(id, text, options),
-  label: (id, change) => bound().board.label(id, change),
-  react: (id, emoji, options) => bound().board.react(id, emoji, options),
-  schedule: (target, input) => bound().board.schedule(target, input),
-  schedules: (query) => bound().board.schedules(query),
-  cancelSchedule: (id) => bound().board.cancelSchedule(id),
-  pauseSchedule: (id) => bound().board.pauseSchedule(id),
-  resumeSchedule: (id) => bound().board.resumeSchedule(id),
-  thread: (id, range) => bound().board.thread(id, range),
-  threads: (query) => bound().board.threads(query),
-  channels: (query) => bound().board.channels(query),
-  createChannel: (path, options) => bound().board.createChannel(path, options),
-  renameChannel: (path, to) => bound().board.renameChannel(path, to),
-  archiveChannel: (path) => bound().board.archiveChannel(path),
-  unarchiveChannel: (path) => bound().board.unarchiveChannel(path),
-  deleteChannel: (path) => bound().board.deleteChannel(path),
-  tasks: {
-    create: (target, input) => bound().board.tasks.create(target, input),
-    list: (query) => bound().board.tasks.list(query),
-    claim: (target, options) => bound().board.tasks.claim(target, options),
-    renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
-    release: (claim) => bound().board.tasks.release(claim),
-    complete: (claim, result) => bound().board.tasks.complete(claim, result),
-    fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
-    block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
-    unblock: (id) => bound().board.tasks.unblock(id),
-    cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
-    reopen: (id, reason) => bound().board.tasks.reopen(id, reason),
-    assign: (id, actor) => bound().board.tasks.assign(id, actor)
-  },
-  inbox: {
-    items: (query) => bound().board.inbox.items(query),
-    mark: (id, options) => bound().board.inbox.mark(id, options),
-    snooze: (id, until) => bound().board.inbox.snooze(id, until),
-    done: (id) => bound().board.inbox.done(id),
-    follow: (target) => bound().board.inbox.follow(target)
-  },
-  poll: (query) => bound().board.poll(query),
-  onEvent: (...args) => bound().board.onEvent(...args),
-  beforePost: (...args) => bound().board.beforePost(...args)
 };
 var process = {
   run: (argv, options) => bound().process.run(argv, options),
@@ -5387,7 +5341,7 @@ function httpAddressOf(address) {
 function addressCall(fetch, address) {
   const { url: base, socketPath } = httpAddressOf(address);
   return async (path, init) => {
-    const answer = await fetch(`${base}${path}`, { method: init.method, ...init.body === undefined ? {} : { body: init.body, headers: { "content-type": "application/json" } }, ...socketPath === undefined ? {} : { socketPath }, ...init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs } });
+    const answer = await fetch(`${base}${path}`, { method: init.method, ...init.body === undefined ? {} : { body: init.body, headers: { "content-type": "application/json" } }, ...socketPath === undefined ? {} : { socketPath }, ...init.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }, ...init.signal === undefined ? {} : { signal: init.signal } });
     return { status: answer.status, text: answer.text };
   };
 }
@@ -5461,6 +5415,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
       }
     }
   };
+  const closing = new AbortController;
   let hasConnected = false;
   let isRetrying = false;
   let failedConnects = 0;
@@ -5483,7 +5438,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
     if (isClosed)
       throw new Error("The connection is closed.");
     try {
-      const answer = await answered(`${rpcPath}/connect`, { method: "POST" });
+      const answer = await answered(`${rpcPath}/connect`, { method: "POST", signal: closing.signal });
       if (answer.status !== 200)
         throw new Error(`cmod serve answered the connect with ${answer.status}: ${answer.text}`);
       const { connection: id } = JSON.parse(answer.text);
@@ -5524,11 +5479,22 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
     });
     return connecting;
   };
+  const connectUnlessAborted = (method, signal) => {
+    if (signal === undefined)
+      return connection();
+    return new Promise((resolve, reject) => {
+      const stop = () => reject(new RpcError(rpcCodes.cancelled, `${method} was cancelled.`));
+      if (signal.aborted)
+        return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      connection().then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    });
+  };
   const nextLink = (method, signal) => {
     if (current !== undefined)
       return Promise.resolve(current);
     if (isClosed || !(keepsConnecting || hasConnected))
-      return connection();
+      return connectUnlessAborted(method, signal);
     if (!isRetrying)
       connection().catch(() => {
         return;
@@ -5574,6 +5540,7 @@ function connectRpc({ call, handle, onConnect, onError, onLost, clock, fetchCloc
     },
     async close() {
       isClosed = true;
+      closing.abort();
       for (const each of waiting)
         each.reject(closedError(new Error("the client closed it")));
       const was = current;
@@ -11412,7 +11379,6 @@ function serveConversations({ claude, router, store, project, report, clear, kee
     changed: () => void saveListeners().catch((error) => report("listeners", "Could not keep the provider listeners of this session", error))
   });
   const otherProviders = async () => (await local.client.request(providerActs.providers, { interface: sessionsInterface })).map((identity) => ({ identity, peer: providerPeer(local.client, identity) }));
-  const providers = async () => [local.client, ...(await otherProviders()).map((other) => other.peer)];
   async function* serveFirst() {
     yield local.client;
     for (const other of await otherProviders())
@@ -12205,7 +12171,7 @@ ${target}`;
     return { ...data, ...metadata, isRunning: true };
   };
   const sessionNamed = async (id, asking) => {
-    for (const client of await providers()) {
+    for await (const client of serveFirst()) {
       const ask = sessionsAsk(client);
       const found = await findSession((method, args) => ask(method, asking === undefined ? args : [...args, { asking }]), id);
       if (found !== undefined)
@@ -12425,7 +12391,7 @@ ${target}`;
       if (method === undefined && forProviders === undefined)
         return;
       try {
-        return { value: method === undefined ? await forProviders : await method(isObject(e.input) ? e.input : {}, e.caller) };
+        return await recordAsk(`call ${e.method} ${e.caller ?? ""}`.trimEnd(), () => performance.now(), async () => ({ value: method === undefined ? await forProviders : await method(isObject(e.input) ? e.input : {}, e.caller) }));
       } catch (error) {
         return { deny: messageOf(error) };
       }
@@ -13151,7 +13117,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13590,148 +13556,9 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/icons.ts
-var icons2 = {
-  check: { nerd: "", plain: "✓" },
-  x: { nerd: "", plain: "✗" },
-  clock: { nerd: "", plain: "◷" },
-  eye: { nerd: "", plain: "◉" },
-  star: { nerd: "", plain: "★" },
-  wrench: { nerd: "", plain: "⚒" },
-  rocket: { nerd: "", plain: "➚" },
-  ban: { nerd: "", plain: "⊘" },
-  shield: { nerd: "", plain: "⛨" },
-  user: { nerd: "", plain: "☻" },
-  branch: { nerd: "", plain: "⑂" },
-  question: { nerd: "", plain: "?" },
-  warning: { nerd: "", plain: "⚠" },
-  spinner: { nerd: "", plain: "◌" },
-  lightbulb: { nerd: "", plain: "✦" },
-  plus: { nerd: "", plain: "+" },
-  pencil: { nerd: "", plain: "✎" },
-  trash: { nerd: "", plain: "⌫" },
-  lock: { nerd: "", plain: "⚿" },
-  search: { nerd: "", plain: "⌕" },
-  terminal: { nerd: "", plain: "›" },
-  folder: { nerd: "", plain: "▤" },
-  file: { nerd: "", plain: "▯" },
-  bolt: { nerd: "", plain: "↯" },
-  "arrow-right": { nerd: "", plain: "→" },
-  undo: { nerd: "", plain: "↺" },
-  list: { nerd: "", plain: "☰" },
-  info: { nerd: "", plain: "ℹ" },
-  gear: { nerd: "", plain: "⚙" },
-  tag: { nerd: "", plain: "⌑" },
-  link: { nerd: "", plain: "↗" },
-  bug: { nerd: "", plain: "✱" },
-  flag: { nerd: "", plain: "⚑" },
-  heart: { nerd: "", plain: "♥" },
-  play: { nerd: "", plain: "▶" },
-  stop: { nerd: "", plain: "■" },
-  history: { nerd: "", plain: "↻" },
-  dollar: { nerd: "", plain: "$" },
-  "thumbs-up": { nerd: "", plain: "✔" },
-  "chain-broken": { nerd: "", plain: "⌿" },
-  "arrow-down": { nerd: "", plain: "↓" },
-  adjust: { nerd: "", plain: "◑" },
-  forward: { nerd: "", plain: "»" },
-  "pencil-square-o": { nerd: "", plain: "✐" },
-  tasks: { nerd: "", plain: "☷" },
-  crown: { nerd: "", plain: "♛" },
-  verified: { nerd: "", plain: "✓" },
-  paintbrush: { nerd: "", plain: "✎" },
-  robot: { nerd: "", plain: "⚙" },
-  sparkle: { nerd: "", plain: "✦" }
-};
-function iconNamed(name) {
-  const icon = name === undefined || !Object.hasOwn(icons2, name) ? undefined : icons2[name];
-  return icon === undefined ? undefined : drawnIn().hasNerdFont ? icon.nerd : icon.plain;
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
-var agentColors = new Set(["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"]);
-var uncolored = "inactive";
-var frontmatter2 = /^---\r?\n([\s\S]*?)\r?\n---/;
-var iconName = /^[a-z0-9-]+$/;
-var agentMemory = { agent: null };
-function scalarOf(head, key) {
-  return new RegExp(`^${key}:[ \\t]*["']?([^"'\\r\\n#]*?)["']?[ \\t]*(?:#.*)?$`, "m").exec(head)?.[1];
-}
-async function markdownFiles(folder) {
-  const entries = await fs.list(folder).catch(ifMissing([]));
-  const nested = await Promise.all(entries.map((entry) => entry.isFolder ? markdownFiles(`${folder}/${entry.name}`) : Promise.resolve(entry.name.endsWith(".md") ? [`${folder}/${entry.name}`] : [])));
-  return nested.flat();
-}
-async function definitionOf(folders, name) {
-  for (const folder of folders) {
-    for (const path of await markdownFiles(folder)) {
-      const head = frontmatter2.exec(await fs.read(path))?.[1] ?? "";
-      if ((scalarOf(head, "name") ?? path.slice(path.lastIndexOf("/") + 1, -".md".length)) !== name)
-        continue;
-      const color = scalarOf(head, "color");
-      const icon = scalarOf(head, "icon");
-      return { ...color === undefined ? {} : { color }, ...icon === undefined || icon === "" ? {} : { icon } };
-    }
-  }
-  return {};
-}
-async function agentFolders(configRoot, agent, project) {
-  const colon = agent.indexOf(":");
-  if (colon === -1)
-    return { folders: [`${project}/.claude/agents`, ...configRoot === undefined ? [] : [`${configRoot}/agents`]], name: agent };
-  const plugin = agent.slice(0, colon);
-  const installed = configRoot === undefined ? undefined : await readJson2(`${configRoot}/plugins/installed_plugins.json`);
-  const copy = Object.entries(installed?.plugins ?? {}).find(([id]) => id.replace(/@[^@]*$/, "") === plugin)?.[1][0];
-  return { folders: copy === undefined ? [] : [`${copy.installPath}/agents`], name: agent.slice(colon + 1) };
-}
-async function agentLook(configRoot, session) {
-  const { agentType } = session;
-  if (agentType === undefined)
-    return;
-  if (agentType === builtInType)
-    return { name: agentType, color: uncolored };
-  const { folders, name } = await agentFolders(configRoot, agentType, session.project);
-  const defined = await definitionOf(folders, name);
-  const color = session.color ?? defined.color;
-  return { name: agentType, color: color !== undefined && agentColors.has(color) ? `${color}_FOR_SUBAGENTS_ONLY` : uncolored, ...defined.icon === undefined ? {} : { icon: defined.icon } };
-}
-function glyphOf(icon) {
-  if (icon === undefined)
-    return;
-  return iconName.test(icon) ? iconNamed(icon) : icon;
-}
-function agentBadge(look, name = look?.name ?? "") {
-  if (look === null)
-    return Badge({ children: name });
-  const glyph = glyphOf(look.icon);
-  return Badge({ color: look.color, children: glyph === undefined ? name : `${glyph} ${name}` });
-}
-function agentWidget(mod) {
-  let reading;
-  const readAgent = () => {
-    reading ??= (async () => {
-      const { agentType } = await engineOf(mod).claude.session.info();
-      if (agentType === mod.state.memory.agent?.name)
-        return;
-      const look = agentType === undefined ? undefined : await agentLook(await configRootOf(mod), { agentType, project: await engineOf(mod).claude.session.root() });
-      mod.state.memory.agent = look ?? null;
-    })().catch((error) => mod.log(`cmod read no agent of this session, so its agent widget is empty: ${String(error)}`)).finally(() => reading = undefined);
-  };
-  mod.widgets.add({
-    id: "agent",
-    title: "Agent",
-    areas: [BelowPrompt, AbovePrompt],
-    render: () => {
-      const { agent } = mod.state.memory;
-      return agent === null ? undefined : Text({ wrap: "truncate-end", children: [Text({ dimColor: true, children: "agent " }), agentBadge(agent)] });
-    }
-  });
-  sessions.current.onSessionStart(readAgent);
-  sessions.current.onPrompt(readAgent);
-  readAgent();
-}
 function routeAgents(mod) {
   sessions.current.beforeToolCall({ name: "Agent" }, async (call) => {
     const { input } = call;
@@ -13760,955 +13587,7 @@ function routeAgents(mod) {
   });
 }
 
-// node_modules/@cmodjs/core/ui/markdown.js
-import { fromMarkdown, gfm, gfmFromMarkdown, toString } from "./cmod-vendor-markdown.js";
-function blockKind(name, markdown) {
-  return { name, markdown, createReader };
-}
-var Heading = blockKind("Heading", "heading");
-var Paragraph = blockKind("Paragraph", "paragraph");
-var CodeBlock = blockKind("CodeBlock", "code");
-var BlockQuote = blockKind("BlockQuote", "blockquote");
-var List2 = blockKind("List", "list");
-var Table = blockKind("Table", "table");
-var ThematicBreak = blockKind("ThematicBreak", "thematicBreak");
-var HtmlBlock = blockKind("HtmlBlock", "html");
-var Details = blockKind("Details", "details");
-var Attachment = blockKind("Attachment", "attachment");
-var keptReplies2 = 64;
-var keptChars = 2000000;
-var extensions = [gfm()];
-var mdastExtensions = [gfmFromMarkdown()];
-var lineByLine = new Set(["list", "listItem", "blockquote", "table", "tableRow"]);
-var definitions = new Set(["definition", "footnoteDefinition"]);
-var blankLine = /\n[^\S\n]*\n/;
-var fence = /^ {0,3}(`{3}|~{3})/;
-var detailsOpen = /^<details\b([^>]*)>/i;
-var detailsTags = /<(\/?)details\b/gi;
-var detailsSummary = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary\s*>/i;
-var detailsEnd = /<\/details\s*>\s*$/i;
-function createReader() {
-  const byText = new Map;
-  const growing = new Map;
-  let chars = 0;
-  const remember = (text, blocks) => {
-    byText.set(text, blocks);
-    chars += text.length;
-    for (const [kept] of byText) {
-      if (chars <= keptChars)
-        break;
-      byText.delete(kept);
-      chars -= kept.length;
-    }
-  };
-  const grew = (replyId, reply) => {
-    growing.delete(replyId);
-    growing.set(replyId, reply);
-    if (growing.size > keptReplies2)
-      growing.delete(growing.keys().next().value);
-  };
-  const blocksOf = (text, replyId) => {
-    const known = byText.get(text);
-    if (known !== undefined) {
-      byText.delete(text);
-      byText.set(text, known);
-      return { blocks: known, isGrowing: false };
-    }
-    const earlier = replyId === undefined ? undefined : growing.get(replyId);
-    const isGrowing = earlier !== undefined && text.startsWith(earlier.text);
-    const blocks = isGrowing ? grown(earlier, text) : parsed(text, 0);
-    remember(text, blocks);
-    if (replyId !== undefined && (earlier === undefined || isGrowing))
-      grew(replyId, { text, blocks });
-    return { blocks, isGrowing };
-  };
-  return (text, renderOf, replyId) => {
-    const { blocks, isGrowing } = blocksOf(text, replyId);
-    const extendable = isGrowing ? firstExtendable(blocks, text) : blocks.length;
-    const pieces = [];
-    let run;
-    const endRun = () => {
-      if (run !== undefined)
-        pieces.push({ text: text.slice(run.start, run.end), start: run.start, end: run.end });
-      run = undefined;
-    };
-    blocks.forEach((block, index) => {
-      const render = index < extendable ? renderOf(block.type) : undefined;
-      if (render !== undefined) {
-        endRun();
-        pieces.push({ render, props: block.props, start: block.start, end: block.end });
-        return;
-      }
-      run = { start: run?.start ?? block.start, end: block.end };
-    });
-    endRun();
-    return pieces;
-  };
-}
-function grown(earlier, text) {
-  if (earlier.blocks.some((block) => block.hasDefinition))
-    return parsed(text, 0);
-  const extendable = firstExtendable(earlier.blocks, earlier.text);
-  const from = text.lastIndexOf(`
-`, (earlier.blocks[extendable]?.start ?? 0) - 1) + 1;
-  const blocks = [...earlier.blocks.slice(0, extendable), ...parsed(text.slice(from), from)];
-  return blocks.some((block) => block.hasDefinition) ? parsed(text, 0) : blocks;
-}
-function firstExtendable(blocks, text) {
-  return blocks.findLastIndex((block, index) => isFinished(block, blocks[index + 1], text)) + 1;
-}
-function isFinished(block, below, text) {
-  if (below === undefined)
-    return false;
-  if (block.isClosed)
-    return true;
-  if (!blankLine.test(text.slice(block.end, below.start)))
-    return false;
-  return !block.canSpanBlankLines || text.includes(`
-`, below.start);
-}
-function parsed(text, offset) {
-  const nodes = fromMarkdown(text, { extensions, mdastExtensions }).children;
-  const blocks = [];
-  for (let index = 0;index < nodes.length; index++) {
-    const node = nodes[index];
-    const closing = detailsClosing(nodes, index);
-    const last = nodes[closing ?? nodes.length - 1];
-    const isDetails = closing !== undefined || isDetailsOpening(node);
-    const start = node.position?.start.offset ?? 0;
-    const end = isDetails ? last.position?.end.offset ?? text.length : node.position?.end.offset ?? text.length;
-    const source = text.slice(start, end);
-    if (isDetails) {
-      blocks.push({ type: "details", start: offset + start, end: offset + end, isClosed: closing !== undefined, canSpanBlankLines: false, hasDefinition: nodes.slice(index, (closing ?? nodes.length - 1) + 1).some(containsDefinition), props: detailsProps(source) });
-      index = closing ?? nodes.length;
-      continue;
-    }
-    const attached = attachmentOf(node);
-    if (attached !== undefined) {
-      blocks.push({ type: "attachment", start: offset + start, end: offset + end, isClosed: false, canSpanBlankLines: false, hasDefinition: false, props: { text: plainText(node), source, ...attached } });
-      continue;
-    }
-    const isFenced = node.type === "code" && fence.test(source);
-    blocks.push({
-      type: node.type,
-      start: offset + start,
-      end: offset + end,
-      isClosed: node.type === "heading" || node.type === "thematicBreak" || isFenced,
-      canSpanBlankLines: node.type === "list" || node.type === "code" && !isFenced,
-      hasDefinition: containsDefinition(node),
-      props: propsOf(node, source)
-    });
-  }
-  return blocks;
-}
-function isDetailsOpening(node) {
-  return node.type === "html" && detailsOpen.test(node.value);
-}
-function detailsClosing(nodes, from) {
-  if (!isDetailsOpening(nodes[from]))
-    return;
-  let depth = 0;
-  for (let index = from;index < nodes.length; index++) {
-    const node = nodes[index];
-    if (node.type !== "html")
-      continue;
-    for (const tag of node.value.matchAll(detailsTags))
-      depth += tag[1] === "/" ? -1 : 1;
-    if (depth <= 0)
-      return index;
-  }
-  return;
-}
-function detailsProps(source) {
-  const [open = "", attributes = ""] = detailsOpen.exec(source) ?? [];
-  const rest = source.slice(open.length);
-  const summary = detailsSummary.exec(rest);
-  const body = rest.slice(summary?.[0].length ?? 0).replace(detailsEnd, "").trim();
-  return { text: body, source, summary: summary?.[1]?.trim() ?? "", body, isOpen: /\bopen\b/i.test(attributes) };
-}
-function containsDefinition(node) {
-  return definitions.has(node.type) || "children" in node && node.children.some(containsDefinition);
-}
-function propsOf(node, source) {
-  const block = { text: plainText(node), source };
-  if (node.type === "heading")
-    return { ...block, depth: node.depth };
-  if (node.type === "code")
-    return { ...block, lang: node.lang ?? undefined, meta: node.meta ?? undefined, value: node.value };
-  if (node.type === "list")
-    return { ...block, ordered: node.ordered === true, start: node.start ?? undefined, spread: node.spread === true };
-  if (node.type === "table")
-    return { ...block, align: node.align ?? [] };
-  if (node.type === "html")
-    return { ...block, value: node.value };
-  return block;
-}
-var attachmentLink = "attachment:";
-function attachmentOf(node) {
-  if (node.type !== "paragraph")
-    return;
-  const [only, ...more] = node.children.filter((child) => child.type !== "text" || child.value.trim() !== "");
-  if (only === undefined || more.length > 0 || only.type !== "image" && only.type !== "link" || !only.url.startsWith(attachmentLink))
-    return;
-  const attachment = only.url.slice(attachmentLink.length);
-  if (attachment === "")
-    return;
-  return { attachment, label: only.type === "image" ? only.alt ?? "" : toString(only), isImage: only.type === "image" };
-}
-function plainText(node) {
-  if (!("children" in node) || !lineByLine.has(node.type))
-    return toString(node);
-  return node.children.map(plainText).join(node.type === "tableRow" ? "\t" : `
-`);
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/attachments.ts
-var attachmentsMemory = { attachments: {} };
-var shownTextMax = 200000;
-var imageBytesMax = 2 * 1024 * 1024;
-var imageColumnsMax = 80;
-var imageRowsMax = 40;
-var languages = { ts: "ts", tsx: "tsx", js: "js", jsx: "jsx", json: "json", py: "python", rb: "ruby", rs: "rust", go: "go", php: "php", sh: "sh", zsh: "sh", yml: "yaml", yaml: "yaml", toml: "toml", sql: "sql", css: "css", html: "html", diff: "diff", patch: "diff", mmd: "mermaid", mermaid: "mermaid", csv: "csv", log: "text", txt: "text" };
-var isText2 = (type) => type.startsWith("text/") || type === "application/json" || type === "image/svg+xml";
-var sizeText = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-function pngSize(bytes) {
-  if (bytes.length < 24 || bytes[0] !== 137 || bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71)
-    return;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  return { width: view.getUint32(16), height: view.getUint32(20) };
-}
-function base64Of2(bytes) {
-  let text = "";
-  for (let at = 0;at < bytes.length; at += 32768)
-    text += String.fromCharCode(...bytes.subarray(at, at + 32768));
-  return btoa(text);
-}
-async function load(id) {
-  const { data, name, type, size } = await board.download(id);
-  const png = type === "image/png" && data.length <= imageBytesMax ? pngSize(data) : undefined;
-  if (png !== undefined)
-    return { name, type, size, png: { data: base64Of2(data), ...png } };
-  if (isText2(type) && data.length <= shownTextMax)
-    return { name, type, size, text: new TextDecoder().decode(data) };
-  return { name, type, size };
-}
-function languageOf(name, type) {
-  if (type === "text/vnd.mermaid")
-    return "mermaid";
-  if (type === "application/json")
-    return "json";
-  const dot = name.lastIndexOf(".");
-  return (dot > 0 ? languages[name.slice(dot + 1).toLowerCase()] : undefined) ?? "text";
-}
-var captionText = (label, file) => `${label !== "" && label !== file.name ? `${label} · ` : ""}${file.name} · ${file.type} · ${sizeText(file.size)}`;
-var caption = (label, file) => Text({ color: "inactive", wrap: "truncate-end", children: captionText(label, file) });
-function drawn(id, label, loaded, columns) {
-  if (loaded === undefined)
-    return Text({ color: "inactive", children: `◌ ${label === "" ? id : label}` });
-  if ("failure" in loaded)
-    return Text({ color: "warning", wrap: "wrap", children: `⚠ ${label === "" ? id : label}: ${loaded.failure}` });
-  if (loaded.png !== undefined) {
-    const width = Math.max(1, Math.min(imageColumnsMax, columns, loaded.png.width));
-    const rows = Math.max(1, Math.min(imageRowsMax, Math.round(width * loaded.png.height / loaded.png.width / 2)));
-    return Box({ flexDirection: "column", children: [Image({ key: "image", source: { png: loaded.png.data }, columns: width, rows, label: label === "" ? loaded.name : label }), caption(label, loaded)] });
-  }
-  if (loaded.text === undefined)
-    return Text({ wrap: "wrap", children: `▤ ${captionText(label, loaded)} · cmod board download ${id}` });
-  const language = languageOf(loaded.name, loaded.type);
-  const body = loaded.type === "text/markdown" ? loaded.text : `\`\`\`${language}
-${loaded.text.replace(/\n$/, "")}
-\`\`\``;
-  return Box({ flexDirection: "column", children: [caption(label, loaded), Markdown({ key: "file", text: body })] });
-}
-function attachments(mod) {
-  const loading = new Set;
-  mod.styles.add({
-    kind: Attachment,
-    render: (current, { attachment: id, label, columns }) => {
-      const loaded = current.state.memory.attachments[id];
-      if (loaded === undefined && !loading.has(id)) {
-        loading.add(id);
-        load(id).then((file) => void (current.state.memory.attachments = { ...current.state.memory.attachments, [id]: file }), (error) => void (current.state.memory.attachments = { ...current.state.memory.attachments, [id]: { failure: messageOf(error) } }));
-      }
-      return drawn(id, label, loaded, columns);
-    }
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/emphasis.ts
-import { fromMarkdown as fromMarkdown2, gfm as gfm2, gfmFromMarkdown as gfmFromMarkdown2 } from "./cmod-vendor-markdown.js";
-var tagged = /<(mark|kbd|ins|del|small|progress|icon)\b[^>]*>/i;
-var iconTag = /^<icon\b([^>]*?)\/?>$/i;
-var iconClose = /^<\/icon\s*>$/i;
-var iconName2 = /\bname\s*=\s*["']([^"']*)["']/i;
-function cellsOf(text) {
-  return [...text].length;
-}
-var skillMention = /(?<=^|[\s(])\/([\w:-]*\w)(?=$|[\s.,;:!?)\]}'"])/g;
-var commandNames = new Set;
-function setCommands(names) {
-  commandNames = new Set(names.map((name) => name.replace(/^\//, "")));
-}
-var progressTag = /^<progress\b([^>]*?)\/?>$/i;
-var progressClose = /^<\/progress\s*>$/i;
-var progressCells = 24;
-var progressTones = { success: "success", warning: "warning", danger: "critical", info: "info" };
-var openTag = /^<(mark|kbd|ins|del|small)\b([^>]*)>$/i;
-var closeTag = /^<\/(mark|kbd|ins|del|small)\s*>$/i;
-var toneColors = { success: "success", warning: "warning", danger: "error", info: "suggestion" };
-var toneWords = {
-  danger: ["failed", "failing", "fail", "error", "blocked", "broken", "unsafe", "rejected", "down", "costs money", "destructive", "irreversible"],
-  warning: ["needs you", "decision", "unverified", "partial", "skipped", "in progress", "pending", "waiting", "at risk", "review", "todo", "stale", "draft"],
-  success: ["done", "passed", "pass", "fixed", "verified", "observed", "shipped", "live", "ready", "merged", "approved", "safe", "healthy", "complete", "completed", "ok"],
-  info: []
-};
-var wordIcons = {
-  failed: "x",
-  failing: "x",
-  fail: "x",
-  error: "x",
-  rejected: "x",
-  blocked: "ban",
-  broken: "chain-broken",
-  unsafe: "shield",
-  down: "arrow-down",
-  "costs money": "dollar",
-  destructive: "trash",
-  irreversible: "lock",
-  "needs you": "user",
-  decision: "branch",
-  unverified: "question",
-  partial: "adjust",
-  skipped: "forward",
-  "in progress": "spinner",
-  pending: "clock",
-  waiting: "clock",
-  "at risk": "warning",
-  review: "eye",
-  todo: "tasks",
-  stale: "history",
-  draft: "pencil-square-o",
-  done: "check",
-  passed: "check",
-  pass: "check",
-  fixed: "wrench",
-  verified: "check",
-  observed: "eye",
-  shipped: "rocket",
-  live: "rocket",
-  ready: "check",
-  merged: "branch",
-  approved: "thumbs-up",
-  safe: "shield",
-  healthy: "heart",
-  complete: "check",
-  completed: "check",
-  ok: "check",
-  inferred: "lightbulb"
-};
-var knownWords = Object.keys(wordIcons).sort((a, b) => b.length - a.length);
-var codeChip = { color: "permission", backgroundColor: "userMessageBackground" };
-function wordIconOf(label) {
-  const word = label.replace(/\s+/g, " ").trim().toLowerCase();
-  const known = knownWords.find((each) => word === each || word.startsWith(each) && /[ :]/.test(word.charAt(each.length)));
-  return known === undefined ? undefined : iconNamed(wordIcons[known]);
-}
-function toneOf(label, attributes = "") {
-  const named = /\bclass\s*=\s*["']?(success|warning|danger|info)\b/i.exec(attributes)?.[1]?.toLowerCase();
-  if (named !== undefined)
-    return named;
-  const word = label.replace(/\s+/g, " ").trim().toLowerCase();
-  for (const tone of ["danger", "warning", "success"])
-    if (toneWords[tone].some((known) => word === known || word.startsWith(known) && /[ :]/.test(word.charAt(known.length))))
-      return tone;
-  return "info";
-}
-function looksOf(tag) {
-  if (tag === "ins")
-    return { color: "success" };
-  if (tag === "del")
-    return { color: "error", strikethrough: true };
-  return { dimColor: true };
-}
-function plainOf(node) {
-  if (node.type === "html")
-    return "";
-  if (node.value !== undefined)
-    return node.value;
-  return (node.children ?? []).map(plainOf).join("");
-}
-function numberOf(attributes, name) {
-  const found = new RegExp(`\\b${name}\\s*=\\s*["']?([\\d.]+)`, "i").exec(attributes)?.[1];
-  return found === undefined ? undefined : Number(found);
-}
-function progressOf2(attributes) {
-  const value = numberOf(attributes, "value") ?? 0;
-  const max = numberOf(attributes, "max") ?? 1;
-  const named = /\bclass\s*=\s*["']?(success|warning|danger|info)\b/i.exec(attributes)?.[1]?.toLowerCase();
-  const percent = max > 0 ? Math.min(Math.max(value / max * 100, 0), 100) : 0;
-  return Progress({ value: percent, width: progressCells, ...named === undefined ? {} : { tone: progressTones[named] } });
-}
-var chip = (text) => ` ${text.trim()} `;
-function trimmedEnds(segments) {
-  return segments.map((segment, index) => {
-    if (segment.element !== undefined || segment.look.backgroundColor !== undefined)
-      return segment;
-    const trimmed = index === 0 ? segment.text.trimStart() : segment.text;
-    return { ...segment, text: index === segments.length - 1 ? trimmed.trimEnd() : trimmed };
-  });
-}
-function framed(nodes, look, frame) {
-  return trimmedEnds(segmentsOf(nodes, look, { isBare: true })).map((segment) => segment.look.backgroundColor === undefined ? { ...segment, look: { ...segment.look, ...frame } } : segment);
-}
-function badgeOf(inside, attributes, look) {
-  const label = inside.map(plainOf).join("");
-  const color = toneColors[toneOf(label, attributes)];
-  const frame = { bold: true, color: "inverseText", backgroundColor: color };
-  const first = inside[0];
-  const hasOwnIcon = first?.type === "html" && iconTag.test(first.value ?? "");
-  const wordIcon = drawnIn().hasNerdFont && !hasOwnIcon ? wordIconOf(label) : undefined;
-  const body = [...wordIcon === undefined ? [] : [{ text: `${wordIcon} `, look: frame }], ...framed(inside, look, frame)];
-  if (drawnIn().hasNerdFont)
-    return [{ text: "", look: { color } }, ...body, { text: "", look: { color } }];
-  return [{ text: " ", look: frame }, ...body, { text: " ", look: frame }];
-}
-function keyOf(inside, look) {
-  const frame = { bold: true, backgroundColor: "subtle" };
-  return [{ text: " ", look: { ...look, ...frame } }, ...framed(inside, look, frame), { text: " ", look: { ...look, ...frame } }];
-}
-function mentionsOf(text, look) {
-  const segments = [];
-  let from = 0;
-  for (const mention of text.matchAll(skillMention)) {
-    if (!commandNames.has(mention[1] ?? ""))
-      continue;
-    if (mention.index > from)
-      segments.push({ text: text.slice(from, mention.index), look });
-    segments.push({ text: mention[0], look: { ...look, color: "permission" } });
-    from = mention.index + mention[0].length;
-  }
-  return from === 0 ? [{ text, look }] : [...segments, ...from < text.length ? [{ text: text.slice(from), look }] : []];
-}
-function mentionsSkill(node) {
-  if (node.type === "text")
-    return [...(node.value ?? "").matchAll(skillMention)].some((mention) => commandNames.has(mention[1] ?? ""));
-  if (node.type === "link" || node.type === "inlineCode" || node.type === "code")
-    return false;
-  return (node.children ?? []).some(mentionsSkill);
-}
-function segmentsOf(nodes, look = {}, inner = {}) {
-  const segments = [];
-  for (let at = 0;at < nodes.length; at += 1) {
-    const node = nodes[at];
-    const progress = node.type === "html" ? progressTag.exec(node.value ?? "") : null;
-    if (progress !== null) {
-      segments.push({ text: " ".repeat(progressCells), look, element: progressOf2(progress[1] ?? "") });
-      const close = nodes.findIndex((each, index) => index > at && each.type === "html" && progressClose.test(each.value ?? ""));
-      if (close !== -1 && nodes.slice(at + 1, close).every((each) => plainOf(each).trim() === ""))
-        at = close;
-      continue;
-    }
-    const open = node.type === "html" ? openTag.exec(node.value ?? "") : null;
-    if (open !== null) {
-      const tag = (open[1] ?? "").toLowerCase();
-      const end = nodes.findIndex((each, index) => index > at && each.type === "html" && closeTag.exec(each.value ?? "")?.[1]?.toLowerCase() === tag);
-      if (end !== -1) {
-        const inside = nodes.slice(at + 1, end);
-        if (tag === "mark")
-          segments.push(...badgeOf(inside, open[2] ?? "", look));
-        else if (tag === "kbd")
-          segments.push(...keyOf(inside, look));
-        else
-          segments.push(...segmentsOf(inside, { ...look, ...looksOf(tag) }, inner));
-        at = end;
-        continue;
-      }
-    }
-    const icon = node.type === "html" ? iconTag.exec(node.value ?? "") : null;
-    const glyph = icon === null ? undefined : iconNamed(iconName2.exec(icon[1] ?? "")?.[1]);
-    if (glyph !== undefined) {
-      segments.push({ text: glyph, look });
-      if (nodes[at + 1]?.type === "html" && iconClose.test(nodes[at + 1]?.value ?? ""))
-        at += 1;
-    } else if (node.type === "text" && inner.isPlain !== true)
-      segments.push(...mentionsOf(node.value ?? "", look));
-    else if (node.type === "text" || node.type === "html")
-      segments.push({ text: node.value ?? "", look });
-    else if (node.type === "break")
-      segments.push({ text: `
-`, look });
-    else if (node.type === "inlineCode")
-      segments.push({ text: chip(node.value ?? ""), look: { ...look, ...codeChip } });
-    else if (node.type === "strong")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, bold: true }, inner));
-    else if (node.type === "emphasis")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, italic: true }, inner));
-    else if (node.type === "delete")
-      segments.push(...segmentsOf(node.children ?? [], { ...look, strikethrough: true }, inner));
-    else if (node.type === "link" && inner.isBare === true)
-      segments.push(...segmentsOf(node.children ?? [], look, inner));
-    else if (node.type === "link")
-      segments.push({ text: (node.children ?? []).map(plainOf).join(""), look, element: Link({ href: node.url ?? "", children: runsOf2(segmentsOf(node.children ?? [], { ...look, color: "suggestion" }, { isPlain: true })) }) });
-    else
-      segments.push(...segmentsOf(node.children ?? [], look, inner));
-  }
-  return segments;
-}
-function runsOf2(segments) {
-  return segments.map(({ text, look, element }) => element ?? Text({ ...look, children: text }));
-}
-function parsed2(source) {
-  return fromMarkdown2(source, { extensions: [gfm2()], mdastExtensions: [gfmFromMarkdown2()] }).children ?? [];
-}
-function hasTag(source) {
-  return source.split(/(`+[^`]*?`+)/).some((part, index) => index % 2 === 0 && tagged.test(part));
-}
-function asMarkdown(source) {
-  const spans = [];
-  return source.replace(/`+[^`]*?`+/g, (span) => `${spans.push(span) - 1}`).replace(/<mark\b[^>]*>([\s\S]*?)<\/mark\s*>/gi, "**$1**").replace(/<kbd\b[^>]*>([\s\S]*?)<\/kbd\s*>/gi, "`$1`").replace(/<del\b[^>]*>([\s\S]*?)<\/del\s*>/gi, "~~$1~~").replace(/<(ins|small)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi, "$2").replace(/<progress\b([^>]*?)\/?>(?:\s*<\/progress\s*>)?/gi, (_tag, attributes) => `${numberOf(attributes, "value") ?? 0}/${numberOf(attributes, "max") ?? 1}`).replace(/<icon\b([^>]*?)\/?>(?:\s*<\/icon\s*>)?/gi, (tag, attributes) => iconNamed(iconName2.exec(attributes)?.[1]) ?? tag).replace(/\uE000(\d+)\uE000/g, (_placeholder, index) => spans[Number(index)] ?? "");
-}
-function paragraphOf(node, look = {}) {
-  return Text({ wrap: "wrap", children: runsOf2(segmentsOf(node.children ?? [], look)) });
-}
-var holds2 = (node, type) => node.type === type || (node.children ?? []).some((child) => holds2(child, type));
-var cellsIn = (text) => text.reduce((sum, { text: each, element }) => sum + (element === undefined ? cellsOf(each) : progressCells), 0);
-function tableOf(table, columns) {
-  const rows = (table.children ?? []).map((row) => (row.children ?? []).map((cell) => segmentsOf(cell.children ?? [])));
-  const count = Math.max(...rows.map((row) => row.length));
-  const widths = Array.from({ length: count }, (_, column) => Math.max(...rows.map((row) => cellsIn(row[column] ?? []))));
-  if (1 + widths.reduce((sum, width) => sum + width + 3, 0) > columns)
-    return;
-  const border = (left, middle, right) => Text({ children: `${left}${widths.map((width) => "─".repeat(width + 2)).join(middle)}${right}` });
-  const line = (row, isHeader) => Text({
-    children: [
-      "│",
-      ...widths.flatMap((width, column) => {
-        const cell = row[column] ?? [];
-        const spare = width - cellsIn(cell);
-        const align = table.align?.[column];
-        const before = isHeader || align === "center" ? Math.floor(spare / 2) : align === "right" ? spare : 0;
-        return [" ".repeat(before + 1), ...runsOf2(cell), `${" ".repeat(spare - before)} │`];
-      })
-    ]
-  });
-  const [header = [], ...body] = rows;
-  return Box({ flexDirection: "column", children: [border("┌", "┬", "┐"), line(header, true), ...body.flatMap((row) => [border("├", "┼", "┤"), line(row, false)]), border("└", "┴", "┘")] });
-}
-function emphasis(mod) {
-  mod.styles.add({
-    kind: Paragraph,
-    render: (_current, { source, Default }) => {
-      const [paragraph] = parsed2(source);
-      if (paragraph === undefined)
-        return Default({});
-      return hasTag(source) || holds2(paragraph, "inlineCode") || mentionsSkill(paragraph) ? paragraphOf(paragraph) : Default({});
-    }
-  });
-  mod.styles.add({
-    kind: Table,
-    render: (_current, { source, columns, Default }) => {
-      const [table] = parsed2(source);
-      if (table === undefined || !(hasTag(source) || mentionsSkill(table)))
-        return Default({});
-      return tableOf(table, columns) ?? Default({ source: asMarkdown(source) });
-    }
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/blocks.ts
-var blocksSession = { openedDetails: {} };
-var header = /^\s*<header\b([^>]*)>([\s\S]*?)<\/header\s*>\s*$/i;
-var bannerColors = { saddlebrown: "#8b4513", maroon: "#800000", darkolivegreen: "#556b2f", darkslategray: "#2f4f4f", midnightblue: "#191970", indigo: "#4b0082", dimgray: "#696969" };
-var bannerBackground = /\bbackground(?:-color)?\s*:\s*([a-z]+)/i;
-var calloutTypes = {
-  note: { icon: "ℹ", color: "suggestion", title: "Note" },
-  tip: { icon: "✓", color: "success", title: "Tip" },
-  important: { icon: "◆", color: "merged", title: "Important" },
-  warning: { icon: "⚠", color: "warning", title: "Warning" },
-  caution: { icon: "✕", color: "error", title: "Caution" }
-};
-var citeOpen = /^<cite\b[^>]*>$/i;
-var citeClose = /^<\/cite\s*>$/i;
-var barRows = 999;
-var calloutHead = /^\[!([A-Za-z][\w-]*)\][+-]?(?:[ \t]+(.*))?$/;
-function rule(character, columns, color) {
-  return Box({ flexGrow: 1, height: 1, overflow: "hidden", children: Text({ color, children: character.repeat(Math.max(columns, 1)) }) });
-}
-function headingOf(source, depth, columns) {
-  const [node] = parsed2(source);
-  const children = node?.children ?? [];
-  const title = Text({ wrap: "wrap", children: runsOf2(segmentsOf(children, { bold: true })) });
-  if (depth === 1)
-    return Box({ flexDirection: "column", children: [rule("━", columns, "claude"), title, rule("━", columns, "claude")] });
-  if (depth === 2)
-    return Box({ flexDirection: "column", children: [title, rule("━", columns, "claude")] });
-  if (depth === 3)
-    return Box({ columnGap: 1, children: [Box({ flexShrink: 0, children: title }), rule("─", columns, "claude")] });
-  return Text({ wrap: "wrap", children: runsOf2(segmentsOf(children, { bold: true, italic: true, underline: true })) });
-}
-function markerOf(list, item, index, isSubitem) {
-  if (list.ordered === true)
-    return { text: `${(list.start ?? 1) + index}. `, look: {} };
-  const hasNerdFont = drawnIn().hasNerdFont;
-  if (item.checked === true)
-    return { text: hasNerdFont ? "\uDB80\uDD33  " : "☑ ", look: { color: "success" } };
-  if (item.checked === false)
-    return { text: hasNerdFont ? "\uDB80\uDD30  " : "☐ ", look: {} };
-  if (isSubitem)
-    return { text: "", look: {} };
-  return { text: hasNerdFont ? "\uDB80\uDF74  " : "– ", look: {} };
-}
-function sourceOf(text, node) {
-  const { start, end } = node.position ?? { start: { column: 1 }, end: {} };
-  const [first = "", ...rest] = text.slice(start.offset, end.offset).split(`
-`);
-  const indent = new RegExp(`^ {0,${start.column - 1}}`);
-  return [first, ...rest.map((line) => line.replace(indent, ""))].join(`
-`);
-}
-function blockOf(text, node, look) {
-  return node.type === "paragraph" ? paragraphOf(node, look) : Markdown({ text: sourceOf(text, node) });
-}
-function itemsOf(text, list, lead, isSubitems) {
-  const items = list.children ?? [];
-  return items.flatMap((item, index) => {
-    const isLast = index === items.length - 1;
-    const marker = markerOf(list, item, index, isSubitems);
-    const connector = isSubitems ? `${lead}${isLast ? "└── " : "├── "}` : lead;
-    const look = item.checked === true ? { color: "inactive", strikethrough: true } : {};
-    const indent = cellsOf(connector) + cellsOf(marker.text);
-    const below = isSubitems ? `${lead}${isLast ? "    " : "│   "}` : " ".repeat(indent);
-    const [first, ...rest] = item.children ?? [];
-    const head = Box({ children: [...connector === "" ? [] : [Box({ flexShrink: 0, children: Text({ color: "inactive", children: connector }) })], Box({ flexShrink: 0, children: Text({ ...marker.look, children: marker.text }) }), first === undefined ? Text({ children: "" }) : Box({ flexGrow: 1, flexDirection: "column", children: blockOf(text, first, look) })] });
-    return [head, ...rest.flatMap((child) => child.type === "list" ? itemsOf(text, child, below, true) : [Box({ paddingLeft: indent, flexDirection: "column", children: blockOf(text, child, look) })])];
-  });
-}
-function calloutOf(source) {
-  const [first = "", ...rest] = source.split(`
-`).map((line) => line.replace(/^ {0,3}> ?/, ""));
-  const head = calloutHead.exec(first.trim());
-  if (head === null)
-    return;
-  const name = (head[1] ?? "").toLowerCase();
-  const type = calloutTypes[name] ?? { ...calloutTypes["note"], title: `${name.charAt(0).toUpperCase()}${name.slice(1)}` };
-  const { color } = type;
-  const body = rest.join(`
-`).trim();
-  const title = head[2]?.trim() ?? "";
-  return Box({
-    borderStyle: "round",
-    borderColor: color,
-    paddingX: 1,
-    flexDirection: "column",
-    children: [Text({ color, bold: true, wrap: "wrap", children: [`${type.icon} `, ...title === "" ? [type.title] : runsOf2(segmentsOf(parsed2(title)[0]?.children ?? [], { color, bold: true }))] }), ...body === "" ? [] : [Markdown({ text: body })]]
-  });
-}
-function citeOf(node) {
-  const nodes = node?.type === "paragraph" ? node.children ?? [] : [];
-  const open = nodes.findLastIndex((each) => each.type === "html" && citeOpen.test(each.value ?? ""));
-  const close = nodes.findIndex((each, index) => index > open && each.type === "html" && citeClose.test(each.value ?? ""));
-  if (open === -1 || close === -1 || nodes.slice(close + 1).some((each) => plainOf(each).trim() !== ""))
-    return;
-  const said = nodes.slice(0, open).map((each, index) => index === open - 1 && each.value !== undefined ? { ...each, value: each.value.trimEnd() } : each);
-  return { said: said.some((each) => plainOf(each).trim() !== "") ? { type: "paragraph", children: said } : undefined, cite: nodes.slice(open + 1, close) };
-}
-function quoteOf(source) {
-  const inner = source.split(`
-`).map((line) => line.replace(/^ {0,3}> ?/, "")).join(`
-`);
-  const nodes = parsed2(inner);
-  const cited = citeOf(nodes.at(-1));
-  const said = cited === undefined ? nodes : [...nodes.slice(0, -1), ...cited.said === undefined ? [] : [cited.said]];
-  const drawn = said.map((node, index) => Box({ flexDirection: "column", ...index === 0 ? {} : { marginTop: 1 }, children: blockOf(inner, node, { italic: true }) }));
-  const bar = Box({ position: "absolute", top: 0, bottom: 0, left: 0, width: 1, overflow: "hidden", children: Text({ color: "claude", children: Array.from({ length: barRows }, () => "▌").join(`
-`) }) });
-  return Box({ paddingLeft: 2, flexDirection: "column", children: [bar, ...drawn, ...cited === undefined ? [] : [Text({ wrap: "wrap", children: runsOf2(segmentsOf(cited.cite, { color: "inactive" })) })]] });
-}
-function blocks(mod) {
-  mod.styles.add({ kind: Heading, render: (_current, { source, depth, columns }) => headingOf(source, depth, columns) });
-  mod.styles.add({ kind: ThematicBreak, render: (_current, { columns }) => rule("─", columns, "inactive") });
-  mod.styles.add({
-    kind: HtmlBlock,
-    render: (_current, { value, Default }) => {
-      const banner = header.exec(value);
-      if (banner === null)
-        return Default({});
-      const [line] = parsed2(banner[2] ?? "");
-      const named = bannerBackground.exec(banner[1] ?? "")?.[1]?.toLowerCase() ?? "";
-      return Box({ backgroundColor: bannerColors[named] ?? bannerColors["saddlebrown"], paddingX: 2, paddingY: 1, children: Text({ wrap: "wrap", children: runsOf2(segmentsOf(line?.children ?? [], { bold: true })) }) });
-    }
-  });
-  mod.styles.add({
-    kind: List2,
-    render: (_current, { source }) => {
-      const [list] = parsed2(source);
-      return Box({ flexDirection: "column", children: list === undefined ? [] : itemsOf(source, list, "", false) });
-    }
-  });
-  mod.styles.add({
-    kind: BlockQuote,
-    render: (_current, { source }) => calloutOf(source) ?? quoteOf(source)
-  });
-  mod.styles.add({
-    kind: Details,
-    render: (current, { id, source, summary, body, isOpen }) => {
-      const key = `${id ?? ""}\x00${source}`;
-      const isShown = current.state.session.openedDetails[key] ?? isOpen;
-      const [title] = parsed2(summary);
-      const arrow = isShown ? "▾" : "▸";
-      const toggle = Button({
-        plain: true,
-        key: "details",
-        label: `${arrow} ${plainOf(title ?? { type: "text", value: summary })}`,
-        children: runsOf2([{ text: `${arrow} `, look: {} }, ...segmentsOf(title?.children ?? [])]),
-        onPress: () => void (current.state.session.openedDetails = { ...current.state.session.openedDetails, [key]: !isShown })
-      });
-      return isShown ? Box({ flexDirection: "column", children: [toggle, Box({ paddingLeft: 2, children: Markdown({ text: body }) })] }) : toggle;
-    }
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/code.ts
-var header2 = "subtle";
-var body = "userMessageBackground";
-var rowColors = { "+": "diffAdded", "-": "diffRemoved" };
-var rowLook = (sign, otherwise) => sign === " " ? otherwise === undefined ? {} : { backgroundColor: otherwise } : { backgroundColor: rowColors[sign] };
-var treeGlyph = /[├└]──/;
-var noted2 = /^(.*?\S)\s{2,}<-\s+(.*)$/;
-function metaOf(meta, key) {
-  const found = new RegExp(`\\b${key}=(?:"([^"]*)"|'([^']*)'|(\\S+))`).exec(meta ?? "");
-  return found === null ? undefined : found[1] ?? found[2] ?? found[3];
-}
-function lineOf(raw, isDiff) {
-  const first = raw.charAt(0);
-  const sign = isDiff && (first === "+" || first === "-") ? first : " ";
-  const rest = isDiff && (first === "+" || first === "-" || first === " ") ? raw.slice(1).replace(/^ /, "") : raw;
-  const note = noted2.exec(rest);
-  return note === null ? { sign, text: rest, note: undefined } : { sign, text: note[1] ?? "", note: note[2] };
-}
-function pathOf(root, path) {
-  if (root === undefined && !path.startsWith("/"))
-    return;
-  return path.startsWith("/") ? path : `${root}/${path.replace(/^\.\//, "")}`;
-}
-function treeRows(lines, root) {
-  const parsedRows = lines.map((line) => {
-    const glyphs = /^[\s│├└─]*/.exec(line.text)?.[0] ?? "";
-    return { ...line, glyphs, name: line.text.slice(glyphs.length), depth: Math.round(cellsOf(glyphs) / 4) };
-  });
-  const folders = [];
-  return parsedRows.map((row, index) => {
-    folders.length = Math.min(folders.length, row.depth);
-    const parentsAreFolders = folders.length === row.depth;
-    const isFolder = row.name.endsWith("/");
-    const isPathName = parentsAreFolders && /^[^\s():,<>]+$/.test(row.name);
-    const relative = `${folders.join("")}${row.name.replace(/\*$/, "")}`;
-    if (isFolder && parentsAreFolders)
-      folders.push(row.name);
-    const below = parsedRows.slice(index + 1);
-    const end = below.findIndex((each) => each.depth <= row.depth);
-    const holdsChange = row.sign === " " && (end === -1 ? below : below.slice(0, end)).some((each) => each.sign !== " ");
-    return { ...row, path: isPathName && row.sign !== "-" ? pathOf(root, relative) : undefined, holdsChange };
-  });
-}
-function noteColumnOf(widths) {
-  return Math.max(0, ...widths) + 2;
-}
-function noteOf(note, used, column) {
-  if (note === undefined)
-    return [];
-  return [Box({ flexShrink: 0, children: Text({ children: [" ".repeat(Math.max(column - used, 2)), Text({ color: "inactive", children: "<- " }), Text({ italic: true, children: note })] }) })];
-}
-function treeOf2(rows) {
-  const column = noteColumnOf(rows.filter((row) => row.note !== undefined).map((row) => 2 + cellsOf(row.glyphs) + cellsOf(row.name)));
-  return Box({
-    flexDirection: "column",
-    children: rows.map((row) => {
-      const color = row.sign === " " && !row.holdsChange ? "inactive" : "text";
-      const name = Text({ color, children: row.name });
-      return Box({
-        ...rowLook(row.sign),
-        children: [
-          Text({ color, bold: true, children: `${row.sign === " " ? " " : row.sign} ` }),
-          Text({ color: "inactive", children: row.glyphs }),
-          row.path === undefined ? name : Text({ children: Link({ href: `file://${row.path}`, children: name }) }),
-          ...noteOf(row.note, 2 + cellsOf(row.glyphs) + cellsOf(row.name), column)
-        ]
-      });
-    })
-  });
-}
-function headerOf(title, language, root, copy) {
-  const path = title === undefined ? undefined : pathOf(root, title);
-  const named = Text({ bold: true, children: title ?? "" });
-  return Box({
-    backgroundColor: header2,
-    paddingX: 1,
-    columnGap: 1,
-    children: [
-      path === undefined ? named : Text({ children: Link({ href: `file://${path}`, children: named }) }),
-      Box({ flexGrow: 1, minWidth: 1 }),
-      Text({ color: "inactive", children: language ?? "" }),
-      ...path === undefined ? [] : [Button({ plain: true, key: "open", label: "Open", href: `file://${path}` })],
-      copy
-    ]
-  });
-}
-function linesOf(lines, language) {
-  const column = noteColumnOf(lines.filter((line) => line.note !== undefined).map((line) => 3 + cellsOf(line.text)));
-  return lines.map((line) => {
-    const highlighted = language === undefined ? Text({ children: line.text }) : Code({ source: line.text === "" ? " " : line.text, language, wrap: "truncate-end" });
-    const code = line.note === undefined ? highlighted : Box({ width: cellsOf(line.text), flexShrink: 1, children: highlighted });
-    return Box({
-      ...rowLook(line.sign, body),
-      children: [Box({ flexShrink: 0, children: Text({ bold: true, children: ` ${line.sign} ` }) }), code, ...noteOf(line.note, 3 + cellsOf(line.text), column)]
-    });
-  });
-}
-function code(mod) {
-  let root;
-  engineOf(mod).claude.session.root().then((found) => root = found).catch((error) => mod.log(`cmod links no file in a code block, because it found no session folder: ${String(error)}`));
-  mod.styles.add({
-    kind: CodeBlock,
-    render: (_current, { lang, meta, value }) => {
-      const isDiff = lang === "diff";
-      const raw = value.split(`
-`);
-      const lines = raw.map((line) => lineOf(line, isDiff));
-      const copy = Button({
-        plain: true,
-        key: "copy",
-        label: "Copy",
-        onPress: ({ surface }) => void engineOf(mod).claude.ui.copy(surface === "browser" || surface === "herdr" ? { text: value } : { text: value, surface }).catch((error) => mod.log(`cmod could not copy a code block: ${String(error)}`, { level: "warning" }))
-      });
-      if (isDiff && raw.some((line) => treeGlyph.test(line)))
-        return Box({ flexDirection: "column", children: [headerOf(undefined, undefined, root, copy), treeOf2(treeRows(lines, root))] });
-      const language = isDiff ? metaOf(meta, "lang") : lang;
-      const title = metaOf(meta, "title");
-      const pad = Box({ backgroundColor: body, children: Text({ children: " " }) });
-      const isWhole = !isDiff && lines.every((line) => line.note === undefined);
-      const content = isWhole ? [Box({ backgroundColor: body, paddingX: 1, children: language === undefined ? Text({ children: value }) : Code({ source: value, language }) })] : linesOf(lines, language);
-      return Box({ flexDirection: "column", children: [headerOf(title, language, root, copy), pad, ...content, pad] });
-    }
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/step-aside.ts
-var replyStylesOwner = "cmod-claude-code";
-function stepsAside(mod) {
-  const added = [];
-  let isAside = false;
-  const keep = (add) => {
-    const first = add();
-    const entry = { add, handle: first };
-    added.push(entry);
-    if (isAside) {
-      first.remove();
-      entry.handle = undefined;
-    }
-    return Object.assign(Object.create(first), {
-      remove: () => {
-        entry.handle?.remove();
-        entry.handle = undefined;
-        added.splice(added.indexOf(entry), 1);
-      }
-    });
-  };
-  const styles = { add: (style) => keep(() => mod.styles.add(style)) };
-  const widgets = { add: (widget) => keep(() => mod.widgets.add(widget)) };
-  const yielding = new Proxy(mod, { get: (target, key) => key === "styles" ? styles : key === "widgets" ? widgets : Reflect.get(target, key, target) });
-  keepEngine(yielding, engineOf(mod));
-  return {
-    mod: yielding,
-    follow(isOwnerLoaded) {
-      if (isOwnerLoaded === isAside)
-        return;
-      isAside = isOwnerLoaded;
-      for (const entry of added) {
-        if (isAside) {
-          entry.handle?.remove();
-          entry.handle = undefined;
-        } else
-          entry.handle = entry.add();
-      }
-    }
-  };
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/messages.ts
-var messagesMemory = { senders: {}, mods: {} };
-var mailLine = /^Message (\d+)(?: from (?:(.+?) \([0-9a-f]{8}\)|([0-9a-f]{8})|(.+?)(?= in #)))?(?: in #(\S+?))?(?:: (.*))?$/;
-function snippetOf(body) {
-  const line = body.split(`
-`).find((each) => each.trim() !== "") ?? "";
-  return line.replace(/^\s*(#+|[-*+]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ").trim();
-}
-function messageRows(mod) {
-  let reading;
-  const readSenders = (missing) => {
-    reading ??= sessions.list({ running: true, everyProject: true }).then(async (listed) => {
-      const configRoot = await configRootOf(mod);
-      const senders = { ...mod.state.memory.senders, [missing]: null };
-      for (const session of listed)
-        if (session.title !== "")
-          senders[session.title] = await agentLook(configRoot, session) ?? null;
-      mod.state.memory.senders = senders;
-    }).catch((error) => mod.log(`cmod read no sender of a message, so its row has no badge: ${String(error)}`)).finally(() => reading = undefined);
-  };
-  const senderOf = (title) => {
-    const known = mod.state.memory.senders[title];
-    if (known === undefined)
-      readSenders(title);
-    return known ?? null;
-  };
-  const readMods = new Set;
-  const modLookOf = (name) => {
-    const known = mod.state.memory.mods[name];
-    if (known !== undefined || readMods.has(name))
-      return known;
-    readMods.add(name);
-    (async () => {
-      const record = JSON.parse(await fs.read(`${await storeOf(mod)}/records/${name}.json`).catch(ifMissing("null")));
-      const manifest = typeof record?.root === "string" ? JSON.parse(await fs.read(`${record.root}/package.json`).catch(ifMissing("{}"))) : {};
-      const { icon, color } = manifest.cmod ?? {};
-      mod.state.memory.mods = { ...mod.state.memory.mods, [name]: { ...typeof icon === "string" ? { icon } : {}, ...typeof color === "string" ? { color } : {} } };
-    })().catch((error) => mod.log(`cmod read no look of ${name}, so its prompts draw with a plain badge: ${String(error)}`));
-    return;
-  };
-  const modRow = (name, snippet) => {
-    const look = modLookOf(name) ?? {};
-    const glyph = iconNamed(look.icon);
-    const badge = Badge({ ...look.color === undefined ? {} : { color: look.color }, children: glyph === undefined ? name : `${glyph} ${name}` });
-    return Text({ wrap: "truncate-end", children: [badge, ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
-  };
-  const row = (name, snippet, isSender = true, channel) => {
-    const shown = isSender ? agentBadge(senderOf(name), name) : Text({ children: name });
-    return Text({ wrap: "truncate-end", children: [shown, ...channel === undefined ? [] : [Text({ dimColor: true, children: ` in #${channel}` })], ...snippet === "" ? [] : [Text({ dimColor: true, children: ` · ${snippet}` })]] });
-  };
-  mod.styles.add({
-    kind: Prompt,
-    render: (_current, { text, origin, from, isExpanded, Default }) => {
-      if (isExpanded)
-        return Default({});
-      const mail = origin.kind === "plugin" && origin.name === cmodPluginName ? mailLine.exec(text) : null;
-      if (mail !== null) {
-        const [, id, titled, hex, person, channel, subject = ""] = mail;
-        if (person !== undefined)
-          return row(person, subject, false, channel);
-        const sender = titled ?? hex;
-        return sender === undefined ? row(`Message ${id ?? ""}`, subject, false) : row(sender, subject, true, channel);
-      }
-      if (origin.kind === "plugin" && origin.name !== cmodPluginName)
-        return modRow(origin.name, snippetOf(text));
-      if (from === undefined)
-        return Default({});
-      const posted = boardPostOf(text);
-      return posted === undefined ? row(from.name, snippetOf(text)) : row(from.name, subjectOf(posted.text), true, posted.channel);
-    }
-  });
-}
-
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -14898,7 +13777,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14918,15 +13797,15 @@ var tabColumns = (each) => [...tabText(each)].length + 2 + (each.onClose === und
 var computerPrefix = "computer:";
 var computerPanelTitle = "This computer";
 var sidebarSession = { tabs: [], shown: dashboardTab };
-var keyOf2 = ({ mod, id }) => `${mod}/${id}`;
+var keyOf = ({ mod, id }) => `${mod}/${id}`;
 function sidebar(mod, settings, history) {
   const { parts, widgets } = engineOf(mod);
   if (parts === undefined || widgets === undefined)
     throw new Error("cmod draws no Sidebar, because the cmod plugin started without its views, pages, and widgets.");
   const told = new Set;
   const historyTab = { mod: mod.name, id: "history", params: null };
-  const historyKey = keyOf2(historyTab);
-  const isHistory = (open) => keyOf2(open) === historyKey;
+  const historyKey = keyOf(historyTab);
+  const isHistory = (open) => keyOf(open) === historyKey;
   const historyView = history(() => mod.state.session.tabs.some(isHistory) && pane.isShown && mod.state.session.shown === historyKey || historyPart.isShown);
   const declaredOf = (name) => parts.declared().find((each) => each.mod === name);
   const isPage = ({ mod: name, id }) => declaredOf(name)?.pages.some((page) => page.id === id) === true;
@@ -15002,7 +13881,7 @@ function sidebar(mod, settings, history) {
     const mods = new Set([...told, ...open.map((each) => each.mod), ...inSettings === undefined ? [] : [inSettings.mod]]);
     for (const name of mods) {
       const own = open.filter((each) => each.mod === name);
-      const inPane = inSettings?.mod === name ? inSettings.id : isShown ? own.find((each) => keyOf2(each) === shown)?.id : undefined;
+      const inPane = inSettings?.mod === name ? inSettings.id : isShown ? own.find((each) => keyOf(each) === shown)?.id : undefined;
       const shownId = inPane ?? null;
       parts.tell(name, { open: own.map(({ id, params }) => ({ id, params })), shown: shownId, isFocused: inPane !== undefined && pane.isFocused });
       if (own.length === 0 && shownId === null)
@@ -15017,10 +13896,10 @@ function sidebar(mod, settings, history) {
   };
   const closeTab = async (key) => {
     const { tabs: open, shown } = mod.state.session;
-    const index = open.findIndex((each) => keyOf2(each) === key);
+    const index = open.findIndex((each) => keyOf(each) === key);
     if (index === -1)
       return;
-    const left = open.filter((each) => keyOf2(each) !== key);
+    const left = open.filter((each) => keyOf(each) !== key);
     mod.state.session.tabs = left;
     if (shown !== key)
       return tell();
@@ -15030,7 +13909,7 @@ function sidebar(mod, settings, history) {
       await pane.close();
       return tell();
     }
-    show(keyOf2(next));
+    show(keyOf(next));
   };
   const tab = ({ key, label, hotkey, isShown, onClose }) => {
     const closes = onClose === undefined ? [] : [Button({ plain: true, key: `close:${key}`, onPress: onClose, children: Text({ ...isShown ? { color: shownColor, backgroundColor: "inverseText" } : { color: barColor, backgroundColor: "inactive" }, children: closeGlyph }) })];
@@ -15066,7 +13945,7 @@ function sidebar(mod, settings, history) {
       filledButton({ key: "arrange-widgets", variant: "primary", label: "Arrange widgets", onPress: () => void arrangeWidgets() })
     ]
   });
-  const openTabOf = (tab) => mod.state.session.tabs.find((each) => keyOf2(each) === tab);
+  const openTabOf = (tab) => mod.state.session.tabs.find((each) => keyOf(each) === tab);
   const drawDashboard = (columns, surface) => {
     const rows = widgets.rows(Dashboard, { columns: columns - panelColumns2, surface });
     return Panel({ title: "Widgets", children: rows.length === 0 ? emptyDashboard() : Box({ flexDirection: "column", children: rows }) });
@@ -15092,7 +13971,7 @@ function sidebar(mod, settings, history) {
     left: [
       { key: dashboardTab, label: "Dashboard", hotkey: "0", isShown: shownTab === dashboardTab, onClose: undefined },
       ...mod.state.session.tabs.map((each, index) => {
-        const key = keyOf2(each);
+        const key = keyOf(each);
         return { key, label: titleOf(each), hotkey: index < tabHotkeys ? `${index + 1}` : undefined, isShown: key === shownTab, onClose: () => void closeTab(key) };
       }),
       ...computerViews.map((each) => ({ key: each.key, label: each.title, hotkey: undefined, isShown: each.key === shownTab, onClose: undefined }))
@@ -15105,7 +13984,7 @@ function sidebar(mod, settings, history) {
     closeOnEscape: true,
     render(current, { bodyColumns, isFocused, placement, scroll, surface }) {
       const { tabs: open, shown } = current.state.session;
-      const isTabShown = open.some((each) => keyOf2(each) === shown) || computerOf(shown) !== undefined;
+      const isTabShown = open.some((each) => keyOf(each) === shown) || computerOf(shown) !== undefined;
       const shownTab = shown === settingsTab || isTabShown ? shown : dashboardTab;
       const { left, right } = tabViews(shownTab);
       const shownOpen = openTabOf(shownTab);
@@ -15159,7 +14038,7 @@ function sidebar(mod, settings, history) {
   const placeOf = (name, id) => declaredOf(name)?.views.find((each) => each.id === id)?.place;
   const addTab = (opened) => {
     const open = mod.state.session.tabs;
-    mod.state.session.tabs = open.some((each) => keyOf2(each) === keyOf2(opened)) ? open.map((each) => keyOf2(each) === keyOf2(opened) ? opened : each) : [...open, opened];
+    mod.state.session.tabs = open.some((each) => keyOf(each) === keyOf(opened)) ? open.map((each) => keyOf(each) === keyOf(opened) ? opened : each) : [...open, opened];
   };
   const place = async (options) => {
     if (parts.isHosted())
@@ -15179,11 +14058,11 @@ function sidebar(mod, settings, history) {
         const isFixed = isFixedTab(name, request.open);
         if (!isFixed)
           addTab(opened);
-        show(isFixed ? request.open : keyOf2(opened));
+        show(isFixed ? request.open : keyOf(opened));
         isPlaced = await place(request.focus === true ? { focus: true } : {});
       } else if ("close" in request) {
         if (!view.closeView(name, request.close))
-          await closeTab(keyOf2({ mod: name, id: request.close }));
+          await closeTab(keyOf({ mod: name, id: request.close }));
       } else if ("scroll" in request) {
         const to = typeof request.to === "string" ? request.to : { key: `${name}/${request.scroll}:${request.to.key}` };
         await pane.scrollTo(to, request.block === undefined ? {} : { block: request.block });
@@ -15247,9 +14126,9 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
-var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession, ...blocksSession };
+var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
 function versionsByName(versions) {
   const named = new Map;
@@ -15260,7 +14139,6 @@ function versionsByName(versions) {
 }
 var loaded = {};
 var loadedMods = new Set;
-var followReplyStyles = () => {};
 var isMod = (dependencies) => Array.isArray(dependencies) && dependencies.some((dependency) => (typeof dependency === "string" ? nameOf3(dependency) : isObject(dependency) ? dependency["name"] : undefined) === cmodPluginName);
 var unloaded = new Set;
 var toldParts;
@@ -15294,7 +14172,7 @@ async function tipOf(mod) {
 }
 var cmodPlugin = defineMod({
   name: "cmod",
-  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory, ...messagesMemory, ...attachmentsMemory, ...agentMemory } },
+  state: { global: cmodGlobal, session: cmodSession, memory: { ...settingsMemory, ...historyMemory } },
   options: {
     releaseIdleAfter: option.text({
       title: "Release idle sessions after",
@@ -15400,17 +14278,6 @@ var cmodPlugin = defineMod({
     mod.hotkeys.settings.onPress(() => shown.toggleSettings());
     mod.hotkeys.history.onPress(() => shown.toggleHistory());
     routeAgents(mod);
-    const replyStyles = stepsAside(mod);
-    agentWidget(replyStyles.mod);
-    messageRows(replyStyles.mod);
-    emphasis(replyStyles.mod);
-    blocks(replyStyles.mod);
-    attachments(replyStyles.mod);
-    code(replyStyles.mod);
-    followReplyStyles = () => replyStyles.follow(Object.keys(loaded).some((id) => nameOf3(id) === replyStylesOwner) || !unloaded.has(replyStylesOwner) && parts?.declared().some((told) => told.mod === replyStylesOwner) === true);
-    followReplyStyles();
-    const readCommands = () => void claude.command.list().then((found) => setCommands(found.map(({ name }) => name)), (error) => mod.log(`cmod draws no /skill in the permission color, because it could not list the commands: ${messageOf(error)}`, { level: "warning" }));
-    readCommands();
     mod.use(slashCommand({
       name: "mods",
       description: "Open Settings, where you turn your mods off or remove them, and change their options, hotkeys, pages, and widgets",
@@ -15484,7 +14351,6 @@ var cmodPlugin = defineMod({
           unloaded.add(nameOf3(id));
       for (const id of Object.keys(loaded))
         unloaded.delete(nameOf3(id));
-      followReplyStyles();
     };
     const keepLoaded = () => readLoaded().catch((error) => report({ id: "loaded", message: "Could not read which plugins this session loaded", error }));
     keepLoaded().finally(finishRead);
@@ -15600,7 +14466,6 @@ var cmodPlugin = defineMod({
       }).catch((error) => report({ id: reloadToast, message: "Could not read which plugins this session loaded", error }));
     });
     parts?.onDeclare(() => {
-      followReplyStyles();
       shown.refreshSettings();
     });
     const reloaded = (state) => {
@@ -15642,7 +14507,6 @@ var cmodPlugin = defineMod({
     router.add("turn.start", async (e, next) => {
       if (e.agentId === undefined) {
         isWorking = true;
-        readCommands();
       }
       return next(e);
     });
@@ -15922,7 +14786,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-zQAUjt/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-7ZdjBl/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };

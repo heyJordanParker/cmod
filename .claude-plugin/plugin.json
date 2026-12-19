@@ -1,6 +1,6 @@
 {
   "name": "cmod",
-  "version": "24.3.1",
+  "version": "25.0.0",
   "description": "Claude Mod Manager: fetches the cmod program for every mod, runs the uninstall step of each mod Claude Code removes, and carries calls from one mod to another.",
   "author": {
     "name": "Jordan Parker"
@@ -38,5 +38,10 @@
       "description": "How long after a resting session, one the person snoozed, settled, or archived, leaves every screen cmod ends its Claude Code process, such as 5m or 1h.",
       "default": "5m"
     }
-  }
+  },
+  "dependencies": [
+    {
+      "name": "cmod-claude-code"
+    }
+  ]
 }
