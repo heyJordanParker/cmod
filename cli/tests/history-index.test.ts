@@ -816,3 +816,15 @@ test('identical session lists asked while one is being read share that read, and
     }
   }
 })
+
+test.failing("a session whose last answer is Claude Code's own synthetic message keeps the model that last answered, so a resume starts on that model", async () => {
+  const home = await temporaryHome()
+  const project = join(home, 'work/app')
+  const prompt = (uuid: string, second: number, text: string) => ({ type: 'user', uuid, timestamp: at(second), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })
+  const answer = (uuid: string, second: number, model: string, text: string) => ({ type: 'assistant', uuid, timestamp: at(second), cwd: project, message: { role: 'assistant', model, content: [{ type: 'text', text }] } })
+  await writeFiles(home, { [`${projectFolder(project)}/s1.jsonl`]: lines([prompt('u1', 0, 'Plan the week'), answer('a1', 1, 'claude-opus-5-5', 'Planned.'), prompt('u2', 2, 'ok'), answer('a2', 3, '<synthetic>', 'No response requested.')]) })
+
+  const listed = (await json(home, 'list', '--project', project)) as { id: string; model: string }[]
+
+  expect(listed.map(({ id, model }) => ({ id, model }))).toEqual([{ id: 's1', model: 'claude-opus-5-5' }])
+})
