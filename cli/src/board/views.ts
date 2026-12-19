@@ -72,7 +72,7 @@ export function eventView(entry: BoardEntry, cursor: string, message: BoardMessa
   }
 }
 
-const boardActor: BoardEvent['actor'] = { id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null }
+export const boardActor: BoardEvent['actor'] = { id: 'board', kind: 'system', handle: 'board', name: 'Board', avatar: null }
 
 export type LabelFilter = { readonly key: string; readonly values: readonly string[] | null; readonly isNegated: boolean }
 

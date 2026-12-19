@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- A snoozed inbox thread comes back at its time with an `item.woke` Board event, `{ thread, reader }`, that `cmod serve` tells every Client with no read, so a Client can alert the moment a snooze ends.
+
 ### Fixed
 
 - A session's status and end reach cmod serve on their own post, so a status never waits behind another post in flight, and a status keeps its order with the next one.

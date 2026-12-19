@@ -14,7 +14,7 @@ import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { createAliases } from './aliases.js'
 import { canonicalActorOf } from './canon.js'
-import { cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
+import { boardActor, cursorText, eventView, isCursor, messageView, parseCursor, refuse, type Author } from './views.js'
 import { wakesOf, type Wake } from './wake.js'
 import { deviceRestMs, deviceWaitMs } from '@cmodjs/core/src/runtime/deadline.js'
 
@@ -157,6 +157,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     if (!isRunning && !arrived.some(({ reasons }) => reasons.some((reason) => reason === 'mention' || reason === 'task'))) return
     void sessions.wake({ session, text: `<board-event>${JSON.stringify({ type: 'inbox.resumed', items: arrived })}</board-event>` }).catch(report)
   }
+  const wakeSnooze = async (actor: string, thread: string, until: string) => {
+    if (!(await inbox.wake(actor, thread, until))) return
+    options.told?.(aliases.out({ cursor: cursorText({}), type: 'item.woke', createdAt: new Date(now()).toISOString(), payload: { thread, reader: actor }, actor: boardActor }))
+    wakeWaiters()
+  }
+  const holdSnooze = (actor: string, thread: string, until: string) => after(Math.max(0, Date.parse(until) - now()), () => wakeSnooze(actor, thread, until).catch(report))
   const holdPause = (actor: string, until: string) => after(Math.max(0, Date.parse(until) - now()), () => settlePause(actor, until).catch(report))
   const pause = async (as: unknown, until: unknown): Promise<{ readonly until: string | null }> => {
     const reader = actor(as as string | null)
@@ -190,6 +196,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await engine.open()
     await inbox.open()
     for (const { actor, until } of inbox.pauses()) holdPause(actor, until)
+    for (const { actor, thread, until } of inbox.snoozes()) holdSnooze(actor, thread, until)
     if (closing.signal.aborted) return
     await scheduler.open()
   })()
@@ -267,7 +274,12 @@ export function openBoard(options: BoardOptions): ServedBoard {
     },
     inboxItems: (as, query) => own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>>),
     inboxMark: (as, id, given) => inbox.mark(actor(as as string | null), id as string, given as { readonly unread?: boolean }),
-    inboxSnooze: (as, id, until) => inbox.snooze(actor(as as string | null), id as string, until as string | null),
+    inboxSnooze: async (as, id, until) => {
+      const reader = actor(as as string | null)
+      const item = await inbox.snooze(reader, id as string, until as string | null)
+      if (until !== null) holdSnooze(reader, String(item['thread']), until as string)
+      return item
+    },
     inboxDone: (as, id) => inbox.done(actor(as as string | null), id as string),
     inboxMarkAll: (as) => inbox.markAll(actor(as as string | null)),
     inboxPause: pause,

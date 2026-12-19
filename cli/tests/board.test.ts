@@ -79,6 +79,7 @@ type Board = {
   inboxMarkAll(as: string | null): Promise<{ readonly marked: number }>
   inboxLevel(as: string | null, channel: string, level: string): Promise<{ readonly channel: string; readonly level: string }>
   inboxPause(as: string | null, until: string | null): Promise<{ readonly until: string | null }>
+  inboxSnooze(as: string | null, id: string, until: string | null): Promise<unknown>
   inboxCatchUp(as: string | null, options?: { readonly keep?: boolean }): Promise<{ readonly item: Record<string, unknown> | null; readonly left: number }>
   schedule(as: string | null, target: unknown, input: unknown): Promise<BoardScheduleView>
   schedules(as: string | null, query?: unknown): Promise<BoardScheduleView[]>
@@ -876,6 +877,33 @@ test('pause holds every wake of the reader until it ends, items keep collecting,
   await board.inboxPause(worker, null)
   await clock.advance(3_700_000)
   expect(wakes).toHaveLength(3)
+})
+
+test('a snooze ends at its time with an item.woke event naming the thread and the reader and no read, and an unsnoozed or re-snoozed thread tells nothing at the old time', async () => {
+  const clock = fakeClock()
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ clock, told: (event) => told.push(event) })
+  const first = await board.post(lead, 'dev', `@[person+${worker}] first`)
+  const second = await board.post(lead, 'dev', `@[person+${worker}] second`)
+  const third = await board.post(lead, 'dev', `@[person+${worker}] third`)
+  const woke = () => told.filter((event) => event.type === 'item.woke')
+
+  await board.inboxSnooze(worker, first.id, new Date(clock.now() + 60_000).toISOString())
+  await board.inboxSnooze(worker, second.id, new Date(clock.now() + 60_000).toISOString())
+  await board.inboxSnooze(worker, second.id, null)
+  await board.inboxSnooze(worker, third.id, new Date(clock.now() + 60_000).toISOString())
+  await board.inboxSnooze(worker, third.id, new Date(clock.now() + 120_000).toISOString())
+  await clock.advance(59_000)
+  const early = woke().length
+  await clock.advance(2_000)
+  const atFirst = woke().map((event) => event.payload)
+  await clock.advance(60_000)
+
+  expect(early).toBe(0)
+  expect(atFirst).toEqual([{ thread: first.id, reader: `person+${worker}` }])
+  expect(woke().map((event) => event.payload)).toEqual([{ thread: first.id, reader: `person+${worker}` }, { thread: third.id, reader: `person+${worker}` }])
+  expect(woke()[0]).toMatchObject({ type: 'item.woke', actor: { id: 'board' } })
+  expect((await board.inboxItems(worker, { snoozed: true })).items).toEqual([])
 })
 
 test('catch up shows the unread threads one at a time, oldest first, marks each read when the reader moves on, keeps one unread when told, and ends with none', async () => {

@@ -399,6 +399,15 @@ export function createInbox({ store, now, logs, authorOf, canon = (actor) => act
       return { channel, level }
     },
 
+    snoozes: (): { readonly actor: string; readonly thread: string; readonly until: string }[] => [...readers.values()].flatMap((reader) => [...reader.items.values()].flatMap((item) => (item.snoozed === null ? [] : [{ actor: reader.actor, thread: item.thread, until: item.snoozed }]))),
+
+    async wake(actor: string, thread: string, until: string): Promise<boolean> {
+      const reader = readerOf(actor)
+      if (reader.items.get(thread)?.snoozed !== until) return false
+      await append(reader, [{ type: 'item.woke', thread, at: iso() }])
+      return true
+    },
+
     async snooze(actor: string, id: string, until: string | null): Promise<BoardInboxItem> {
       const reader = readerOf(actor)
       if (until !== null && !(Date.parse(until) > now())) return refuse('invalid_request', 400, 'until: a snooze ends later than now')
