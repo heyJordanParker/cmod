@@ -4,6 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [23.7.4] - 2026-12-19
+
+### Fixed
+
+- A session whose last message is one Claude Code wrote itself, such as "No response requested.", resumes on the model that last answered it, where cmod resumed it with --model <synthetic> and the API refused every prompt. The conversation index reads each such session again once.
+- cmod serve reads a Board author's title once every 30 seconds, where it asked the conversation index once per message on every Board read, which held a core and delayed every status and lookup behind it.
+
 ### Changed
 
 - A session's Claude Code ends after 24 hours idle by default, where it ended after 2 minutes, so a session the person left for hours keeps its process. `releaseIdleAfter` defaults to `24h`.
