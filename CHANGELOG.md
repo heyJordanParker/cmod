@@ -4,13 +4,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
-### Removed
-
-- BREAKING: `cmod sessions update --release`, `session.update({ release })`, and the per-session release policy `cmod serve` kept for it are gone, because one policy now covers every session: the `releaseIdleAfter`, `releaseHoldWhileShown`, `releaseMaxBackgroundHold`, and `releaseRestingAfter` options of the cmod plugin, with `pinned` and `resting` marks per session. A policy kept before this version is dropped. `cmod sessions update --pinned` and `--resting` replace it.
-
-### Fixed
-
-- A release or an idle end stops only a session's Claude Code process and never kills the herdr-core terminal a pane shows, so Herdr keeps the pane and its last screen.
+## [24.0.0] - 2026-12-19
 
 ### Added
 
@@ -18,16 +12,19 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - `cmod sessions update --pinned true|false --resting true|false` marks a session's agent, shown as `pinned` and `resting` in `cmod sessions list --json`. A pinned session never releases, and a resting one, snoozed, settled, or archived in an app, releases `releaseRestingAfter` (5m) after it was last shown or ready.
 - `cmod serve` releases every session that has waited idle for `releaseIdleAfter`, whether cmod opened it or not.
 
-## [23.7.4] - 2026-12-19
-
-### Fixed
-
-- A session whose last message is one Claude Code wrote itself, such as "No response requested.", resumes on the model that last answered it, where cmod resumed it with --model <synthetic> and the API refused every prompt. The conversation index reads each such session again once.
-- cmod serve reads a Board author's title once every 30 seconds, where it asked the conversation index once per message on every Board read, which held a core and delayed every status and lookup behind it.
-
 ### Changed
 
 - A session's Claude Code ends after 24 hours idle by default, where it ended after 2 minutes, so a session the person left for hours keeps its process. `releaseIdleAfter` defaults to `24h`.
+
+### Removed
+
+- BREAKING: `cmod sessions update --release`, `session.update({ release })`, and the per-session release policy `cmod serve` kept for it are gone, because one policy now covers every session: the `releaseIdleAfter`, `releaseHoldWhileShown`, `releaseMaxBackgroundHold`, and `releaseRestingAfter` options of the cmod plugin, with `pinned` and `resting` marks per session. A policy kept before this version is dropped. `cmod sessions update --pinned` and `--resting` replace it.
+
+### Fixed
+
+- A release or an idle end stops only a session's Claude Code process and never kills the herdr-core terminal a pane shows, so Herdr keeps the pane and its last screen.
+- A session whose last message is one Claude Code wrote itself, such as "No response requested.", resumes on the model that last answered it, where cmod resumed it with --model <synthetic> and the API refused every prompt. The conversation index reads each such session again once.
+- cmod serve reads a Board author's title once every 30 seconds, where it asked the conversation index once per message on every Board read, which held a core and delayed every status and lookup behind it.
 
 ## [23.7.3] - 2026-12-19
 
