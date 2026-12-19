@@ -2186,6 +2186,29 @@ test('a session that ends without answering fails its task with the end reason, 
   expect(none).toEqual([])
 })
 
+test('a claim another session released or lost is renewed no more, since Board no longer holds it for the session that started with the task', async () => {
+  const calls: unknown[][] = []
+  const { board, called } = boardOf(calls)
+  const lost = { ...board, tasksRenew: async (...args: unknown[]) => (calls.push(['renew', ...args]), Promise.reject(new RpcError(rpcCodes.invalidParams, 'this claim on #task-1 is over', { code: 'claim_lost', status: 409 }))) }
+  const { serve, fetch, clock } = servedComputer({}, {}, {
+    board: lost,
+    computer: { ...noSessions, session: (id: string) => (id === 'worker' ? workerRecord(true) : undefined), start: startsWorker } as never,
+  })
+  const { app } = appOn(fetch)
+  await app.request(methodName(sessionsInterface, 'start'), [{ title: 'Upgrade', prompt: 'Go.', cwd: '/work/app', id: 'worker', task: 'task-1' }])
+  const worker = heldBy(fetch, 'worker')
+  await worker.hold(true)
+
+  clock.pass(10_000)
+  await called('renew')
+  clock.pass(60_000)
+  clock.pass(60_000)
+  await worker.plugin.close()
+
+  expect(calls.filter(([kind]) => kind === 'renew')).toHaveLength(1)
+  serve.close()
+})
+
 const answeredAt = '2026-12-09T10:05:00.000Z'
 
 function startsWorker(task: unknown) {

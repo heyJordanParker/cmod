@@ -585,6 +585,19 @@ test("a claim another session of the same agent made is released, completed, and
   expect([released.exitCode, completed.exitCode, blocked.exitCode]).toEqual([0, 0, 0])
 })
 
+test('the holder of a live claim claims its task again, with a new proof, though the task was assigned to someone else', async () => {
+  const { board } = await boardOn()
+  const { task } = await board.tasksCreate(lead, 'work', 'fix the build')
+  const first = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  await board.tasksAssign(lead, task.id, lead)
+
+  const again = (await board.tasksClaim(worker, task.id)) as BoardClaim
+  const other = board.tasksClaim(lead, task.id)
+
+  expect(again.token).not.toBe(first.token)
+  await expect(other).rejects.toMatchObject({ data: { code: 'task_claimed' } })
+})
+
 test('a claimed task is fenced: once its lease lapses, the old claim completes nothing and another session claims it', async () => {
   const clock = fakeClock()
   const { board } = await boardOn({ clock })

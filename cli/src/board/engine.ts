@@ -895,7 +895,7 @@ export function createLocalBoard(options: BoardOptions) {
         if (current.state === 'waiting') return refuse('task_waiting', 409, `#${task.id} waits for ${waits.map((need) => `#${need}`).join(', ')}`)
         if (current.state === 'blocked') return refuse('task_blocked', 409, `#${task.id} is held for a person: ${current.blocked?.reason ?? ''}`)
         if (finished(current.state)) return refuse('task_finished', 409, `#${task.id} is ${current.state}`)
-        if (current.for !== null && !assignedTo(current, acting.by)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
+        if (current.for !== null && !assignedTo(current, acting.by) && !(current.state === 'claimed' && !lapsed(current) && current.claim?.actor === acting.by.actor)) return refuse('task_assigned', 409, `#${task.id} is assigned to ${current.for}`)
         if (current.state === 'claimed' && !lapsed(current) && current.claim?.actor !== acting.by.actor) return refuse('task_claimed', 409, `#${task.id} is claimed by ${claimantOf(current)} until ${current.claim?.until ?? ''}`)
         const token = options?.token ?? randomBytes(16).toString('base64url')
         const made = claimEntries(task, acting, lease, token)
