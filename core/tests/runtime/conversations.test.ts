@@ -276,6 +276,17 @@ test('a session asked for its draft says whether its prompt box holds text, so c
   expect(await draft()).toEqual({ value: { isHeld: false } })
 })
 
+test("the cmod plugin counts each call a mod makes to it and the time it took to answer, which cmod sessions read hooks prints", async () => {
+  const tested = testMod(defineMod({ name: 'cmod', setup() {} }))
+  tested.fakes.cmod.call = async () => ({})
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup' })
+
+  await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.session, input: { session: 'test-session' }, caller: 'timed' } as never)
+  const hooks = await claudeCodeOf(tested).fire('cmod.call', { to: 'cmod', method: conversationMethods.act, input: { session: 'test-session', action: 'hooks', input: { mods: [] } }, caller: 'cmod' } as never)
+
+  expect((hooks as { readonly value: { readonly cmod: Record<string, { readonly calls: number }> } }).value.cmod[`call ${conversationMethods.session} timed`]?.calls).toBe(1)
+})
+
 test('a session asked for its hooks answers the times of the cmod plugin and of each mod that answers cmod:hookTimes, and leaves out a mod built on an older core', async () => {
   const serve = fakeServe(() => ({}), { device: async () => testDevice })
   const session = await connected(serve, 'test-session')
