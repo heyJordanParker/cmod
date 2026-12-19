@@ -703,7 +703,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const { tasks: claimed } = await (script.serve(boardInterface) as InterfaceProvider<typeof boardInterface>).tasksList(session, { state: 'claimed' })
     const claims = claimed.filter((each) => isObject(each.task) && isObject(each.task['claim']) && each.task['claim']['actor'] === `person+${reached.agent}`).map((each) => each.id)
     const moved = (await (script.serve(sessionsInterface) as { start(task: unknown): Promise<TaskData> }).start({ title: reached.title, claims, prompt: `This session moved from ${reached.device?.name ?? 'another device'}. Continue where the conversation above stopped.`, isBackground: true, device, ...(typeof values['cwd'] === 'string' ? { cwd: values['cwd'] } : {}), agent: reached.agent, fork: { source: session } }))
-    await Promise.all(claims.map((claimed) => dropClaim(claimed, session)))
+    await Promise.all(claims.map((claimed) => dropClaim(claimed)))
     await act(session, 'end', null)
     print({ session: moved.id, from: session, device }, () => `Moved session ${session} to ${device} as ${moved.id}, and ended the original.\n`)
     return 0

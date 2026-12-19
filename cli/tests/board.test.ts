@@ -260,8 +260,7 @@ test("a task's saved claim is found by its old id and by its th_ id, whichever i
   const old = '6649fe37-9db'
   const alias = aliasOfRoot(old)
 
-  expect([claimFile(old, null), claimFile(alias, null)]).toEqual([claimFile(alias, null), claimFile(alias, null)])
-  expect(claimFile(old, 'person+a')).toBe(claimFile(alias, 'person+a'))
+  expect([claimFile(old), claimFile(alias)]).toEqual([claimFile(alias), claimFile(alias)])
 })
 
 const agent = 'ag_abcdefghijkl'
@@ -561,6 +560,29 @@ test('cmod board takes the start of a session id in a wake label, as cmod sessio
   await serving.child.exited
 
   expect([posted.stderr, (JSON.parse(posted.stdout) as BoardMessage).labels]).toEqual(['', { wake: id }])
+})
+
+test("a claim another session of the same agent made is released, completed, and blocked from any session, since the Board records the claim for the agent and not for a session", async () => {
+  const home = await temporaryHome()
+  const serving = startCmodWith(home, {}, 'serve')
+  await serving.firstLine()
+  const as = (session: string) => (...args: string[]) => cmodWith(home, { CLAUDE_CODE_SESSION_ID: session }, 'board', 'tasks', ...args, '--json')
+  const [first, second] = [as(lead), as(worker)]
+  const made = JSON.parse((await first('create', 'work', 'fix the build')).stdout) as { task: BoardMessage }
+  const id = made.task.id
+
+  await first('claim', id)
+  const released = await second('release', id)
+  await first('claim', id)
+  const completed = await second('complete', id, 'fixed')
+  const again = JSON.parse((await first('create', 'work', 'fix the docs')).stdout) as { task: BoardMessage }
+  await first('claim', again.task.id)
+  const blocked = await second('block', again.task.id, 'waits on the person', '--kind', 'jordan')
+  serving.child.kill()
+  await serving.child.exited
+
+  expect([released.stderr, completed.stderr, blocked.stderr]).toEqual(['', '', ''])
+  expect([released.exitCode, completed.exitCode, blocked.exitCode]).toEqual([0, 0, 0])
 })
 
 test('a claimed task is fenced: once its lease lapses, the old claim completes nothing and another session claims it', async () => {
