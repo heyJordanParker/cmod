@@ -49,6 +49,24 @@ test('a pane runs the spec serve sends while the keystroke that asked for it wai
   expect([outcome, ran, opened]).toEqual(['done', ['first', 'again'], 1])
 })
 
+test.failing('the keystrokes that wake a released pane are typed into the new Claude Code, never swallowed', async () => {
+  const typed: (string | undefined)[] = []
+  const wakes = [{ isKey: true, keys: 'h' }, { isKey: true, keys: 'i' }, { spec: specOf('again') }] as Wake[]
+  const stopped = supervise(specOf('first'), {
+    run: async (spec, keys?: string) => {
+      typed.push(keys)
+      if (spec.argv[1] === 'again') throw new Error('done')
+      return 0
+    },
+    nextWake: async () => wakes.shift() ?? { isKey: true },
+    reopen: async () => undefined,
+    report: () => undefined,
+  })
+
+  await expect(stopped).rejects.toThrow('done')
+  expect(typed).toEqual([undefined, 'hi'])
+})
+
 test("a pane declares its resume command to herdr-core in the OSC 7577 report herdr-core's own tests authenticate", () => {
   const report = resumeReport({ argv: ['lazygit'], cwd: '/home/user/src/project', pid: 74877, time: 1795543200, token: 'dummy-token-replace-me' })
 
