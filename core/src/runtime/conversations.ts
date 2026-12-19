@@ -77,7 +77,6 @@ const renameCommand = 'rename'
 
 type DevCommand = (typeof devCommands)[keyof typeof devCommands]
 
-const carriedOn = (command: string) => `cmod ran /${command}. Carry on with the work from before it.`
 
 type Reply = { readonly replyTo: string; readonly value?: unknown; readonly error?: string }
 
@@ -447,7 +446,6 @@ export function serveConversations({
       report('compact', 'Could not compact the conversation', error)
     }
   }
-  const carriesOnKey = () => sessionKeyOf(cmodPluginName, 'carriesOn', session)
   const draftKey = () => sessionKeyOf(cmodPluginName, 'draft', session)
   const restart = async () => {
     const { text } = await claude.prompt.read()
@@ -468,19 +466,10 @@ export function serveConversations({
     await claude.prompt.fill({ text, mode: 'replace' })
     await claude.store.delete(draftKey())
   }
-  const runCommand = async (command: DevCommand, carriesOn: boolean) => {
-    const outlivesPlugin = command !== devCommands.reloadSkills
-    if (carriesOn && outlivesPlugin) await claude.store.set(carriesOnKey(), command)
-    try {
-      if (command === devCommands.reloadPlugins) await reloadPlugins()
-      else if (command === devCommands.restart) await restart()
-      else await claude.command.run({ command })
-    } catch (error) {
-      if (carriesOn && outlivesPlugin) await claude.store.delete(carriesOnKey())
-      throw error
-    }
-    if (carriesOn && !outlivesPlugin) await claude.prompt.submit({ text: carriedOn(command) })
-    if (carriesOn && command === devCommands.reloadPlugins) await carryOnAfterCommand()
+  const runCommand = async (command: DevCommand) => {
+    if (command === devCommands.reloadPlugins) await reloadPlugins()
+    else if (command === devCommands.restart) await restart()
+    else await claude.command.run({ command })
   }
   const changeSettings = async () => {
     const asked = [...settingsAfterTurn]
@@ -503,13 +492,7 @@ export function serveConversations({
   const runAfterTurn = async () => {
     const asked = [...commandsAfterTurn]
     commandsAfterTurn.clear()
-    for (const command of asked) await runCommand(command, true).catch((error: unknown) => report(command, `Could not run /${command}`, error))
-  }
-  const carryOnAfterCommand = async () => {
-    const command = await claude.store.get(carriesOnKey())
-    if (typeof command !== 'string') return
-    await claude.store.delete(carriesOnKey())
-    await claude.prompt.submit({ text: carriedOn(command) })
+    for (const command of asked) await runCommand(command).catch((error: unknown) => report(command, `Could not run /${command}`, error))
   }
   router.add('classic.Stop', async (e, next) => {
     reportJobs('', e.background_tasks)
@@ -1082,7 +1065,6 @@ export function serveConversations({
     listenToServe()
     void readEndedTasks()
     if (!isNew) void starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error: unknown) => report('tasks', 'Could not end the background tasks of its earlier process', error))
-    void starting.then(carryOnAfterCommand).catch((error: unknown) => report('carry-on', 'Could not prompt Claude to carry on after a command', error))
     void starting.then(restoreDraft).catch((error: unknown) => report('draft', 'Could not put the draft back in the prompt box after a restart', error))
     describedAtStart = starting.then(() => describeStart(id, isNew || source === 'fork')).catch((error: unknown) => report('metadata', `Could not record who started session ${id} and its metadata`, error))
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0) return
@@ -1356,8 +1338,8 @@ export function serveConversations({
         return { runs: 'afterTurn' }
       }
       const command = devCommands[action]
-      if (command === devCommands.reloadSkills) await runCommand(command, false)
-      else claude.clock.after(0, () => void runCommand(command, false).catch((error: unknown) => report('command', `Could not run /${command}`, error)))
+      if (command === devCommands.reloadSkills) await runCommand(command)
+      else claude.clock.after(0, () => void runCommand(command).catch((error: unknown) => report('command', `Could not run /${command}`, error)))
       return { runs: 'now' }
     }
     if (action === 'send') {

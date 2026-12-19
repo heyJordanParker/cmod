@@ -268,8 +268,7 @@ session, when the condition is reached, until cmod serve restarts. compact compa
 the conversation once its turn ends, keeping what --keep names, and then
 prompts Claude to carry on. reload-plugins, reload-skills, and restart run
 Claude Code's /reload-plugins, /reload-skills, and /restart in the session: at
-once while no turn runs, or once its running turn ends, and say which. One
-asked during the turn then prompts Claude to carry on, even after the restart.
+once while no turn runs, or once its running turn ends, and say which.
 Claude Code restarts a session only for a /restart typed at its prompt, so
 restart types it in the session's terminal, keeping any draft in the prompt
 box to put back once the session is up again, and fails for a session no
@@ -759,7 +758,7 @@ async function onServe(script: Script, command: string, rest: readonly string[],
   if (devCommand !== undefined) {
     const session = await named(command)
     const { runs } = (await act(session, devCommand, null)) as { readonly runs: 'now' | 'afterTurn' }
-    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : `Session ${session} runs /${command} once its turn ends, and then carries on.\n`)
+    process.stdout.write(runs === 'now' ? `Session ${session} runs /${command} now.\n` : `Session ${session} runs /${command} once its turn ends.\n`)
     return 0
   }
   if (command === 'delete') {
