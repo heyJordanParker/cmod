@@ -1576,7 +1576,7 @@ export function routeSessions({
       if (branch !== undefined && parent !== undefined) computer.joinBranch(branch, parent)
       const named = branch === undefined ? sent : Object.fromEntries(Object.entries(sent).filter(([field]) => field !== 'parent'))
       const given = { ...named, ...(branch === undefined ? {} : { id: branch, asAgent: true }), ...Object.fromEntries((['id', 'parent'] as const).flatMap((field) => (typeof named[field] === 'string' ? [[field, SessionId.parse(named[field])]] : []))) } as SessionStart
-      const started = await computer.start(given)
+      const started = await computer.start(typeof movedAgent === 'string' && Array.isArray(given.claims) ? { ...given, agent: movedAgent } : given)
       const session = SessionId.parse(started.id)
       if (typeof movedAgent === 'string') computer.adoptAgent(session, movedAgent)
       if (typeof given.prompt === 'string' && given.prompt.trim() !== '') handedPrompt(session)

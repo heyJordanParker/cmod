@@ -46,7 +46,7 @@ export type Adapter = { readonly program: string; readonly argv: readonly string
 
 const olderPluginNames = ['cmod/SessionStore', 'cmod/Session']
 
-const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent'])
+const startKeys = new Set(['id', 'prompt', 'title', 'harness', 'cwd', 'device', 'parent', 'fork', 'forkedFrom', 'metadata', 'color', 'isBackground', 'options', 'pluginDirs', 'args', 'disablesInstalledPlugins', 'asAgent', 'agent', 'claims'])
 
 const olderPluginPath = /^\/api\/sessions\/[\w-]{1,128}(\/events)?$/
 
@@ -599,6 +599,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
       start: async (task) => {
         if (task.id !== undefined && (runs(task.id) || hasTranscript(task.id, ''))) return { id: task.id, title: task.title ?? '', openedBy: '', openedAt: new Date().toISOString(), isBackground: true }
         const started = await startOn((await device).device ?? { name: 'this computer' }, task, task.cwd, task.parent, task.id)
+        if (typeof task.agent === 'string' && (task.claims?.length ?? 0) > 0) mail.computer.adoptAgent(SessionId.parse(started.id), task.agent)
         for (const claimed of task.claims ?? []) {
           const claim = await (board.implementation['tasksClaim'] as (as: string, target: string) => Promise<BoardClaim | null>)(started.id, claimed)
           if (claim !== null) await keepClaim(claim, started.id)
