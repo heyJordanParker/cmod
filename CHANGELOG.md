@@ -4,6 +4,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- The `answer times` line in the `cmod serve` log names each before listener it forwards, as `$/before <interface>.<event>` with its count, total and longest ms, so the slow ones show.
+
 ## [27.1.0] - 2026-12-19
 
 ### Added

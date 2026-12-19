@@ -158,6 +158,8 @@ export type Listening = {
   readonly provider?: ProviderIdentity
 }
 
+export type MethodWork = { readonly method: string; readonly count: number; readonly ms: number; readonly maxMs: number }
+
 export type Heard = { readonly id: string; readonly payload: unknown; readonly cursor?: string; readonly prior?: string }
 
 export type Initial = { readonly args: readonly unknown[]; readonly payload: unknown }
@@ -752,7 +754,7 @@ export type SessionRouting = {
   agentOf(id: SessionId): string
   changeWork(): { readonly calls: number; readonly ms: number; readonly status: { readonly calls: number; readonly waitMs: number; readonly maxWaitMs: number; readonly buildMs: number; readonly maxHandleMs: number; readonly maxQueueMs: number; readonly maxBuildMs: number; readonly maxTransitMs: number } }
   callWork(): readonly { readonly key: string; readonly count: number }[]
-  methodWork(): readonly { readonly method: string; readonly count: number; readonly ms: number; readonly maxMs: number }[]
+  methodWork(): readonly MethodWork[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   close(): void
 }
@@ -2622,7 +2624,7 @@ export function routeSessions({
       return counted
     },
     methodWork: () => {
-      const timed = [...methodTimes].map(([method, each]) => ({ method, ...each })).sort((first, second) => second.ms - first.ms)
+      const timed = [...[...methodTimes].map(([method, each]) => ({ method, ...each })), ...providers.beforeWork()].sort((first, second) => second.ms - first.ms)
       methodTimes.clear()
       return timed
     },
@@ -2776,6 +2778,7 @@ export type ProviderRouting = {
   hear(listening: Omit<Listening, 'id' | 'provider'>, provider: ProviderIdentity, heard: (payload: unknown) => void): Promise<Subscription>
   unpolled(connection: RpcConnection): void
   providerOn(connection: RpcConnection): ProviderIdentity | undefined
+  beforeWork(): readonly MethodWork[]
   carryWork(): readonly { readonly key: string; readonly count: number }[]
   programChanged(mod: string, program: string): Promise<void>
   closed(connection: RpcConnection): void
@@ -2839,6 +2842,17 @@ export function routeProviders({
 }): ProviderRouting {
   const ends = new Map<string, ProviderEnd>()
   const forwarded = new Map<RpcConnection, Map<string, Subscription>>()
+  const beforeTimes = new Map<string, { count: number; ms: number; maxMs: number }>()
+  const timed = async <Result>(label: string, run: () => Promise<Result>): Promise<Result> => {
+    const startedAt = now()
+    try {
+      return await run()
+    } finally {
+      const took = now() - startedAt
+      const held = beforeTimes.get(label) ?? { count: 0, ms: 0, maxMs: 0 }
+      beforeTimes.set(label, { count: held.count + 1, ms: held.ms + took, maxMs: Math.max(held.maxMs, took) })
+    }
+  }
   const devices = new Map<DeviceId, DeviceServe>()
   const deviceListeners = new Map<DeviceId, InterfaceListeners>()
   const deviceProviders = new Map<DeviceId, Map<string, Promise<ProviderIdentity[]>>>()
@@ -3337,7 +3351,8 @@ export function routeProviders({
         })
       return relayed
     }
-    const registering = target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : caller.request(beforeMethod, { id, payload } satisfies Heard, heard)))
+    const label = `${beforeMethod} ${listening.interface}.${listening.event}`
+    const registering = target.listeners.listen(target.link, sent, (payload, heard) => (listening.kind === 'on' ? relay(payload) : timed(label, () => caller.request(beforeMethod, { id, payload } satisfies Heard, heard))))
     mine.set(id, registering)
     forwarded.set(caller, mine)
     await registering.ready
@@ -3378,6 +3393,11 @@ export function routeProviders({
 
   return {
     providerOn: (connection) => [...ends.values()].find((end) => end.connection === connection)?.identity,
+    beforeWork: () => {
+      const work = [...beforeTimes].map(([method, each]) => ({ method, ...each }))
+      beforeTimes.clear()
+      return work
+    },
     carryWork: () => {
       const counted = [...carried].map(([key, count]) => ({ key, count })).sort((first, second) => second.count - first.count)
       carried.clear()

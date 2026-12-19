@@ -441,6 +441,25 @@ test("a program provider's ask reaches a session mod's beforeCheck listener thro
   serve.close()
 })
 
+test('cmod serve times each before listener a program asks through it by its interface and event, so its log names the slow ones', async () => {
+  const { serve, connect } = servedComputer()
+  const program = connect('rulebook', { mod: 'rulebook', program: 'rules' })
+  const session = connect('modes')
+  const rules = program.served.provide('demo/Rules', {})
+  await program.client.request('$/providers', { interface: 'demo/Rules' })
+  const [found] = (await session.mod.providers('demo/Rules')) as unknown as readonly (Rules & { beforeCheck(listener: () => unknown): unknown })[]
+  found?.beforeCheck(() => ({ rules: { a: 'off' } }))
+  await session.client.request('$/providers', { interface: 'demo/Rules' })
+  await rules.ask('Check', { tool: 'Bash' })
+  await rules.ask('Check', { tool: 'Bash' })
+
+  const timed = serve.methodWork()
+
+  expect(timed.find(({ method }) => method === '$/before demo/Rules.Check')).toEqual({ method: '$/before demo/Rules.Check', count: 2, ms: expect.any(Number), maxMs: expect.any(Number) })
+  for (const each of [program, session]) await each.client.close()
+  serve.close()
+})
+
 test("a program's provide is ready once cmod serve holds it, so another connection's list names it at once, as a server is ready once it listens", async () => {
   const { serve, connect } = servedComputer()
   const program = connect('demo', { mod: 'demo', program: 'echo' })
