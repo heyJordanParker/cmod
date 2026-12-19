@@ -62,7 +62,7 @@ create table tasks (session text not null, id text not null, title text not null
 
 const indexFile = 'history.sqlite'
 
-const indexVersion = 28
+const indexVersion = 29
 
 const parseVersion = 4
 
@@ -72,7 +72,10 @@ const migrations: Readonly<Record<number, string>> = {
   26: ['sessions', 'turns', 'contexts', 'tasks'].map((table) => `alter table ${table} add column built integer not null default 2;`).join('\n'),
   27: 'alter table sessions add column repository_root text;',
   28: 'alter table sessions add column model_choice text;\nalter table sessions add column effort_choice text;',
+  29: "update sessions set model = '', indexed_by = 0 where model = '<synthetic>';",
 }
+
+const syntheticModel = '<synthetic>'
 
 const storedChars = 1024
 
@@ -1012,7 +1015,7 @@ function noteRow(summary: Summary, session: SessionId, raw: Raw): void {
   const forked = isObject(raw['forkedFrom']) ? raw['forkedFrom']['sessionId'] : undefined
   if (typeof forked === 'string' && forked !== session) summary.forkedFrom = forked
   const row = rowOfLine(raw)
-  if (row?.model !== undefined && row.type === 'assistant') summary.model = row.model
+  if (row?.model !== undefined && row.model !== syntheticModel && row.type === 'assistant') summary.model = row.model
   if (row === undefined) return
   const chose = row.type === 'user' ? personChoiceOf(row.content) : undefined
   if (chose?.setting === 'model') summary.modelChoice = chose.value
@@ -1490,7 +1493,7 @@ export function readUsage(request: { readonly session: SessionId; readonly proje
 export function usageOfRow(raw: Raw | undefined): Usage | undefined {
   const message = raw?.['type'] === 'assistant' && isObject(raw['message']) ? raw['message'] : undefined
   const counts = message !== undefined && isObject(message['usage']) ? message['usage'] : undefined
-  if (message === undefined || counts === undefined || typeof message['model'] !== 'string' || message['model'] === '<synthetic>') return undefined
+  if (message === undefined || counts === undefined || typeof message['model'] !== 'string' || message['model'] === syntheticModel) return undefined
   const count = (key: string) => (typeof counts[key] === 'number' ? counts[key] : 0)
   return { model: message['model'], contextWindow: { tokenCount: count('input_tokens') + count('cache_creation_input_tokens') + count('cache_read_input_tokens') + count('output_tokens') } }
 }

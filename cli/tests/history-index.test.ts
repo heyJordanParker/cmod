@@ -371,7 +371,7 @@ test('an index of the previous version opens at the new one in place, with every
       const isRead = readSession(opened, transcripts)
       opened.close()
 
-      expect([version, tasks, isRead]).toEqual([28, ['a7'], false])
+      expect([version, tasks, isRead]).toEqual([29, ['a7'], false])
     })
   } finally {
     if (before === undefined) delete process.env['XDG_DATA_HOME']
@@ -817,7 +817,7 @@ test('identical session lists asked while one is being read share that read, and
   }
 })
 
-test.failing("a session whose last answer is Claude Code's own synthetic message keeps the model that last answered, so a resume starts on that model", async () => {
+test("a session whose last answer is Claude Code's own synthetic message keeps the model that last answered, so a resume starts on that model", async () => {
   const home = await temporaryHome()
   const project = join(home, 'work/app')
   const prompt = (uuid: string, second: number, text: string) => ({ type: 'user', uuid, timestamp: at(second), cwd: project, origin: { kind: 'human' }, message: { role: 'user', content: text } })
