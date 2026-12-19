@@ -4,6 +4,12 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.8.1] - 2026-12-19
+
+### Fixed
+
+- A Board claim works from every session of the agent that holds it: `cmod board tasks release`, `complete`, `fail`, `block` and a renewal no longer answer "You hold no claim" from a session other than the one that claimed. A claim made before this version answers that once; `cmod board tasks claim` takes it again for its holder.
+
 ## [27.8.0] - 2026-12-19
 
 ### Added
