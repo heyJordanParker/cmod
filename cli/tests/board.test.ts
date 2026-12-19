@@ -716,7 +716,7 @@ test('poll with last n answers the last n events in order, however large n is, s
   const { events } = await board.poll(null, { last: 130 })
 
   expect(events.length).toBe(130)
-  expect(events.map((event) => event.createdAt)).toEqual([...events.map((event) => event.createdAt)].sort())
+  expect(events.map((event) => event.createdAt)).toEqual(events.map((event) => event.createdAt).toSorted())
 })
 
 test('an at-word whose reader cmod cannot name reaches no one, and the post still reaches every session it mentions', async () => {

@@ -4,16 +4,13 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.2] - 2026-12-20
+
 ### Fixed
 
 - A session's `sessions.current.agent` holds the agent cmod serve keeps for it from the first read in a mod's setup, with `forkedFrom` and `parent`, where it was unset until the mod read the session again, so a branch that woke as a new process showed no agent to totalrecall.
 - `cmod board tail --last n` and the Board's `poll` with `last` answer the last n events of every device the Board syncs in order, where they answered at most 100, which covered 22 of 352 open tasks.
 - cmod serve answers identical session reads that arrive together with one read of the index, as it does for session lists, so a burst of the same `getSession` no longer queues behind itself.
-
-## [27.12.2] - 2026-12-20
-
-### Fixed
-
 - A session's cmod plugin keeps a listener's registration with cmod serve for 2 s after its last removal, so a mod that removes and adds the same watch again, as `agents.onChange` does on each plugin change, sends no `$/unlisten` and no second `$/listen`: a session start sent 138 to 234 `$/listen` and 86 to 130 `$/unlisten`, and now sends 52 to 104 and none.
 - cmod serve tears down a mod that only a `--plugin-dir` session set up, with its record, data, and services, once the last running session that loaded its folder ends, so `cmod list` and Settings no longer show it as removed. A mod installed or linked stays.
 - A press in a mod's view posts to the Board as the person for as long as its handler runs, also after the handler called another mod or the cmod plugin, where it posted as the session before.
