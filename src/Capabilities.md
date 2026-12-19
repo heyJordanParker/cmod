@@ -7,5 +7,5 @@
 - A person can choose to see toasts for errors from installed mods (`showsInstalledModErrors`).
 - A person can see the session as a map of each prompt and what Claude did for it, and press a row to scroll there (`/history`, `meta+h`).
 - A person can place every mod's widgets by the prompt, while Claude works, after each turn, or on the Dashboard, and move each one in Settings (`moves` in `settings.ts`).
-- A person can reload a session from one `Plugins changed` toast after a plugin is updated, turned on, or turned off, and an idle session reloads by itself two minutes after (`offerReload` and `reloadIfStillIdle` in `mod.ts`).
+- A person can reload a session from one `Plugins changed` toast after a plugin is updated, turned on, or turned off, and a session no app shows and whose prompt box is empty reloads by itself when a turn ends, while a shown session or one with typed text keeps the toast until the person presses Reload (`offerReload` and `reloadWhenIdle` in `mod.ts`).
 - A mod can reach every other session through `cmod serve`, which the plugin keeps running as a service (`program` with `isService` in `mod.ts`).
