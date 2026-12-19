@@ -6,6 +6,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ### Fixed
 
+- A mod's metadata write cannot replace the stored entries of other mods when the cmod plugin's read of the stored session failed: the write reads the stored session again first, keeps every other entry, and fails with the read's error while `cmod serve` still does not answer.
 - A mod that starts while `cmod serve` answers slowly, as after a plugin reload on a busy computer, reads its session's metadata from the first line of its setup. The cmod plugin gave up after 4 seconds and told the mod an empty entry, so a mod such as totalrecall read its own entry as null while the stored record held it.
 
 ## [25.2.0] - 2026-12-19

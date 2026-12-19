@@ -2911,6 +2911,33 @@ test("a mod that starts before the cmod plugin read its session back, as after a
   expect(metadataAtSetupOf('totalrecall')).toEqual({ totalrecall: { memory: 'global' } })
 })
 
+test("a mod's metadata write is refused while the cmod plugin's read of the stored session failed, so a row holding only the new entry never replaces the stored entries, and it writes once the read works", async () => {
+  let isDown = true
+  let cmodFake: FakeClaude | undefined
+  const stored = { harness: claudeCodeHarness, isHeadless: false, metadata: { anyhost: { effort: 'high' }, totalrecall: { memory: 'global' } } }
+  const { sessionOf } = await modsOfOneSession(
+    'resume',
+    (cmod) => {
+      cmodFake = cmod
+      cmod.fakes.serve.read = async (_session, part) => {
+        if (part !== 'state') return part === 'goal' ? { text: '' } : []
+        if (isDown) throw new Error('cmod serve did not answer')
+        return { session: 'test-session', context: 1, contextOpenedAt: '', agentCalls: [], endedCalls: {}, tasks: {}, taskTurns: {}, metadata: stored }
+      }
+    },
+    ['totalrecall'],
+  )
+  const appended = () => (cmodFake as FakeClaude).calls.filter((call) => call.call === 'session.append').length
+
+  const refused = await sessionOf('totalrecall').update({ metadata: { status: 'global' } }).then(() => undefined, (error: unknown) => messageOf(error))
+  const whileDown = appended()
+  isDown = false
+  await sessionOf('totalrecall').update({ metadata: { status: 'global' } })
+
+  expect([refused === undefined, whileDown, appended()]).toEqual([false, 0, 1])
+  expect(sessionOf('totalrecall').metadata).toEqual({ anyhost: { effort: 'high' }, totalrecall: { status: 'global' } })
+})
+
 test('a session resumed with no CMOD_TASK reads the parent and metadata the newest row of its transcript holds', async () => {
   const transcript = [
     { type: 'system', subtype: 'informational', content: sessionMetadataText({ harness: claudeCodeHarness, parent: SessionId.parse('parent-session'), isHeadless: false, metadata: { anyhost: { effort: 'high' } } }), uuid: 'r1', timestamp: '2026-10-23T10:00:00.000Z', sessionId: 'test-session' },

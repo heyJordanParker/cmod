@@ -1050,6 +1050,7 @@ export function serveConversations({
     failedWith = undefined
     turnMoved(false)
     const isNew = source === 'startup' || source === 'clear'
+    isStateUnread = false
     const enteredAt = new Date().toISOString()
     if (!isNew) readColor(id)
     starting = isNew
@@ -1061,7 +1062,10 @@ export function serveConversations({
             const isFork = source === 'fork' || (forkedFrom !== undefined && state.metadata?.forkedFrom !== forkedFrom)
             conversation = createConversation({ ...emptyConversation(id), ...(isFork ? historyOf(state) : state), ...runsAs })
           },
-          (error: unknown) => report('state', `Starts session ${id} without its earlier turns`, error),
+          (error: unknown) => {
+            isStateUnread = true
+            report('state', `Starts session ${id} without its earlier turns`, error)
+          },
         )
     const restored = restoreListeners().catch((error: unknown) => report('listeners', "Could not read back the mods' listeners of this session", error))
     starting = Promise.all([starting, restored]).then(() => undefined)
@@ -1086,6 +1090,7 @@ export function serveConversations({
   }
 
   let described: ToldMetadata | undefined
+  let isStateUnread = false
   let describedAtStart: Promise<unknown> = Promise.resolve()
   let onMetadata: (told: ToldMetadata) => void = () => undefined
   const describedWaiters = new Set<(told: ToldMetadata | undefined) => void>()
@@ -1106,6 +1111,11 @@ export function serveConversations({
   const describe = (change: (metadata: SessionMetadata) => SessionMetadata) => {
     const written = describing.then(async () => {
       const id = session
+      if (isStateUnread) {
+        const stored = await read<ConversationState | null>(id, 'state')
+        if (stored?.metadata !== undefined) conversation.changeMetadata(stored.metadata)
+        isStateUnread = false
+      }
       const metadata = change(await heldMetadata())
       const appended = await claude.session.append({ message: { type: 'system', content: [{ type: 'text', text: sessionMetadataText(metadata) }] } })
       if ('deny' in appended && typeof appended.deny === 'string') throw new Error(`Claude Code refused the session's metadata row: ${appended.deny}`)
