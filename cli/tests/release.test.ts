@@ -100,13 +100,26 @@ test("releaseIdle keeps the launch of a process that still runs while Claude Cod
   expect(forgotten).toEqual([])
 })
 
-test('releaseIdle keeps a session that runs in a herdr-core terminal running past two minutes idle when no policy names it, as before 23.7.0', async () => {
-  const { watch, stopped } = watching({}, [])
+test('releaseIdle releases a session cmod did not open once it has been idle for a day, and keeps it running before', async () => {
+  const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
   const inTerminal = { ...entryOf(person), pid: 8 }
-  const outside = { ...entryOf(owned), pid: 9 }
 
-  expect(await releaseIdle({ ...watch, now: () => readyAt + 120_000, entries: () => [inTerminal, outside] })).toEqual([])
+  advance(24 * 3_600_000 - 1_000)
+  expect(await releaseIdle({ ...watch, entries: () => [inTerminal] })).toEqual([])
+  advance(1_000)
+  expect(await releaseIdle({ ...watch, entries: () => [inTerminal] })).toEqual([person])
+  expect(stopped).toEqual([person])
+})
+
+test('releaseIdle never releases a pinned session, and releases a resting one five minutes after it was ready', async () => {
+  const { watch, stopped, advance } = watching({ releaseIdleAfter: '24h' }, [])
+  const pinned = { ...watch, entries: () => [entryOf(person)], read: async (session: SessionId) => ({ ...dataOf(session), pinned: true }) }
+  const resting = { ...watch, entries: () => [entryOf(person)], read: async (session: SessionId) => ({ ...dataOf(session), resting: true }) }
+
+  advance(30 * 24 * 3_600_000)
+  expect(await releaseIdle(pinned)).toEqual([])
   expect(stopped).toEqual([])
+  expect(await releaseIdle(resting)).toEqual([person])
 })
 
 test('releaseIdle keeps a session whose prompt box holds typed text running, and releases it once the box is empty', async () => {
@@ -121,15 +134,14 @@ test('releaseIdle keeps a session whose prompt box holds typed text running, and
   expect(await releaseIdle(typing)).toEqual([owned])
 })
 
-test('a session cmod did not open sleeps by the release policy set for it, and one with no policy of its own keeps running', async () => {
+test('a session cmod did not open sleeps by the release policy set for it', async () => {
   const { watch, stopped, advance } = watching({}, [])
-  const chosen = { ...watch, chosen: () => [person], read: async (session: SessionId) => ({ ...dataOf(session), release: releasePolicyOf({ releaseIdleAfter: '5m' }) }) }
+  const chosen = { ...watch, entries: () => [entryOf(person)], chosen: () => [person], read: async (session: SessionId) => ({ ...dataOf(session), release: releasePolicyOf({ releaseIdleAfter: '5m' }) }) }
 
   advance(299_000)
   expect(await releaseIdle(chosen)).toEqual([])
   advance(1_000)
   expect(await releaseIdle(chosen)).toEqual([person])
-  expect(await releaseIdle({ ...watch, now: () => readyAt + 24 * 3_600_000 })).toEqual([])
 
   expect(stopped).toEqual([person])
 })
@@ -161,7 +173,7 @@ esac
   const after = JSON.parse((await cmod(home, 'options', 'get', 'cmod', '--json')).stdout) as { person: Record<string, unknown> }
   const { watch, stopped } = watching(after.person, opened)
 
-  expect([Object.keys(declared.userConfig), before.person, set.exitCode, after.person]).toEqual([['releaseIdleAfter', 'releaseHoldWhileShown', 'releaseMaxBackgroundHold'], {}, 0, { releaseIdleAfter: 'never' }])
+  expect([Object.keys(declared.userConfig), before.person, set.exitCode, after.person]).toEqual([['releaseIdleAfter', 'releaseHoldWhileShown', 'releaseMaxBackgroundHold', 'releaseRestingAfter'], {}, 0, { releaseIdleAfter: 'never' }])
   expect(await releaseIdle({ ...watch, now: () => readyAt + 24 * 3_600_000 })).toEqual([])
   expect(stopped).toEqual([])
 })
@@ -438,6 +450,29 @@ esac
   expect(read.map(({ id, process: running }) => [id, running.status])).toEqual([['ended', 'starting']])
 })
 
+test('cmod sessions update --pinned and --resting keep the marks across a serve restart, list shows them, and false clears them', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
+  expect((await cmod(home, 'sessions', 'index')).exitCode).toBe(0)
+  const first = startCmod(home, 'serve')
+  await first.waitForOutput('unix:')
+  const marksOf = async () => {
+    const [found] = JSON.parse((await cmod(home, 'sessions', 'list', '--every-project', '--json')).stdout) as { pinned: boolean; resting: boolean }[]
+    return [found?.pinned, found?.resting]
+  }
+
+  const before = await marksOf()
+  const updated = await cmod(home, 'sessions', 'update', 'ended', '--pinned', 'true', '--resting', 'true')
+  first.child.kill()
+  await first.done
+  await startCmod(home, 'serve').waitForOutput('unix:')
+  const kept = await marksOf()
+  await cmod(home, 'sessions', 'update', 'ended', '--pinned', 'false', '--resting', 'false')
+
+  expect(updated.exitCode).toBe(0)
+  expect([before, kept, await marksOf()]).toEqual([[false, false], [true, true], [false, false]])
+})
+
 test('cmod sessions update --release keeps a policy in cmod serve across its restart and writes nothing into the transcript, list shows it merged over the global one, and null drops it', async () => {
   const home = await temporaryHome()
   await writeFiles(home, { 'work/.keep': '', [transcriptPath(home)]: endedTranscript(home) })
@@ -455,9 +490,9 @@ test('cmod sessions update --release keeps a policy in cmod serve across its res
   await cmod(home, 'sessions', 'update', 'ended', '--release', 'null')
 
   expect(updated.exitCode).toBe(0)
-  expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+  expect(kept).toEqual({ idleAfterMs: 'never', holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
   expect(transcript).toBe(endedTranscript(home))
-  expect(await releaseOf()).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+  expect(await releaseOf()).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
 })
 
 test("a session whose process runs but whose cmod plugin has reached no cmod serve for 5 minutes is told once, and again only after its plugin came back and was lost again", () => {

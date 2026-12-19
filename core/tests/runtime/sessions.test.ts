@@ -244,7 +244,7 @@ test("a session's process reads the id, runner, and ownership its provider sends
 
 test("a session's release policy is the global policy with its own override applied, and update({ release: null }) drops the override", async () => {
   const session = await listedSession({ release: { idleAfterMs: 'never' } })
-  const global = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 }
+  const global = { idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 }
 
   expect(session.releasePolicy).toEqual({ ...global, idleAfterMs: 'never' })
 

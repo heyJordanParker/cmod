@@ -238,7 +238,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
   }
 
   const sessionsData = (sessions: readonly (IndexedSession | SessionData)[], here: Pick<SessionData, 'device'>, visits: VisitedAt, records: ReadonlyMap<string, Running>, told: ToldAt): SessionData[] => {
-    const { releases, parents } = mail.keptFor(sessions.map((session) => session.id))
+    const { releases, parents, marks } = mail.keptFor(sessions.map((session) => session.id))
     return sessions.map((session) => {
       const parent = session.parent === undefined ? parents.get(session.id) : undefined
       return withProcess(
@@ -248,6 +248,7 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
           ...here,
           isRunning: session.isRunning || told.has(session.id),
           release: withRelease(policy, releases.get(session.id)),
+          ...(marks.get(session.id) ?? { pinned: false, resting: false }),
           ...(visits[session.id] === undefined ? {} : { visitedAt: visits[session.id] }),
           ...statusOf(records.get(session.id), told, session.id),
         },
@@ -659,6 +660,10 @@ export function serveSessions({ index, adapters, report: reportOpen }: { readonl
         if (placed.kept !== undefined) throw new Error(`Session ${session} already belongs to ${placed.kept.repository}, which its folder names, so cmod sessions update leaves it.`)
         await keepKey(session, found)
         void discover(session).catch((error: unknown) => report('read the checkout root of a session update keyed', error))
+      },
+      async keepMarks(session, marks) {
+        if (!runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
+        mail.keepMarks(session, marks)
       },
       async keepRelease(session, release, registeredSession) {
         if (registeredSession(session) === undefined && !runs(session) && !hasTranscript(session, '')) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
@@ -1150,7 +1155,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
   const launches = watch.launches()
   const entries = watch.entries()
   const launchOf = (entry: Running) => launches.find((launch) => launch.pid === entry.pid)
-  const chosen = watch.chosen().filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
+  const chosen = [...new Set([...watch.chosen(), ...entries.filter((entry) => !entry.isHosted).map((entry) => entry.session)])].filter((session) => entries.some((entry) => entry.session === session && launchOf(entry) === undefined))
   if (launches.length === 0 && chosen.length === 0) return []
   const policy = await watch.policy()
   const now = watch.now()
@@ -1167,7 +1172,7 @@ export async function releaseIdle(watch: ReleaseWatch): Promise<SessionId[]> {
     if (process === undefined) continue
     const shownAt = watch.shownAt(session)
     const touchedAt = Math.max(openedAt, watch.touchedAt(session) ?? 0)
-    if (!mayRelease(process, withRelease(policy, { ...data?.release, ...(watch.isBranch(session) ? { idleAfterMs: 0 } : {}) }), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt })) continue
+    if (!mayRelease(process, withRelease(policy, { ...data?.release, ...(watch.isBranch(session) ? { idleAfterMs: 0 } : {}) }), now, { ...(shownAt === undefined ? {} : { shownAt }), touchedAt, isPinned: data?.pinned === true, isResting: data?.resting === true })) continue
     if (await watch.hasDraft(session)) continue
     await watch.stop(session, sessionEnd('idle', now))
     released.push(session)
@@ -1387,6 +1392,10 @@ pragma user_version = 23;`
 const mailHanded = `alter table queue add column handedAt text;
 pragma user_version = 24;`
 
+const mailMarks = `alter table agents add column pinned integer not null default 0;
+alter table agents add column resting integer not null default 0;
+pragma user_version = 25;`
+
 type LaunchRow = { readonly session: string; readonly openedAt: string; readonly harness: string; readonly cwd: string; readonly pid: number | null; readonly terminal: string | null; readonly listedAt: string | null; readonly started: string | null; readonly agentType: string | null }
 
 function launchOfRow(row: LaunchRow): Launch {
@@ -1448,7 +1457,7 @@ function resumedOn(found: IndexedSession, startedAs: string | undefined): { read
   return { ...(model ? { model } : {}), ...(agentType === undefined ? {} : { agentType }), ...(chosenEffort === undefined ? {} : { effort: chosenEffort }), ...(Object.keys(options).length > 0 ? { options } : {}) }
 }
 
-function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; agentTypeOf(session: SessionId): string | undefined; keepAgentType(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, agentType: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
+function openMail(path: string, tasksFolder: string): { readonly computer: Pick<SessionComputer, 'queue' | 'amend' | 'queued' | 'queuedSessions' | 'handed' | 'delivered' | 'failed' | 'discarded' | 'mail' | 'keepTask' | 'moveTask' | 'startRound' | 'acknowledge' | 'cancelWake' | 'tasks' | 'pauseTask' | 'keepSession' | 'moveSession' | 'endSession' | 'keptSessions' | 'keepClaim' | 'claims' | 'agentOf' | 'joinAgent' | 'nameAgent' | 'adoptAgent' | 'joinBranch' | 'isBranch' | 'agentSessions'> & { knownAgentOf(session: SessionId): string | undefined; foundingSession(agent: string): SessionId | undefined; agentRecordsSince(sinceMs: number): readonly (readonly [string, string, number])[] }; releaseOf(session: SessionId): Partial<ReleasePolicy> | undefined; chosenReleases(): SessionId[]; keepRelease(session: SessionId, release: Partial<ReleasePolicy> | null): void; keepMarks(session: SessionId, marks: { readonly pinned?: boolean; readonly resting?: boolean }): void; marksOf(session: SessionId): { readonly pinned: boolean; readonly resting: boolean }; parentOf(child: SessionId): SessionId | undefined; keptFor(sessions: readonly SessionId[]): { readonly releases: ReadonlyMap<SessionId, Partial<ReleasePolicy>>; readonly parents: ReadonlyMap<SessionId, SessionId>; readonly marks: ReadonlyMap<SessionId, { readonly pinned: boolean; readonly resting: boolean }> }; forgetTasks(session: SessionId): void; forgetSession(session: SessionId): void; keepRepository(session: SessionId, found: Repository): void; forgetRepository(session: SessionId): void; repositories(): readonly (Repository & { readonly session: string })[]; launchOf(session: SessionId): Launch | undefined; launches(): readonly Launch[]; claimLaunch(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, isLive: (launch: Launch) => boolean, started?: SessionData): boolean; launched(session: SessionId, process: Pick<Launch, 'pid' | 'terminal' | 'listedAt'>): void; endLaunch(session: SessionId, openedAt?: string): void; agentTypeOf(session: SessionId): string | undefined; keepAgentType(session: SessionId, place: Pick<Launch, 'harness' | 'cwd'>, agentType: string): void; moveLaunch(from: SessionId, to: SessionId): void; close(): void } {
   mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   const version = () => db.query<{ user_version: number }, []>('pragma user_version').get()?.user_version
@@ -1491,6 +1500,7 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
   }
   if (version() === 22) db.transaction(() => db.exec(mailAgentTypes))()
   if (version() === 23) db.transaction(() => db.exec(mailHanded))()
+  if (version() === 24) db.transaction(() => db.exec(mailMarks))()
   const launchOf = (session: SessionId): Launch | undefined => {
     const row = db.query<LaunchRow, [string]>('select * from launches where session = ? and openedAt is not null').get(session)
     return row === null ? undefined : launchOfRow(row)
@@ -1704,6 +1714,16 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       discarded: async (id, reason, at) => void db.query('update queue set deliveredAt = ?, discarded = ? where id = ?').run(at, reason, id),
       mail: async (session, { last, id }) => db.query<MailRow, [string, number | null, number]>(`select * from (select * from queue where (session = ?1 or "from" = ?1 or sender = ?1 or json_extract(via, '$[0]') = ?1) and (?2 is null or id = ?2) order by id desc limit ?3) order by id`).all(session, id ?? null, last ?? -1).map(mailOf),
     },
+    keepMarks: (session, marks) =>
+      db.transaction(() => {
+        const agent = agentOf(session)
+        if (marks.pinned !== undefined) db.query('update agents set pinned = ? where id = ?').run(marks.pinned ? 1 : 0, agent)
+        if (marks.resting !== undefined) db.query('update agents set resting = ? where id = ?').run(marks.resting ? 1 : 0, agent)
+      })(),
+    marksOf: (session) => {
+      const row = db.query<{ pinned: number; resting: number }, [string]>('select pinned, resting from agents where id = (select agent from agent_sessions where session = ?)').get(session)
+      return { pinned: row?.pinned === 1, resting: row?.resting === 1 }
+    },
     releaseOf,
     chosenReleases: () => db.query<{ session: string }, []>('select session from releases').all().map((row) => SessionId.parse(row.session)),
     parentOf: (child) => {
@@ -1714,9 +1734,11 @@ function openMail(path: string, tasksFolder: string): { readonly computer: Pick<
       const ids = JSON.stringify(sessions)
       const releases = db.query<{ session: string; release: string }, [string]>('select session, release from releases where session in (select value from json_each(?))').all(ids)
       const parents = db.query<{ session: string; parent: string }, [string]>('select session, parent from sessions where parent is not null and session in (select value from json_each(?))').all(ids)
+      const marked = db.query<{ session: string; pinned: number; resting: number }, [string]>('select agent_sessions.session, agents.pinned, agents.resting from agent_sessions join agents on agents.id = agent_sessions.agent where (agents.pinned = 1 or agents.resting = 1) and agent_sessions.session in (select value from json_each(?))').all(ids)
       return {
         releases: new Map(releases.map((row) => [SessionId.parse(row.session), JSON.parse(row.release) as Partial<ReleasePolicy>])),
         parents: new Map(parents.map((row) => [SessionId.parse(row.session), SessionId.parse(row.parent)])),
+        marks: new Map(marked.map((row) => [SessionId.parse(row.session), { pinned: row.pinned === 1, resting: row.resting === 1 }])),
       }
     },
     forgetTasks: (session) =>

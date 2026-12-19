@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { defaultReleasePolicy, mayRelease, releasePolicyOf, withRelease } from '../../src/runtime/release-policy.js'
 import type { ReleasePolicy, SessionProcess } from '../../src/session/session.js'
 
-const policy: ReleasePolicy = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 4 * 3_600_000 }
+const policy: ReleasePolicy = { idleAfterMs: 120_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 4 * 3_600_000, restingAfterMs: 300_000 }
 const readyAt = Date.parse('2026-12-07T10:00:00.000Z')
 const ready = (changes: Partial<Pick<SessionProcess, 'status' | 'hasBackgroundWork'>> = {}): Pick<SessionProcess, 'status' | 'statusSince' | 'hasBackgroundWork' | 'startedAt'> => ({ status: 'ready', statusSince: new Date(readyAt).toISOString(), hasBackgroundWork: false, startedAt: '2026-12-07T09:00:00.000Z', ...changes })
 
@@ -40,7 +40,7 @@ test("mayRelease never releases with idleAfterMs 'never'", () => {
 
 test('releasePolicyOf reads the three cmod plugin options as durations, with never and off, and falls back to the defaults', () => {
   expect(releasePolicyOf({})).toEqual(defaultReleasePolicy)
-  expect(releasePolicyOf({ releaseIdleAfter: 'never', releaseHoldWhileShown: 'off', releaseMaxBackgroundHold: '24h' })).toEqual({ idleAfterMs: 'never', holdWhileShownMs: false, maxBackgroundHoldMs: 86_400_000 })
+  expect(releasePolicyOf({ releaseIdleAfter: 'never', releaseHoldWhileShown: 'off', releaseMaxBackgroundHold: '24h' })).toEqual({ idleAfterMs: 'never', holdWhileShownMs: false, maxBackgroundHoldMs: 86_400_000, restingAfterMs: 300_000 })
   expect(releasePolicyOf({ releaseIdleAfter: '30s' }).idleAfterMs).toBe(30_000)
   expect(() => releasePolicyOf({ releaseIdleAfter: 'soon' })).toThrow('"soon" is no duration')
 })
@@ -51,5 +51,18 @@ test("a session's override replaces only the fields it names in the global polic
 })
 
 test('defaultReleasePolicy releases a session only after a day idle, so a session the person left for hours keeps its process', () => {
-  expect(defaultReleasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000 })
+  expect(defaultReleasePolicy).toEqual({ idleAfterMs: 86_400_000, holdWhileShownMs: 90_000, maxBackgroundHoldMs: 14_400_000, restingAfterMs: 300_000 })
+})
+
+test('mayRelease never releases a pinned session, however long it has been ready', () => {
+  expect(mayRelease(ready(), policy, readyAt + 1000 * 3_600_000, { isPinned: true })).toBe(false)
+})
+
+test('mayRelease releases a resting session restingAfterMs after it was last shown or ready, whichever is later, and holds it for background work', () => {
+  const shownAt = readyAt + 3_600_000
+
+  expect(mayRelease(ready(), { ...policy, idleAfterMs: 86_400_000 }, readyAt + 300_000, { isResting: true })).toBe(true)
+  expect(mayRelease(ready(), { ...policy, idleAfterMs: 86_400_000 }, shownAt + 299_000, { isResting: true, shownAt })).toBe(false)
+  expect(mayRelease(ready(), { ...policy, idleAfterMs: 86_400_000 }, shownAt + 300_000, { isResting: true, shownAt })).toBe(true)
+  expect(mayRelease(ready({ hasBackgroundWork: true }), policy, readyAt + 300_000, { isResting: true })).toBe(false)
 })

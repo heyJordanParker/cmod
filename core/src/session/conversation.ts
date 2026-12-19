@@ -39,6 +39,8 @@ export type SessionData = {
   readonly effort?: string
   readonly process?: Pick<SessionProcess, 'pid' | 'startedAt'> & Partial<Pick<SessionProcess, 'id' | 'status' | 'statusSince' | 'jobs' | 'hasBackgroundWork' | 'runner' | 'isOwned'>>
   readonly release?: Partial<ReleasePolicy>
+  readonly pinned?: boolean
+  readonly resting?: boolean
   readonly waitingFor?: Session['waitingFor']
   readonly contextPercent?: number
   readonly lastTurn?: Session['lastTurn']

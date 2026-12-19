@@ -135,6 +135,11 @@ export const cmodPlugin = defineMod({
       description: "The longest cmod keeps an idle session's process running for a background task it still runs, such as 4h or 24h.",
       default: '4h',
     }),
+    releaseRestingAfter: option.text({
+      title: 'Release a resting session after',
+      description: 'How long after a resting session, one the person snoozed, settled, or archived, leaves every screen cmod ends its Claude Code process, such as 5m or 1h.',
+      default: '5m',
+    }),
   },
   hotkeys: {
     sidebar: { title: 'Show or hide the Sidebar', default: 'meta+0' },

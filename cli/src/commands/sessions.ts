@@ -56,7 +56,7 @@ export const help = `Usage: cmod sessions list [--every-project] [--since 2d] [-
        cmod sessions import <file>... [--cwd <folder>] [--id <session>] [--title <title>] [--json]
        cmod sessions send <session> <text> [--note] [--reply-to <mail>]
        cmod sessions start [<prompt>] [--title <title>] [--id <session>] [--parent <session>] [--task <board task>] [--attach] [--fork <session> [--at <message>] [--device <name>] | [--harness <id>] [--cwd <folder>] [--device <name>]] [--agent-type <type>] [--model <model>] [--effort <level>] [--color <color>] [--metadata <name>=<json>]... [--plugin-dir <folder>]... [--disable-plugins] [--<field> <value>]... [--json] [-- <program arguments>...]
-       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--repository-url <url>|'']
+       cmod sessions update [<session>] [--title <title>] [--model <model>] [--effort <level>] [--agent-type <type>] [--color <color>] [--metadata <name>=<json>|null] [--release <json>|null] [--pinned <true|false>] [--resting <true|false>] [--repository-url <url>|'']
        cmod sessions open <session>
        cmod sessions release <session>
        cmod sessions attach <session>
@@ -282,8 +282,9 @@ the settings it started with, and cmod then owns the process. release asks cmod
 to end the process of a session cmod opened, as soon as it is ready for its next
 prompt, and a prompt sent before then keeps it. cmod serve also releases a
 process it opened by itself once the session has waited idle for the
-releaseIdleAfter option of the cmod plugin, 2m unless cmod options set cmod
-releaseIdleAfter changes it, and never one a person started in a terminal. A
+releaseIdleAfter option of the cmod plugin, 24h unless cmod options set cmod
+releaseIdleAfter changes it, never a pinned one, and a resting one after the
+releaseRestingAfter option, 5m. update --pinned and --resting take true or false. A
 prompt to a released session resumes it. update --release takes the policy of
 one session as JSON in milliseconds, such as '{"idleAfterMs":"never"}', with
 idleAfterMs, holdWhileShownMs (or false), and maxBackgroundHoldMs, and null
@@ -369,6 +370,8 @@ const options = {
   effort: { type: 'string' },
   color: { type: 'string' },
   release: { type: 'string' },
+  pinned: { type: 'string' },
+  resting: { type: 'string' },
   'repository-url': { type: 'string' },
   message: { type: 'string' },
   condition: { type: 'string' },
@@ -653,10 +656,17 @@ async function onServe(script: Script, command: string, rest: readonly string[],
     const [name, text] = given === undefined || given[0] === undefined ? [] : pairOf(given[0], 'cmod sessions update', '--metadata', '<name>=<json>')
     const release = typeof values['release'] === 'string' ? (JSON.parse(values['release']) as unknown) : undefined
     if (release !== undefined) updateOf({ release })
+    const markOf = (name: 'pinned' | 'resting'): boolean | undefined => {
+      const given = values[name]
+      if (given === undefined) return undefined
+      if (given !== 'true' && given !== 'false') throw new Error(`cmod sessions update --${name} takes true or false.`)
+      return given === 'true'
+    }
+    const marks = { ...(markOf('pinned') === undefined ? {} : { pinned: markOf('pinned') }), ...(markOf('resting') === undefined ? {} : { resting: markOf('resting') }) }
     const repositoryUrl = typeof values['repository-url'] === 'string' ? values['repository-url'] || null : undefined
     if (repositoryUrl !== undefined) updateOf({ repositoryUrl })
-    if (Object.keys(settings).length === 0 && name === undefined && release === undefined && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --agent-type, --color, --metadata, --release, or --repository-url.')
-    const told = Object.keys(settings).length > 0 || release !== undefined || repositoryUrl !== undefined ? await act(session, 'update', { ...settings, ...(release === undefined ? {} : { release }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) }) : undefined
+    if (Object.keys(settings).length === 0 && name === undefined && release === undefined && Object.keys(marks).length === 0 && repositoryUrl === undefined) throw new Error('cmod sessions update needs a change: --title, --model, --effort, --agent-type, --color, --metadata, --release, --pinned, --resting, or --repository-url.')
+    const told = Object.keys(settings).length > 0 || release !== undefined || Object.keys(marks).length > 0 || repositoryUrl !== undefined ? await act(session, 'update', { ...settings, ...marks, ...(release === undefined ? {} : { release }), ...(repositoryUrl === undefined ? {} : { repositoryUrl }) }) : undefined
     if (name !== undefined && text !== undefined) {
       const value = jsonOf(text)
       withMetadataEntry({}, name, value)

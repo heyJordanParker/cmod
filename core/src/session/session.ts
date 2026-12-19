@@ -229,7 +229,7 @@ export type SessionPart = 'visit' | 'running' | 'tasks' | 'goal' | 'status' | 't
 
 export type SessionEvent = { readonly kind: 'snapshot'; readonly sequence: Sequence; readonly session: Session } | { readonly kind: 'change'; readonly sequence: Sequence; readonly part: SessionPart }
 
-export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number }
+export type ReleasePolicy = { readonly idleAfterMs: number | 'never'; readonly holdWhileShownMs: number | false; readonly maxBackgroundHoldMs: number; readonly restingAfterMs: number }
 
 export type HarnessCapabilities = { readonly harness: HarnessId; readonly canFork: boolean; readonly canResume: boolean }
 
