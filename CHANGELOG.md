@@ -4,6 +4,16 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [25.1.0] - 2026-12-19
+
+### Added
+
+- `sessions.list({ parent })` returns the sessions that joined the parent's agent with `asAgent`, and the parent's tasks, running and ended, each as its own row, and takes `metadata` as it does for any list. A list with no `parent` still returns one row per agent.
+
+### Fixed
+
+- A mail branch with its own mail still queued at the end of its turn stays running, so a mod that answers a message with a branch needs no timer of its own: `cmod serve` releases the branch once the mail is delivered and its turn is over, and a background job whose child no longer runs holds nothing.
+
 ## [25.0.0] - 2026-12-19
 
 ### Added
