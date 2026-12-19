@@ -547,7 +547,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "25.2.0";
+var coreVersion = "25.2.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -11671,6 +11671,7 @@ ${target}`;
     failedWith = undefined;
     turnMoved(false);
     const isNew = source === "startup" || source === "clear";
+    isStateUnread = false;
     const enteredAt = new Date().toISOString();
     if (!isNew)
       readColor(id);
@@ -11680,7 +11681,10 @@ ${target}`;
       const { forkedFrom } = startedMetadata(env, false);
       const isFork = source === "fork" || forkedFrom !== undefined && state.metadata?.forkedFrom !== forkedFrom;
       conversation = createConversation({ ...emptyConversation(id), ...isFork ? historyOf(state) : state, ...runsAs });
-    }, (error) => report("state", `Starts session ${id} without its earlier turns`, error));
+    }, (error) => {
+      isStateUnread = true;
+      report("state", `Starts session ${id} without its earlier turns`, error);
+    });
     const restored = restoreListeners().catch((error) => report("listeners", "Could not read back the mods' listeners of this session", error));
     starting = Promise.all([starting, restored]).then(() => {
       return;
@@ -11701,12 +11705,14 @@ ${target}`;
       starting.then(() => endTasksOfEarlierProcess(id, enteredAt)).catch((error) => report("tasks", "Could not end the background tasks of its earlier process", error));
     starting.then(carryOnAfterCommand).catch((error) => report("carry-on", "Could not prompt Claude to carry on after a command", error));
     starting.then(restoreDraft).catch((error) => report("draft", "Could not put the draft back in the prompt box after a restart", error));
-    starting.then(() => describeStart(id, isNew || source === "fork")).catch((error) => report("metadata", `Could not record who started session ${id} and its metadata`, error));
+    describedAtStart = starting.then(() => describeStart(id, isNew || source === "fork")).catch((error) => report("metadata", `Could not record who started session ${id} and its metadata`, error));
     if (heard.size === 0 && watched.size === 0 && served.listened().length === 0)
       return;
     Promise.all([previous === "" ? undefined : onListenerFiles(() => claude.fs.write(`${listeners}/${previous}.json`, JSON.stringify(noneKept))), saveListeners()]).catch((error) => report("follow", "Kept telling the mods about the session from before", error));
   };
   let described;
+  let isStateUnread = false;
+  let describedAtStart = Promise.resolve();
   let onMetadata = () => {
     return;
   };
@@ -11727,6 +11733,12 @@ ${target}`;
   const describe = (change) => {
     const written = describing.then(async () => {
       const id = session;
+      if (isStateUnread) {
+        const stored = await read(id, "state");
+        if (stored?.metadata !== undefined)
+          conversation.changeMetadata(stored.metadata);
+        isStateUnread = false;
+      }
       const metadata = change(await heldMetadata());
       const appended = await claude.session.append({ message: { type: "system", content: [{ type: "text", text: sessionMetadataText(metadata) }] } });
       if ("deny" in appended && typeof appended.deny === "string")
@@ -12364,10 +12376,15 @@ ${target}`;
       onColor = listener;
     },
     metadata: () => described,
-    describedMetadata: () => described?.session === session ? Promise.resolve(described) : new Promise((resolve) => {
-      describedWaiters.add(resolve);
-      claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)));
-    }),
+    describedMetadata: async () => {
+      await describedAtStart;
+      if (described?.session === session)
+        return described;
+      return new Promise((resolve) => {
+        describedWaiters.add(resolve);
+        claude.clock.after(describeWaitMs, () => (describedWaiters.delete(resolve), resolve(described?.session === session ? described : undefined)));
+      });
+    },
     onMetadata(listener) {
       onMetadata = listener;
     },
@@ -13118,7 +13135,7 @@ function changelogSections(markdown) {
 `).trim() }));
 }
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/src/settings.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/src/settings.ts
 var settingsMemory = { removing: null, views: [], log: [], reporting: null, preferences: parsePreferences(undefined, "preferences.json") };
 var settingsSession = { selected: null, viewParams: null, notice: null, widget: null, logPage: 1 };
 var areaTitles = {
@@ -13557,7 +13574,7 @@ function settings2(mod) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename7, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve7 } from "./cmod-vendor.js";
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/src/agents.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/src/agents.ts
 var forkType = "fork";
 var builtInType = "general-purpose";
 function routeAgents(mod) {
@@ -13588,7 +13605,7 @@ function routeAgents(mod) {
   });
 }
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/src/history.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/src/history.ts
 var pageRows = 50;
 var historySession = { historyView: { find: "", opened: [], shown: pageRows } };
 var historyMemory = { history: null, historyError: null, historyOf: null };
@@ -13778,7 +13795,7 @@ function history(mod, isShown) {
   return { title: "History", draw, refresh };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/src/sidebar.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/src/sidebar.ts
 var dashboardTab = "dashboard";
 var settingsTab = "settings";
 var tabHotkeys = 8;
@@ -14127,7 +14144,7 @@ function sidebar(mod, settings, history) {
   };
 }
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/src/mod.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/src/mod.ts
 var cmodGlobal = { installedPlugins: null, boundHotkeys: [] };
 var cmodSession = { tip: null, ...sidebarSession, ...settingsSession, ...historySession };
 var nameOf3 = (id) => id.replace(/@[^@]*$/, "");
@@ -14787,7 +14804,7 @@ var cmodPlugin = defineMod({
   }
 });
 
-// ../../../../../tmp/cmod-publish-cmod-1ISvzZ/release/hooks/register.ts
+// ../../../../../tmp/cmod-publish-cmod-Cr9FIM/release/hooks/register.ts
 var abovePromptDrawn = { plugin: "cmod", key: "abovePromptDrawn" };
 var promptHintDrawn = { plugin: "cmod", key: "promptHintDrawn" };
 var spinnerDrawn = { plugin: "cmod", key: "spinnerDrawn" };
