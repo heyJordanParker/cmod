@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.10.0] - 2026-12-19
+
 ### Added
 
 - `Session.move({ device, cwd })` and the `cmod/Sessions` act `move` start a copy of a session on another device and end the original, as `cmod sessions move` did inside the command, so a Client such as Herdr moves a session through the API. `cmod sessions move` calls it.
