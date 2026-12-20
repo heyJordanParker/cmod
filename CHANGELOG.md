@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.13.0] - 2026-12-20
+
 ### Added
 
 - A session's status follows its terminal's state report (OSC 7501) as well as its harness: a working report makes it running with the report's message as its `activity`, a done or idle report makes it ready, and a harness with no state of its own gets error from an error report, while a permission dialog sets nothing.
