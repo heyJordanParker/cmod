@@ -30,6 +30,15 @@ test('cmod roles lists the roles and agent types of every project and of the fol
   expect([roles.map((role) => role.name), agentTypes.map((agentType) => [agentType.name, agentType.roles.map((role) => role.name)])]).toEqual([['default', 'engineer', 'reviewer'], [['builder', ['engineer']]]])
 })
 
+test('cmod roles lists the folder agent types beside a file in the agents folder, such as a Claude Code one-file agent, which it skips', async () => {
+  const home = await temporaryHome()
+  await writeFiles(home, { ...roleFiles, '.agents/agents/cto.md': '---\nname: cto\ndescription: Researches first\n---\nYou are the CTO.\n' })
+
+  const listed = await cmod(home, 'roles', '--cwd', home, '--json')
+
+  expect([listed.exitCode, listed.stderr, (JSON.parse(listed.stdout || '{}') as { agentTypes?: { name: string }[] }).agentTypes?.map((agentType) => agentType.name)]).toEqual([0, '', ['builder']])
+})
+
 test("a launch hands the harness its agent type's composed instructions, its roles' permissions, and the agent type's model", async () => {
   const home = await temporaryHome()
   await writeFiles(home, { ...roleFiles, 'app/.git/HEAD': 'ref: refs/heads/main\n' })

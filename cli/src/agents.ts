@@ -41,7 +41,9 @@ const entriesOf = (folder: string): string[] => {
 
 function filesUnder(base: string): CatalogFile[] {
   const roles = entriesOf(join(base, '.agents/roles')).filter((name) => name.endsWith('.md')).map((name) => join(base, '.agents/roles', name))
-  const agents = entriesOf(join(base, '.agents/agents')).flatMap((name) => ['AGENT.md', 'INSTRUCTIONS.md'].map((file) => join(base, '.agents/agents', name, file)))
+  const agents = entriesOf(join(base, '.agents/agents'))
+    .filter((name) => statSync(join(base, '.agents/agents', name), { throwIfNoEntry: false })?.isDirectory() === true)
+    .flatMap((name) => ['AGENT.md', 'INSTRUCTIONS.md'].map((file) => join(base, '.agents/agents', name, file)))
   return [...roles, ...agents].flatMap((path) => fileAt(path) ?? [])
 }
 
