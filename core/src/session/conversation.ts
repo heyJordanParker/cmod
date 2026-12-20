@@ -24,6 +24,7 @@ export type SessionData = {
   readonly model: string
   readonly harness: HarnessId
   readonly parent?: SessionId
+  readonly startedBy?: SessionId
   readonly isHeadless: boolean
   readonly metadata: Metadata
   readonly startedAt: string

@@ -720,6 +720,7 @@ export type SessionComputer = {
   discarded(id: MailId, reason: string, at: string): Promise<void>
   mail(session: SessionId, options: { readonly last?: number; readonly id?: MailId }): Promise<readonly Mail[]>
   keepTask(task: StartedTask): Promise<void>
+  keepStartedBy(session: SessionId, by: SessionId): Promise<void>
   moveTask(child: SessionId, move: (task: KeptTask) => TaskMove | undefined, sentAt: string): Promise<MovedTask | undefined>
   startRound(child: SessionId, sentAt: string): Promise<KeptTask | undefined>
   acknowledge(child: SessionId, reason: string): Promise<boolean>
@@ -866,6 +867,7 @@ export function routeSessions({
     start: writing(stored.start),
     remove: writing(stored.remove),
     keepTask: writing(stored.keepTask),
+    keepStartedBy: writing(stored.keepStartedBy),
     moveTask: writing(stored.moveTask),
     startRound: writing(stored.startRound),
     acknowledge: writing(stored.acknowledge),
@@ -1321,6 +1323,7 @@ export function routeSessions({
     if (!isObject(started) || typeof started['id'] !== 'string') return started
     const openedAt = typeof started['openedAt'] === 'string' ? started['openedAt'] : new Date(now()).toISOString()
     await computer.keepTask({ child: SessionId.parse(started['id']), parent, title: typeof started['title'] === 'string' ? started['title'] : '', openedAt })
+    await computer.keepStartedBy(SessionId.parse(started['id']), parent)
     return started
   }
 
@@ -1328,6 +1331,7 @@ export function routeSessions({
     if (computer.isBranch(session) || (await computer.tasks({ child: session })).length > 0) return
     const parent = await computer.starter(pid)
     if (parent === undefined || parent === session) return
+    await computer.keepStartedBy(session, parent)
     const [replaced] = replaces === undefined ? [] : await computer.tasks({ child: replaces })
     await computer.keepTask({ child: session, parent, title: replaced?.title ?? '', openedAt: new Date(now()).toISOString() })
     changed({ session: parent, part: 'tasks' })
