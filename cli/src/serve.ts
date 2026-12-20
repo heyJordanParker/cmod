@@ -132,7 +132,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     if (text.trim() === '') throw new Error('send needs text.')
     if ((await activeSessions()).has(session)) throw runsUnreached(session, 'send')
     await index.indexSessions([session])
-    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
+    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'resume' })
     const owner = mail.parentOf(session)
     const harness = found?.harness ?? claudeCodeHarness
     const cwd = found?.cwd || project || process.cwd()
@@ -146,7 +146,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const live = runningSettings.filter((setting) => changes[setting] !== undefined)
     if (live.length > 0) throw new Error(`${session} is not running, so its ${live.join(' and ')} changes when it runs again. Resume it, then update it.`)
     if (changes.metadata !== undefined && typeof caller !== 'string') throw new RpcError(rpcCodes.invalidParams, `${sessionsInterface}.update takes the calling mod as context.caller, the name of the metadata entry it sets.`)
-    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
+    const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'update' })
     if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
     const path = found.transcriptPath
     const rows: Record<string, unknown>[] = []
@@ -264,7 +264,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const record = newestRunning(session)
     if (record !== undefined) return record.startedAt
     if (registeredSession(session) !== undefined) return undefined
-    return (await index.getSession({ session, project, held: [], harnessRunning: runningSessions() }))?.lastAt
+    return (await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'diedAt' }))?.lastAt
   }
 
   const withDeadTasks = (tasks: readonly TaskData[], died: string | undefined): TaskData[] =>
@@ -291,7 +291,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
 
   const recordedAgentOf = async (session: SessionId) => {
     await index.indexSessions([session])
-    return index.getSession({ session, project: '', held: [], harnessRunning: runningSessions() })
+    return index.getSession({ session, project: '', held: [], harnessRunning: runningSessions(), by: 'recordedAgent' })
   }
 
   const stopOnce = async (session: SessionId, end: SessionEnd): Promise<boolean> => {
@@ -370,7 +370,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     titleAnswered.delete(session)
     touched.delete(session)
   }
-  const indexedSession = (session: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions() })
+  const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions(), by })
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
   const instanceOf = (given: string): string => {
@@ -383,7 +383,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     if (!SessionId.is(session)) return undefined
     if (!titleRead.has(session)) {
       titleRead.add(session)
-      void indexedSession(session)
+      void indexedSession(session, 'titleOf')
         .then((found) => (found === undefined || found.title === '' ? undefined : void titles.set(session, found.title)), reportBoard)
         .finally(() => (titleRead.delete(session), titleAnswered.add(session)))
     }
@@ -402,7 +402,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       titleOf,
       folderOf: async (given) => {
         const session = instanceOf(given)
-        return newestRunning(session)?.cwd ?? (await indexedSession(session))?.cwd
+        return newestRunning(session)?.cwd ?? (await indexedSession(session, 'folderOf'))?.cwd
       },
       agentOf: (session) => routing.agentOf(SessionId.parse(session)),
       knownAgentOf: (session) => (SessionId.is(session) ? mail.computer.knownAgentOf(session) : undefined),
@@ -476,7 +476,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     const project = projectOf(session, context, registeredSession)
     if (!runs(session)) {
       await index.indexSessions([session])
-      const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions() })
+      const found = await index.getSession({ session, project, held: [], harnessRunning: runningSessions(), by: 'open' })
       if (found === undefined || !hasTranscript(session, project)) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
       const owner = mail.parentOf(session)
       const cwd = found.cwd || project || process.cwd()
@@ -574,14 +574,14 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         listings.set(key, listed)
         return listed
       },
-      async session(session, registeredSession, told) {
+      async session(session, registeredSession, told, by = 'session') {
         await harnessesStarted
         await refreshRunning()
         const [visits, here] = await Promise.all([readVisits(), device, readOwners()])
         const held = registeredSession(session)
         const records = new Map(running.map((each) => [each.session, each]))
         const record = records.get(session)
-        const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions() }
+        const request = { session, project: held?.project ?? '', held: [...told.keys()], harnessRunning: runningSessions(), by }
         const launch = record === undefined ? liveLaunch(session) : undefined
         const indexed = await (record === undefined ? index.getSession(request) : index.findSession(request))
         const base = launch?.started ?? indexed
@@ -613,7 +613,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
       },
       async export(session, to, context, signal) {
         const running = newestRunning(session)
-        const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions() }) : undefined
+        const found = running === undefined ? await index.getSession({ session, project: typeof context['project'] === 'string' ? context['project'] : '', held: [], harnessRunning: runningSessions(), by: 'export' }) : undefined
         const harness = running?.native.harness ?? found?.harness
         if (harness === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         return (await harnessNamed(localHarnesses, harness)).exportSession(NativeId.parse(session), to, signal)
@@ -731,7 +731,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         mail.keepMarks(session, marks)
       },
       async choose(session, { title, model, effort, agentType }, context, registeredSession) {
-        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions() })
+        const found = await index.getSession({ session, project: projectOf(session, context, registeredSession), held: [], harnessRunning: runningSessions(), by: 'choose' })
         if (found?.transcriptPath === undefined) throw new RpcError(rpcCodes.notHeld, `No session ${session} on this computer.`)
         const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(agentType === undefined ? [] : [{ type: 'agent-setting', agentSetting: agentType, sessionId: session }]), ...(model === undefined && effort === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), sessionId: session }])]
         await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))

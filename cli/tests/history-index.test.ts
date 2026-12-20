@@ -845,6 +845,30 @@ test('the index tells the most calls of a method it had in flight at once since 
   }
 })
 
+test('the index counts each getSession and findSession call by the caller that named itself, even when identical calls share one read', async () => {
+  const home = await temporaryHome()
+  const { project } = await writeHistory(home)
+  const before = { data: process.env['XDG_DATA_HOME'], config: process.env['CLAUDE_CONFIG_DIR'] }
+  process.env['XDG_DATA_HOME'] = join(home, '.local/share')
+  process.env['CLAUDE_CONFIG_DIR'] = join(home, '.claude')
+  const index = openIndex({ waitMs: 0 })
+  try {
+    await index.indexSessions([s1])
+    index.work()
+
+    const request = { session: s1, project, held: [], harnessRunning: [] }
+    await Promise.all([index.getSession({ ...request, by: 'dataOf' }), index.getSession({ ...request, by: 'dataOf' }), index.getSession({ ...request, by: 'titleOf' }), index.findSession({ ...request, by: 'session' }), index.getSession(request)])
+
+    expect(index.work().find((each) => each.method === 'getSession')?.by).toEqual({ dataOf: 2, titleOf: 1, session: 1, unnamed: 1 })
+  } finally {
+    await index.close()
+    for (const [name, value] of [['XDG_DATA_HOME', before.data], ['CLAUDE_CONFIG_DIR', before.config]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})
+
 test('identical session reads asked while one is being read share that read, and a read asked after it answered reads again', async () => {
   const home = await temporaryHome()
   const { project } = await writeHistory(home)

@@ -170,9 +170,11 @@ export type IndexAnswer = { readonly id: number; readonly value?: unknown; reado
 
 type Asked<Methods> = { readonly [Method in keyof Methods]: Methods[Method] extends (history: History, ...args: infer Args) => infer Value ? (...args: Args) => Promise<Value> : never }
 
-export type HistoryIndex = Asked<Omit<IndexReads, 'isIndexed'>> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { findSession: Asked<IndexReads>['getSession']; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+type SessionAsk = (request: Parameters<IndexReads['getSession']>[1] & { readonly by?: string }) => Promise<ReturnType<IndexReads['getSession']>>
 
-export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number }
+export type HistoryIndex = Omit<Asked<Omit<IndexReads, 'isIndexed'>>, 'getSession'> & Pick<Asked<IndexWrites>, 'removeSession' | 'setRepository' | 'forgetRepository' | 'seedRepositories'> & { getSession: SessionAsk; findSession: SessionAsk; indexSessions(sessions?: readonly SessionId[], changed?: ChangedFiles): Promise<SessionId[]>; work(): readonly IndexWork[]; onIndexed(listener: (sessions: readonly SessionId[]) => void): () => void; close(): Promise<void> }
+
+export type IndexWork = { readonly method: string; readonly calls: number; readonly ms: number; readonly runMs: number; readonly toWorkerMs?: number; readonly backMs?: number; readonly peak?: number; readonly by?: Readonly<Record<string, number>> }
 
 type IndexWorker = { ask(method: string, args: readonly unknown[]): Promise<unknown>; close(): Promise<void> }
 
@@ -219,6 +221,11 @@ const refreshWaitMs = 2000
 export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number } = {}): HistoryIndex {
   let work = new Map<string, IndexWork>()
   const inFlight = new Map<string, number>()
+  const noting = (method: string, by: string | undefined) => {
+    const done = work.get(method) ?? { method, calls: 0, ms: 0, runMs: 0 }
+    const callers = done.by ?? {}
+    work.set(method, { ...done, by: { ...callers, [by ?? 'unnamed']: (callers[by ?? 'unnamed'] ?? 0) + 1 } })
+  }
   const counted = (worker: IndexWorker): IndexWorker => ({
     ask: async (method, args) => {
       const startedAt = performance.now()
@@ -310,6 +317,12 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
   const readListSessions = sharing(readList)
   const listSessions: Asked<IndexReads>['listSessions'] = (given) => readListSessions(scoped(given))
   const readGetSession = sharing(read('getSession', reads))
+  const readIndexedSession = sharing(async (request: Parameters<typeof readGetSession>[0]) => {
+    const found = await readGetSession(request)
+    if (found !== undefined || !hasTranscript(request.session, request.project)) return found
+    await indexed([request.session])
+    return readGetSession(request)
+  })
   return {
     async indexSessions(sessions, files) {
       if (sessions !== undefined) return indexed(sessions, files)
@@ -324,13 +337,14 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
       return () => listeners.delete(listener)
     },
     listSessions,
-    findSession: readGetSession,
-    getSession: sharing(async (request) => {
-      const found = await readGetSession(request)
-      if (found !== undefined || !hasTranscript(request.session, request.project)) return found
-      await indexed([request.session])
+    findSession({ by, ...request }) {
+      noting('getSession', by)
       return readGetSession(request)
-    }),
+    },
+    getSession({ by, ...request }) {
+      noting('getSession', by)
+      return readIndexedSession(request)
+    },
     searchMessages: (text, scope) => readSearch(text, scoped(scope)),
     readMessages: read('readMessages', reads, fresh),
     readTurns: read('readTurns', reads, fresh),

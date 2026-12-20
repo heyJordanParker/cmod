@@ -660,7 +660,7 @@ const sweepMs = mailTtlMs / 10
 
 export type SessionComputer = {
   sessions(scope: Readonly<Record<string, unknown>>, registeredSession: RegisteredSessionOf, told: ToldAt): readonly SessionData[] | Promise<readonly SessionData[]>
-  session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt): SessionData | undefined | Promise<SessionData | undefined>
+  session(session: SessionId, registeredSession: RegisteredSessionOf, told: ToldAt, by?: string): SessionData | undefined | Promise<SessionData | undefined>
   status(session: SessionId, told: ToldAt): Pick<SessionData, 'process' | 'waitingFor'> | Promise<Pick<SessionData, 'process' | 'waitingFor'>>
   search(text: string, options: Readonly<Record<string, unknown>>): unknown
   indexed(session: SessionId): Promise<void>
@@ -919,7 +919,7 @@ export function routeSessions({
     const shared = builds.get(session)
     if (stamp !== undefined && shared !== undefined && shared.stamp >= stamp) return shared.built
     const built = (async () => {
-      const found = await computer.session(session, registeredSession, toldAt())
+      const found = await computer.session(session, registeredSession, toldAt(), 'dataOf')
       return found === undefined ? {} : { data: await viewOf(found) }
     })()
     builds.set(session, { stamp: stamped, built })
@@ -1867,7 +1867,7 @@ export function routeSessions({
   const moveTaskNow = async (child: SessionId) => {
     const [task] = await computer.tasks({ child })
     if (task === undefined || task.device !== undefined) return
-    const found = await computer.session(child, registeredSession, toldAt())
+    const found = await computer.session(child, registeredSession, toldAt(), 'moveTaskOf')
     if (found !== undefined) await moveTask(child, await viewOf(found, true), async () => computer.read(child, 'messages', { last: answerMessages }, registeredSession))
   }
 
