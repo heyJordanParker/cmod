@@ -10,6 +10,7 @@ import { attachmentShape, createLocalBoard, type LocalBoard } from './engine.js'
 import { byOf, sessionOfActor } from './identity.js'
 import { createInbox, type Inbox } from './inbox.js'
 import { holderKey, holderOf, isId, isModChannel, isThreadId, type Holder } from './ids.js'
+import { changesOf, labelsOf, type LabelChange } from './labels.js'
 import { isChannelEntry, type BoardEntry, type ThreadEntry } from './record.js'
 import { createScheduler, runInShell, type Ran, type Scheduler } from './schedules.js'
 import { createAliases } from './aliases.js'
@@ -32,6 +33,7 @@ export type BoardSessions = {
   readonly agentRecords?: (sinceMs: number) => readonly (readonly [session: string, agent: string, atMs: number])[]
   readonly actingAs?: (session: string) => string
   readonly runs?: (session: string) => Promise<boolean>
+  readonly projects?: () => Promise<readonly string[]>
 }
 
 export type BoardOptions = {
@@ -52,7 +54,7 @@ export type BoardPeer = { readonly key: string; readonly name: string; readonly 
 
 export type BoardChange = { readonly holder: string; readonly seq: number }
 
-export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly heard: (device?: string) => void; readonly relinked: (device: string) => void; readonly close: () => Promise<void> }
+export type ServedBoard = { readonly implementation: Implementation; readonly opened: Promise<void>; readonly openSession: (session: string) => Promise<void>; readonly titled: (session: string) => void; readonly heard: (device?: string) => void; readonly relinked: (device: string) => void; readonly close: () => Promise<void> }
 
 type Methods = Readonly<Record<string, (...args: readonly unknown[]) => unknown>>
 
@@ -71,17 +73,18 @@ const authorFreshMs = 30_000
 const authorsOf = (titleOf: (session: string) => string | undefined, handleOf: ((agent: string) => string | undefined) | undefined, now: () => number) => {
   const owner = userInfo().username
   const known = new Map<string, { readonly author: Author; readonly at: number }>()
-  return (actor: string): Author => {
+  const author = (actor: string): Author => {
     const session = sessionOfActor(actor)
     if (session === undefined) return { kind: 'person', handle: owner, name: owner, avatar: null }
     const held = known.get(actor)
     if (held !== undefined && now() - held.at < authorFreshMs) return held.author
     const handle = handleOf?.(session) ?? session.slice(0, 8)
     const title = titleOf(session)
-    const author: Author = { kind: 'agent', handle, name: title ?? handle, avatar: null }
-    if (title !== undefined) known.set(actor, { author, at: now() })
-    return author
+    const named: Author = { kind: 'agent', handle, name: title ?? handle, avatar: null }
+    if (title !== undefined) known.set(actor, { author: named, at: now() })
+    return named
   }
+  return Object.assign(author, { forget: (actor: string) => known.delete(actor) })
 }
 
 export type ReadBoard = Pick<InterfaceProvider<typeof boardInterface>, 'thread' | 'threads' | 'tasksList' | 'inboxItems' | 'schedules'>
@@ -132,6 +135,26 @@ export function openBoard(options: BoardOptions): ServedBoard {
     await openSession(session)
     return true
   }
+  const labelsSent = new Map<string, string | null>()
+  const labelChanged = (change: LabelChange) => {
+    if (change.kind === 'channel' || change.kind === 'agent') {
+      const key = `${change.kind}:${change.id}`
+      if (labelsSent.get(key) === change.label) return
+      labelsSent.set(key, change.label)
+    }
+    options.told?.({ cursor: cursorText({}), type: 'label.changed', createdAt: new Date(now()).toISOString(), payload: { ...change }, actor: boardActor })
+  }
+  const told = (event: BoardEvent) => {
+    options.told?.(event)
+    for (const change of changesOf(event)) labelChanged(change)
+  }
+  const titled = (session: string) => {
+    for (const named of new Set([session, sessions.knownAgentOf?.(session)])) {
+      if (named === undefined) continue
+      authorOf.forget(`person+${named}`)
+      labelChanged({ kind: 'agent', id: named, label: authorOf(`person+${named}`).name })
+    }
+  }
   const heard = async (holder: Holder, entries: readonly BoardEntry[]) => {
     const log = engine.logOf(holder)
     if (log === undefined) return
@@ -143,7 +166,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     for (const entry of entries) {
       if (entry.type === 'task.renewed') continue
       const message = isChannelEntry(entry) ? undefined : log.messages.get(entry.payload.id)
-      options.told?.(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
+      told(aliases.out(eventView(entry, cursorText({ [key]: entry.seq }), message === undefined ? undefined : messageView(message, authorOf, engine.titleOf), authorOf)))
     }
     options.changed?.({ holder: key, seq: log.seq })
     wakeWaiters()
@@ -273,6 +296,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
       return given?.['entries'] === true ? storedAfter(given['after']) : own.poll(as as string | null, given)
     },
     inboxItems: (as, query) => own.inboxItems(as as string | null, query as Readonly<Record<string, unknown>>),
+    labels: () => labelsNow(false),
     inboxMark: (as, id, given) => inbox.mark(actor(as as string | null), id as string, given as { readonly unread?: boolean }),
     inboxSnooze: async (as, id, until) => {
       const reader = actor(as as string | null)
@@ -456,7 +480,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
         copy.cursor = page.cursor
         copy.asOf = newestOf(page) ?? copy.asOf
         copy.isCurrent = true
-        for (const event of events) options.told?.(aliases.out(event))
+        for (const event of events) told(aliases.out(event))
         wakeWaiters()
       } catch (error) {
         if (isCursorGone(error)) return filled(copy)
@@ -618,6 +642,17 @@ export function openBoard(options: BoardOptions): ServedBoard {
     return waited(waitOf(given['wait']), read, (answer) => answer.events.length === 0)
   }
 
+  const labelsNow = async (isMerged: boolean) => {
+    if (isMerged) await copiesRead()
+    const copied = isMerged ? [...copies.values()].flatMap((copy) => (copy.board === undefined ? [] : [{ logs: logsOf(copy.board.engine), authorOf: copy.board.authorOf }])) : []
+    return labelsOf(
+      [{ logs: ownLogs(), authorOf }, ...copied].flatMap(({ logs, authorOf: of }) => logs.map((log) => ({ log, authorOf: of }))),
+      (id) => aliases.out(id),
+      (sessions.agentRecords?.(0) ?? []).map(([session, agent]) => [session, agent] as const),
+      (await sessions.projects?.()) ?? [],
+    )
+  }
+
   const peerCursors = new Map<string, string>()
   let hearingPeers = Promise.resolve()
   const heardDevice = (device: string) => {
@@ -630,7 +665,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
         const after = peerCursors.get(device)
         const page = (await callOn(peer, 'poll', [null, after === undefined ? {} : { after }])) as BoardEvents
         peerCursors.set(device, page.cursor)
-        if (after !== undefined) for (const event of page.events) options.told?.(aliases.out(event))
+        if (after !== undefined) for (const event of page.events) told(aliases.out(event))
       })
       .catch((error: unknown) => {
         if (!isUnreached(error)) report(error)
@@ -738,6 +773,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
     tasksCancel: (as, id, reason) => onHolder(id as string, 'tasksCancel', [as, id, reason]),
     tasksReopen: (as, id, reason) => onHolder(id as string, 'tasksReopen', [as, id, reason]),
     tasksAssign: (as, id, to) => onHolder(id as string, 'tasksAssign', [as, id, to]),
+    labels: () => labelsNow(true),
     poll: pollMerged,
     inboxItems: inboxMerged,
     inboxMark: (as, id, given) => onHolder(id as string, 'inboxMark', [as, id, given]),
@@ -838,6 +874,7 @@ export function openBoard(options: BoardOptions): ServedBoard {
       if (copy !== undefined) copy.work = copy.work.then(() => filled(copy))
     },
     openSession,
+    titled,
     close: async () => {
       closing.abort()
       if (hasScheduler) await scheduler.close()

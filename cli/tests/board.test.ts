@@ -2,7 +2,7 @@ import { afterAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
+import type { BoardAttachment, BoardChannel, BoardChannels, BoardClaim, BoardEvent, BoardEvents, BoardWrite, BoardInboxPage, BoardLabels, BoardMessage, BoardScheduleView, BoardTasks, BoardThread, BoardThreads } from '@cmodjs/core/src/mod.js'
 import { aliasOfRoot } from '../src/board/aliases.js'
 import { claimFile } from '../src/board/claims.js'
 import { nextCron, parseCron } from '../src/board/cron.js'
@@ -91,6 +91,7 @@ type Board = {
   resumeSchedule(as: string | null, id: string): Promise<BoardScheduleView>
   editSchedule(as: string | null, id: string, input: unknown): Promise<BoardScheduleView>
   channels(as: string | null, query?: unknown): Promise<BoardChannels>
+  labels(as: string | null): Promise<BoardLabels>
   createChannel(as: string | null, path: string, options?: unknown): Promise<{ channel: BoardChannel; created: boolean }>
   renameChannel(as: string | null, path: string, to: string): Promise<BoardChannel>
   archiveChannel(as: string | null, path: string): Promise<BoardChannel>
@@ -1453,8 +1454,88 @@ test("every Board event of this device and of each device it reaches is told on 
   await devbox.board.reply(lead, here.id, 'seen from the devbox')
   await mac.board.post(lead, 'dev', 'flush')
 
-  expect(told.mac.map((event) => `${event.type} ${event.message?.text ?? ''}`)).toEqual(['message.posted on the mac', 'message.posted on the devbox', 'message.posted seen from the devbox', 'message.posted flush'])
+  expect(told.mac.filter((event) => event.type !== 'label.changed').map((event) => `${event.type} ${event.message?.text ?? ''}`)).toEqual(['message.posted on the mac', 'message.posted on the devbox', 'message.posted seen from the devbox', 'message.posted flush'])
   expect(told.devbox.map((event) => event.message?.id)).toContain(there.id)
+})
+
+test('labels answers every thread, channel, agent and project of this computer and of each device it reaches, so a client holds every reference label from its start', async () => {
+  const { mac, devbox } = await linkedDevices({}, undefined, { projects: async () => ['parkerlabs/cmod'] })
+  const here = await mac.board.post(lead, 'dev', 'Login loops\nit never ends')
+  const there = await devbox.board.post(worker, 'ops', 'Deploy stuck\nsince noon')
+
+  const labels = await mac.board.labels(null)
+
+  expect(labels).toEqual({
+    threads: { [here.id]: 'Login loops', [there.id]: 'Deploy stuck' },
+    messages: {},
+    agents: { [lead]: 'Lead', [worker]: 'Fix the login bug' },
+    channels: { dev: 'dev', ops: 'ops' },
+    projects: { 'parkerlabs/cmod': 'parkerlabs/cmod' },
+  })
+})
+
+test('a root post, its edit and its delete each tell label.changed with the first line and then null, a reply tells only its new author, and a channel and an author tell once', async () => {
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ told: (event) => told.push(event) })
+
+  const root = await board.post(lead, 'dev', 'Login loops\nmore')
+  await board.reply(worker, root.id, 'a reply')
+  await board.reply(worker, root.id, 'another reply')
+  await board.edit(lead, root.id, 'Login hangs\nmore')
+  await board.delete(lead, root.id)
+
+  expect(told.filter((event) => event.type === 'label.changed').map((event) => event.payload)).toEqual([
+    { kind: 'thread', id: root.id, label: 'Login loops' },
+    { kind: 'channel', id: 'dev', label: 'dev' },
+    { kind: 'agent', id: lead, label: 'Lead' },
+    { kind: 'agent', id: worker, label: 'Fix the login bug' },
+    { kind: 'thread', id: root.id, label: 'Login hangs' },
+    { kind: 'thread', id: root.id, label: null },
+  ])
+})
+
+test('a channel that is created, renamed and deleted tells label.changed for each, the old path with null once renamed', async () => {
+  const told: BoardEvent[] = []
+  const { board } = await boardOn({ told: (event) => told.push(event) })
+
+  await board.createChannel(null, 'ideas')
+  await board.renameChannel(null, 'ideas', 'plans')
+  await board.deleteChannel(null, 'plans')
+
+  expect(told.filter((event) => event.type === 'label.changed').map((event) => event.payload)).toEqual([
+    { kind: 'channel', id: 'ideas', label: 'ideas' },
+    { kind: 'channel', id: 'ideas', label: null },
+    { kind: 'channel', id: 'plans', label: 'plans' },
+    { kind: 'channel', id: 'plans', label: null },
+  ])
+})
+
+test("a root post that lands from another device tells label.changed here, with its channel and its author", async () => {
+  const { devbox, told, toldMac } = await linkedDevices()
+
+  const there = await devbox.board.post(worker, 'ops', 'Deploy stuck\nsince noon')
+  await toldMac('Deploy stuck\nsince noon')
+
+  expect(told.mac.filter((event) => event.type === 'label.changed').map((event) => event.payload)).toEqual([
+    { kind: 'thread', id: there.id, label: 'Deploy stuck' },
+    { kind: 'channel', id: 'ops', label: 'ops' },
+    { kind: 'agent', id: worker, label: 'Fix the login bug' },
+  ])
+})
+
+test("a session's new title tells label.changed for its agent at once, where the author's name waited for the name cache", async () => {
+  const told: BoardEvent[] = []
+  const titles: Record<string, string> = { [worker]: 'Fix the login bug' }
+  const { board, served } = await boardOn({ told: (event) => told.push(event), sessions: { titleOf: (session) => titles[session] } })
+  await board.post(worker, 'dev', 'hello')
+
+  titles[worker] = 'Fix the logout bug'
+  served.titled(worker)
+
+  expect(told.filter((event) => event.type === 'label.changed' && event.payload['kind'] === 'agent').map((event) => event.payload)).toEqual([
+    { kind: 'agent', id: worker, label: 'Fix the login bug' },
+    { kind: 'agent', id: worker, label: 'Fix the logout bug' },
+  ])
 })
 
 async function filesOf(folder: string) {

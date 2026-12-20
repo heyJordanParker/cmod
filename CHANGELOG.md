@@ -4,6 +4,11 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+### Added
+
+- `board.labels()` answers every reference label this computer's Board and its device copies hold: each thread's first line, each channel, each agent by its profile id, its session ids, and `person`, each project from the session index, and each reply whose id does not start with its thread id, so a client draws a tag's name on its first frame.
+- `board.onEvent({ type: 'label.changed' })` hears each label that moves: a thread posted, edited, or deleted here or on another device, a channel created, renamed, deleted, or first posted in, an agent's first post, and a session's title as it is written, with `label` null once a label is gone.
+
 ## [27.15.1] - 2026-12-20
 
 ### Fixed

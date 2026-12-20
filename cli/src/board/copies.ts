@@ -63,6 +63,7 @@ export function heldBoard({ store, device, now, authorOf: ownAuthorOf, canon, fo
     engine,
     inbox,
     scheduler,
+    authorOf,
     agentOf: (session: string) => learned.get(session),
     take(page: StoredPage): readonly BoardEvent[] {
       for (const [session, agent] of page.agents ?? []) learned.set(session, agent)

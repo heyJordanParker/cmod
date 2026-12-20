@@ -374,6 +374,7 @@ export function openIndex({ waitMs = refreshWaitMs }: { readonly waitMs?: number
     placeOf: read('placeOf', reads),
     unrootedSessions: read('unrootedSessions', reads),
     checkoutsOf: read('checkoutsOf', reads),
+    repositories: read('repositories', reads),
     work() {
       const done = [...work.values()].toSorted((first, second) => second.ms - first.ms)
       work = new Map([...inFlight].flatMap(([method, asked]) => (asked > 0 ? [[method, { method, calls: 0, ms: 0, runMs: 0, peak: asked }] as const] : [])))
@@ -1145,6 +1146,13 @@ export function placeOf(history: History, session: SessionId): { readonly folder
 
 function scopeRepository(history: History, scope: Scope): string {
   return scope.repository ?? repositoryAt(history, scope.project)?.repository ?? ''
+}
+
+export function repositories(history: History): string[] {
+  return history.catalog
+    .query<{ repository: string }, []>('select distinct repository from sessions where repository is not null order by repository')
+    .all()
+    .map((row) => row.repository)
 }
 
 export function checkoutsOf(history: History, repository: string): string[] {

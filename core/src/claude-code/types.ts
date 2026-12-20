@@ -1,5 +1,5 @@
 import type { CmodDependencies as ClaudeDependencies, CmodInterfaces as ClaudeInterfaces } from 'claude-code'
-import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
+import type { BoardAttachment, BoardChange, BoardChannel, BoardChannelOptions, BoardChannels, BoardChannelsQuery, BoardClaim, BoardClaimTarget, BoardEvent, BoardEvents, BoardLabels, BoardEventsQuery, BoardInboxItem, BoardInboxSettings, BoardInboxPage, BoardInboxQuery, BoardMessage, BoardPost, BoardReply, BoardSchedule, BoardScheduleEdit, BoardScheduleView, BoardSchedulesQuery, BoardTaskInput, BoardTasks, BoardTasksQuery, BoardThread, BoardThreads, BoardThreadsQuery, BoardWrite, SessionWire } from '../mod.js'
 import type { Job as SessionJob, SessionStart, LaunchIntent, TaskStartArgs, ProcessRunner, HarnessRunning, ProcessStatus } from '../session/session.js'
 
 declare module 'claude-code' {
@@ -41,6 +41,7 @@ declare module 'claude-code' {
         tasksCancel(as: string | null, id: string, reason: string): BoardMessage
         tasksReopen(as: string | null, id: string, reason: string): BoardMessage
         tasksAssign(as: string | null, id: string, actor: string | null): BoardMessage
+        labels(as: string | null): BoardLabels
         poll(as: string | null, query?: BoardEventsQuery): BoardEvents
         inboxItems(as: string | null, query?: BoardInboxQuery): BoardInboxPage
         inboxMark(as: string | null, id: string, options?: { unread?: boolean }): BoardInboxItem

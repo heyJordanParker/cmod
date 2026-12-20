@@ -359,6 +359,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     titleAnswered.delete(session)
     touched.delete(session)
   }
+  const retitled = (session: string, title: string) => {
+    if (title !== '') titles.set(session, title)
+    board.titled(session)
+  }
   const indexedSession = (session: string, by: string) => index.getSession({ session: SessionId.parse(session), project: '', held: [], harnessRunning: runningSessions(), by })
   const titleRead = new Set<string>()
   const titleAnswered = new Set<string>()
@@ -401,6 +405,7 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
     report: reportBoard,
     sessions: {
       titleOf,
+      projects: () => index.repositories(),
       folderOf: async (given) => {
         const session = instanceOf(given)
         return newestRunning(session)?.cwd ?? (await indexedSession(session, 'folderOf'))?.cwd
@@ -739,7 +744,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         const rows = [...(title === undefined ? [] : [{ type: 'custom-title', customTitle: title, sessionId: session }]), ...(model === undefined && effort === undefined && agentType === undefined ? [] : [{ type: settingsRow, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }), ...(agentType === undefined ? {} : { agentType }), sessionId: session }])]
         await appendFile(found.transcriptPath, rows.map((row) => `${JSON.stringify(row)}\n`).join(''))
         await index.indexSessions([session])
-        if (title !== undefined) routing.changed({ session, part: 'title' })
+        if (title !== undefined) {
+          routing.changed({ session, part: 'title' })
+          retitled(session, title)
+        }
         const entry = newestRunning(session)
         if ((model === undefined && effort === undefined && agentType === undefined) || entry === undefined) return null
         const named = [...(model === undefined ? [] : [`model ${model}`]), ...(effort === undefined ? [] : [`effort ${effort}`]), ...(agentType === undefined ? [] : [`agent ${agentType}`])].join(' and ')
@@ -906,7 +914,10 @@ export function serveSessions({ index, adapters, harnesses, report: reportOpen }
         continue
       }
       if (before.status !== after.status) routing.changed({ session, part: 'status' })
-      if (before.name !== after.name) routing.changed({ session, part: 'title' })
+      if (before.name !== after.name) {
+        routing.changed({ session, part: 'title' })
+        retitled(session, after.name ?? '')
+      }
     }
     known = read
     for (const look of endings) look()

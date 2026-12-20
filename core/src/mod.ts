@@ -157,6 +157,7 @@ export type BoardThreads = { threads: { message: BoardMessage; replies: number; 
 
 export type BoardEvent = { cursor: string; type: string; createdAt: string; payload: Record<string, JsonValue>; message?: BoardMessage; actor: { id: string; kind: string; handle: string; name: string; avatar: string | null } }
 
+export type BoardLabels = { threads: Record<string, string>; messages: Record<string, string>; agents: Record<string, string>; channels: Record<string, string>; projects: Record<string, string> }
 export type BoardEvents = { events: BoardEvent[]; cursor: string; unreached?: BoardUnreached[] }
 
 export type BoardChange = { holder: string; seq: number }
@@ -364,6 +365,7 @@ export type Imports = {
       follow(target: string | { channel?: string; id?: string }): Promise<Record<string, JsonValue>>
       unfollow(id: string): Promise<{ ok: true }>
     }
+    labels(): Promise<BoardLabels>
     poll(query?: BoardEventsQuery): Promise<BoardEvents>
     onEvent: ProviderOn<BoardEvent>
     beforePost: {
@@ -487,6 +489,7 @@ export const board: Imports['board'] = {
     follow: (target) => bound().board.inbox.follow(target),
     unfollow: (id) => bound().board.inbox.unfollow(id),
   },
+  labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),
   onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],
   beforePost: ((...args: Parameters<Imports['board']['beforePost']>) => bound().board.beforePost(...(args as [never, never]))) as Imports['board']['beforePost'],
