@@ -8,6 +8,10 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 - A session's status follows its terminal's state report (OSC 7501) as well as its harness: a working report makes it running with the report's message as its `activity`, a done or idle report makes it ready, and a harness with no state of its own gets error from an error report, while a permission dialog sets nothing.
 
+### Fixed
+
+- `cmod link` of a mod moves each linked mod in its folder that depends on it to its release for every session and installs the mod in that mod's own folder, so a dependent such as totalrecall no longer turns off in every session when oneclaude is linked. It refuses, naming the dependent, when that mod publishes no release, and `cmod unlink` unlinks the dependents with the mod.
+
 ## [27.12.10] - 2026-12-20
 
 ### Fixed

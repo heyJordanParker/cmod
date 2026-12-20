@@ -12,7 +12,7 @@ import { home, readJson, readText, tilde, writeAtomically } from './files.js'
 import { readPlugin, type Plugin } from './plugin.js'
 import { capture, run, runAttached, spawn, type Captured } from './process.js'
 import { configRoot, indentation, linkedEntries, linkedMarketplaceFile, linkedPlugins, pluginFolders, removePluginFolder, type LinkedEntry } from './settings.js'
-import { changeLinks, storePath } from './store.js'
+import { changeLinks, storePath, type LinksChange } from './store.js'
 
 export type InstalledPlugin = { id: string; name: string; version: string; scope: string; projectPath?: string; enabled: boolean; isLinked: boolean; installPath: string; errors: string[]; unsatisfied: string[] }
 
@@ -118,37 +118,74 @@ export async function addMarketplace(source: string): Promise<void> {
   await excludeFromGit(source, ['.claude/settings.local.json'], true)
 }
 
+async function dependencyNames(folder: string): Promise<string[]> {
+  const manifest = await readJson(join(folder, '.claude-plugin', 'plugin.json'))
+  const dependencies: unknown[] = isObject(manifest) && Array.isArray(manifest['dependencies']) ? manifest['dependencies'] : []
+  return dependencies.flatMap((each) => (typeof each === 'string' ? [each] : isObject(each) && typeof each['name'] === 'string' ? [each['name']] : []))
+}
+
+async function linkedDependents(plugin: Plugin): Promise<Plugin[]> {
+  const parent = dirname(plugin.root)
+  const found: Plugin[] = []
+  for (const entry of await linkedEntries(parent)) {
+    const folder = resolve(parent, entry.source)
+    if (entry.name !== plugin.name && (await dependencyNames(folder)).includes(plugin.name)) found.push(await readPlugin(folder))
+  }
+  return found
+}
+
+async function hasPublishedRelease(plugin: Plugin, linkedId: string): Promise<boolean> {
+  if ((await listPlugins()).some((each) => each.name === plugin.name && each.id !== linkedId)) return true
+  const repository = githubOf(plugin.repository)
+  return repository !== undefined && (await capture(['git', 'ls-remote', '--exit-code', `https://github.com/${repository}.git`, 'refs/heads/release'])).exitCode === 0
+}
+
 export async function linkPlugin(plugin: Plugin): Promise<{ readonly id: string; readonly isEverywhere: boolean }> {
+  return changeLinks(async (links) => {
+    const marketplace = Object.keys(links.marketplaces).find((name) => links.marketplaces[name] === dirname(plugin.root))
+    const dependents = await linkedDependents(plugin)
+    const everywhere = new Set(dependents.length === 0 ? [] : (await listPlugins()).filter((each) => each.scope !== 'local').map((each) => each.id))
+    for (const dependent of dependents) {
+      const id = `${dependent.name}@${marketplace}`
+      if (everywhere.has(id) && !(await hasPublishedRelease(dependent, id))) throw new Error(`${dependent.name} depends on ${plugin.name} and every Claude Code session loads it from ${tilde(dependent.root)}, and ${dependent.name} publishes no release for them to run instead. Linking ${plugin.name} would leave them without ${plugin.name} for ${dependent.name}. Publish ${dependent.name}, or run cmod unlink ${tilde(dependent.root)}.`)
+    }
+    const linked = await linkIn(links, plugin)
+    for (const dependent of dependents) await linkIn(links, dependent)
+    return linked
+  })
+}
+
+async function linkIn(links: LinksChange, plugin: Plugin): Promise<{ readonly id: string; readonly isEverywhere: boolean }> {
   const parent = dirname(plugin.root)
   const file = linkedMarketplaceFile(parent)
-  return changeLinks(async (links) => {
-    const owned = Object.keys(links.marketplaces).find((name) => links.marketplaces[name] === parent)
-    if (owned === undefined && existsSync(file)) throw new Error(`${tilde(file)} is a marketplace cmod did not write, so cmod cannot list ${plugin.name} beside it. Move ${tilde(plugin.root)} into a folder with no .claude-plugin/marketplace.json, then run cmod link again.`)
-    const marketplaces = await listMarketplaces()
-    const name = owned ?? freeName(`${basename(parent).replace(/[^\w.-]+/g, '-')}-linked`, [...Object.keys(links.marketplaces), ...marketplaces.map((marketplace) => marketplace.name)])
-    const entry = { name: plugin.name, source: `./${basename(plugin.root)}`, description: plugin.description ?? plugin.name }
-    await writeLinkedMarketplace(parent, name, [...(await linkedEntries(parent)).filter((each) => each.name !== plugin.name), entry])
-    links.marketplaces[name] = parent
-    if (owned === undefined) await excludeFromGit(parent, ['.claude-plugin/marketplace.json'], true)
-    if (marketplaces.some((marketplace) => marketplace.name === name)) await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
-    else await addMarketplace(parent)
-    const id = `${plugin.name}@${name}`
-    const everywhere = (await listPlugins(plugin.root)).filter((each) => each.id === id && each.scope !== 'local')
-    await changePlugin('install', id, { folder: plugin.root })
-    if (everywhere.length > 0) {
-      await changePlugin('uninstall', id, 'user')
-      for (const turnedOff of links.turnedOff[plugin.name] ?? []) await changePlugin('enable', turnedOff)
-    }
-    const copiesOf = async () => (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id)
-    let copies = await copiesOf()
-    if (copies.length === 0 && (await installPublishedRelease(plugin))) copies = await copiesOf()
-    const hasRelease = copies.length > 0
-    if (!hasRelease && everywhere.length === 0) await changePlugin('install', id, 'user')
-    const published = copies.filter((each) => each.enabled)
-    for (const each of published) await changePlugin('disable', each.id, { folder: plugin.root })
-    links.turnedOff[plugin.name] = [...new Set([...(links.turnedOff[plugin.name] ?? []), ...published.map((each) => each.id)])]
-    return { id, isEverywhere: !hasRelease }
-  })
+  const owned = Object.keys(links.marketplaces).find((name) => links.marketplaces[name] === parent)
+  if (owned === undefined && existsSync(file)) throw new Error(`${tilde(file)} is a marketplace cmod did not write, so cmod cannot list ${plugin.name} beside it. Move ${tilde(plugin.root)} into a folder with no .claude-plugin/marketplace.json, then run cmod link again.`)
+  const marketplaces = await listMarketplaces()
+  const name = owned ?? freeName(`${basename(parent).replace(/[^\w.-]+/g, '-')}-linked`, [...Object.keys(links.marketplaces), ...marketplaces.map((marketplace) => marketplace.name)])
+  const entry = { name: plugin.name, source: `./${basename(plugin.root)}`, description: plugin.description ?? plugin.name }
+  await writeLinkedMarketplace(parent, name, [...(await linkedEntries(parent)).filter((each) => each.name !== plugin.name), entry])
+  links.marketplaces[name] = parent
+  if (owned === undefined) await excludeFromGit(parent, ['.claude-plugin/marketplace.json'], true)
+  if (marketplaces.some((marketplace) => marketplace.name === name)) await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
+  else await addMarketplace(parent)
+  const id = `${plugin.name}@${name}`
+  const everywhere = (await listPlugins(plugin.root)).filter((each) => each.id === id && each.scope !== 'local')
+  await changePlugin('install', id, { folder: plugin.root })
+  if (everywhere.length > 0) {
+    await changePlugin('uninstall', id, 'user')
+    for (const turnedOff of links.turnedOff[plugin.name] ?? []) await changePlugin('enable', turnedOff)
+  }
+  const copiesOf = async () => (await listPlugins(plugin.root)).filter((each) => each.name === plugin.name && each.id !== id)
+  let copies = await copiesOf()
+  if (copies.length === 0 && (await installPublishedRelease(plugin))) copies = await copiesOf()
+  const hasRelease = copies.length > 0
+  if (!hasRelease && everywhere.length === 0) await changePlugin('install', id, 'user')
+  const published = copies.filter((each) => each.enabled)
+  for (const each of published) await changePlugin('disable', each.id, { folder: plugin.root })
+  links.turnedOff[plugin.name] = [...new Set([...(links.turnedOff[plugin.name] ?? []), ...published.map((each) => each.id)])]
+  const linkedNames = new Set((await linkedEntries(parent)).map((entry) => entry.name))
+  for (const provider of (await dependencyNames(plugin.root)).filter((each) => linkedNames.has(each))) await changePlugin('install', `${provider}@${name}`, { folder: plugin.root })
+  return { id, isEverywhere: !hasRelease }
 }
 
 async function installPublishedRelease(plugin: Plugin): Promise<boolean> {
@@ -162,34 +199,44 @@ async function installPublishedRelease(plugin: Plugin): Promise<boolean> {
 }
 
 export async function unlinkPlugin(plugin: Plugin): Promise<boolean> {
-  const parent = dirname(plugin.root)
   return changeLinks(async (links) => {
-    const name = Object.keys(links.marketplaces).find((each) => links.marketplaces[each] === parent)
-    const entries = name === undefined ? [] : await linkedEntries(parent)
-    const kept = entries.filter((entry) => join(parent, entry.source) !== plugin.root)
-    if (name === undefined || kept.length === entries.length) return false
-    const linkedId = `${plugin.name}@${name}`
-    const isEverywhere = (await listPlugins(plugin.root)).some((each) => each.id === linkedId && each.scope !== 'local')
-    await changePlugin('uninstall', linkedId, isEverywhere ? 'user' : { folder: plugin.root })
-    if (kept.length > 0) {
-      await writeLinkedMarketplace(parent, name, kept)
-      await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
-    } else {
-      const dependency = `${cmodPluginEntry.name}@${name}`
-      if ((await listPlugins()).some((each) => each.id === dependency)) await changePlugin('uninstall', dependency)
-      await run([claudeCode(), 'plugin', 'marketplace', 'remove', name], { cwd: parent })
-      const file = linkedMarketplaceFile(parent)
-      await rm(file, { force: true })
-      if ((await readdir(dirname(file))).length === 0) await rmdir(dirname(file))
-      await excludeFromGit(parent, ['.claude-plugin/marketplace.json', '.claude/settings.local.json'], false)
-      delete links.marketplaces[name]
-    }
-    const turnedOff = links.turnedOff[plugin.name] ?? []
-    await dropLocalOverrides(plugin.root, turnedOff)
-    for (const each of await listPlugins(plugin.root)) if (turnedOff.includes(each.id) && !each.enabled) await changePlugin('enable', each.id)
-    delete links.turnedOff[plugin.name]
-    return true
+    let isUnlinked = false
+    for (const dependent of await linkedDependents(plugin)) isUnlinked = (await unlinkIn(links, dependent)) || isUnlinked
+    return (await unlinkIn(links, plugin)) || isUnlinked
   })
+}
+
+async function unlinkIn(links: LinksChange, plugin: Plugin): Promise<boolean> {
+  const parent = dirname(plugin.root)
+  const name = Object.keys(links.marketplaces).find((each) => links.marketplaces[each] === parent)
+  const entries = name === undefined ? [] : await linkedEntries(parent)
+  const kept = entries.filter((entry) => join(parent, entry.source) !== plugin.root)
+  if (name === undefined || kept.length === entries.length) return false
+  const linkedId = `${plugin.name}@${name}`
+  for (const provider of (await dependencyNames(plugin.root)).filter((each) => entries.some((entry) => entry.name === each))) {
+    const id = `${provider}@${name}`
+    if ((await listPlugins(plugin.root)).some((each) => each.id === id && each.scope === 'local' && loadsIn(each, plugin.root))) await changePlugin('uninstall', id, { folder: plugin.root })
+  }
+  const isEverywhere = (await listPlugins(plugin.root)).some((each) => each.id === linkedId && each.scope !== 'local')
+  await changePlugin('uninstall', linkedId, isEverywhere ? 'user' : { folder: plugin.root })
+  if (kept.length > 0) {
+    await writeLinkedMarketplace(parent, name, kept)
+    await run([claudeCode(), 'plugin', 'marketplace', 'update', name])
+  } else {
+    const dependency = `${cmodPluginEntry.name}@${name}`
+    if ((await listPlugins()).some((each) => each.id === dependency)) await changePlugin('uninstall', dependency)
+    await run([claudeCode(), 'plugin', 'marketplace', 'remove', name], { cwd: parent })
+    const file = linkedMarketplaceFile(parent)
+    await rm(file, { force: true })
+    if ((await readdir(dirname(file))).length === 0) await rmdir(dirname(file))
+    await excludeFromGit(parent, ['.claude-plugin/marketplace.json', '.claude/settings.local.json'], false)
+    delete links.marketplaces[name]
+  }
+  const turnedOff = links.turnedOff[plugin.name] ?? []
+  await dropLocalOverrides(plugin.root, turnedOff)
+  for (const each of await listPlugins(plugin.root)) if (turnedOff.includes(each.id) && !each.enabled) await changePlugin('enable', each.id)
+  delete links.turnedOff[plugin.name]
+  return true
 }
 
 export const releasesMarketplace = 'cmod-releases'

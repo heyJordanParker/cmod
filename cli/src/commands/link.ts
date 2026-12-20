@@ -29,6 +29,11 @@ so only that project loads the checkout, and runs the checkout's install step.
 When Claude Code holds no copy of the mod, it installs the release the mod's
 repository publishes for every other session, and when the mod publishes none
 it keeps the checkout on for every session and says so.
+A mod in the same folder that lists the checkout in its plugin.json
+dependencies moves with it: its installed release loads for every other session,
+and the checkout loads only in its own folder, where cmod also installs the
+checkout it depends on. cmod link refuses, naming that mod, when it publishes no
+release. cmod unlink of the checkout unlinks that mod too.
 Once a change builds, every session running the old build of that mod offers
 Reload, 35 seconds after the last change and between turns. cmod reloads no
 session by itself. To test a build in one session

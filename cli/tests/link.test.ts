@@ -600,3 +600,64 @@ test('link installs a repacked file: tarball dependency, not the copy already in
 
   expect(await readFile(join(checkout, 'node_modules/tiny/index.js'), 'utf8')).toBe('export const pack = 2\n')
 })
+
+const loggingFolders = (claude: string) => claude.replace('\n', '\ncase "$1" in plugin) case "$2" in install|disable|uninstall) echo "$* in $(pwd -P)" >> "$HOME/claude-folders" ;; esac ;; esac\n')
+
+async function providerAndDependent(published: boolean) {
+  const home = await temporaryHome()
+  const provider = join(home, 'Developer', 'prov')
+  const dependent = join(home, 'Developer', 'dep')
+  await writeFiles(home, {
+    'Developer/prov/.claude-plugin/plugin.json': JSON.stringify({ name: 'prov', version: '0.1.0' }),
+    'Developer/dep/.claude-plugin/plugin.json': JSON.stringify({ name: 'dep', version: '0.1.0', repository: 'https://github.com/owner/dep', dependencies: [{ name: 'prov' }] }),
+  })
+  await writeLinked(home, dependent)
+  const listed = [...cmodPluginListed, { id: 'dep@Developer-linked', version: '0.1.0', scope: 'user', enabled: true, installPath: dependent }]
+  const claude = claudeAnswering(listed, 'exit 1', [...listed, { id: 'dep@dep', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'cache/dep/0.1.0') }])
+    .replace("grep -q '^plugin update '", "grep -q '^plugin install dep@dep '")
+    .replace('  "plugin "*) exit 1 ;;', '  "plugin install dep@dep --json"|"plugin disable dep@dep "*"--json") echo \'{"outcome":"ok"}\' ;;\n  "plugin "*) exit 1 ;;')
+  await writeFiles(home, { 'bin/claude': loggingFolders(claude), 'cache/dep/0.1.0/.claude-plugin/plugin.json': JSON.stringify({ name: 'dep', version: '0.1.0' }) })
+  if (published) await publishedAt(home, 'owner/dep')
+  return { home, provider, dependent }
+}
+
+test("link of a provider moves each linked mod that depends on it to its release for every session, and gives that mod's folder the provider, so no session loses a mod", async () => {
+  const { home, provider, dependent } = await providerAndDependent(true)
+
+  const linked = await cmod(home, 'link', provider)
+
+  expect([linked.stderr, linked.exitCode]).toEqual(['', 0])
+  const calls = await readFile(join(home, 'claude-calls'), 'utf8')
+  expect(calls).toContain('plugin install dep@dep --json\n')
+  expect(calls).toContain('plugin uninstall dep@Developer-linked --scope user --json\n')
+  expect(calls).toContain('plugin disable dep@dep --scope local --json\n')
+  const folders = await readFile(join(home, 'claude-folders'), 'utf8')
+  expect(folders).toContain(`plugin install dep@Developer-linked --scope local --json in ${await realpath(dependent)}`)
+  expect(folders).toContain(`plugin install prov@Developer-linked --scope local --json in ${await realpath(dependent)}`)
+  expect(folders).toContain(`plugin install prov@Developer-linked --scope local --json in ${await realpath(provider)}`)
+})
+
+test('link of a provider refuses, naming the dependent, when a linked mod that depends on it publishes no release, and changes nothing', async () => {
+  const { home, provider } = await providerAndDependent(false)
+  await writeFiles(home, { 'bin/claude': loggingFolders(claudeAnswering([...cmodPluginListed, { id: 'dep@Developer-linked', version: '0.1.0', scope: 'user', enabled: true, installPath: join(home, 'Developer/dep') }])) })
+
+  const linked = await cmod(home, 'link', provider)
+
+  expect(linked.exitCode).not.toBe(0)
+  expect(linked.stderr).toContain('dep depends on prov and every Claude Code session loads it from ~/Developer/dep, and dep publishes no release')
+  expect(await readFile(join(home, 'claude-calls'), 'utf8')).not.toContain('plugin install prov@')
+})
+
+test("unlink of a provider unlinks each linked mod that depends on it, and unlink of the dependent takes the provider out of the dependent's folder", async () => {
+  const { home, provider, dependent } = await providerAndDependent(true)
+  expect((await cmod(home, 'link', provider)).exitCode).toBe(0)
+  await writeFiles(home, { 'claude-calls': '', 'claude-folders': '', 'bin/claude': loggingFolders(claudeAnswering([...cmodPluginListed, { id: 'prov@Developer-linked', version: '0.1.0', scope: 'local', projectPath: dependent, enabled: true, installPath: provider }, { id: 'dep@Developer-linked', version: '0.1.0', scope: 'local', projectPath: dependent, enabled: true, installPath: dependent }])) })
+
+  const unlinked = await cmod(home, 'unlink', provider)
+
+  expect([unlinked.stderr, unlinked.exitCode]).toEqual(['', 0])
+  const folders = await readFile(join(home, 'claude-folders'), 'utf8')
+  expect(folders).toContain(`plugin uninstall prov@Developer-linked --scope local --json in ${await realpath(dependent)}`)
+  expect(folders).toContain(`plugin uninstall dep@Developer-linked --scope local --json in ${await realpath(dependent)}`)
+  expect(folders).toContain(`plugin uninstall prov@Developer-linked --scope local --json in ${await realpath(provider)}`)
+})
