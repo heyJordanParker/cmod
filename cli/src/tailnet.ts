@@ -54,22 +54,23 @@ export function tailnetEnvironment(tailnet: TailnetState): Record<string, string
   return 'reason' in tailnet ? {} : { CMOD_TAILNET_NAME: tailnet.name, CMOD_TAILNET_LOGIN: tailnet.login }
 }
 
-export async function serveOnTailnet(tailnet: TailnetState, mod: string, executable: string, address: string, port: number): Promise<string | undefined> {
+export async function serveOnTailnet(tailnet: TailnetState, mod: string, executable: string, address: string): Promise<string | undefined> {
   const path = tailnetPath(storeFolder(process.env), mod, executable)
   const saved = parseTailnetRecord(await readJson(path), path)
-  const mapped = await mapOnTailnet(tailnet, executable, address, port, saved?.port === port)
+  const mapped = await mapOnTailnet(tailnet, executable, address, saved?.port ?? null)
   await writeAtomically(path, `${JSON.stringify(mapped, null, 2)}\n`)
   return mapped.url ?? undefined
 }
 
-async function mapOnTailnet(tailnet: TailnetState, executable: string, address: string, port: number, isOwn: boolean): Promise<TailnetRecord> {
-  if ('reason' in tailnet) return { port: null, url: null, reason: tailnet.reason }
+async function mapOnTailnet(tailnet: TailnetState, executable: string, address: string, savedPort: number | null): Promise<TailnetRecord> {
+  if ('reason' in tailnet) return { port: savedPort, url: null, reason: tailnet.reason }
   const local = /^127\.0\.0\.1:(\d{1,5})$/.exec(address)?.[1]
-  if (local === undefined) return { port: null, url: null, reason: `${executable} listens on ${address}, and Tailscale serves only a TCP port.` }
-  if (!isOwn && (await isServed(tailnet, port))) return { port: null, url: null, reason: `Port ${port} of ${tailnet.name} already serves something else on your tailnet.` }
+  if (local === undefined) return { port: savedPort, url: null, reason: `${executable} listens on ${address}, and Tailscale serves only a TCP port.` }
+  const port = savedPort ?? Number(local)
+  if (savedPort === null && (await isServed(tailnet, port))) return { port: null, url: null, reason: `Port ${port} of ${tailnet.name} already serves something else on your tailnet.` }
   const served = await capture([tailnet.command, 'serve', '--bg', `--https=${port}`, `http://127.0.0.1:${local}`])
   if (served.exitCode !== 0) return { port, url: null, reason: `tailscale serve ${formatExit(served.exitCode, served.stderr.trim().split('\n').at(-1) ?? '')}.` }
-  return { port, url: `https://${tailnet.name}${port === 443 ? '' : `:${port}`}/`, reason: null }
+  return { port, url: `https://${tailnet.name}:${port}/`, reason: null }
 }
 
 export async function stopServing(mod: string, executable: string): Promise<void> {

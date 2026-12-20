@@ -519,14 +519,14 @@ test('a program with socket and no isService fails at its declaration, because o
   await expect(tested.start()).rejects.toThrow("demo: preview-server's socket is held by a service manager. Add isService: true.")
 })
 
-function webApp(options: { readonly singleInstance?: boolean; readonly isService?: boolean; readonly port?: number; readonly targetPort?: number }, files: Record<string, string>, spawn: (request: ProcessSpawnRequest) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>) {
+function webApp(options: { readonly singleInstance?: boolean; readonly isService?: boolean }, files: Record<string, string>, spawn: (request: ProcessSpawnRequest) => HookStream<ProcessSpawnChunk, ProcessSpawnResult>) {
   let handle: Program | undefined
-  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'], port: 443, targetPort: 62021, ...options, isWebApp: true }))) }), { files })
+  const tested = testMod(defineMod({ name: 'demo', setup: (mod) => void (handle = mod.use(program({ command: ['preview-server', '--port', '0'], ...options, isWebApp: true }))) }), { files })
   tested.fakes.process.spawn = spawn
   return { tested, ready: async () => (await tested.start(), handle as Program) }
 }
 
-const onTailnet = (address: string) => ({ [instanceFile]: `${JSON.stringify({ address, pid: 4242, started: 'Mon Nov  2 09:00:00 2026', tailnetUrl: 'https://computer.example.ts.net/' })}\n` })
+const onTailnet = (address: string) => ({ [instanceFile]: `${JSON.stringify({ address, pid: 4242, started: 'Mon Nov  2 09:00:00 2026', tailnetUrl: 'https://macbook.example.ts.net:62021/' })}\n` })
 
 test('a singleInstance web app runs cmod program --web-app, and ready() resolves the tailnet address the holder wrote beside the local one', async () => {
   const spawned: (readonly string[])[] = []
@@ -535,8 +535,8 @@ test('a singleInstance web app runs cmod program --web-app, and ready() resolves
     return written([{ stream: 'stdout', text: '127.0.0.1:62021\n' }], false)
   })
 
-  expect(await (await ready()).ready()).toEqual({ url: 'http://127.0.0.1:62021', tailnetUrl: 'https://computer.example.ts.net/' })
-  expect(spawned).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--web-app', '--port', '443', '--target-port', '62021', '--no-wait', '--', 'preview-server', '--port', '0']])
+  expect(await (await ready()).ready()).toEqual({ url: 'http://127.0.0.1:62021', tailnetUrl: 'https://macbook.example.ts.net:62021/' })
+  expect(spawned).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--web-app', '--no-wait', '--', 'preview-server', '--port', '0']])
 })
 
 test('an isService web app asks cmod program --web-app --service for the copy, and ready() resolves the tailnet address in the instance file', async () => {
@@ -547,8 +547,8 @@ test('an isService web app asks cmod program --web-app --service for the copy, a
   })
   tested.fakes.clock.now = async () => 14_999
 
-  expect(await (await ready()).ready()).toEqual({ url: 'http://127.0.0.1:62021', tailnetUrl: 'https://computer.example.ts.net/' })
-  expect(spawned).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--web-app', '--port', '443', '--target-port', '62021', '--service', '--', 'preview-server', '--port', '0']])
+  expect(await (await ready()).ready()).toEqual({ url: 'http://127.0.0.1:62021', tailnetUrl: 'https://macbook.example.ts.net:62021/' })
+  expect(spawned).toEqual([['/test/home/.local/share/cmod/programs/cmod', 'program', 'demo', '--web-app', '--service', '--', 'preview-server', '--port', '0']])
 })
 
 test('a web app off the tailnet resolves ready() to its local address alone', async () => {
@@ -561,17 +561,6 @@ test('a web app with a copy per session throws at mod.use, because the tailnet r
   const { tested } = webApp({}, {}, () => written([], false))
 
   await expect(tested.start()).rejects.toThrow('demo: the web app preview-server runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.')
-})
-
-test('a web app with no port, a port outside 1 to 65535, or a low port with no targetPort throws at mod.use, and a port with no isWebApp too', async () => {
-  const declared = (options: Record<string, unknown>) => testMod(defineMod({ name: 'demo', setup: (mod) => void mod.use(program({ command: ['preview-server'], singleInstance: true, ...options })) })).start()
-
-  await expect(declared({ isWebApp: true })).rejects.toThrow('demo: the web app preview-server needs a port, the tailnet port it is served on. Add port: 443.')
-  await expect(declared({ isWebApp: true, port: 70000 })).rejects.toThrow("demo: preview-server's port is 70000. Give a whole number from 1 to 65535.")
-  await expect(declared({ isWebApp: true, port: 443, targetPort: 0 })).rejects.toThrow("demo: preview-server's targetPort is 0. Give a whole number from 1 to 65535.")
-  await expect(declared({ isWebApp: true, port: 443 })).rejects.toThrow("demo: preview-server's port 443 is below 1024, which only root may listen on. Add targetPort, the port it listens on, such as targetPort: 47380.")
-  await expect(declared({ port: 8443 })).rejects.toThrow("demo: preview-server's port is the tailnet port of a web app. Add isWebApp: true.")
-  await declared({ isWebApp: true, port: 8443 })
 })
 
 function exitedCleanly(): HookStream<ProcessSpawnChunk, ProcessSpawnResult> {

@@ -12,7 +12,7 @@ import { messageOf } from '@cmodjs/core/src/utils/text.js'
 import { namesSocket, takeSocket } from '../activation.js'
 import { ifMissing, readJson, readText, tilde, writeAtomically } from '../files.js'
 import { observe, type Observer } from '../observer.js'
-import { capture, readLines, spawn, whenParentEnds } from '../process.js'
+import { readLines, spawn, whenParentEnds } from '../process.js'
 import { folderEnvironment, killMs, programsFolder, stopCopy } from '../program.js'
 import { removeService, serviceNames, startService } from '../service.js'
 import { modLock, startTime, takeLock } from '../store.js'
@@ -20,7 +20,7 @@ import { hasTailnetChanged, readTailnet, serveOnTailnet, stopServing, tailnetEnv
 
 export const summary = "Run one copy of a mod's program for every session."
 
-export const help = `Usage: cmod program <mod> [--web-app --port <tailnet port> [--target-port <port>]] [--development <session>] [--start-timeout <seconds>] [--no-wait | --service [--env <name>]... [--process-type <type>] [--socket <path>] | --remove-service [--reason <text>]] -- <command…>
+export const help = `Usage: cmod program <mod> [--web-app] [--development <session>] [--start-timeout <seconds>] [--no-wait | --service [--env <name>]... [--process-type <type>] [--socket <path>] | --remove-service [--reason <text>]] -- <command…>
 
 ${summary}
 
@@ -101,23 +101,17 @@ holder asks cmod serve every 5 seconds whether the copy provided an interface.
 With --remove-service and --reason <text>, the removal line in the service's log
 gives that reason, and the log stays.
 
-With --web-app --port <tailnet port> [--target-port <port>], which a session
-passes for a program job with isWebApp, port, and targetPort, the holder puts
-the copy on your tailnet while servesTailnet in preferences.json is on, its
-default, and Tailscale is signed in with HTTPS on. It gives the copy
-CMOD_TAILNET_NAME, this computer's tailnet name, CMOD_TAILNET_LOGIN, your
-Tailscale login, and CMOD_PORT, the target port, which is the tailnet port
-unless --target-port names another and which --port below 1024 needs. Once the
-copy prints 127.0.0.1:<target port>, the holder runs tailscale serve --bg
---https=<tailnet port> before it writes the address, https://<name>/ for port
-443 and https://<name>:<tailnet port>/ for another, kept in
-tailnet/<mod>/<program>.json, or the reason it is not on the tailnet. A copy
-that prints another address is stopped. When another process holds the target
-port, the holder starts no copy, writes the holder from lsof to the Log, and
-exits 1 without counting a failed start. The holder takes the mapping off when
-the copy exits, and stops the copy, so it starts again, when servesTailnet
-changes or, checked every minute, Tailscale becomes ready. cmod teardown takes
-every mapping of the mod off.
+With --web-app, which a session passes for a program job with isWebApp, the
+holder puts the copy on your tailnet while servesTailnet in preferences.json
+is on, its default, and Tailscale is signed in with HTTPS on. It gives the copy
+CMOD_TAILNET_NAME, this computer's tailnet name, and CMOD_TAILNET_LOGIN, your
+Tailscale login, and once the copy prints 127.0.0.1:<port>, runs tailscale
+serve --bg --https=<tailnet port> before it writes the address. The tailnet
+port is the first port the copy listened on, kept in tailnet/<mod>/<program>.json
+with the address, https://<name>:<tailnet port>/, or the reason it is not on
+the tailnet. The holder takes the mapping off when the copy exits, and stops
+the copy, so it starts again, when servesTailnet changes or, checked every
+minute, Tailscale becomes ready. cmod teardown takes every mapping of the mod off.
 
 With --socket <path>, which a session passes for a program job with socket
 beside --service, the service manager holds that unix socket for every run of
@@ -171,8 +165,6 @@ export async function run(argv: string[]): Promise<number> {
       'remove-service': { type: 'boolean', default: false },
       reason: { type: 'string' },
       'web-app': { type: 'boolean', default: false },
-      port: { type: 'string' },
-      'target-port': { type: 'string' },
       provides: { type: 'string', multiple: true, default: [] },
       'process-type': { type: 'string' },
       socket: { type: 'string' },
@@ -184,14 +176,13 @@ export async function run(argv: string[]): Promise<number> {
   if (startTimeout !== undefined && !(Number.isInteger(startTimeout) && startTimeout > 0)) throw new Error(`cmod program --start-timeout takes a whole number of seconds, not ${values['start-timeout']}.`)
   const unnamed = values.provides.find((name) => !interfaceName.test(name))
   if (unnamed !== undefined) throw new Error(`cmod program --provides takes an interface name, <mod>/<Name>, such as cmod/Sessions, not ${unnamed}.`)
-  const ports = portsOf(values['web-app'], values.port, values['target-port'])
   const processType = values['process-type']
   if (processType !== undefined && !(processTypes as readonly string[]).includes(processType)) throw new Error(`cmod program --process-type takes ${processTypes.join(' or ')}, not ${processType}.`)
   if (processType !== undefined && !values.service) throw new Error('cmod program --process-type names the launchd class of a service, so it goes with --service.')
   const development = values.development
   if (development !== undefined && values.service) throw new Error('cmod program --development runs a copy for one session, so it takes no --service.')
   const socket = values.socket ?? (values.service && mod === 'cmod' && executable === 'cmod' && args.join(' ') === 'serve' ? serveSocketPath(storeFolder(process.env)) : undefined)
-  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...(ports === undefined ? [] : ['--port', String(ports.tailnet), '--target-port', String(ports.target)]), ...values.provides.flatMap((name) => ['--provides', name]), ...(socket === undefined ? [] : ['--socket', socket]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
+  const holderFlags = [...(values['web-app'] ? ['--web-app'] : []), ...values.provides.flatMap((name) => ['--provides', name]), ...(socket === undefined ? [] : ['--socket', socket]), ...(startTimeout === undefined ? [] : ['--start-timeout', String(startTimeout)])]
   if (values['remove-service']) {
     const lock = await takeLock(modLock(mod))
     try {
@@ -237,7 +228,7 @@ export async function run(argv: string[]): Promise<number> {
       const lock = await takeLock(lockPath, AbortSignal.abort())
       if (lock !== undefined) {
         try {
-          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { ports, provides: values.provides, session: development, socket, tells, asksServe: !isServeItself, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
+          return await hold(mod, file, serviceLogPath(storeFolder(process.env), mod, basename(executable)), executable, args, { isWebApp: values['web-app'], provides: values.provides, session: development, socket, tells, asksServe: !isServeItself, startTimeoutMs: startTimeout === undefined ? undefined : startTimeout * 1000 }, ending.signal)
         } finally {
           await lock[Symbol.asyncDispose]()
           await tells({ mod, program: basename(executable) })
@@ -274,7 +265,7 @@ export async function run(argv: string[]): Promise<number> {
   }
 }
 
-async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { ports, provides, session, socket, tells, asksServe, startTimeoutMs }: { readonly ports: Ports | undefined; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
+async function hold(mod: string, file: string, log: string, executable: string, args: readonly string[], { isWebApp, provides, session, socket, tells, asksServe, startTimeoutMs }: { readonly isWebApp: boolean; readonly provides: readonly string[]; readonly session: string | undefined; readonly socket: string | undefined; readonly tells: (change: ProgramsChange) => Promise<void>; readonly asksServe: boolean; readonly startTimeoutMs: number | undefined }, ending: AbortSignal): Promise<number> {
   const change: ProgramsChange = { mod, program: basename(executable) }
   const left = (await readJson(file)) as ProgramInstance | undefined
   if (left !== undefined) {
@@ -282,16 +273,11 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     await forget(file, change, tells)
   }
   await trimLog(log)
-  const taken = ports === undefined ? undefined : await holderOf(ports.target)
-  if (ports !== undefined && taken !== undefined) {
-    await writeProgramLog(mod, basename(executable), { mod, id: `program:${basename(executable)}:port`, level: 'error', message: `${mod}'s ${basename(executable)} needs 127.0.0.1:${ports.target}, which ${taken} holds. Free it and cmod starts ${basename(executable)} again.`, details: `lsof -nP -iTCP:${ports.target} -sTCP:LISTEN shows it.`, at: new Date().toISOString() })
-    return 1
-  }
   const inherited = socket === undefined ? undefined : await heldSocket(mod, basename(executable), socket)
-  const tailnet = ports !== undefined ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
+  const tailnet = isWebApp ? await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })) : undefined
   const linked = session === undefined ? join(programsFolder(), executable) : developmentProgramPath(storeFolder(process.env), session, basename(executable))
   const isService = session === undefined && (await serviceNames(mod)).includes(basename(executable))
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(ports === undefined ? {} : { CMOD_PORT: String(ports.target) }), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited === undefined ? {} : { LISTEN_FDS: '1', LISTEN_PID: String(process.pid) }) }
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'CLAUDE_CODE_SESSION_ID' && key !== 'CMOD_SERVICE')), CMOD_MOD: mod, CMOD_PROGRAM: basename(executable), ...(session === undefined ? {} : { CMOD_SESSION: session }), ...(isService ? { CMOD_SERVICE: '1' } : {}), ...folderEnvironment(mod), ...(tailnet === undefined ? {} : tailnetEnvironment(tailnet)), ...(inherited === undefined ? {} : { LISTEN_FDS: '1', LISTEN_PID: String(process.pid) }) }
   const startedAtMs = Date.now()
   const run = { isReady: false }
   const child = spawn([existsSync(linked) ? linked : executable, ...args], { env, stdout: 'pipe', stderr: 'inherit', ...(inherited === undefined ? {} : { socket: inherited }) })
@@ -343,14 +329,9 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     let shown: Promise<void> | undefined
     await readLines(child.stdout, (line) => {
       const address = line.trim()
-      if (ports !== undefined && address !== `127.0.0.1:${ports.target}`) {
-        process.stderr.write(`cmod program: ${executable} prints ${address}, and its target port is ${ports.target}, so cmod stops it.\n`)
-        stopping()
-        return
-      }
       asking.abort()
       shown ??= (async () => {
-        const tailnetUrl = tailnet === undefined || ports === undefined ? undefined : await serveOnTailnet(tailnet, mod, executable, address, ports.tailnet)
+        const tailnetUrl = tailnet === undefined ? undefined : await serveOnTailnet(tailnet, mod, executable, address)
         await record({ address, pid: child.pid, started, ...(tailnetUrl === undefined ? {} : { tailnetUrl }), ...(provides.length === 0 ? {} : { provides }) })
         process.stdout.write(`${address}\n`)
       })()
@@ -375,31 +356,6 @@ async function hold(mod: string, file: string, log: string, executable: string, 
     await rm(file, { force: true })
     if (tailnet !== undefined) await stopServing(mod, executable)
   }
-}
-
-type Ports = { readonly tailnet: number; readonly target: number }
-
-function portsOf(isWebApp: boolean, tailnet: string | undefined, target: string | undefined): Ports | undefined {
-  if (!isWebApp) {
-    if (tailnet !== undefined || target !== undefined) throw new Error('cmod program --port and --target-port belong to a web app, so they go with --web-app.')
-    return undefined
-  }
-  const numbered = (flag: string, text: string) => {
-    const port = Number(text)
-    if (!(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error(`cmod program ${flag} takes a port from 1 to 65535, not ${text}.`)
-    return port
-  }
-  if (tailnet === undefined) throw new Error('cmod program --web-app takes --port, the tailnet port the web app is served on, such as --port 443.')
-  const port = numbered('--port', tailnet)
-  if (target === undefined && port < 1024) throw new Error(`cmod program --port ${port} is below 1024, which only root may listen on, so it takes --target-port, the port the web app listens on.`)
-  return { tailnet: port, target: target === undefined ? port : numbered('--target-port', target) }
-}
-
-async function holderOf(port: number): Promise<string | undefined> {
-  if (Bun.which('lsof') === null) return undefined
-  const { stdout } = await capture(['lsof', '-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fpc'])
-  const pid = /^p(\d+)$/m.exec(stdout)?.[1]
-  return pid === undefined ? undefined : `${/^c(.+)$/m.exec(stdout)?.[1] ?? 'a process'} (pid ${pid})`
 }
 
 async function judgeRun(mod: string, file: string, log: string, executable: string, isFailed: boolean): Promise<void> {
