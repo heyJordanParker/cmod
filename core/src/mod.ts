@@ -535,8 +535,14 @@ export const board: Imports['board'] = {
     reopen: (id, reason) => bound().board.tasks.reopen(id, reason),
     assign: (id, actor) => bound().board.tasks.assign(id, actor),
   },
-  inbox: boundInbox(() => bound().board.inbox),
-  person: { inbox: boundInbox(() => bound().board.person.inbox) },
+  get inbox() {
+    return boundInbox(() => bound().board.inbox)
+  },
+  person: {
+    get inbox() {
+      return boundInbox(() => bound().board.person.inbox)
+    },
+  },
   labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),
   onEvent: ((...args: Parameters<Imports['board']['onEvent']>) => bound().board.onEvent(...(args as [never, never]))) as Imports['board']['onEvent'],
