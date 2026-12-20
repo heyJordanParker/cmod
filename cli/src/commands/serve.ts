@@ -20,6 +20,8 @@ import { readTailnet, serveOnTailnet, stopServing } from '../tailnet.js'
 
 const apiProgram = 'api'
 
+const apiTailnetPort = 8443
+
 const heldRequestSeconds = longestPollMs / 1000 + 15
 
 export const summary = "Serve this computer's sessions to every session and script."
@@ -77,13 +79,13 @@ is refused. cmod makes the token once and keeps it among cmod's secrets.
 While "Let agents on your tailnet reach your sessions" and "Open web apps from
 your other devices, through Tailscale" are on in Settings, under cmod,
 Preferences, Tailscale serves the same /rpc and /ui at
-https://<computer>.<tailnet>.ts.net:<port>/, with the same token, so an agent
+https://<computer>.<tailnet>.ts.net:8443/, with the same token, so an agent
 on another device lists, reads, messages, and starts this computer's sessions
 with the methods cmod/Sessions names, such as:
 
   curl -H "Authorization: Bearer $TOKEN" -d '{"jsonrpc":"2.0","id":1,
     "method":"cmod/Sessions.sessions","params":[{"running":true}]}' \\
-    https://<computer>.<tailnet>.ts.net:<port>/rpc
+    https://<computer>.<tailnet>.ts.net:8443/rpc
 
 cmod serve status prints each address cmod serve answers at, and the token.
 
@@ -268,7 +270,7 @@ export async function serve(): Promise<number> {
       keepProfile(preferences.profileServeUntil)
       const isApiWanted = preferences.servesApi && preferences.servesTailnet
       if (isApiWanted && !served.isApiOn) {
-        api = await serveOnTailnet(await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })), 'cmod', apiProgram, `127.0.0.1:${new URL(apps.url).port}`)
+        api = await serveOnTailnet(await readTailnet().catch((error: unknown) => ({ reason: messageOf(error) })), 'cmod', apiProgram, `127.0.0.1:${new URL(apps.url).port}`, apiTailnetPort)
         served.isApiOn = true
         await writeApps()
         if (api !== undefined) process.stderr.write(`cmod serve: serves its API to your tailnet at ${api}\n`)
