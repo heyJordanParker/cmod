@@ -4,6 +4,8 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 
 ## [Unreleased]
 
+## [27.12.6] - 2026-12-20
+
 ### Added
 
 - The `index work` line in the `cmod serve` log names the caller of each `getSession` call (`dataOf`, `moveTaskOf`, `titleOf`, `folderOf`, `session`, and the others), so a wait in the index shows which code made it.
