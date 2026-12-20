@@ -13,6 +13,7 @@ What changed in each version of cmod, for the people who build and use mods. Rel
 - Every session cmod starts or resumes gets its roles' instructions in order, then its agent type's, and its roles' permissions, through its harness, so a compaction keeps them. A session with no agent type gets the role named `default`.
 - `session.roles` and `session.settings(system)` answer a session's roles and its merged settings for one system: the `default` role, then each role, then the agent type, the last value winning. `roles.list()` lists every role.
 - `cmod roles` lists the roles and agent types a session in a folder reads, and every file it skipped with why. `cmod sessions list` shows each session's roles.
+- `cmod/Database`: cmod serve keeps databases of documents, each with its revision history, and answers `changes`, `revsDiff`, `bulkGet`, and `bulkDocs`, so a replicator copies them between devices and every device picks the same winner of a conflict.
 
 ### Changed
 
